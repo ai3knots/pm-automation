@@ -82,8 +82,14 @@ export function ReviewForm({
   deliverable,
   version,
   start,
+  only,
   onDone,
-}: FormProps & { version?: VersionDto; start: "approve" | "return" }) {
+}: FormProps & {
+  version?: VersionDto;
+  start: "approve" | "return";
+  /** Leave out the choice of decision, where one has already been made. */
+  only?: boolean;
+}) {
   const isCover = deliverable.type === "cover";
   const [decision, setDecision] = useState<string>(start);
   // Nothing is ticked in advance: each check is a deliberate answer.
@@ -111,18 +117,20 @@ export function ReviewForm({
       <FieldGroup>
         <SensitiveWarning />
         <UnderReview version={version} />
-        <ToggleField
-          label="Your decision"
-          options={[
-            { value: "approve", label: "Approve" },
-            { value: "return", label: "Return for changes" },
-          ]}
-          value={decision}
-          onChange={(value) => {
-            save.reset();
-            setDecision(value);
-          }}
-        />
+        {!only && (
+          <ToggleField
+            label="Your decision"
+            options={[
+              { value: "approve", label: "Approve" },
+              { value: "return", label: "Return for changes" },
+            ]}
+            value={decision}
+            onChange={(value) => {
+              save.reset();
+              setDecision(value);
+            }}
+          />
+        )}
         {approving ? (
           <>
             {isCover && (

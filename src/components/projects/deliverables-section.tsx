@@ -2,12 +2,16 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
+import { useState } from "react";
+
+import { DeliverableBoard } from "@/components/board/lazy";
 
 import { DueDate } from "@/components/due-date";
 import { FormDialog } from "@/components/form-dialog";
 import { FormError } from "@/components/form-fields";
 import { NextSteps } from "@/components/next-steps";
 import { Button } from "@/components/ui/button";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   Table,
   TableBody,
@@ -41,6 +45,7 @@ export function DeliverablesSection({
       api(`/deliverables/${id}/archive`, { method: "PATCH", body: { archived: false } }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
   });
+  const [layout, setLayout] = useState("list");
   const current = deliverables.filter((d) => !d.archived);
   const archived = deliverables.filter((d) => d.archived);
 
@@ -50,12 +55,28 @@ export function DeliverablesSection({
         <h2 id="deliverables-heading" className="text-lg font-semibold">
           Deliverables
         </h2>
-        <FormDialog title="Add deliverable" size="sm" side>
-          {(close) => <DeliverableForm projectId={projectId} onSaved={close} />}
-        </FormDialog>
+        <div className="flex flex-wrap items-center gap-2">
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            size="sm"
+            spacing={0}
+            aria-label="Show deliverables as"
+            value={layout}
+            onValueChange={(next) => next && setLayout(next)}
+          >
+            <ToggleGroupItem value="list">List</ToggleGroupItem>
+            <ToggleGroupItem value="board">Board</ToggleGroupItem>
+          </ToggleGroup>
+          <FormDialog title="Add deliverable" size="sm" side>
+            {(close) => <DeliverableForm projectId={projectId} onSaved={close} />}
+          </FormDialog>
+        </div>
       </div>
       {current.length === 0 ? (
         <p className="text-muted-foreground">No deliverables yet.</p>
+      ) : layout === "board" ? (
+        <DeliverableBoard mine={false} projectId={projectId} />
       ) : (
         <Table>
           <TableHeader>

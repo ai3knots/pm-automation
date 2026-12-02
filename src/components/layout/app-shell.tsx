@@ -1,6 +1,6 @@
 "use client";
 
-import { BookOpen, Inbox, type LucideIcon, ShieldCheck, Users } from "lucide-react";
+import { BookOpen, Inbox, Layers, type LucideIcon, ShieldCheck, Users } from "lucide-react";
 import { usePathname } from "next/navigation";
 
 import { GuardedLink } from "@/components/layout/guarded-link";
@@ -26,6 +26,7 @@ type Item = { label: string; href: string; icon: LucideIcon; adminOnly?: boolean
 
 const ITEMS: Item[] = [
   { label: "My work", href: "/my-work", icon: Inbox },
+  { label: "Deliverables", href: "/deliverables", icon: Layers },
   { label: "Projects", href: "/projects", icon: BookOpen },
   { label: "Clients", href: "/clients", icon: Users },
   { label: "Staff", href: "/staff", icon: ShieldCheck, adminOnly: true },
@@ -119,7 +120,10 @@ export function AppShell({ staff, children }: { staff: Who; children: React.Reac
             PM CRM
           </span>
         </div>
-        <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-8 sm:py-8">{children}</div>
+        {/* Boards take the whole width. */}
+        <div className="mx-auto w-full max-w-6xl px-4 py-6 has-[[data-wide]]:max-w-none sm:px-8 sm:py-8">
+          {children}
+        </div>
       </SidebarInset>
     </SidebarProvider>
   );

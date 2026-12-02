@@ -793,6 +793,125 @@ try {
   check("the client's revision path is recorded",
     (await rounds.getByLabel(pathLabel).innerText()).includes("Team-assisted revisions"));
 
+  // ---- Boards ----
+  const clients = await (await context.request.get(`${base}/api/clients`)).json();
+  const post = async (path, data) =>
+    (await context.request.post(`${base}/api${path}`, { headers: { origin: base }, data })).json();
+  const boardBook = await post("/projects", {
+    clientId: clients.find((c) => c.name === "Walkthrough Client").id,
+    bookTitle: "Board Book",
+  });
+  await post(`/projects/${boardBook.id}/deliverables`, { type: "cover", waitingOn: "team" });
+  // Wide enough for every column to be in view while dragging.
+  await page.setViewportSize({ width: 1900, height: 900 });
+  await go("Deliverables");
+  await page.waitForURL("**/deliverables");
+  await page.waitForLoadState("networkidle");
+  const board = page.getByRole("region", { name: "Deliverables by status" });
+  const column = (name) => board.getByRole("region", { name, exact: true });
+  const cardIn = (name, title) => column(name).getByRole("listitem", { name: title, exact: true });
+  const v1 = "Cover v1, Board Book";
+
+  /** Picks a card up with the mouse and holds it over a column. */
+  async function hold(card, target) {
+    await card.scrollIntoViewIfNeeded();
+    const from = await card.boundingBox();
+    const to = await target.boundingBox();
+    await page.mouse.move(from.x + 12, from.y + from.height - 6);
+    await page.mouse.down();
+    await page.mouse.move(to.x + to.width / 2, to.y + 60, { steps: 15 });
+  }
+  const drag = async (card, target) => {
+    await hold(card, target);
+    await page.mouse.up();
+  };
+
+  await saving(() => drag(cardIn("Not started", v1), column("In progress")));
+  await cardIn("In progress", v1).waitFor();
+  check("dragging a card to In progress saves it", true);
+
+  await hold(cardIn("In progress", v1), column("Approved"));
+  await column("Approved").getByText("The client has to have it first").waitFor();
+  check("a column a card cannot go to says why", true);
+  await page.mouse.up();
+  await cardIn("In progress", v1).waitFor();
+  check("dropping there changes nothing", (await cardIn("Approved", v1).count()) === 0);
+
+  await drag(cardIn("In progress", v1), column("Internal review"));
+  await cardIn("Internal review", v1).getByText("Awaiting internal review").waitFor();
+  check("dragging to Internal review submits it", true);
+
+  await cardIn("Internal review", v1).getByRole("button", { name: "Review: Cover v1" }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.getByRole("checkbox").first().waitFor();
+  for (const box of await dialog.getByRole("checkbox").all()) await box.click();
+  await dialog.getByRole("button", { name: "Approve" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await cardIn("Internal review", v1).getByText("Approved, not yet sent").waitFor();
+  check("the review can be done from its card", true);
+
+  await drag(cardIn("Internal review", v1), column("With client"));
+  dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Mark as sent" }).waitFor();
+  const waiting = await (await context.request.get(`${base}/api/projects/${boardBook.id}/deliverables`)).json();
+  check("dragging to With client asks for the same details as the button, before saving",
+    waiting[0].status === "internal_review", waiting[0].status);
+  await dialog.getByRole("button", { name: "Mark as sent" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await cardIn("With client", v1).waitFor();
+
+  // By keyboard: pick up, two columns to the right, drop.
+  await cardIn("With client", v1).getByRole("button", { name: `Drag ${v1}` }).focus();
+  for (const key of ["Space", "ArrowRight", "ArrowRight", "Space"]) {
+    await page.keyboard.press(key);
+    await page.waitForTimeout(250);
+  }
+  dialog = page.getByRole("dialog", { name: "Client approved Cover v1" });
+  await dialog.waitFor();
+  check("a card can be moved with the keyboard", true);
+  await told(dialog, "Email");
+  await dialog.getByRole("button", { name: "Record approval" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await cardIn("Approved", v1).waitFor();
+
+  await cardIn("Approved", v1).getByRole("button", { name: `Move ${v1} to…` }).click();
+  const closed = page.getByRole("menuitem", { name: /^Internal review/ });
+  check("the Move menu says why a column is closed",
+    (await closed.getAttribute("aria-disabled")) === "true" &&
+    /Start a new version instead/.test(await closed.innerText()));
+  await page.getByRole("menuitem", { name: /^In progress/ }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Start version 2" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await cardIn("In progress", "Cover v2, Board Book").waitFor();
+  check("the Move menu does what dragging does", true);
+  await page.screenshot({ path: `${shots}/deliverables-board.png` });
+
+  await go("Projects");
+  await page.getByRole("navigation", { name: "Layout" }).getByRole("link", { name: "Board" }).click();
+  await page.waitForURL("**/projects?view=board");
+  await page.waitForLoadState("networkidle");
+  const stages = page.getByRole("region", { name: "Projects by stage" });
+  const stage = (name) => stages.getByRole("region", { name, exact: true });
+  const bookIn = (name) => stage(name).getByRole("listitem", { name: "Board Book", exact: true });
+  await saving(() => drag(bookIn("Onboarding"), stage("Production")));
+  await bookIn("Production").waitFor();
+  check("dragging a project changes its stage", true);
+  await saving(() => page.getByRole("button", { name: "Undo" }).click());
+  await bookIn("Onboarding").waitFor();
+  const boardHistory = await (await context.request.get(`${base}/api/projects/${boardBook.id}/timeline`)).text();
+  check("the move and the undo are both on the timeline",
+    boardHistory.includes("Stage changed from Onboarding to Production") &&
+    boardHistory.includes("Stage changed from Production to Onboarding"));
+  await page.screenshot({ path: `${shots}/projects-board.png` });
+
+  await page.goto(`${base}/projects/${boardBook.id}`);
+  await page.waitForLoadState("networkidle");
+  await page.getByRole("radio", { name: "Board" }).click();
+  await cardIn("In progress", "Cover v2").waitFor();
+  check("a project shows its own deliverables as a board", true);
+  await page.setViewportSize({ width: 1280, height: 900 });
+
   const missing = await page.goto(`${base}/projects/not-a-real-id`);
   check("unknown project gives not found", missing.status() === 404, missing.status());
 
