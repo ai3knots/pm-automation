@@ -1,8 +1,8 @@
 // The version history of a deliverable. Staff only.
-import { desc, eq } from "drizzle-orm";
+import { asc, desc, eq, inArray } from "drizzle-orm";
 
 import type { Db } from "../db/client";
-import { deliverables, deliverableVersions, staffUsers } from "../db/schema";
+import { deliverables, deliverableVersions, staffUsers, versionEvents } from "../db/schema";
 import { dateIn } from "../lib/dates";
 import { deliverableTitle, type StaffDto, type VersionDto } from "../lib/domain";
 import { describeChanges, getDeliverable, lockDeliverable } from "./deliverables";
@@ -20,15 +20,41 @@ export async function listVersions(db: Db, deliverableId: string): Promise<Versi
     .leftJoin(staffUsers, eq(deliverableVersions.createdById, staffUsers.id))
     .where(eq(deliverableVersions.deliverableId, deliverable.id))
     .orderBy(desc(deliverableVersions.number));
-  return rows.map(({ version: v, createdByName }) => ({
-    id: v.id,
-    number: v.number,
-    note: v.note,
-    fileUrl: v.fileUrl,
-    createdByName,
-    createdAt: v.createdAt.toISOString(),
-    current: v.number === deliverable.version,
-  }));
+  const events = await db
+    .select({ event: versionEvents, actorName: staffUsers.name })
+    .from(versionEvents)
+    .innerJoin(staffUsers, eq(versionEvents.actorId, staffUsers.id))
+    .where(
+      inArray(
+        versionEvents.versionId,
+        rows.map((row) => row.version.id),
+      ),
+    )
+    .orderBy(asc(versionEvents.sequence));
+
+  return rows.map(({ version: v, createdByName }) => {
+    const own = events.filter(({ event }) => event.versionId === v.id);
+    return {
+      id: v.id,
+      number: v.number,
+      note: v.note,
+      fileUrl: v.fileUrl,
+      createdByName,
+      createdAt: v.createdAt.toISOString(),
+      current: v.number === deliverable.version,
+      events: own.map(({ event: e, actorName }) => ({
+        id: e.id,
+        kind: e.kind,
+        actorName,
+        createdAt: e.createdAt.toISOString(),
+        comment: e.comment,
+        checks: e.checks,
+        overrideReason: e.overrideReason,
+        ownWork: e.kind === "approved" && e.actorId === v.createdById,
+      })),
+      fixed: own.some(({ event }) => event.kind !== "submitted"),
+    };
+  });
 }
 
 /**
@@ -84,6 +110,13 @@ export async function updateVersion(db: Db, actor: StaffDto, versionId: string, 
     const deliverable = await lockDeliverable(tx, version.deliverableId);
     if (deliverable.archivedAt) {
       throw new AppError(409, "Restore this deliverable before changing it");
+    }
+    const events = await tx
+      .select({ kind: versionEvents.kind })
+      .from(versionEvents)
+      .where(eq(versionEvents.versionId, version.id));
+    if (events.some((e) => e.kind !== "submitted")) {
+      throw new AppError(409, "This version has a decision, so it no longer changes");
     }
 
     const changed = [

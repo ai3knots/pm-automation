@@ -7,9 +7,11 @@ import type { Pool } from "pg";
 import { afterAll, beforeAll } from "vitest";
 
 import { createDb, createPool, type Db } from "../src/db/client";
-import type { StaffRole } from "../src/lib/domain";
+import { COVER_CHECKS, type StaffRole } from "../src/lib/domain";
 import { createClient } from "../src/server/clients";
+import { getDeliverable } from "../src/server/deliverables";
 import { createProject } from "../src/server/projects";
+import { reviewDeliverable } from "../src/server/reviews";
 import { insertStaff } from "../src/server/staff";
 
 if (existsSync(".env.local")) process.loadEnvFile(".env.local");
@@ -39,6 +41,18 @@ export function setupTestDb() {
 
 export const addStaff = (db: Db, role: StaffRole) =>
   insertStaff(db, { name: `Test ${role}`, email: `${randomUUID()}@example.com`, role, password });
+
+/** Takes a deliverable's current version through internal review and marks it sent. */
+export async function sendToClient(db: Db, deliverableId: string, sent: object = {}) {
+  const admin = await addStaff(db, "admin");
+  const { version, type } = await getDeliverable(db, deliverableId);
+  const step = (values: object) =>
+    reviewDeliverable(db, admin, deliverableId, { version, ...values });
+  const checks = Object.fromEntries(COVER_CHECKS.map((c) => [c.key, true]));
+  await step({ action: "submit" });
+  await step({ action: "approve", ...(type === "cover" ? { checks } : {}) });
+  return step({ action: "send", ...sent });
+}
 
 export async function addProject(db: Db, bookTitle = "Test Book") {
   const pm = await addStaff(db, "pm");

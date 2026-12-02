@@ -24,17 +24,20 @@ function useSave(send: () => Promise<unknown>, onSaved: () => void) {
 export function NewVersionForm({
   deliverableId,
   number,
+  keep,
   onSaved,
 }: {
   deliverableId: string;
   number: number;
+  /** After an internal return the client has seen nothing, so their dates still stand. */
+  keep?: { dueDate: string | null; clientNextStep: string | null };
   onSaved: () => void;
 }) {
   const [values, setValues] = useState({
     note: "",
     fileUrl: "",
-    dueDate: "",
-    clientNextStep: "",
+    dueDate: keep?.dueDate ?? "",
+    clientNextStep: keep?.clientNextStep ?? "",
     internalNextStep: "",
   });
   const save = useSave(

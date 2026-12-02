@@ -16,12 +16,14 @@ import {
   DELIVERABLE_STATUS_LABELS,
   DELIVERABLE_TYPE_LABELS,
   deliverableTitle,
+  HAND_SET_STATUSES,
   type StaffDeliverableDto,
   type StaffDto,
   WAITING_ON_LABELS,
 } from "../lib/domain";
 import { requireActiveStaff } from "./assignees";
 import { AppError } from "./errors";
+import { currentVersionEvents, reviewState } from "./review-state";
 import { businessTimeZone } from "./time-zone";
 import { diff, recordChange } from "./timeline";
 import {
@@ -57,6 +59,7 @@ function selectDeliverables(db: Db) {
 function toDto(
   { deliverable: d, ...names }: Awaited<ReturnType<typeof selectDeliverables>>[number],
   today: string,
+  events: Awaited<ReturnType<typeof currentVersionEvents>>,
 ): StaffDeliverableDto {
   // Who has the next move: the client, or on the team side the follow-up owner, else the PM.
   const ownerName = {
@@ -80,6 +83,7 @@ function toDto(
     ownerId: d.ownerId,
     internalNextStep: d.internalNextStep,
     archived: d.archivedAt !== null,
+    review: reviewState(d.status, events.get(d.id)),
   };
 }
 
@@ -120,13 +124,35 @@ export async function listDeliverables(
     )
     .orderBy(asc(deliverables.type), asc(deliverables.version), asc(deliverables.createdAt));
   const today = todayAt(now);
-  return rows.map((row) => toDto(row, today));
+  const events = await currentVersionEvents(
+    db,
+    rows.map((row) => row.deliverable.id),
+  );
+  return rows.map((row) => toDto(row, today, events));
 }
 
 export async function getDeliverable(db: Db, id: string) {
   const [row] = await selectDeliverables(db).where(eq(deliverables.id, parseId(id)));
   if (!row) throw new AppError(404, "Deliverable not found");
-  return toDto(row, todayAt(new Date()));
+  const events = await currentVersionEvents(db, [row.deliverable.id]);
+  return toDto(row, todayAt(new Date()), events);
+}
+
+/** Nothing reaches the client without internal approval, so some statuses cannot be typed in. */
+async function checkHandSetStatus(db: Db, current: Row, status: Row["status"]) {
+  if (status === current.status) return;
+  if (status === "internal_review") {
+    throw new AppError(400, "Use Submit for review on the deliverable's page");
+  }
+  if (status === "with_client") {
+    throw new AppError(400, "It reaches the client through review: approve it, then mark it sent");
+  }
+  if (status === "approved" && current.status !== "with_client") {
+    const events = await currentVersionEvents(db, [current.id]);
+    if (!events.get(current.id)?.includes("sent_to_client")) {
+      throw new AppError(400, "Only a version that has gone to the client can be marked approved");
+    }
+  }
 }
 
 /** Unapproved deliverables someone is waiting on, most urgent first. */
@@ -151,6 +177,12 @@ export async function createDeliverable(db: Db, actor: StaffDto, projectId: stri
   const today = todayAt(new Date());
   checkSince(values.waitingSince, today);
   checkName(values.type, values.name);
+  if (values.status && !(HAND_SET_STATUSES as readonly string[]).includes(values.status)) {
+    throw new AppError(
+      400,
+      "Add it as not started or in progress. It reaches the client through internal review",
+    );
+  }
   return db.transaction(async (tx) => {
     const [project] = await tx
       .select({ id: projects.id })
@@ -250,6 +282,14 @@ export async function updateDeliverable(db: Db, actor: StaffDto, id: string, inp
   return db.transaction(async (tx) => {
     const current = await lockDeliverable(tx, id);
     if (current.archivedAt) throw new AppError(409, "Restore this deliverable before editing it");
+    if (values.status) await checkHandSetStatus(tx, current, values.status);
+    if (values.type && values.type !== current.type) {
+      const events = (await currentVersionEvents(tx, [current.id])).get(current.id);
+      if (events?.some((kind) => kind !== "submitted")) {
+        // Otherwise an approval given without the cover checks could become a cover.
+        throw new AppError(409, "The type cannot change once this version has a decision");
+      }
+    }
 
     const waitingOn = values.waitingOn ?? current.waitingOn;
     if (waitingOn === "nobody") values.waitingSince = null;

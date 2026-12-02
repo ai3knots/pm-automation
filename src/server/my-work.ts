@@ -10,6 +10,7 @@ import {
 } from "../lib/domain";
 import { blockers, listDeliverables } from "./deliverables";
 import { listProjects } from "./projects";
+import { listReviewQueue } from "./reviews";
 import { listOpenTasks, listOpenTasksFor } from "./tasks";
 import { businessTimeZone } from "./time-zone";
 import { compareUrgency } from "./urgency";
@@ -77,6 +78,7 @@ export async function getMyWork(db: Db, staff: StaffDto, now = new Date()): Prom
   );
 
   return {
+    reviews: await listReviewQueue(db, staff),
     attention: [...dueDeliverables, ...dueTasks].sort(compareUrgency),
     projects: projects
       .map((project) => {

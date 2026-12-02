@@ -19,7 +19,13 @@ import {
 import { WaitingOn } from "@/components/waiting-on";
 import { api } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
-import { deliverableTitle, type MyWorkDto, STAGE_LABELS, STATE_LABELS } from "@/lib/domain";
+import {
+  deliverableTitle,
+  type MyWorkDto,
+  REVIEW_STATE_LABELS,
+  STAGE_LABELS,
+  STATE_LABELS,
+} from "@/lib/domain";
 
 function ProjectLink({ id, title }: { id: string; title: string }) {
   return (
@@ -44,7 +50,7 @@ export function MyWorkView({ initialWork }: { initialWork: MyWorkDto }) {
     queryFn: () => api<MyWorkDto>("/my-work"),
     initialData: initialWork,
   });
-  const { attention, projects, tasks, today } = data;
+  const { reviews, attention, projects, tasks, today } = data;
   const overdue = attention.filter((item) => item.overdue).length;
 
   return (
@@ -94,6 +100,38 @@ export function MyWorkView({ initialWork }: { initialWork: MyWorkDto }) {
               ))}
             </TableBody>
           </Table>
+        )}
+      </Section>
+
+      <Section title="Reviews">
+        {reviews.length === 0 ? (
+          <p className="text-muted-foreground">Nothing is waiting for your review.</p>
+        ) : (
+          <ul className="grid divide-y">
+            {reviews.map((item) => (
+              <li key={item.deliverableId} className="flex flex-wrap items-center gap-3 py-2">
+                <Badge variant={item.state === "awaiting_review" ? "default" : "secondary"}>
+                  {REVIEW_STATE_LABELS[item.state]}
+                </Badge>
+                <Link
+                  className="font-medium hover:underline"
+                  href={`/projects/${item.projectId}/deliverables/${item.deliverableId}`}
+                >
+                  {item.title}
+                </Link>
+                <span className="text-sm">
+                  <ProjectLink id={item.projectId} title={item.bookTitle} />
+                </span>
+                <span className="text-sm">
+                  <DueDate
+                    date={item.dueDate}
+                    overdue={item.dueDate !== null && item.dueDate < today}
+                    dueToday={item.dueDate === today}
+                  />
+                </span>
+              </li>
+            ))}
+          </ul>
         )}
       </Section>
 

@@ -32,6 +32,8 @@ import {
   DELIVERABLE_TYPES,
   PROJECT_STAGES,
   PROJECT_STATES,
+  type CoverChecks,
+  REVIEW_KINDS,
   REVISION_POLICIES,
   STAFF_ROLES,
   TASK_STATUSES,
@@ -58,6 +60,7 @@ export const recorderType = pgEnum("recorder_type", ["staff", "system"]);
 export const taskStatus = pgEnum("task_status", TASK_STATUSES);
 
 export const revisionPolicy = pgEnum("revision_policy", REVISION_POLICIES);
+export const reviewKind = pgEnum("review_kind", REVIEW_KINDS);
 
 export const bookCategory = pgEnum("book_category", BOOK_CATEGORIES);
 export const bookFormat = pgEnum("book_format", BOOK_FORMATS);
@@ -256,6 +259,30 @@ export const deliverableVersions = pgTable(
     uniqueIndex("deliverable_versions_number_unique").on(t.deliverableId, t.number),
     check("deliverable_versions_number_positive", sql`${t.number} >= 1`),
   ],
+);
+
+// What happened to each version in review. Append-only: a database trigger rejects
+// update, delete and truncate. A mistaken decision is followed by another.
+export const versionEvents = pgTable(
+  "version_events",
+  {
+    id: id(),
+    // Gives a definite order, even for events written in one transaction.
+    sequence: integer("sequence").generatedAlwaysAsIdentity(),
+    versionId: uuid("version_id")
+      .notNull()
+      .references(() => deliverableVersions.id, { onDelete: "restrict" }),
+    kind: reviewKind("kind").notNull(),
+    actorId: uuid("actor_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "restrict" }),
+    comment: text("comment"),
+    // Recorded when a cover is approved.
+    checks: jsonb("checks").$type<CoverChecks>(),
+    overrideReason: text("override_reason"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("version_events_version_idx").on(t.versionId, t.sequence)],
 );
 
 // Internal work for staff. Never part of project status.

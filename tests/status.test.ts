@@ -8,7 +8,7 @@ import { createDeliverable, updateDeliverable } from "../src/server/deliverables
 import { getProjectStatus } from "../src/server/status";
 import { listTimeline, logInteraction } from "../src/server/timeline";
 import { isOverdue } from "../src/server/urgency";
-import { addProject, setupTestDb } from "./helpers";
+import { addProject, sendToClient, setupTestDb } from "./helpers";
 
 const rolledBack = setupTestDb();
 
@@ -38,12 +38,8 @@ describe("the three sample questions", () => {
   it('B, waiting on the client: "Why has nothing happened lately?"', () =>
     rolledBack(async (db) => {
       const { pm, project } = await addProject(db, "Quiet Orchard");
-      await add(db, pm, project.id, {
-        version: 2,
-        status: "with_client",
-        waitingOn: "client",
-        dueDate: "2026-11-25",
-      });
+      const cover = await add(db, pm, project.id, { version: 2 });
+      await sendToClient(db, cover.id, { dueDate: "2026-11-25" });
       const { deliverables } = await getProjectStatus(db, project.id, NOW);
       expect(deliverables).toMatchObject([
         { version: 2, status: "with_client", waitingOn: "client", overdue: true },

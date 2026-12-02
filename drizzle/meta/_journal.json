@@ -71,6 +71,20 @@
       "when": 1796216802945,
       "tag": "0009_deliverable_versions",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796217139073,
+      "tag": "0010_internal_review",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796217140123,
+      "tag": "0011_version_events_append_only",
+      "breakpoints": true
     }
   ]
 }

@@ -14,17 +14,41 @@ import { WaitingOn } from "@/components/waiting-on";
 import { api } from "@/lib/api";
 import { formatDateTime } from "@/lib/dates";
 import {
+  COVER_CHECKS,
   DELIVERABLE_STATUS_LABELS,
   deliverableTitle,
   type ProjectDto,
+  REVIEW_KIND_LABELS,
+  type ReviewEventDto,
   type StaffDeliverableDto,
   type VersionDto,
 } from "@/lib/domain";
 
+import { ReviewPanel } from "./review-panel";
 import { EditVersionForm, NewVersionForm } from "./version-forms";
+
+function ReviewEvent({ event, timeZone }: { event: ReviewEventDto; timeZone: string }) {
+  const failed = event.checks ? COVER_CHECKS.filter((c) => !event.checks![c.key]) : [];
+  return (
+    <li className="grid gap-0.5 border-l-2 pl-3 text-sm">
+      <span>
+        <span className="font-medium">{REVIEW_KIND_LABELS[event.kind]}</span> by {event.actorName}
+        {event.ownWork && " (their own version)"}, {formatDateTime(event.createdAt, timeZone)}
+      </span>
+      {event.checks && failed.length === 0 && <span>All six cover checks passed.</span>}
+      {failed.length > 0 && (
+        <span className="text-destructive">
+          Approved without: {failed.map((c) => c.label).join("; ")}. Reason: {event.overrideReason}
+        </span>
+      )}
+      {event.comment && <span className="whitespace-pre-wrap">{event.comment}</span>}
+    </li>
+  );
+}
 
 export function DeliverableView(props: {
   timeZone: string;
+  canReview: boolean;
   project: ProjectDto;
   initialDeliverable: StaffDeliverableDto;
   initialVersions: VersionDto[];
@@ -59,7 +83,12 @@ export function DeliverableView(props: {
             </FormDialog>
             <FormDialog title="Start new version">
               {(close) => (
-                <NewVersionForm deliverableId={id} number={d.version + 1} onSaved={close} />
+                <NewVersionForm
+                  deliverableId={id}
+                  number={d.version + 1}
+                  keep={d.review === "returned" ? d : undefined}
+                  onSaved={close}
+                />
               )}
             </FormDialog>
           </span>
@@ -74,6 +103,8 @@ export function DeliverableView(props: {
           ["Next step", <NextSteps key="n" client={d.clientNextStep} internal={d.internalNextStep} />],
         ]}
       />
+
+      {!d.archived && <ReviewPanel deliverable={d} canReview={props.canReview} />}
 
       <section aria-labelledby="versions-heading" className="grid gap-3">
         <div>
@@ -95,7 +126,7 @@ export function DeliverableView(props: {
                     ? `Started by ${version.createdByName}, ${formatDateTime(version.createdAt, props.timeZone)}`
                     : "Recorded before version history was kept"}
                 </span>
-                {!d.archived && (
+                {!d.archived && !version.fixed && (
                   <span className="ml-auto">
                     <FormDialog
                       title={`Version ${version.number}`}
@@ -120,6 +151,13 @@ export function DeliverableView(props: {
                 >
                   {version.fileUrl}
                 </a>
+              )}
+              {version.events.length > 0 && (
+                <ul aria-label={`Review of version ${version.number}`} className="mt-1 grid gap-2">
+                  {version.events.map((event) => (
+                    <ReviewEvent key={event.id} event={event} timeZone={props.timeZone} />
+                  ))}
+                </ul>
               )}
             </li>
           ))}

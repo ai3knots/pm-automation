@@ -6,22 +6,25 @@ import { getDb } from "@/db";
 import { getDeliverable } from "@/server/deliverables";
 import { orNotFound } from "@/server/or-not-found";
 import { getProject } from "@/server/projects";
+import { canReview } from "@/server/reviews";
 import { businessTimeZone } from "@/server/time-zone";
 import { listVersions } from "@/server/versions";
 
 export default async function DeliverablePage({
   params,
 }: PageProps<"/projects/[id]/deliverables/[deliverableId]">) {
-  await requireStaff();
+  const staff = await requireStaff();
   const { id, deliverableId } = await params;
   const db = getDb();
   const deliverable = await orNotFound(getDeliverable(db, deliverableId));
   if (deliverable.projectId !== id) notFound();
+  const project = await getProject(db, id);
   return (
     <DeliverableView
       key={deliverableId}
       timeZone={businessTimeZone()}
-      project={await getProject(db, id)}
+      canReview={canReview(staff, project.pmId)}
+      project={project}
       initialDeliverable={deliverable}
       initialVersions={await listVersions(db, deliverableId)}
     />

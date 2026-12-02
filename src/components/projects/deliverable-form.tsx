@@ -12,6 +12,7 @@ import {
   DELIVERABLE_STATUS_LABELS,
   DELIVERABLE_TYPES,
   DELIVERABLE_TYPE_LABELS,
+  HAND_SET_STATUSES,
   type StaffDeliverableDto,
   type StaffDto,
   WAITING_ON,
@@ -44,6 +45,15 @@ export function DeliverableForm({
     internalNextStep: deliverable?.internalNextStep ?? "",
   });
   const [values, setValues] = useState<Record<keyof typeof initial, string>>(initial);
+
+  // The current status, those anyone may set, and "approved" once it has been with the client.
+  const reachedClient = deliverable?.status === "with_client" || deliverable?.review === "sent";
+  const statuses = DELIVERABLE_STATUSES.filter(
+    (status) =>
+      status === deliverable?.status ||
+      (HAND_SET_STATUSES as readonly string[]).includes(status) ||
+      (status === "approved" && reachedClient),
+  );
 
   const done = async () => {
     await queryClient.invalidateQueries({ queryKey: ["projects"] });
@@ -112,10 +122,7 @@ export function DeliverableForm({
         )}
         <SelectField
           label="Status"
-          options={DELIVERABLE_STATUSES.map((value) => ({
-            value,
-            label: DELIVERABLE_STATUS_LABELS[value],
-          }))}
+          options={statuses.map((value) => ({ value, label: DELIVERABLE_STATUS_LABELS[value] }))}
           {...field("status")}
         />
         <SelectField
@@ -135,6 +142,9 @@ export function DeliverableForm({
         {...field("name")}
       />
       <SensitiveWarning />
+      <p className="text-xs text-muted-foreground">
+        Internal review and sending to the client are done on the deliverable&apos;s page.
+      </p>
       <p className="text-xs text-muted-foreground">
         A blank due date means not confirmed. “Waiting since” is set to today when “Waiting on”
         changes, unless you enter another date.

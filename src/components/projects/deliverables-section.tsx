@@ -18,7 +18,12 @@ import {
 } from "@/components/ui/table";
 import { WaitingOn } from "@/components/waiting-on";
 import { api } from "@/lib/api";
-import { DELIVERABLE_STATUS_LABELS, deliverableTitle, type StaffDeliverableDto } from "@/lib/domain";
+import {
+  DELIVERABLE_STATUS_LABELS,
+  deliverableTitle,
+  REVIEW_STATE_LABELS,
+  type StaffDeliverableDto,
+} from "@/lib/domain";
 
 import { DeliverableForm } from "./deliverable-form";
 
@@ -72,7 +77,16 @@ export function DeliverablesSection({
                     {deliverableTitle(d)}
                   </Link>
                 </TableCell>
-                <TableCell>{DELIVERABLE_STATUS_LABELS[d.status]}</TableCell>
+                <TableCell>
+                  <span className="grid">
+                    <span>{DELIVERABLE_STATUS_LABELS[d.status]}</span>
+                    {d.review && d.review !== "sent" && d.review !== "lapsed" && (
+                      <span className="text-xs text-muted-foreground">
+                        {REVIEW_STATE_LABELS[d.review]}
+                      </span>
+                    )}
+                  </span>
+                </TableCell>
                 <TableCell>
                   <WaitingOn item={d} />
                 </TableCell>

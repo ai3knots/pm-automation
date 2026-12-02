@@ -34,6 +34,22 @@ export const DELIVERABLE_STATUSES = [
 ] as const;
 export const WAITING_ON = ["team", "client", "nobody"] as const;
 export const TASK_STATUSES = ["open", "done", "cancelled"] as const;
+/** What happened to a version in internal review. Step 3.3 adds the client's decisions. */
+export const REVIEW_KINDS = ["submitted", "approved", "returned", "sent_to_client"] as const;
+/** Statuses a person may set by hand. The others are reached through review. */
+export const HAND_SET_STATUSES = ["not_started", "in_progress", "changes_requested"] as const;
+
+/** The internal quality checks on a cover, from slide 9 of the SOP. */
+export const COVER_CHECKS = [
+  { key: "instructionsFollowed", label: "The client's instructions were followed" },
+  { key: "fitsGenre", label: "The design fits the genre" },
+  { key: "spellingCorrect", label: "Spelling is correct" },
+  { key: "authorAndTitleAccurate", label: "Author and title information is accurate" },
+  { key: "frontAndBackConsistent", label: "Front and back covers are consistent" },
+  { key: "professionallyPublishable", label: "The design appears professionally publishable" },
+] as const;
+export type CoverCheckKey = (typeof COVER_CHECKS)[number]["key"];
+export type CoverChecks = Record<CoverCheckKey, boolean>;
 export const TIMELINE_KINDS = ["call", "email", "message", "note", "record_change"] as const;
 /** The kinds a person can log. "record_change" is written by the system's own rules only. */
 export const LOGGABLE_KINDS = ["call", "email", "message", "note"] as const;
@@ -59,6 +75,23 @@ export type DeliverableStatus = (typeof DELIVERABLE_STATUSES)[number];
 export type WaitingOn = (typeof WAITING_ON)[number];
 export type TimelineKind = (typeof TIMELINE_KINDS)[number];
 export type TaskStatus = (typeof TASK_STATUSES)[number];
+export type ReviewKind = (typeof REVIEW_KINDS)[number];
+/** Where the current version stands in review. Null: not yet submitted. */
+export type ReviewState = "awaiting_review" | "ready_to_send" | "returned" | "sent" | "lapsed";
+
+export const REVIEW_KIND_LABELS: Record<ReviewKind, string> = {
+  submitted: "Submitted for review",
+  approved: "Approved internally",
+  returned: "Returned to the team",
+  sent_to_client: "Sent to the client",
+};
+export const REVIEW_STATE_LABELS: Record<ReviewState, string> = {
+  awaiting_review: "Awaiting internal review",
+  ready_to_send: "Approved, not yet sent",
+  returned: "Returned, needs a new version",
+  sent: "Sent to the client",
+  lapsed: "Approval no longer applies",
+};
 
 export const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
   open: "Open",
@@ -196,6 +229,30 @@ export type StaffDeliverableDto = DeliverableDto & {
   ownerId: string | null;
   internalNextStep: string | null;
   archived: boolean;
+  review: ReviewState | null;
+};
+
+export type ReviewEventDto = {
+  id: string;
+  kind: ReviewKind;
+  actorName: string;
+  createdAt: string;
+  comment: string | null;
+  checks: CoverChecks | null;
+  /** Why a cover was approved without passing every check. */
+  overrideReason: string | null;
+  /** The person who approved had also started the version. */
+  ownWork: boolean;
+};
+
+export type ReviewQueueItem = {
+  deliverableId: string;
+  projectId: string;
+  bookTitle: string;
+  title: string;
+  state: "awaiting_review" | "ready_to_send";
+  /** YYYY-MM-DD. */
+  dueDate: string | null;
 };
 
 /** For signed-in staff only. */
@@ -208,6 +265,10 @@ export type VersionDto = {
   createdByName: string | null;
   createdAt: string;
   current: boolean;
+  /** Oldest first. */
+  events: ReviewEventDto[];
+  /** Once approved or returned, the note and file link no longer change. */
+  fixed: boolean;
 };
 
 /** For signed-in staff only: tasks are internal. */
@@ -244,6 +305,8 @@ export type AttentionItem = {
 };
 
 export type MyWorkDto = {
+  /** Versions I can approve, and approved ones not yet sent. */
+  reviews: ReviewQueueItem[];
   /** Overdue and due today, oldest first. */
   attention: AttentionItem[];
   /** Most urgent first. */

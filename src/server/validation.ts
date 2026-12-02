@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 import {
+  COVER_CHECKS,
+  type CoverCheckKey,
   DELIVERABLE_STATUSES,
   DELIVERABLE_TYPES,
   LOGGABLE_KINDS,
@@ -111,6 +113,35 @@ export const versionCreate = z.strictObject({
   internalNextStep: optionalTextUpTo(2000),
 });
 export const versionUpdate = z.strictObject({ note: optionalTextUpTo(2000), fileUrl });
+
+const coverChecks = z.strictObject(
+  Object.fromEntries(
+    COVER_CHECKS.map((c) => [c.key, z.boolean("Answer every cover check")]),
+  ) as Record<CoverCheckKey, z.ZodBoolean>,
+);
+// The version the person was looking at, so nobody decides on one they have not seen.
+const seen = { version: z.number().int().min(1) };
+export const reviewAction = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("submit"), ...seen }),
+  z.strictObject({
+    action: z.literal("approve"),
+    ...seen,
+    checks: coverChecks.optional(),
+    overrideReason: optionalTextUpTo(1000),
+    comment: optionalTextUpTo(2000),
+  }),
+  z.strictObject({
+    action: z.literal("return"),
+    ...seen,
+    comment: z.string().trim().min(1, "Say what needs fixing").max(2000, "Text is too long"),
+  }),
+  z.strictObject({
+    action: z.literal("send"),
+    ...seen,
+    dueDate: optionalDate,
+    clientNextStep: optionalText,
+  }),
+]);
 export const deliverableArchive = z.strictObject({ archived: z.boolean() });
 
 const taskFields = {
