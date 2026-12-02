@@ -1,0 +1,136 @@
+// Loads the three made-up sample projects from docs/step-1-record.md.
+// Safe to run again: rows that already exist are left as they are.
+import { existsSync } from "node:fs";
+
+import { createDb, createPool } from "./client";
+import { clients, deliverables, projects, staffUsers, timelineEntries } from "./schema";
+
+if (existsSync(".env.local")) process.loadEnvFile(".env.local");
+
+const uid = (group: number, n: number) =>
+  `00000000-0000-4000-8000-${String(group * 1000 + n).padStart(12, "0")}`;
+
+const pm = uid(1, 1);
+const am = uid(1, 2);
+
+const samples = [
+  { n: 1, client: "Sample Client A", title: "The Salt Road" },
+  { n: 2, client: "Sample Client B", title: "Quiet Orchard" },
+  { n: 3, client: "Sample Client C", title: "Northbound" },
+];
+
+async function main() {
+  const pool = createPool();
+  try {
+    await createDb(pool).transaction(async (tx) => {
+      await tx
+        .insert(staffUsers)
+        .values([
+          { id: pm, name: "Sample PM", email: "pm@example.com", role: "pm" },
+          { id: am, name: "Sample AM", email: "am@example.com", role: "am" },
+        ])
+        .onConflictDoNothing();
+
+      await tx
+        .insert(clients)
+        .values(
+          samples.map((s) => ({
+            id: uid(2, s.n),
+            name: s.client,
+            email: `client${s.n}@example.com`,
+          })),
+        )
+        .onConflictDoNothing();
+
+      await tx
+        .insert(projects)
+        .values(
+          samples.map((s) => ({
+            id: uid(3, s.n),
+            clientId: uid(2, s.n),
+            bookTitle: s.title,
+            pmId: pm,
+            amId: am,
+            stage: "production" as const,
+          })),
+        )
+        .onConflictDoNothing();
+
+      await tx
+        .insert(deliverables)
+        .values([
+          {
+            id: uid(4, 1),
+            projectId: uid(3, 1),
+            type: "cover",
+            status: "in_progress",
+            waitingOn: "team",
+            dueDate: "2026-12-08",
+            nextStep: "PM reviews the concept",
+          },
+          {
+            id: uid(4, 2),
+            projectId: uid(3, 1),
+            type: "editorial_review",
+            status: "in_progress",
+            waitingOn: "team",
+            dueDate: "2026-12-11",
+            nextStep: "Editor finishes the report",
+          },
+          {
+            id: uid(4, 3),
+            projectId: uid(3, 2),
+            type: "cover",
+            version: 2,
+            status: "with_client",
+            waitingOn: "client",
+            dueDate: "2026-11-25",
+            nextStep: "Client approves or requests changes",
+          },
+          {
+            id: uid(4, 4),
+            projectId: uid(3, 3),
+            type: "editorial_review",
+            status: "in_progress",
+            waitingOn: "team",
+            dueDate: "2026-11-20",
+            nextStep: "PM confirms a new date",
+          },
+        ])
+        .onConflictDoNothing();
+
+      await tx
+        .insert(timelineEntries)
+        .values([
+          {
+            id: uid(5, 1),
+            projectId: uid(3, 3),
+            occurredAt: new Date("2026-11-23T10:00:00Z"),
+            recordedByType: "staff",
+            recordedByStaffId: pm,
+            kind: "note",
+            summary: "Editor unavailable, report delayed.",
+          },
+          {
+            id: uid(5, 2),
+            projectId: uid(3, 3),
+            occurredAt: new Date("2026-11-27T15:00:00Z"),
+            recordedByType: "staff",
+            recordedByStaffId: pm,
+            kind: "call",
+            summary: "Client complained that the review is late.",
+            clientSafe: true,
+          },
+        ])
+        .onConflictDoNothing();
+    });
+    console.log("Sample data is in place.");
+  } finally {
+    await pool.end();
+  }
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
