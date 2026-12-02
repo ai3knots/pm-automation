@@ -38,6 +38,13 @@ yarn-error.log*
 /docs/
 /draft/
 
+# installed agent skills: third-party copies, restorable from skills-lock.json
+/.agents/
+/.claude/
+
+# browser walk-through output
+/tests/e2e/output/
+
 # vercel
 .vercel
 
