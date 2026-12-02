@@ -1,0 +1,847 @@
+// Browser walk-through of the whole CRM, run by run.mjs against a throwaway database.
+// Usage: node walkthrough.mjs <base url> <screenshot folder> [browser channel]
+import { chromium } from "playwright-core";
+
+const base = process.argv[2];
+const shots = process.argv[3];
+const admin = { email: "admin@example.com", password: "temporary-admin-pass" };
+const pm = { email: "newpm@example.com", password: "temporary-pm-password" };
+let failures = 0;
+
+// Dates are worked out from today, so the walk-through does not expire.
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** The date a number of days from today, as the date inputs want it. */
+const iso = (offset) => {
+  const d = new Date();
+  d.setDate(d.getDate() + offset);
+  const two = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+};
+/** The same date as the screens write it. */
+const shown = (offset) => {
+  const [y, m, d] = iso(offset).split("-").map(Number);
+  return `${d} ${MONTHS[m - 1]} ${y}`;
+};
+const PAST = -12;
+const LATER = 44;
+const V1_DUE = 39;
+const V2_DUE = 61;
+const SENT_DUE = 70;
+const REDO_DUE = 80;
+const V3_DUE = 89;
+const check = (name, ok, extra = "") => {
+  if (!ok) failures++;
+  console.log(`${ok ? "PASS" : "FAIL"} ${name}${extra ? ` (${extra})` : ""}`);
+};
+
+const browser = await chromium.launch({ channel: process.argv[4] ?? "msedge" });
+const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+const page = await context.newPage();
+page.setDefaultTimeout(15000);
+const pageErrors = [];
+page.on("pageerror", (e) => pageErrors.push(e.message));
+page.on("console", (m) => {
+  // The walk-through submits one invalid form on purpose, which logs a 400.
+  if (m.type() === "error" && !/status of (400|401|403|404)/.test(m.text())) pageErrors.push(m.text());
+});
+
+async function signIn(user) {
+  await page.goto(`${base}/login`);
+  await page.waitForLoadState("networkidle");
+  await page.getByLabel("Email").fill(user.email);
+  await page.getByLabel("Password").fill(user.password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+}
+async function choose(scope, label, option) {
+  await scope.getByLabel(label, { exact: true }).click();
+  await page.getByRole("option", { name: option, exact: true }).click();
+}
+
+try {
+  await page.goto(`${base}/projects`);
+  check("signed-out visitor is sent to sign-in", page.url().endsWith("/login"), page.url());
+  for (const path of ["/api/projects", "/api/clients", "/api/staff"]) {
+    const r = await context.request.get(base + path);
+    check(`signed-out ${path} is refused`, r.status() === 401, r.status());
+  }
+
+  await signIn({ email: admin.email, password: "definitely-wrong-pass" });
+  await page.getByRole("alert").filter({ hasText: "Sign-in failed" }).waitFor();
+  check("wrong password shows an error", true);
+
+  await signIn(admin);
+  await page.waitForURL("**/my-work");
+  await page.getByText("No active projects are assigned to you.").waitFor();
+  await page.getByRole("link", { name: "Projects", exact: true }).click();
+  await page.getByRole("link", { name: "Northbound" }).waitFor();
+  check("sign-in lands on My work, and all projects are one click away", true);
+
+  await page.getByRole("link", { name: "Staff" }).click();
+  await page.getByRole("button", { name: "New staff member" }).click();
+  let dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill("Nadia PM");
+  await dialog.getByLabel("Email").fill(pm.email);
+  await dialog.getByLabel(/Temporary password/).fill(pm.password);
+  await dialog.getByRole("button", { name: "Add staff member" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.getByRole("cell", { name: pm.email }).waitFor();
+  check("admin adds a staff member", true);
+
+  await page.getByRole("link", { name: "Clients" }).click();
+  await page.getByRole("button", { name: "New client" }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill("Walkthrough Client");
+  await dialog.getByLabel("Email").fill("walk@example.com");
+  await dialog.getByRole("button", { name: "Create client" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.getByRole("link", { name: "Walkthrough Client" }).waitFor();
+  check("client is created and listed", true);
+
+  await page.getByRole("link", { name: "Projects", exact: true }).click();
+  await page.getByRole("button", { name: "New project" }).click();
+  dialog = page.getByRole("dialog");
+  await choose(dialog, "Client", "Walkthrough Client");
+  await dialog.getByLabel("Book title").fill("Walkthrough Book");
+  await choose(dialog, "Project Manager", "Nadia PM");
+  await dialog.getByRole("button", { name: "Create project" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.getByRole("link", { name: "Walkthrough Book" }).click();
+  await page.getByRole("heading", { name: "Walkthrough Book" }).waitFor();
+  check("project is created with a PM", true);
+
+  await page.getByRole("button", { name: "Edit project" }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Project Manager").filter({ hasText: "Nadia PM" }).waitFor();
+  await choose(dialog, "Stage", "Production");
+  await dialog.getByLabel("Genre").fill("Fantasy");
+  await dialog.getByLabel("Package name").fill("Standard eBook");
+  await dialog.getByRole("note").filter({ hasText: /Never type passwords/ }).waitFor();
+  check("edit forms warn against passwords and ID details", true);
+  await choose(dialog, "Revision rule", "A set number");
+  await dialog.getByLabel("Revision rounds included").fill("2");
+  await dialog.getByLabel("Platforms included").fill("Amazon KDP");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  const packageCard = page.getByRole("region", { name: "Package" });
+  await packageCard.getByText("Amazon KDP").waitFor();
+  check("package inclusions are shown, with unfilled ones not confirmed",
+    (await packageCard.getByRole("definition").allInnerTexts()).join("|") ===
+      "Standard eBook|2|Amazon KDP|Not confirmed");
+  const timeline = page.getByRole("region", { name: "Timeline" });
+  await timeline.getByText(/Stage changed from Onboarding to Production/).waitFor();
+  await page.getByRole("button", { name: "Edit project" }).click();
+  dialog = page.getByRole("dialog");
+  await choose(dialog, "Revision rule", "Unlimited");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await packageCard.getByRole("definition").filter({ hasText: "Unlimited" }).waitFor();
+  check("revisions can be set to unlimited", true);
+  await page.reload();
+  check("project edit is saved and shown on the timeline",
+    (await page.getByRole("definition").filter({ hasText: "Fantasy" }).count()) === 1);
+  await page.waitForLoadState("networkidle");
+
+  const deliverables = page.getByRole("region", { name: "Deliverables" });
+  const safe = page.getByRole("region", { name: "Safe to tell the client" });
+  await page.getByRole("button", { name: "Add deliverable" }).click();
+  dialog = page.getByRole("dialog");
+  await choose(dialog, "Type", "Cover");
+  await dialog.getByRole("button", { name: "Add deliverable" }).click();
+  await dialog.getByRole("alert").filter({ hasText: /waiting on/i }).waitFor();
+  check("deliverable needs to say who we wait on", true);
+  await choose(dialog, "Waiting on", "Team");
+  await dialog.getByLabel(/Due date/).fill(iso(PAST));
+  await dialog.getByRole("button", { name: "Add deliverable" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await deliverables.getByRole("row", { name: new RegExp(`Cover v1.*${shown(PAST)}.*Overdue`) }).waitFor();
+  check("past due date shows as overdue", true);
+
+  await deliverables.getByRole("button", { name: "Edit" }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.getByLabel(/Due date/).fill(iso(LATER));
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await timeline.getByText(`Cover v1: Due date changed from ${shown(PAST)} to ${shown(LATER)}`).waitFor();
+  await deliverables.getByRole("row", { name: new RegExp(shown(LATER)) }).waitFor();
+  check("changed due date shows old and new, and is no longer overdue",
+    (await deliverables.getByText("Overdue").count()) === 0);
+
+  for (const [type, name] of [["Other", "Copyright registration"], ["Illustrations", "Chapter art"]]) {
+    await page.getByRole("button", { name: "Add deliverable" }).click();
+    dialog = page.getByRole("dialog");
+    await choose(dialog, "Type", type);
+    await dialog.getByLabel(/^Name \(may be told/).fill(name);
+    await choose(dialog, "Waiting on", "Nobody");
+    await dialog.getByRole("button", { name: "Add deliverable" }).click();
+    await dialog.waitFor({ state: "hidden" });
+  }
+  await deliverables.getByRole("cell", { name: "Copyright registration v1", exact: true }).waitFor();
+  await deliverables.getByRole("cell", { name: "Illustrations: Chapter art v1", exact: true }).waitFor();
+  check("named deliverables of new and other types are listed", true);
+  const coverRow = deliverables.getByRole("row", { name: /^Cover v1/ });
+
+  const bottleneck = page.getByRole("region", { name: "Current bottleneck" });
+  await coverRow.getByRole("button", { name: "Edit" }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.getByLabel(/Client next step/).fill("We will send the concept");
+  await dialog.getByLabel(/Internal next step/).fill("PRIVATE designer is behind");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await bottleneck.getByText("PRIVATE designer is behind").waitFor();
+  const card = await bottleneck.innerText();
+  check("bottleneck shows owner, dates and both next steps",
+    /Cover v1/.test(card) && /Team: Nadia PM/.test(card) && /since \d+ \w{3} \d{4}/.test(card) &&
+    card.includes(shown(LATER)) && /We will send the concept/.test(card), card.replace(/\s+/g, " "));
+  const walkId = page.url().split("/").pop();
+  const walkStatus = await (await context.request.get(`${base}/api/projects/${walkId}/status`)).text();
+  check("internal next step is not in project status",
+    walkStatus.includes("We will send the concept") && !walkStatus.includes("PRIVATE"));
+
+  await coverRow.getByRole("button", { name: "Edit" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: /Archive/ }).click();
+  await bottleneck.getByText("No deliverable is waiting on anyone.").waitFor();
+  check("archived deliverable leaves the bottleneck", true);
+  await deliverables.getByText("Archived (1)").click();
+  await deliverables.getByRole("button", { name: "Restore" }).click();
+  await bottleneck.getByText("Cover v1").waitFor();
+  check("archived deliverable can be restored", true);
+
+  const tasks = page.getByRole("region", { name: "Tasks" });
+  await tasks.getByLabel("Who does it").waitFor();
+  await choose(tasks, "Who does it", "Nadia PM");
+  await tasks.getByLabel("Task", { exact: true }).fill("Chase the designer");
+  await tasks.getByLabel("Task due date").fill(iso(0));
+  await tasks.getByRole("button", { name: "Add task" }).click();
+  await tasks.getByRole("listitem").filter({ hasText: "Chase the designer" }).waitFor();
+  check("task is added to the project", true);
+
+  await timeline.getByLabel("Summary").fill("Secret internal remark");
+  await timeline.getByRole("button", { name: "Add to timeline" }).click();
+  await timeline.getByRole("listitem").filter({ hasText: "Secret internal remark" }).waitFor();
+  check("logged entry is internal by default",
+    (await safe.getByText("Secret internal remark").count()) === 0 &&
+    (await timeline.getByLabel("Summary").inputValue()) === "");
+
+  await timeline.getByLabel("Summary").fill("Your cover arrives Friday");
+  await timeline.getByLabel("Safe to tell the client").click();
+  await timeline.getByRole("button", { name: "Add to timeline" }).click();
+  await safe.getByText("Your cover arrives Friday").waitFor();
+  check("client-safe entry is offered to tell the client", true);
+
+  await timeline.getByRole("listitem").filter({ hasText: "Your cover arrives Friday" })
+    .getByRole("button", { name: "Correct" }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Corrected summary").fill("Date was shared by mistake");
+  await dialog.getByRole("button", { name: "Save correction" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await safe.getByText("No client-safe entries.").waitFor();
+  check("correcting an entry withdraws it from the client-safe list",
+    (await timeline.getByText("Your cover arrives Friday").count()) === 1);
+  await page.screenshot({ path: `${shots}/project.png`, fullPage: true });
+
+  async function openSample(title) {
+    await page.goto(`${base}/projects`);
+    await page.getByRole("link", { name: title }).click();
+    await page.getByRole("heading", { name: title }).waitFor();
+  }
+  await openSample("The Salt Road");
+  await deliverables.getByRole("row", { name: /Cover v1.*In progress.*Team.*8 Dec 2026/ }).waitFor();
+  check("sample A answers when the cover is due", true);
+  await openSample("Quiet Orchard");
+  await deliverables.getByRole("row", { name: /Cover v2.*With client.*Client.*25 Nov 2026.*Overdue/ }).waitFor();
+  check("sample B shows we are waiting on the client", true);
+  await openSample("Northbound");
+  await deliverables.getByRole("row", { name: /Editorial review v1.*20 Nov 2026.*Overdue.*PM confirms a new date/ }).waitFor();
+  // Make the admin its AM, so that it appears in their My work.
+  await page.getByRole("button", { name: "Edit project" }).click();
+  dialog = page.getByRole("dialog");
+  await choose(dialog, "Account Manager", "Test Admin");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await safe.getByText("Client complained that the review is late.").waitFor();
+  check("sample C shows it is late and hides the internal note",
+    (await safe.getByText(/Editor unavailable/).count()) === 0 &&
+    (await timeline.getByText(/Editor unavailable/).count()) === 1);
+  await page.screenshot({ path: `${shots}/northbound.png`, fullPage: true });
+
+  const projectId = page.url().split("/").pop();
+  const status = await (await context.request.get(`${base}/api/projects/${projectId}/status`)).text();
+  check("status API leaves out internal entries",
+    status.includes("Client complained") && !status.includes("Editor unavailable"));
+  const edit = await context.request.delete(`${base}/api/projects/${projectId}/timeline`, { headers: { origin: base } });
+  check("timeline cannot be deleted through the API", edit.status() === 405, edit.status());
+
+  await page.getByRole("link", { name: "My work" }).click();
+  const attention = page.getByRole("region", { name: "Needs attention" });
+  await attention.getByRole("row", { name: /Editorial review v1.*Northbound.*Overdue/ }).waitFor();
+  check("My work updates when I take on a project", true);
+
+  await page.getByRole("link", { name: "Projects", exact: true }).click();
+  await page.getByRole("link", { name: "My projects" }).click();
+  await page.waitForURL("**/projects?view=mine");
+  await page.getByRole("link", { name: "Northbound" }).waitFor();
+  await page.getByRole("link", { name: "Quiet Orchard" }).waitFor({ state: "detached" });
+  check("My projects filter shows only mine", true);
+  await page.getByRole("link", { name: "All projects" }).click();
+  await page.getByRole("link", { name: "Quiet Orchard" }).waitFor();
+  check("All projects shows everything again", true);
+
+  // ---- One project entered end to end: plans, briefs, book details, handoff ----
+  await page.goto(`${base}/projects`);
+  await page.getByRole("button", { name: "New project" }).click();
+  dialog = page.getByRole("dialog");
+  await choose(dialog, "Client", "Walkthrough Client");
+  await dialog.getByLabel("Book title").fill("End To End Book");
+  await dialog.getByRole("button", { name: "Create project" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.getByRole("link", { name: "End To End Book" }).click();
+  await packageCard.getByText(/No plan recorded/).waitFor();
+  const tabs = page.getByRole("navigation", { name: "Project" });
+  const endId = page.url().split("/").pop();
+
+  await tabs.getByRole("link", { name: "Plans" }).click();
+  await page.waitForURL("**/plans");
+  await page.waitForLoadState("networkidle");
+  async function addPlan(planName, fill) {
+    await page.getByRole("button", { name: "Add purchased plan" }).click();
+    dialog = page.getByRole("dialog");
+    await choose(dialog, "Plan", planName);
+    await fill(dialog);
+  }
+  const submitPlan = async () => {
+    await dialog.getByRole("button", { name: "Add to project" }).click();
+  };
+  const silverName = "Silver Marketing Bundle (6 months)";
+  await addPlan(silverName, async (d) => {
+    await d.getByLabel(/Agreed price/).fill("4,500");
+    await d.getByLabel("Start date").fill("2026-12-01");
+  });
+  await submitPlan();
+  await dialog.waitFor({ state: "hidden" });
+  const silver = page.getByRole("article", { name: silverName });
+  await silver.getByText("$4,500.00", { exact: true }).waitFor();
+  await silver.getByText("1 Dec 2026 to 1 Jun 2027").waitFor();
+  check("a plan is added with its agreed price and term", true);
+
+  await addPlan("Global Publishing Plan", async (d) => choose(d, "Included at no charge with", silverName));
+  check("an included plan asks for no price", (await dialog.getByLabel(/Agreed price/).count()) === 0);
+  await submitPlan();
+  await dialog.waitFor({ state: "hidden" });
+  await page.getByRole("article", { name: "Global Publishing Plan" })
+    .getByText(`No charge, included with ${silverName}`).waitFor();
+  check("publishing is included with the bundle at no charge", true);
+
+  await addPlan("Gold Marketing Bundle (12 months)", async (d) =>
+    d.getByRole("note", { name: "Staff only" }).getByText(/guaranteed Amazon Best Seller tag/).waitFor());
+  check("the Gold bundle shows its staff-only caution before it is added", true);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+
+  await addPlan("Kickstarter Publishing Plan", async (d) => d.getByLabel(/Agreed price/).fill("about 600"));
+  await submitPlan();
+  await dialog.getByRole("alert").filter({ hasText: /not an amount/ }).waitFor();
+  check("a price that is not an amount is refused", true);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await page.screenshot({ path: `${shots}/plans.png`, fullPage: true });
+
+  await tabs.getByRole("link", { name: "Overview" }).click();
+  await packageCard.getByText("Global Publishing Plan", { exact: true }).waitFor();
+  const packageText = await packageCard.innerText();
+  check("the Package card comes from purchased plans, without prices",
+    packageText.includes(silverName) && /Unlimited/.test(packageText) &&
+    /Apple Books/.test(packageText) && !packageText.includes("$"), packageText.replace(/\s+/g, " ").slice(0, 220));
+  await page.screenshot({ path: `${shots}/overview.png` });
+  const endStatus = await (await context.request.get(`${base}/api/projects/${endId}/status`)).text();
+  check("project status carries the plans but no price or staff caution",
+    endStatus.includes("Global Publishing Plan") && !/450000|agreedPrice|listPrice|Best Seller tag/.test(endStatus));
+  await page.getByRole("button", { name: "Edit project" }).click();
+  dialog = page.getByRole("dialog");
+  check("hand-entry package fields are gone once a plan exists",
+    (await dialog.getByLabel("Package name").count()) === 0);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+
+  await tabs.getByRole("link", { name: "Briefs & book" }).click();
+  await page.waitForURL("**/briefs");
+  await page.waitForLoadState("networkidle");
+  const coverBrief = page.getByRole("row", { name: /Book Cover Design Brief/ });
+  await coverBrief.getByText("Not sent").waitFor();
+  async function setBrief(status) {
+    await coverBrief.getByRole("button", { name: "Status" }).click();
+    dialog = page.getByRole("dialog");
+    await choose(dialog, "Brief status", status);
+    await dialog.getByRole("button", { name: "Save status" }).click();
+  }
+  await setBrief("Sent");
+  await dialog.waitFor({ state: "hidden" });
+  await coverBrief.getByText("Sent", { exact: true }).waitFor();
+  await coverBrief.getByText(shown(0)).waitFor();
+  check("a plan's briefs are tracked, and sending one dates it", true);
+  await setBrief("Accepted");
+  await dialog.getByRole("alert").filter({ hasText: /Cannot accept yet/ }).waitFor();
+  check("a brief cannot be accepted without its required answers", true);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+
+  await coverBrief.getByRole("button", { name: "Answers" }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name of the author *").fill("A. Author");
+  await dialog.getByLabel("Email address *").fill("author@example.com");
+  await choose(dialog, "Fiction or non-fiction *", "Fiction");
+  await dialog.getByLabel("Has an ISBN, or needs one? *").fill("Needs one");
+  await dialog.getByRole("checkbox", { name: "6 × 9 in" }).click();
+  await dialog.getByLabel("Cover concept to follow *").fill("A lantern at dusk");
+  await dialog.getByLabel("What the book is about *").fill("A journey");
+  await dialog.getByLabel("Keywords (7, one per line) *").fill("lantern, forest");
+  await choose(dialog, "Cover style *", "Collage");
+  await dialog.getByRole("button", { name: "Save answers" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await coverBrief.getByText("9 of 13").waitFor();
+  await setBrief("Accepted");
+  await dialog.waitFor({ state: "hidden" });
+  await coverBrief.getByText("Accepted").waitFor();
+  check("answers are saved and the brief is accepted", true);
+  await page.getByRole("row", { name: /Formatting and Publishing Brief/ })
+    .getByRole("button", { name: "Answers" }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.getByText(/Do not copy any of those/).waitFor();
+  check("the formatting brief has no password, birth date or address field",
+    (await dialog.getByLabel(/password|birth|address line|postal/i).count()) === 0);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+
+  const book = page.getByRole("region", { name: "Book details" });
+  await book.getByLabel("Subtitle").fill("typed but not saved");
+  await coverBrief.getByRole("button", { name: "Fill details" }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.getByRole("region", { name: "Will be filled" }).getByText("A. Author").waitFor();
+  await dialog.getByRole("button", { name: "Fill 4 empty fields" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.waitForFunction(() => [...document.querySelectorAll("input")].some((i) => i.value === "A. Author"));
+  check("a brief fills the empty book details without losing unsaved typing",
+    (await book.getByLabel("Author or pen name").inputValue()) === "A. Author" &&
+    (await book.getByRole("checkbox", { name: "6 × 9 in" }).isChecked()) &&
+    (await book.getByLabel("Subtitle").inputValue()) === "typed but not saved");
+  await coverBrief.getByRole("button", { name: "Fill details" }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.getByText(/Nothing: no empty detail/).waitFor();
+  check("filling again has nothing left to do", await dialog.getByRole("button", { name: "Fill 0 empty fields" }).isDisabled());
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await book.getByLabel("Subtitle").fill("A Subtitle");
+  await book.getByRole("checkbox", { name: "Hardcover", exact: true }).click();
+  await book.getByRole("checkbox", { name: "Amazon KDP" }).click();
+  await book.getByLabel("eBook price in dollars").fill("4.99");
+  await book.getByRole("button", { name: "Save book details" }).click();
+  await book.getByRole("status").filter({ hasText: "Book details saved" }).waitFor();
+  await page.reload();
+  await page.waitForLoadState("networkidle");
+  check("book details survive a reload",
+    (await book.getByLabel("Subtitle").inputValue()) === "A Subtitle" &&
+    (await book.getByRole("checkbox", { name: "Hardcover", exact: true }).isChecked()) &&
+    (await book.getByLabel("eBook price in dollars").inputValue()) === "4.99");
+  await page.screenshot({ path: `${shots}/briefs.png`, fullPage: true });
+
+  await tabs.getByRole("link", { name: "Handoff" }).click();
+  await page.waitForURL("**/handoff");
+  await page.waitForLoadState("networkidle");
+  const confirmButton = page.getByRole("button", { name: "Confirm handoff" });
+  check("an incomplete handoff cannot be confirmed", await confirmButton.isDisabled());
+  await page.getByRole("row", { name: /^Genre/ }).getByRole("button", { name: "Edit" }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Genre").fill("Fantasy");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.getByRole("row", { name: /^Preferred Communication/ }).getByRole("button", { name: "Edit" }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Preferred channel").fill("Email");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await dialog.waitFor({ state: "hidden" });
+
+  const sales = page.getByRole("region", { name: "From front sales" });
+  await choose(sales, "Manuscript status", "Complete, not edited");
+  await sales.getByLabel("Word count").fill("48000");
+  await sales.getByLabel("Client expectations").fill("Published before March");
+  await sales.getByRole("checkbox", { name: "No promises were made" }).click();
+  await sales.getByLabel(/Potential future requirements \(one/).fill("A second book");
+  await sales.getByLabel(/Welcome call time/).fill("2026-12-03T18:00");
+  await sales.getByRole("button", { name: "Save handoff" }).click();
+  await page.getByText("All eleven fields are answered.").waitFor();
+  check("the handoff checklist fills in from every screen",
+    (await page.getByRole("row", { name: /^Package Purchased.*Silver.*Global/ }).count()) === 1 &&
+    (await page.getByRole("row", { name: /^Cover Form.*Accepted/ }).count()) === 1 &&
+    (await page.getByRole("row", { name: /^Promises Made.*None/ }).count()) === 1);
+  await confirmButton.click();
+  await page.getByText(/Confirmed by Test Admin on/).waitFor();
+  check("a complete handoff is confirmed", true);
+  await page.screenshot({ path: `${shots}/handoff.png`, fullPage: true });
+  await page.reload();
+  await page.waitForLoadState("networkidle");
+  check("the welcome call time is shown again as entered",
+    (await sales.getByLabel(/Welcome call time/).inputValue()) === "2026-12-03T18:00");
+  await sales.getByRole("checkbox", { name: "No promises were made" }).click();
+  await sales.getByLabel(/Promises made during the sale/).fill("Cover concept within 7 days");
+  await sales.getByRole("button", { name: "Save handoff" }).click();
+  await page.getByText("All eleven fields are answered.").waitFor();
+  check("changing a confirmed handoff reopens it", await confirmButton.isEnabled());
+
+  // ---- Version history ----
+  await tabs.getByRole("link", { name: "Overview" }).click();
+  await page.getByRole("button", { name: "Add deliverable" }).click();
+  dialog = page.getByRole("dialog");
+  await choose(dialog, "Type", "Cover");
+  await choose(dialog, "Waiting on", "Client");
+  await dialog.getByLabel("Due date").fill(iso(V1_DUE));
+  await dialog.getByRole("button", { name: "Add deliverable" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await deliverables.getByRole("link", { name: "Cover v1" }).click();
+  await page.waitForURL("**/deliverables/**");
+  await page.waitForLoadState("networkidle");
+  await page.getByRole("button", { name: "Start new version" }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.getByLabel(/What is changing/).fill("Bigger title");
+  await dialog.getByLabel(/File link/).fill("javascript:alert(1)");
+  await dialog.getByRole("button", { name: "Start version 2" }).click();
+  await dialog.getByRole("alert").filter({ hasText: /web address/ }).waitFor();
+  check("a file link that is not a web address is refused", true);
+  await dialog.getByLabel(/File link/).fill("https://example.com/cover-v2");
+  await dialog.getByLabel(/Due date/).fill(iso(V2_DUE));
+  await dialog.getByRole("button", { name: "Start version 2" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.getByRole("heading", { name: "Cover v2" }).waitFor();
+  const second = page.getByRole("listitem", { name: "Version 2" });
+  await second.getByText("Bigger title").waitFor();
+  check("a new version is started, and the first is kept",
+    (await page.getByRole("listitem", { name: "Version 1" }).count()) === 1 &&
+    (await second.getByText("Current").count()) === 1 &&
+    (await second.getByRole("link").getAttribute("rel")) === "noopener noreferrer");
+  await page.screenshot({ path: `${shots}/versions.png`, fullPage: true });
+  await tabs.getByRole("link", { name: "Overview" }).click();
+  await page.getByRole("region", { name: "Timeline" }).getByText(new RegExp(`Cover v2 started:.*${shown(V1_DUE)} to ${shown(V2_DUE)}`)).waitFor();
+  check("the old due date stays on the timeline", true);
+
+  // ---- Internal review ----
+  await deliverables.getByRole("link", { name: "Cover v2" }).click();
+  await page.waitForURL("**/deliverables/**");
+  await page.waitForLoadState("networkidle");
+  const deliverableUrl = page.url();
+  const panel = page.getByRole("region", { name: "Review and approval" });
+  await panel.getByRole("button", { name: "Submit for review" }).click();
+  await panel.getByText("Awaiting internal review").waitFor();
+  check("a version is submitted for review", true);
+  await page.getByRole("link", { name: "My work" }).click();
+  const reviewQueue = page.getByRole("region", { name: "Reviews" });
+  await reviewQueue.getByRole("listitem").filter({ hasText: "End To End Book" }).getByRole("link", { name: "Cover v2" }).click();
+  await page.waitForURL("**/deliverables/**");
+  await page.waitForLoadState("networkidle");
+  check("My work leads to what is waiting for review", page.url() === deliverableUrl);
+
+  await panel.getByRole("button", { name: "Approve" }).click();
+  dialog = page.getByRole("dialog");
+  check("no cover check is ticked in advance", (await dialog.getByRole("checkbox", { checked: true }).count()) === 0);
+  await dialog.getByRole("button", { name: "Approve" }).click();
+  await dialog.getByRole("alert").filter({ hasText: /give a reason/ }).waitFor();
+  check("a cover cannot be approved with checks unmet and no reason", true);
+  for (const label of ["The client's instructions were followed", "The design fits the genre", "Spelling is correct",
+    "Author and title information is accurate", "The design appears professionally publishable"]) {
+    await dialog.getByRole("checkbox", { name: label }).click();
+  }
+  await dialog.getByLabel(/Reason for approving with 1 not passed/).fill("PRIVATE eBook only");
+  await dialog.getByRole("button", { name: "Approve" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await panel.getByText("Approved, not yet sent").waitFor();
+  const version2 = page.getByRole("listitem", { name: "Version 2" });
+  await version2.getByText(/Approved without: Front and back covers are consistent. Reason: PRIVATE eBook only/).waitFor();
+  check("approval with a reason is recorded, and the version is fixed",
+    (await version2.getByRole("button", { name: "Edit note and link" }).count()) === 0);
+
+  await panel.getByRole("button", { name: "Mark sent to client" }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.getByLabel(/Client's response due/).fill(iso(SENT_DUE));
+  await dialog.getByLabel(/Client next step/).fill("Approve the cover or ask for changes");
+  await dialog.getByRole("button", { name: "Mark as sent" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await panel.getByText("Sent to the client", { exact: true }).waitFor();
+  await page.getByRole("definition").filter({ hasText: "With client" }).waitFor();
+  check("sending moves it to the client", (await page.getByRole("definition").filter({ hasText: shown(SENT_DUE) }).count()) === 1);
+  const afterSend = await (await context.request.get(`${base}/api/projects/${endId}/status`)).text();
+  check("review reasons are not in project status",
+    afterSend.includes("Approve the cover or ask for changes") && !afterSend.includes("PRIVATE"));
+  await page.screenshot({ path: `${shots}/review.png`, fullPage: true });
+
+  async function openEdit() {
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    dialog = page.getByRole("dialog");
+    await dialog.getByLabel(/Client next step/).waitFor();
+  }
+  async function closeDialog() {
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+  }
+  await openEdit();
+  check("with the client, status and waiting-on cannot be edited by hand",
+    (await dialog.getByLabel("Status", { exact: true }).count()) === 0 &&
+    (await dialog.getByLabel("Waiting on", { exact: true }).count()) === 0);
+  await closeDialog();
+
+  async function decide(trigger, fill, submit) {
+    await panel.getByRole("button", { name: trigger, exact: true }).click();
+    dialog = page.getByRole("dialog");
+    await fill(dialog);
+    await dialog.getByRole("button", { name: submit }).click();
+  }
+  const definition = (text) => page.getByRole("definition").filter({ hasText: text });
+
+  await decide("Client asked for changes", async (d) => d.getByLabel(/What they asked for/).fill("PRIVATE bigger title"), "Record change request");
+  await dialog.getByRole("alert").filter({ hasText: /how the client told you/ }).waitFor();
+  check("a client decision needs to say how they told us", true);
+  await choose(dialog, "How they told you", "Email");
+  await dialog.getByLabel(/Our due date/).fill(iso(REDO_DUE));
+  await dialog.getByRole("button", { name: "Record change request" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await panel.getByText("Client asked for changes, needs a new version").waitFor();
+  await definition("Changes requested").waitFor();
+  check("a change request puts it back with the team", (await definition(shown(REDO_DUE)).count()) === 1);
+
+  await decide("Withdraw this decision", async (d) => d.getByLabel(/Why it is being withdrawn/).fill("Wrong book"), "Withdraw decision");
+  await dialog.waitFor({ state: "hidden" });
+  await definition("With client").waitFor();
+  check("withdrawing restores the earlier date and next step",
+    (await definition(shown(SENT_DUE)).count()) === 1 &&
+    (await definition("Approve the cover or ask for changes").count()) === 1);
+
+  await decide("Client approved", async (d) => choose(d, "How they told you", "Phone call"), "Record approval");
+  await dialog.waitFor({ state: "hidden" });
+  await panel.getByText("Approved by the client").waitFor();
+  await definition(/^Approved$/).waitFor();
+  const history = page.getByRole("list", { name: "Review of version 2" });
+  const text = await history.innerText();
+  check("who approved which version, how and when, is on record",
+    /Client approved, phone call on \d+ \w{3} \d{4}, \d\d:\d\d\. Recorded by Test Admin/.test(text) &&
+    /Client asked for changes, email on/.test(text) && /Client decision withdrawn/.test(text),
+    text.replace(/\s+/g, " ").slice(-300));
+  const approved = await (await context.request.get(`${base}/api/projects/${endId}/status`)).text();
+  check("status says approved, without what was written about it",
+    approved.includes('"status":"approved"') && !approved.includes("PRIVATE"));
+  await page.screenshot({ path: `${shots}/decisions.png`, fullPage: true });
+
+  await page.getByRole("button", { name: "Start new version" }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.getByLabel(/Due date/).fill(iso(V3_DUE));
+  await dialog.getByRole("button", { name: "Start version 3" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await panel.getByText("Not yet submitted for internal review.").waitFor();
+  await openEdit();
+  await dialog.getByLabel("Status", { exact: true }).click();
+  const fresh = await page.getByRole("option").allInnerTexts();
+  check("a new version offers no way to the client by hand",
+    !fresh.includes("With client") && !fresh.includes("Approved") && !fresh.includes("Changes requested"), fresh.join(", "));
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await panel.getByRole("button", { name: "Submit for review" }).click();
+  await panel.getByRole("button", { name: "Return" }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.getByLabel(/What needs fixing/).fill("Title is misspelled");
+  await dialog.getByRole("button", { name: "Return to the team" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await panel.getByText("Returned, needs a new version").waitFor();
+  await page.getByRole("button", { name: "Start new version" }).click();
+  dialog = page.getByRole("dialog");
+  check("after a return, the client's date is carried into the new version",
+    (await dialog.getByLabel(/Due date/).inputValue()) === iso(V3_DUE));
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+
+  // ---- Revision rounds ----
+  await tabs.getByRole("link", { name: "Plans" }).click();
+  await page.waitForURL("**/plans");
+  await page.waitForLoadState("networkidle");
+  await silver.getByRole("button", { name: "Edit" }).click();
+  dialog = page.getByRole("dialog");
+  await choose(dialog, "Revision rule", "A set number");
+  await dialog.getByLabel("Revision rounds included").fill("0");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.goto(deliverableUrl);
+  await page.waitForLoadState("networkidle");
+  const rounds = page.getByRole("region", { name: "Revision rounds" });
+  await rounds.getByText(/0 used, unlimited \(Global Publishing Plan\)/).waitFor();
+  check("without a chosen purchase, the publishing plan sets the allowance", true);
+  await openEdit();
+  await choose(dialog, "Covered by purchase (sets the revision allowance)", silverName);
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await rounds.getByText(/0 of 0 used/).waitFor();
+  check("a deliverable can point to a particular purchase", true);
+
+  await page.getByRole("button", { name: "Start new version" }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Start version 4" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await panel.getByRole("button", { name: "Submit for review" }).click();
+  await panel.getByRole("button", { name: "Approve", exact: true }).click();
+  dialog = page.getByRole("dialog");
+  for (const box of await dialog.getByRole("checkbox").all()) await box.click();
+  await dialog.getByRole("button", { name: "Approve" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await panel.getByRole("button", { name: "Mark sent to client" }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Mark as sent" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await panel.getByRole("button", { name: "Client asked for changes", exact: true }).click();
+  dialog = page.getByRole("dialog");
+  const notice = await dialog.getByRole("note", { name: "Revision round" }).innerText();
+  check("the form warns before a request that goes beyond the allowance",
+    /revision round 1 of 0 included: beyond the allowance/.test(notice), notice);
+  await choose(dialog, "How they told you", "Message");
+  await dialog.getByLabel(/What they asked for/).fill("PRIVATE warmer colours\nPRIVATE bigger name");
+  await dialog.getByRole("button", { name: "Record change request" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await rounds.getByRole("alert").filter({ hasText: /1 round beyond the allowance/ }).waitFor();
+  const roundOne = rounds.getByRole("listitem", { name: "Round 1" });
+  check("it is recorded and flagged, with one item per requested change",
+    (await roundOne.getByRole("list", { name: "Changes in round 1" }).getByRole("listitem").count()) === 2 &&
+    (await roundOne.getByText("Beyond allowance").count()) === 1);
+  await roundOne.getByRole("button", { name: "Done: PRIVATE warmer colours" }).click();
+  await roundOne.getByRole("button", { name: "Reopen: PRIVATE warmer colours" }).waitFor();
+  await roundOne.getByLabel(/Add a change to round 1/).fill("PRIVATE new tagline");
+  await roundOne.getByRole("button", { name: "Add", exact: true }).click();
+  await roundOne.getByText("PRIVATE new tagline").waitFor();
+  check("requested changes can be ticked off and added to, still as one round",
+    (await rounds.getByText(/1 of 0 used/).count()) === 1);
+
+  await page.getByRole("link", { name: "My work" }).click();
+  const overSection = page.getByRole("region", { name: "Over the revision allowance" });
+  await overSection.getByRole("listitem").filter({ hasText: "End To End Book" }).waitFor();
+  check("My work flags the overage", true);
+  await page.goto(deliverableUrl);
+  await page.waitForLoadState("networkidle");
+  await roundOne.getByRole("button", { name: "Make complimentary" }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.getByLabel(/What is being given at no charge/).fill("PRIVATE goodwill round");
+  await dialog.getByRole("button", { name: "Approve as complimentary" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await roundOne.getByText(/approved by Test Admin/).waitFor();
+  check("approving it as complimentary is documented and clears the flag",
+    (await rounds.getByRole("alert").count()) === 0);
+  const roundStatus = await (await context.request.get(`${base}/api/projects/${endId}/status`)).text();
+  check("rounds, requested changes and complimentary notes stay out of project status",
+    !/PRIVATE|complimentary|rounds":\{/i.test(roundStatus));
+  await page.screenshot({ path: `${shots}/rounds.png`, fullPage: true });
+
+  await tabs.getByRole("link", { name: "Overview" }).click();
+  await page.getByRole("button", { name: "Add deliverable" }).click();
+  dialog = page.getByRole("dialog");
+  await choose(dialog, "Type", "Editorial review");
+  await choose(dialog, "Waiting on", "Team");
+  await dialog.getByRole("button", { name: "Add deliverable" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await deliverables.getByRole("link", { name: "Editorial review v1" }).click();
+  await page.waitForURL("**/deliverables/**");
+  await page.waitForLoadState("networkidle");
+  const pathLabel = "Client's revision path after the editorial review";
+  check("no revision path is offered before the client has the review",
+    (await rounds.getByLabel(pathLabel).count()) === 0);
+  await panel.getByRole("button", { name: "Submit for review" }).click();
+  await panel.getByRole("button", { name: "Approve", exact: true }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Approve" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await panel.getByRole("button", { name: "Mark sent to client" }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Mark as sent" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await choose(rounds, pathLabel, "Team-assisted revisions");
+  await page.waitForLoadState("networkidle");
+  await page.reload();
+  await page.waitForLoadState("networkidle");
+  check("the client's revision path is recorded",
+    (await rounds.getByLabel(pathLabel).innerText()).includes("Team-assisted revisions"));
+
+  const missing = await page.goto(`${base}/projects/not-a-real-id`);
+  check("unknown project gives not found", missing.status() === 404, missing.status());
+
+  const cross = await context.request.post(`${base}/api/clients`, {
+    headers: { origin: "http://evil.example" }, data: { name: "Nope" },
+  });
+  check("cross-site write is blocked", cross.status() === 403, cross.status());
+  const bad = await context.request.post(`${base}/api/clients`, {
+    headers: { origin: base }, data: { name: "" },
+  });
+  check("invalid input gives a clear error", bad.status() === 400, (await bad.json()).error);
+
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.waitForURL("**/login");
+  check("sign out ends the session", (await context.request.get(`${base}/api/projects`)).status() === 401);
+
+  await signIn(pm);
+  await page.waitForURL("**/my-work");
+  const myProjects = page.getByRole("region", { name: "My projects" });
+  await myProjects.getByRole("row", { name: new RegExp(`Walkthrough Book.*Cover v1.*Nadia PM.*${shown(LATER)}`) }).waitFor();
+  await attention.getByRole("row", { name: /Chase the designer.*Walkthrough Book.*Due today/ }).waitFor();
+  check("PM's My work shows their project, bottleneck and today's task",
+    (await myProjects.getByText("Northbound").count()) === 0);
+  await page.screenshot({ path: `${shots}/my-work.png`, fullPage: true });
+  await page.getByRole("button", { name: "Done: Chase the designer" }).click();
+  await attention.getByText("Nothing is overdue or due today.").waitFor();
+  check("finishing a task clears it from My work", true);
+  check("PM has no Staff link", (await page.getByRole("link", { name: "Staff" }).count()) === 0);
+
+  await page.getByRole("link", { name: /Nadia PM/ }).first().click();
+  await page.waitForURL("**/account");
+  await page.waitForLoadState("networkidle");
+  const newPassword = "my-own-new-password";
+  await page.getByLabel("Current password").fill(pm.password);
+  await page.getByLabel(/^New password/).fill(newPassword);
+  await page.getByLabel("Repeat new password").fill(newPassword);
+  await page.getByRole("button", { name: "Change password" }).click();
+  await page.getByRole("status").filter({ hasText: "Password changed" }).waitFor();
+  check("staff can change their own password and stay signed in",
+    (await context.request.get(`${base}/api/my-work`)).status() === 200);
+  pm.password = newPassword;
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.waitForURL("**/login");
+  // Sign-in allows only a few attempts in ten seconds from one address.
+  await page.waitForTimeout(11000);
+  await signIn(pm);
+  await page.waitForURL("**/my-work");
+  check("new password works at sign-in", true);
+  const staffPage = await page.goto(`${base}/staff`);
+  check("PM cannot open the Staff page", staffPage.status() === 404, staffPage.status());
+  const add = await context.request.post(`${base}/api/staff`, {
+    headers: { origin: base },
+    data: { name: "X", email: "x@example.com", role: "admin", password: "long-enough-password" },
+  });
+  check("PM cannot add staff through the API", add.status() === 403, add.status());
+  const promote = await context.request.post(`${base}/api/auth/update-user`, {
+    headers: { origin: base }, data: { role: "admin" },
+  });
+  check("PM cannot promote themselves", !promote.ok(), promote.status());
+  const signup = await context.request.post(`${base}/api/auth/sign-up/email`, {
+    headers: { origin: base },
+    data: { name: "X", email: "y@example.com", password: "long-enough-password" },
+  });
+  check("public sign-up is off", !signup.ok(), signup.status());
+
+  await context.clearCookies();
+  const statuses = [];
+  for (let i = 0; i < 6; i++) {
+    const r = await context.request.post(`${base}/api/auth/sign-in/email`, {
+      headers: { origin: base }, data: { email: pm.email, password: "guess-guess-guess" },
+    });
+    statuses.push(r.status());
+  }
+  check("repeated wrong passwords are slowed down", statuses.includes(429), statuses.join(","));
+  check("no browser script errors", pageErrors.length === 0, pageErrors.join(" | ").slice(0, 600));
+} catch (error) {
+  failures++;
+  console.log("FAIL walk-through stopped:", error.message.slice(0, 900));
+  await page.screenshot({ path: `${shots}/failure.png` });
+  console.log("page errors:", pageErrors.join(" | ").slice(0, 600));
+} finally {
+  await browser.close();
+  console.log(failures ? `${failures} failure(s)` : "All checks passed");
+  process.exitCode = failures ? 1 : 0;
+}
