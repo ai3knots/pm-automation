@@ -92,6 +92,20 @@
       "when": 1796217525930,
       "tag": "0012_client_decisions",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796217843152,
+      "tag": "0013_revision_rounds",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796217844197,
+      "tag": "0014_complimentary_append_only_and_items",
+      "breakpoints": true
     }
   ]
 }

@@ -21,6 +21,7 @@ import { api } from "@/lib/api";
 import {
   DELIVERABLE_STATUS_LABELS,
   deliverableTitle,
+  describeRounds,
   REVIEW_STATE_LABELS,
   type StaffDeliverableDto,
 } from "@/lib/domain";
@@ -80,6 +81,16 @@ export function DeliverablesSection({
                 <TableCell>
                   <span className="grid">
                     <span>{DELIVERABLE_STATUS_LABELS[d.status]}</span>
+                    {d.rounds.used > 0 && (
+                      <span
+                        className={
+                          d.rounds.over > 0 ? "text-xs text-destructive" : "text-xs text-muted-foreground"
+                        }
+                      >
+                        Rounds: {describeRounds(d.rounds)}
+                        {d.rounds.over > 0 && ", over allowance"}
+                      </span>
+                    )}
                     {d.review && d.review !== "sent" && d.review !== "lapsed" && (
                       <span className="text-xs text-muted-foreground">
                         {REVIEW_STATE_LABELS[d.review]}

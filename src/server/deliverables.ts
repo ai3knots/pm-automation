@@ -6,6 +6,7 @@ import {
   clients,
   deliverables,
   deliverableVersions,
+  projectPlans,
   projects,
   type RecordChange,
   staffUsers,
@@ -17,13 +18,16 @@ import {
   DELIVERABLE_TYPE_LABELS,
   deliverableTitle,
   HAND_SET_STATUSES,
+  REVISION_PATH_LABELS,
   type StaffDeliverableDto,
   type StaffDto,
   WAITING_ON_LABELS,
 } from "../lib/domain";
 import { requireActiveStaff } from "./assignees";
 import { AppError } from "./errors";
+import { hasReachedClient } from "./reached-client";
 import { currentVersionEvents, isClientDecision, reviewState } from "./review-state";
+import { roundSummaries } from "./round-state";
 import { businessTimeZone } from "./time-zone";
 import { diff, recordChange } from "./timeline";
 import {
@@ -60,6 +64,7 @@ function toDto(
   { deliverable: d, ...names }: Awaited<ReturnType<typeof selectDeliverables>>[number],
   today: string,
   events: Awaited<ReturnType<typeof currentVersionEvents>>,
+  rounds: Awaited<ReturnType<typeof roundSummaries>>,
 ): StaffDeliverableDto {
   // Who has the next move: the client, or on the team side the follow-up owner, else the PM.
   const ownerName = {
@@ -84,6 +89,9 @@ function toDto(
     internalNextStep: d.internalNextStep,
     archived: d.archivedAt !== null,
     review: reviewState(d.status, events.get(d.id)),
+    planId: d.planId,
+    revisionPath: d.revisionPath,
+    rounds: rounds.get(d.id)!,
   };
 }
 
@@ -124,18 +132,26 @@ export async function listDeliverables(
     )
     .orderBy(asc(deliverables.type), asc(deliverables.version), asc(deliverables.createdAt));
   const today = todayAt(now);
-  const events = await currentVersionEvents(
-    db,
-    rows.map((row) => row.deliverable.id),
-  );
-  return rows.map((row) => toDto(row, today, events));
+  const found = rows.map((row) => row.deliverable.id);
+  const events = await currentVersionEvents(db, found);
+  const rounds = await roundSummaries(db, found);
+  return rows.map((row) => toDto(row, today, events, rounds));
 }
 
 export async function getDeliverable(db: Db, id: string) {
   const [row] = await selectDeliverables(db).where(eq(deliverables.id, parseId(id)));
   if (!row) throw new AppError(404, "Deliverable not found");
   const events = await currentVersionEvents(db, [row.deliverable.id]);
-  return toDto(row, todayAt(new Date()), events);
+  const rounds = await roundSummaries(db, [row.deliverable.id]);
+  return toDto(row, todayAt(new Date()), events, rounds);
+}
+
+/** A deliverable can only be covered by a purchase that stands, on its own project. */
+async function checkPlan(db: Db, projectId: string, planId: string) {
+  const [plan] = await db.select().from(projectPlans).where(eq(projectPlans.id, planId));
+  if (plan?.projectId !== projectId || plan.status === "cancelled") {
+    throw new AppError(400, "That is not a current purchase on this project");
+  }
 }
 
 const FOLLOWS_CLIENT =
@@ -201,6 +217,7 @@ export async function createDeliverable(db: Db, actor: StaffDto, projectId: stri
       .where(eq(projects.id, parseId(projectId)));
     if (!project) throw new AppError(404, "Project not found");
     if (values.ownerId) await requireActiveStaff(tx, values.ownerId);
+    if (values.planId) await checkPlan(tx, project.id, values.planId);
 
     const [row] = await tx
       .insert(deliverables)
@@ -235,6 +252,8 @@ const FIELD_LABELS = {
   dueDate: "Due date",
   clientNextStep: "Client next step",
   internalNextStep: "Internal next step",
+  planId: "Covered by purchase",
+  revisionPath: "Revision path",
 } as const;
 
 export async function describeChanges(db: Db, changes: RecordChange[]) {
@@ -245,9 +264,20 @@ export async function describeChanges(db: Db, changes: RecordChange[]) {
   const staff = ownerIds.length
     ? await db.select().from(staffUsers).where(inArray(staffUsers.id, ownerIds))
     : [];
+  const planIds = changes
+    .filter((c) => c.field === "planId")
+    .flatMap((c) => [c.from, c.to])
+    .filter((v): v is string => typeof v === "string");
+  const plans = planIds.length
+    ? await db.select().from(projectPlans).where(inArray(projectPlans.id, planIds))
+    : [];
   const format = (field: string, value: RecordChange["from"]) => {
     if (value === null) return "none";
     switch (field) {
+      case "planId":
+        return plans.find((p) => p.id === value)?.name ?? "unknown";
+      case "revisionPath":
+        return REVISION_PATH_LABELS[value as NonNullable<Row["revisionPath"]>];
       case "type":
         return DELIVERABLE_TYPE_LABELS[value as Row["type"]];
       case "status":
@@ -301,6 +331,20 @@ export async function updateDeliverable(db: Db, actor: StaffDto, id: string, inp
         throw new AppError(409, "The type cannot change once this version has a decision");
       }
     }
+
+    if (values.planId && values.planId !== current.planId) {
+      await checkPlan(tx, current.projectId, values.planId);
+    }
+    const type = values.type ?? current.type;
+    if (values.revisionPath && values.revisionPath !== current.revisionPath) {
+      if (type !== "editorial_review") {
+        throw new AppError(400, "Only an editorial review has a revision path");
+      }
+      if (!(await hasReachedClient(tx, current))) {
+        throw new AppError(400, "The client chooses a path after receiving the editorial review");
+      }
+    }
+    if (type !== "editorial_review" && current.revisionPath) values.revisionPath = null;
 
     const waitingOn = values.waitingOn ?? current.waitingOn;
     if (waitingOn === "nobody") values.waitingSince = null;

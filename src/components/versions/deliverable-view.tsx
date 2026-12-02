@@ -21,9 +21,12 @@ import {
   type ProjectDto,
   REVIEW_KIND_LABELS,
   type ReviewEventDto,
+  type RevisionsDto,
   type StaffDeliverableDto,
   type VersionDto,
 } from "@/lib/domain";
+
+import { RevisionsSection } from "@/components/revisions/revisions-section";
 
 import { ReviewPanel } from "./review-panel";
 import { EditVersionForm, NewVersionForm } from "./version-forms";
@@ -54,6 +57,7 @@ function ReviewEvent({ event, timeZone }: { event: ReviewEventDto; timeZone: str
 export function DeliverableView(props: {
   timeZone: string;
   canReview: boolean;
+  initialRevisions: RevisionsDto;
   project: ProjectDto;
   initialDeliverable: StaffDeliverableDto;
   initialVersions: VersionDto[];
@@ -110,6 +114,14 @@ export function DeliverableView(props: {
       />
 
       {!d.archived && <ReviewPanel deliverable={d} canReview={props.canReview} />}
+
+      {!d.archived && (
+        <RevisionsSection
+          deliverable={d}
+          initialRevisions={props.initialRevisions}
+          timeZone={props.timeZone}
+        />
+      )}
 
       <section aria-labelledby="versions-heading" className="grid gap-3">
         <div>

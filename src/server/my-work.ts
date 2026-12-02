@@ -11,6 +11,7 @@ import {
 import { blockers, listDeliverables } from "./deliverables";
 import { listProjects } from "./projects";
 import { listReviewQueue } from "./reviews";
+import { listOverAllowance } from "./revision-work";
 import { listOpenTasks, listOpenTasksFor } from "./tasks";
 import { businessTimeZone } from "./time-zone";
 import { compareUrgency } from "./urgency";
@@ -78,6 +79,7 @@ export async function getMyWork(db: Db, staff: StaffDto, now = new Date()): Prom
   );
 
   return {
+    overAllowance: await listOverAllowance(db, staff),
     reviews: await listReviewQueue(db, staff),
     attention: [...dueDeliverables, ...dueTasks].sort(compareUrgency),
     projects: projects

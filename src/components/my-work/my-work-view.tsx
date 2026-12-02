@@ -21,6 +21,7 @@ import { api } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
 import {
   deliverableTitle,
+  describeRounds,
   type MyWorkDto,
   REVIEW_STATE_LABELS,
   STAGE_LABELS,
@@ -50,7 +51,7 @@ export function MyWorkView({ initialWork }: { initialWork: MyWorkDto }) {
     queryFn: () => api<MyWorkDto>("/my-work"),
     initialData: initialWork,
   });
-  const { reviews, attention, projects, tasks, today } = data;
+  const { overAllowance, reviews, attention, projects, tasks, today } = data;
   const overdue = attention.filter((item) => item.overdue).length;
 
   return (
@@ -134,6 +135,27 @@ export function MyWorkView({ initialWork }: { initialWork: MyWorkDto }) {
           </ul>
         )}
       </Section>
+
+      {overAllowance.length > 0 && (
+        <Section title="Over the revision allowance">
+          <ul className="grid divide-y">
+            {overAllowance.map((item) => (
+              <li key={item.deliverableId} className="flex flex-wrap items-center gap-3 py-2">
+                <Badge variant="destructive">{describeRounds(item.rounds)}</Badge>
+                <Link
+                  className="font-medium hover:underline"
+                  href={`/projects/${item.projectId}/deliverables/${item.deliverableId}`}
+                >
+                  {item.title}
+                </Link>
+                <span className="text-sm">
+                  <ProjectLink id={item.projectId} title={item.bookTitle} />
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
 
       <Section title="My tasks">
         {tasks.length === 0 ? (

@@ -5,11 +5,34 @@ import { useState } from "react";
 import { FormError, SelectField, TextAreaField, TextField } from "@/components/form-fields";
 import { SensitiveWarning } from "@/components/sensitive-warning";
 import { Button } from "@/components/ui/button";
-import { DECISION_CHANNELS, DECISION_CHANNEL_LABELS, type StaffDeliverableDto } from "@/lib/domain";
+import {
+  DECISION_CHANNELS,
+  DECISION_CHANNEL_LABELS,
+  type RoundSummary,
+  type StaffDeliverableDto,
+} from "@/lib/domain";
 
 import { useReview } from "./use-review";
 
 type FormProps = { deliverable: StaffDeliverableDto; onDone: () => void };
+
+/** Says where this request would land against the allowance, before it is recorded. */
+function NextRoundNotice({ rounds }: { rounds: RoundSummary }) {
+  const next = rounds.used + 1;
+  const limited = rounds.policy === "limited" && rounds.allowed !== null;
+  const beyond = limited && next > rounds.allowed!;
+  return (
+    <p role="note" aria-label="Revision round" className={beyond ? "text-sm text-destructive" : "text-sm"}>
+      This will be revision round {next}
+      {limited
+        ? ` of ${rounds.allowed} included${beyond ? ": beyond the allowance. It can still be recorded" : ""}`
+        : rounds.policy === "unlimited"
+          ? ". Revisions are unlimited"
+          : ". The allowance is not confirmed"}
+      .
+    </p>
+  );
+}
 
 /** Staff record what the client said, since there is no client portal. */
 export function ClientDecisionForm({
@@ -62,8 +85,13 @@ export function ClientDecisionForm({
         />
         <TextField label="When (blank means now)" type="datetime-local" {...field("saidAt")} />
       </div>
+      {changes && <NextRoundNotice rounds={deliverable.rounds} />}
       <TextAreaField
-        label={changes ? "What they asked for (staff only)" : "What they said (optional, staff only)"}
+        label={
+          changes
+            ? "What they asked for, one change per line (staff only)"
+            : "What they said (optional, staff only)"
+        }
         required={changes}
         maxLength={2000}
         {...field("comment")}

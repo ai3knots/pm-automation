@@ -45,6 +45,9 @@ export const REVIEW_KINDS = [
   // Takes back a client decision that was recorded in error.
   "client_decision_withdrawn",
 ] as const;
+/** How the client chose to handle revisions after the editorial review (SOP slide 7). */
+export const REVISION_PATHS = ["author", "team_assisted"] as const;
+export const COMPLIMENTARY_KINDS = ["approved", "withdrawn"] as const;
 /** How the client told us. */
 export const DECISION_CHANNELS = ["call", "email", "message", "meeting"] as const;
 /** Statuses a person may set by hand. The others follow from review and client decisions. */
@@ -88,6 +91,31 @@ export type TimelineKind = (typeof TIMELINE_KINDS)[number];
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 export type ReviewKind = (typeof REVIEW_KINDS)[number];
 export type DecisionChannel = (typeof DECISION_CHANNELS)[number];
+export type RevisionPath = (typeof REVISION_PATHS)[number];
+
+export const REVISION_PATH_LABELS: Record<RevisionPath, string> = {
+  author: "Author revisions",
+  team_assisted: "Team-assisted revisions",
+};
+
+/** Revision rounds used on one deliverable, against what covers it. */
+export type RoundSummary = {
+  used: number;
+  policy: RevisionPolicy | null;
+  /** The number included, when the policy is "limited". */
+  allowed: number | null;
+  /** Which purchase the allowance comes from. Null: not confirmed. */
+  source: string | null;
+  /** Rounds beyond the allowance that have not been approved as complimentary. */
+  over: number;
+};
+
+/** "2 of 3 used", "4 used, unlimited" or "1 used, allowance not confirmed". */
+export function describeRounds({ used, policy, allowed }: RoundSummary) {
+  if (policy === "unlimited") return `${used} used, unlimited`;
+  if (policy === "limited" && allowed !== null) return `${used} of ${allowed} used`;
+  return `${used} used, allowance not confirmed`;
+}
 /** Where the current version stands. Null: not yet submitted. */
 export type ReviewState =
   | "awaiting_review"
@@ -261,6 +289,50 @@ export type StaffDeliverableDto = DeliverableDto & {
   internalNextStep: string | null;
   archived: boolean;
   review: ReviewState | null;
+  /** The purchase chosen to cover it. Null: worked out from the project. */
+  planId: string | null;
+  revisionPath: RevisionPath | null;
+  rounds: RoundSummary;
+};
+
+export type ComplimentaryDto = {
+  id: string;
+  note: string;
+  approvedBy: string;
+  approvedAt: string;
+};
+
+export type RevisionRoundDto = {
+  /** The client's change request that this round is. */
+  eventId: string;
+  round: number;
+  versionNumber: number;
+  saidAt: string;
+  channel: DecisionChannel;
+  items: { id: string; description: string; status: TaskStatus }[];
+  beyondAllowance: boolean;
+  complimentary: ComplimentaryDto | null;
+};
+
+export type RevisionsDto = {
+  summary: RoundSummary;
+  /** Oldest first. */
+  rounds: RevisionRoundDto[];
+  /** Complimentary work that is not tied to a standing round. */
+  otherComplimentary: ComplimentaryDto[];
+  /** The project's AM or an admin. */
+  canApproveComplimentary: boolean;
+  /** Only an editorial review that has reached the client has a path to choose. */
+  canChoosePath: boolean;
+  path: RevisionPath | null;
+};
+
+export type OverAllowanceItem = {
+  deliverableId: string;
+  projectId: string;
+  bookTitle: string;
+  title: string;
+  rounds: RoundSummary;
 };
 
 export type ReviewEventDto = {
@@ -339,6 +411,8 @@ export type AttentionItem = {
 };
 
 export type MyWorkDto = {
+  /** Deliverables past their revision allowance, for the PM, AM or an admin. */
+  overAllowance: OverAllowanceItem[];
   /** Versions I can approve, and approved ones not yet sent. */
   reviews: ReviewQueueItem[];
   /** Overdue and due today, oldest first. */

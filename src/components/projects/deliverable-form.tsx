@@ -19,6 +19,7 @@ import {
   WAITING_ON_LABELS,
 } from "@/lib/domain";
 import { changedFields } from "@/lib/forms";
+import type { PlanDto } from "@/lib/intake-types";
 
 export function DeliverableForm({
   projectId,
@@ -31,6 +32,10 @@ export function DeliverableForm({
 }) {
   const queryClient = useQueryClient();
   const staff = useQuery({ queryKey: ["staff"], queryFn: () => api<StaffDto[]>("/staff") });
+  const plans = useQuery({
+    queryKey: ["projects", projectId, "plans"],
+    queryFn: () => api<PlanDto[]>(`/projects/${projectId}/plans`),
+  });
   // Kept from when the form opened, to tell which fields this person changed.
   const [initial] = useState({
     type: deliverable?.type ?? "",
@@ -43,6 +48,7 @@ export function DeliverableForm({
     dueDate: deliverable?.dueDate ?? "",
     clientNextStep: deliverable?.clientNextStep ?? "",
     internalNextStep: deliverable?.internalNextStep ?? "",
+    planId: deliverable?.planId ?? "",
   });
   const [values, setValues] = useState<Record<keyof typeof initial, string>>(initial);
 
@@ -64,12 +70,13 @@ export function DeliverableForm({
 
   const save = useMutation({
     mutationFn: () => {
-      const { version, ownerId, waitingSince, dueDate, ...rest } = deliverable
+      const { version, ownerId, planId, waitingSince, dueDate, ...rest } = deliverable
         ? changedFields(values, initial)
         : values;
       // Fields left out of an edit stay undefined, and so are not sent.
       const body = {
         ...rest,
+        planId: planId === undefined ? undefined : planId || null,
         version: version === undefined ? undefined : Number(version),
         ownerId: ownerId === undefined ? undefined : ownerId || null,
         waitingSince: waitingSince === undefined ? undefined : waitingSince || undefined,
@@ -166,6 +173,17 @@ export function DeliverableForm({
             .filter((s) => s.isActive || s.id === deliverable?.ownerId)
             .map((s) => ({ value: s.id, label: s.isActive ? s.name : `${s.name} (inactive)` }))}
           {...field("ownerId")}
+        />
+      )}
+      {/* Only needed where there is more than one purchase to choose between. */}
+      {plans.data && plans.data.some((p) => p.status !== "cancelled") && (
+        <SelectField
+          label="Covered by purchase (sets the revision allowance)"
+          noneLabel="Work it out from the project"
+          options={plans.data
+            .filter((p) => p.status !== "cancelled" || p.id === deliverable?.planId)
+            .map((p) => ({ value: p.id, label: p.name }))}
+          {...field("planId")}
         />
       )}
       <TextField label="Client next step (may be told to the client)" {...field("clientNextStep")} />

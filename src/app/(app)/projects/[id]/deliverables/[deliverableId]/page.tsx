@@ -7,6 +7,7 @@ import { getDeliverable } from "@/server/deliverables";
 import { orNotFound } from "@/server/or-not-found";
 import { getProject } from "@/server/projects";
 import { canReview } from "@/server/reviews";
+import { getRevisions } from "@/server/revision-work";
 import { businessTimeZone } from "@/server/time-zone";
 import { listVersions } from "@/server/versions";
 
@@ -26,6 +27,7 @@ export default async function DeliverablePage({
       canReview={canReview(staff, project.pmId)}
       project={project}
       initialDeliverable={deliverable}
+      initialRevisions={await getRevisions(db, staff, deliverableId)}
       initialVersions={await listVersions(db, deliverableId)}
     />
   );

@@ -8,6 +8,7 @@ import {
   deliverables,
   deliverableVersions,
   projects,
+  revisionItems,
   versionEvents,
 } from "../db/schema";
 import { dateIn, formatDate } from "../lib/dates";
@@ -200,9 +201,17 @@ export async function reviewDeliverable(
       }
     }
 
-    await tx
+    const [event] = await tx
       .insert(versionEvents)
-      .values({ versionId: version.id, kind, actorId: actor.id, ...decision });
+      .values({ versionId: version.id, kind, actorId: actor.id, ...decision })
+      .returning({ id: versionEvents.id });
+    if (values.action === "client_changes") {
+      // One response is one round; each line of it is a change to tick off.
+      const lines = values.comment.split("\n").map((line) => line.trim()).filter(Boolean);
+      await tx
+        .insert(revisionItems)
+        .values(lines.map((description) => ({ eventId: event.id, description })));
+    }
     const fields = Object.keys(next) as (keyof typeof current & string)[];
     const changes = diff("deliverable", current.id, current, next, fields);
     if (changes.length > 0) {

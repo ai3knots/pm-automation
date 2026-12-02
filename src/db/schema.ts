@@ -32,9 +32,11 @@ import {
   DELIVERABLE_TYPES,
   PROJECT_STAGES,
   PROJECT_STATES,
+  COMPLIMENTARY_KINDS,
   type CoverChecks,
   DECISION_CHANNELS,
   REVIEW_KINDS,
+  REVISION_PATHS,
   REVISION_POLICIES,
   STAFF_ROLES,
   TASK_STATUSES,
@@ -63,6 +65,8 @@ export const taskStatus = pgEnum("task_status", TASK_STATUSES);
 export const revisionPolicy = pgEnum("revision_policy", REVISION_POLICIES);
 export const reviewKind = pgEnum("review_kind", REVIEW_KINDS);
 export const decisionChannel = pgEnum("decision_channel", DECISION_CHANNELS);
+export const revisionPath = pgEnum("revision_path", REVISION_PATHS);
+export const complimentaryKind = pgEnum("complimentary_kind", COMPLIMENTARY_KINDS);
 
 /** What a client decision replaced, so that withdrawing it can put things back. */
 export type BeforeDecision = {
@@ -86,7 +90,7 @@ export const handoffStatus = pgEnum("handoff_status", HANDOFF_STATUSES);
 
 /** One changed field, kept so an earlier value (such as a due date) is never lost. */
 export type RecordChange = {
-  entity: "project" | "deliverable" | "version" | "task" | "plan" | "handoff";
+  entity: "project" | "deliverable" | "version" | "revision" | "task" | "plan" | "handoff";
   entityId: string;
   field: string;
   from: string | number | null;
@@ -237,6 +241,12 @@ export const deliverables = pgTable(
     internalNextStep: text("internal_next_step"),
     // Who follows up when the team has the next move. Null means the project's PM.
     ownerId: uuid("owner_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    // The purchase that covers it, where there is more than one to choose from.
+    planId: uuid("plan_id").references((): AnyPgColumn => projectPlans.id, {
+      onDelete: "restrict",
+    }),
+    // For an editorial review: how the client chose to handle the revisions.
+    revisionPath: revisionPath("revision_path"),
     waitingSince: date("waiting_since", { mode: "string" }),
     // Mistakes are archived rather than deleted, so the history still makes sense.
     archivedAt: timestamp("archived_at", { withTimezone: true }),
@@ -298,6 +308,53 @@ export const versionEvents = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("version_events_version_idx").on(t.versionId, t.sequence)],
+);
+
+// The changes asked for in one revision round (a client's change request).
+export const revisionItems = pgTable(
+  "revision_items",
+  {
+    id: id(),
+    position: integer("position").generatedAlwaysAsIdentity(),
+    eventId: uuid("event_id")
+      .notNull()
+      .references(() => versionEvents.id, { onDelete: "restrict" }),
+    description: text("description").notNull(),
+    status: taskStatus("status").notNull().default("open"),
+    ...timestamps,
+  },
+  (t) => [index("revision_items_event_idx").on(t.eventId)],
+);
+
+// Work done at no charge, and who approved it (SOP slide 7). Append-only: an
+// approval is taken back by a "withdrawn" entry that points to it.
+export const complimentaryEvents = pgTable(
+  "complimentary_events",
+  {
+    id: id(),
+    sequence: integer("sequence").generatedAlwaysAsIdentity(),
+    deliverableId: uuid("deliverable_id")
+      .notNull()
+      .references(() => deliverables.id, { onDelete: "restrict" }),
+    // The revision round it covers, if it covers one.
+    roundEventId: uuid("round_event_id").references(() => versionEvents.id, {
+      onDelete: "restrict",
+    }),
+    kind: complimentaryKind("kind").notNull(),
+    withdrawsId: uuid("withdraws_id").references((): AnyPgColumn => complimentaryEvents.id, {
+      onDelete: "restrict",
+    }),
+    actorId: uuid("actor_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "restrict" }),
+    // What was given free, or why the approval was withdrawn.
+    note: text("note").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("complimentary_events_deliverable_idx").on(t.deliverableId),
+    uniqueIndex("complimentary_events_one_withdrawal").on(t.withdrawsId),
+  ],
 );
 
 // Internal work for staff. Never part of project status.

@@ -10,6 +10,7 @@ import {
   MIN_PASSWORD_LENGTH,
   PROJECT_STAGES,
   PROJECT_STATES,
+  REVISION_PATHS,
   REVISION_POLICIES,
   STAFF_ROLES,
   TASK_STATUSES,
@@ -97,6 +98,7 @@ const deliverableFields = {
   ownerId: optionalId,
   clientNextStep: optionalText,
   internalNextStep: optionalTextUpTo(2000),
+  planId: optionalId,
 };
 export const deliverableCreate = z.strictObject({
   ...deliverableFields,
@@ -104,7 +106,38 @@ export const deliverableCreate = z.strictObject({
   status: deliverableFields.status.optional(),
 });
 // The version number moves only by starting a new version.
-export const deliverableUpdate = z.strictObject(deliverableFields).omit({ version: true }).partial();
+export const deliverableUpdate = z
+  .strictObject({
+    ...deliverableFields,
+    // Chosen only once the editorial review has reached the client.
+    revisionPath: z.enum(REVISION_PATHS).nullable(),
+  })
+  .omit({ version: true })
+  .partial();
+
+export const revisionItemCreate = z.strictObject({
+  description: z
+    .string("Say what they asked for")
+    .trim()
+    .min(1, "Say what they asked for")
+    .max(2000, "Text is too long"),
+});
+export const revisionItemUpdate = z.strictObject({ status: z.enum(TASK_STATUSES) });
+export const complimentaryApprove = z.strictObject({
+  note: z
+    .string("Say what is being given at no charge")
+    .trim()
+    .min(1, "Say what is being given at no charge")
+    .max(2000, "Text is too long"),
+  roundEventId: z.uuid().optional(),
+});
+export const complimentaryWithdraw = z.strictObject({
+  note: z
+    .string("Say why it is being withdrawn")
+    .trim()
+    .min(1, "Say why it is being withdrawn")
+    .max(2000, "Text is too long"),
+});
 
 // A web address only, so a stored link can never run script when clicked.
 const fileUrl = z
