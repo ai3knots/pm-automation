@@ -12,9 +12,9 @@ import { compareUrgency } from "./urgency";
 export async function listBoardProjects(
   db: Db,
   staff: StaffDto,
-  { mine = false } = {},
+  { mine = false, clientId }: { mine?: boolean; clientId?: string } = {},
 ): Promise<BoardProjectDto[]> {
-  const projects = await listProjects(db, { mineFor: mine ? staff.id : undefined });
+  const projects = await listProjects(db, { clientId, mineFor: mine ? staff.id : undefined });
   const deliverables = await listDeliverables(
     db,
     projects.map((p) => p.id),

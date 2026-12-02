@@ -1,36 +1,78 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Layers, Plus } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
 import { DeliverableBoard } from "@/components/board/lazy";
-
 import { DueDate } from "@/components/due-date";
 import { FormDialog } from "@/components/form-dialog";
 import { FormError } from "@/components/form-fields";
+import { EmptyState } from "@/components/layout/empty-state";
+import { Section } from "@/components/layout/section";
 import { NextSteps } from "@/components/next-steps";
+import { DeliverableStatusBadge, ProblemBadge, ReviewStateBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { WaitingOn } from "@/components/waiting-on";
 import { api } from "@/lib/api";
-import {
-  DELIVERABLE_STATUS_LABELS,
-  deliverableTitle,
-  describeRounds,
-  REVIEW_STATE_LABELS,
-  type StaffDeliverableDto,
-} from "@/lib/domain";
+import { deliverableTitle, describeRounds, type StaffDeliverableDto } from "@/lib/domain";
 
 import { DeliverableForm } from "./deliverable-form";
+
+function Fact({ term, children }: { term: string; children: React.ReactNode }) {
+  return (
+    <div className="flex min-w-0 flex-col items-start gap-0.5">
+      <dt className="text-xs text-muted-foreground">{term}</dt>
+      <dd className="min-w-0">{children}</dd>
+    </div>
+  );
+}
+
+function Row({ deliverable: d }: { deliverable: StaffDeliverableDto }) {
+  const title = deliverableTitle(d);
+  return (
+    <li className="flex flex-col gap-2.5 py-4 first:pt-0 last:pb-0">
+      <div className="flex items-start gap-3">
+        <div className="flex min-w-0 grow flex-wrap items-center gap-x-3 gap-y-1.5">
+          <Link
+            className="font-heading font-semibold break-words hover:underline"
+            href={`/projects/${d.projectId}/deliverables/${d.id}`}
+          >
+            {title}
+          </Link>
+          <DeliverableStatusBadge status={d.status} />
+          {d.rounds.used > 0 &&
+            (d.rounds.over > 0 ? (
+              <ProblemBadge>Rounds: {describeRounds(d.rounds)}, over allowance</ProblemBadge>
+            ) : (
+              <span className="text-xs text-muted-foreground">
+                Rounds: {describeRounds(d.rounds)}
+              </span>
+            ))}
+          {d.review && d.review !== "sent" && d.review !== "lapsed" && (
+            <ReviewStateBadge state={d.review} />
+          )}
+        </div>
+        <FormDialog title={`Edit ${title}`} trigger="Edit" variant="outline" size="sm" side>
+          {(close) => <DeliverableForm projectId={d.projectId} deliverable={d} onSaved={close} />}
+        </FormDialog>
+      </div>
+      <dl className="grid gap-x-5 gap-y-2 text-sm sm:grid-cols-[1.1fr_0.8fr_1.5fr]">
+        <Fact term="Waiting on">
+          <WaitingOn item={d} />
+        </Fact>
+        <Fact term="Due">
+          <DueDate date={d.dueDate} overdue={d.overdue} />
+        </Fact>
+        <Fact term="Next step">
+          <NextSteps client={d.clientNextStep} internal={d.internalNextStep} />
+        </Fact>
+      </dl>
+    </li>
+  );
+}
 
 export function DeliverablesSection({
   projectId,
@@ -43,6 +85,7 @@ export function DeliverablesSection({
   const restore = useMutation({
     mutationFn: (id: string) =>
       api(`/deliverables/${id}/archive`, { method: "PATCH", body: { archived: false } }),
+    meta: { success: "Deliverable restored" },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
   });
   const [layout, setLayout] = useState("list");
@@ -50,12 +93,10 @@ export function DeliverablesSection({
   const archived = deliverables.filter((d) => d.archived);
 
   return (
-    <section aria-labelledby="deliverables-heading" className="grid gap-3">
-      <div className="flex items-center justify-between">
-        <h2 id="deliverables-heading" className="text-lg font-semibold">
-          Deliverables
-        </h2>
-        <div className="flex flex-wrap items-center gap-2">
+    <Section
+      title="Deliverables"
+      actions={
+        <>
           <ToggleGroup
             type="single"
             variant="outline"
@@ -68,93 +109,46 @@ export function DeliverablesSection({
             <ToggleGroupItem value="list">List</ToggleGroupItem>
             <ToggleGroupItem value="board">Board</ToggleGroupItem>
           </ToggleGroup>
-          <FormDialog title="Add deliverable" size="sm" side>
+          <FormDialog
+            title="Add deliverable"
+            size="sm"
+            icon={<Plus data-icon="inline-start" aria-hidden="true" />}
+            side
+          >
             {(close) => <DeliverableForm projectId={projectId} onSaved={close} />}
           </FormDialog>
-        </div>
-      </div>
+        </>
+      }
+    >
       {current.length === 0 ? (
-        <p className="text-muted-foreground">No deliverables yet.</p>
+        <EmptyState
+          icon={Layers}
+          title="No deliverables yet."
+          description="Add each piece of work on this book, such as the cover or an editorial review."
+        />
       ) : layout === "board" ? (
         <DeliverableBoard mine={false} projectId={projectId} />
       ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Deliverable</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Waiting on</TableHead>
-              <TableHead>Due</TableHead>
-              <TableHead>Next step</TableHead>
-              <TableHead>
-                <span className="sr-only">Actions</span>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {current.map((d) => (
-              <TableRow key={d.id}>
-                <TableCell className="font-medium">
-                  <Link className="hover:underline" href={`/projects/${projectId}/deliverables/${d.id}`}>
-                    {deliverableTitle(d)}
-                  </Link>
-                </TableCell>
-                <TableCell>
-                  <span className="grid">
-                    <span>{DELIVERABLE_STATUS_LABELS[d.status]}</span>
-                    {d.rounds.used > 0 && (
-                      <span
-                        className={
-                          d.rounds.over > 0 ? "text-xs text-destructive" : "text-xs text-muted-foreground"
-                        }
-                      >
-                        Rounds: {describeRounds(d.rounds)}
-                        {d.rounds.over > 0 && ", over allowance"}
-                      </span>
-                    )}
-                    {d.review && d.review !== "sent" && d.review !== "lapsed" && (
-                      <span className="text-xs text-muted-foreground">
-                        {REVIEW_STATE_LABELS[d.review]}
-                      </span>
-                    )}
-                  </span>
-                </TableCell>
-                <TableCell>
-                  <WaitingOn item={d} />
-                </TableCell>
-                <TableCell>
-                  <DueDate date={d.dueDate} overdue={d.overdue} />
-                </TableCell>
-                <TableCell className="whitespace-normal">
-                  <NextSteps client={d.clientNextStep} internal={d.internalNextStep} />
-                </TableCell>
-                <TableCell className="text-right">
-                  <FormDialog
-                    title={`Edit ${deliverableTitle(d)}`}
-                    trigger="Edit"
-                    variant="outline"
-                    size="sm"
-                    side
-                  >
-                    {(close) => (
-                      <DeliverableForm projectId={projectId} deliverable={d} onSaved={close} />
-                    )}
-                  </FormDialog>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <ul className="divide-y">
+          {current.map((d) => (
+            <Row key={d.id} deliverable={d} />
+          ))}
+        </ul>
       )}
       {archived.length > 0 && (
         <details className="text-sm">
           <summary className="cursor-pointer text-muted-foreground">
             Archived ({archived.length})
           </summary>
-          <ul className="mt-2 grid gap-2">
+          <ul className="mt-2 flex flex-col gap-2">
             {archived.map((d) => (
-              <li key={d.id} className="flex items-center gap-3">
-                <span>{deliverableTitle(d)}</span>
+              <li key={d.id} className="flex flex-wrap items-center gap-3">
+                <Link
+                  className="hover:underline"
+                  href={`/projects/${projectId}/deliverables/${d.id}`}
+                >
+                  {deliverableTitle(d)}
+                </Link>
                 <Button
                   variant="outline"
                   size="sm"
@@ -169,6 +163,6 @@ export function DeliverablesSection({
         </details>
       )}
       <FormError error={restore.error} />
-    </section>
+    </Section>
   );
 }

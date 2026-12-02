@@ -26,8 +26,8 @@ import {
   type VersionDto,
 } from "@/lib/domain";
 
-import { NextPanel, StartVersionButton, startsNewVersionHere } from "./next-panel";
-import { versionPath } from "./progress";
+import { NextPanel, StartVersionButton } from "./next-panel";
+import { startsNewVersionHere, versionPath } from "./progress";
 import { VersionHistory } from "./version-history";
 
 export function DeliverableView(props: {
@@ -53,6 +53,7 @@ export function DeliverableView(props: {
   const d = deliverable.data;
   const title = deliverableTitle(d);
   const path = versionPath(d);
+  const current = versions.data.find((v) => v.current);
 
   return (
     <div className="flex flex-col gap-6">
@@ -91,7 +92,7 @@ export function DeliverableView(props: {
                 {(close) => <DeliverableForm projectId={projectId} deliverable={d} onSaved={close} />}
               </FormDialog>
               {/* Where it is the next step, the panel below offers it instead. */}
-              {!startsNewVersionHere(d.review) && <StartVersionButton deliverable={d} />}
+              {!startsNewVersionHere(d, current) && <StartVersionButton deliverable={d} />}
             </>
           )
         }
@@ -105,7 +106,7 @@ export function DeliverableView(props: {
       <NextPanel
         deliverable={d}
         project={project}
-        version={versions.data.find((v) => v.current)}
+        version={current}
         canReview={props.canReview}
       />
 

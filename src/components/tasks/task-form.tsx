@@ -3,9 +3,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { FormError, SelectField, TextField } from "@/components/form-fields";
+import { FormError, SelectField, SubmitButton, TextField } from "@/components/form-fields";
 import { SensitiveWarning } from "@/components/sensitive-warning";
-import { Button } from "@/components/ui/button";
+import { FieldGroup } from "@/components/ui/field";
+import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
 import type { StaffDto, TaskDto } from "@/lib/domain";
 import { changedFields } from "@/lib/forms";
@@ -38,6 +39,7 @@ export function TaskForm({
         body: { ...rest, dueDate: dueDate === undefined ? undefined : dueDate || null },
       });
     },
+    meta: { success: task ? "Task saved" : "Task added" },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["projects"] });
       if (!task) setValues(initial);
@@ -55,15 +57,15 @@ export function TaskForm({
 
   return (
     <form
-      className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault();
         save.mutate();
       }}
     >
-      <TextField label="Task" required maxLength={200} {...field("title")} />
-      <div className="grid gap-4 sm:grid-cols-2">
-        {staff.data && (
+      <FieldGroup className="gap-4">
+        <SensitiveWarning />
+        <TextField label="Task" required maxLength={200} {...field("title")} />
+        {staff.data ? (
           <SelectField
             label="Who does it"
             options={staff.data
@@ -71,14 +73,15 @@ export function TaskForm({
               .map((s) => ({ value: s.id, label: s.isActive ? s.name : `${s.name} (inactive)` }))}
             {...field("assigneeId")}
           />
+        ) : (
+          !staff.error && <Skeleton className="h-14" />
         )}
         <TextField label="Task due date" type="date" {...field("dueDate")} />
-      </div>
-      <SensitiveWarning />
-      <FormError error={save.error ?? staff.error} />
-      <Button type="submit" className="justify-self-start" disabled={save.isPending}>
-        {save.isPending ? "Saving…" : task ? "Save changes" : "Add task"}
-      </Button>
+        <FormError error={save.error ?? staff.error} />
+        <SubmitButton pending={save.isPending} className="self-start">
+          {task ? "Save changes" : "Add task"}
+        </SubmitButton>
+      </FieldGroup>
     </form>
   );
 }

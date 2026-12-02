@@ -1,30 +1,30 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { CircleCheck, CircleSlash, Plus } from "lucide-react";
 import { useState } from "react";
+import { toast } from "sonner";
 
-import { FormDialog } from "@/components/form-dialog";
-import { FormError, SelectField, TextField } from "@/components/form-fields";
+import { ConfirmButton, FormDialog } from "@/components/form-dialog";
+import { FormError, SelectField, SubmitButton, TextField } from "@/components/form-fields";
+import { PageHeader } from "@/components/layout/page-header";
+import { ToneBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { FieldGroup } from "@/components/ui/field";
 import { api } from "@/lib/api";
 import { MIN_PASSWORD_LENGTH, ROLE_LABELS, STAFF_ROLES, type StaffDto } from "@/lib/domain";
 
 const roleOptions = STAFF_ROLES.map((value) => ({ value, label: ROLE_LABELS[value] }));
 
+type Change = { id?: string; body: object; said: string };
+
 function useSaveStaff(onSaved?: () => void) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, body }: { id?: string; body: object }) =>
+    mutationFn: ({ id, body }: Change) =>
       api<StaffDto>(id ? `/staff/${id}` : "/staff", { method: id ? "PATCH" : "POST", body }),
-    onSuccess: async () => {
+    onSuccess: async (_saved, { said }) => {
+      toast.success(said);
       await queryClient.invalidateQueries({ queryKey: ["staff"] });
       onSaved?.();
     },
@@ -36,32 +36,35 @@ function NewStaffForm({ onSaved }: { onSaved: () => void }) {
   const save = useSaveStaff(onSaved);
   const field = (name: keyof typeof values) => ({
     value: values[name],
-    onChange: (value: string) => setValues((current) => ({ ...current, [name]: value })),
+    onChange: (value: string) => {
+      save.reset();
+      setValues((current) => ({ ...current, [name]: value }));
+    },
   });
 
   return (
     <form
-      className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault();
-        save.mutate({ body: values });
+        save.mutate({ body: values, said: "Staff member added" });
       }}
     >
-      <TextField label="Name" required {...field("name")} />
-      <TextField label="Email" type="email" required {...field("email")} />
-      <SelectField label="Role" options={roleOptions} {...field("role")} />
-      <TextField
-        label={`Temporary password (${MIN_PASSWORD_LENGTH}+ characters)`}
-        type="password"
-        autoComplete="new-password"
-        required
-        minLength={MIN_PASSWORD_LENGTH}
-        {...field("password")}
-      />
-      <FormError error={save.error} />
-      <Button type="submit" disabled={save.isPending}>
-        {save.isPending ? "Saving…" : "Add staff member"}
-      </Button>
+      <FieldGroup className="gap-4">
+        <TextField label="Name" required {...field("name")} />
+        <TextField label="Email" type="email" required {...field("email")} />
+        <SelectField label="Role" options={roleOptions} {...field("role")} />
+        <TextField
+          label={`Temporary password (${MIN_PASSWORD_LENGTH}+ characters)`}
+          hint="Pass it on privately. They can change it under their account."
+          type="password"
+          autoComplete="new-password"
+          required
+          minLength={MIN_PASSWORD_LENGTH}
+          {...field("password")}
+        />
+        <FormError error={save.error} />
+        <SubmitButton pending={save.isPending}>Add staff member</SubmitButton>
+      </FieldGroup>
     </form>
   );
 }
@@ -73,51 +76,81 @@ export function StaffView({ initialStaff, selfId }: { initialStaff: StaffDto[]; 
     initialData: initialStaff,
   });
   const save = useSaveStaff();
+  const setActive = (person: StaffDto, isActive: boolean) =>
+    save.mutate({
+      id: person.id,
+      body: { isActive },
+      said: `${person.name} ${isActive ? "reactivated" : "deactivated"}`,
+    });
 
   return (
-    <div className="grid gap-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold">Staff</h1>
-        <FormDialog title="New staff member">
-          {(close) => <NewStaffForm onSaved={close} />}
-        </FormDialog>
-      </div>
+    <div className="flex flex-col gap-5">
+      <PageHeader
+        title="Staff"
+        description="Who can sign in, and as what."
+        actions={
+          <FormDialog
+            title="New staff member"
+            icon={<Plus data-icon="inline-start" aria-hidden="true" />}
+          >
+            {(close) => <NewStaffForm onSaved={close} />}
+          </FormDialog>
+        }
+      />
       <FormError error={error ?? save.error} />
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Name</TableHead>
-            <TableHead>Email</TableHead>
-            <TableHead>Role</TableHead>
-            <TableHead>Access</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {staff.map((person) => (
-            <TableRow key={person.id}>
-              <TableCell className="font-medium">{person.name}</TableCell>
-              <TableCell>{person.email}</TableCell>
-              <TableCell>{ROLE_LABELS[person.role]}</TableCell>
-              <TableCell>
-                {person.id === selfId ? (
-                  <span className="text-muted-foreground">You</span>
-                ) : (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={save.isPending}
-                    onClick={() =>
-                      save.mutate({ id: person.id, body: { isActive: !person.isActive } })
-                    }
-                  >
-                    {person.isActive ? "Deactivate" : "Reactivate"}
-                  </Button>
-                )}
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+      <ul aria-label="Staff" className="divide-y overflow-hidden rounded-xl border bg-card">
+        {staff.map((person) => (
+          <li
+            key={person.id}
+            className="grid items-center gap-x-6 gap-y-2 p-4 text-sm md:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_auto_minmax(7.5rem,auto)]"
+          >
+            <span className="flex min-w-0 flex-col">
+              <span className="font-heading text-base font-semibold break-words">{person.name}</span>
+              <span className="break-all text-muted-foreground">{person.email}</span>
+            </span>
+            <span>{ROLE_LABELS[person.role]}</span>
+            <span>
+              {person.isActive ? (
+                <ToneBadge tone="done" icon={CircleCheck}>
+                  Active
+                </ToneBadge>
+              ) : (
+                <ToneBadge tone="idle" icon={CircleSlash}>
+                  Deactivated
+                </ToneBadge>
+              )}
+            </span>
+            <span className="md:justify-self-end">
+              {person.id === selfId ? (
+                <span className="text-muted-foreground">This is you</span>
+              ) : person.isActive ? (
+                <ConfirmButton
+                  variant="outline"
+                  size="sm"
+                  disabled={save.isPending}
+                  aria-label={`Deactivate ${person.name}`}
+                  title={`Deactivate ${person.name}?`}
+                  description="They are signed out everywhere and cannot sign in until reactivated. Their work and history stay."
+                  confirm="Deactivate"
+                  onConfirm={() => setActive(person, false)}
+                >
+                  Deactivate
+                </ConfirmButton>
+              ) : (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={save.isPending}
+                  aria-label={`Reactivate ${person.name}`}
+                  onClick={() => setActive(person, true)}
+                >
+                  Reactivate
+                </Button>
+              )}
+            </span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

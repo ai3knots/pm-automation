@@ -1,10 +1,12 @@
 "use client";
 
+import { CircleCheck } from "lucide-react";
 import { useState } from "react";
 
 import { authClient } from "@/auth/client";
-import { FormError, TextField } from "@/components/form-fields";
-import { Button } from "@/components/ui/button";
+import { FormError, SubmitButton, TextField } from "@/components/form-fields";
+import { Alert, AlertTitle } from "@/components/ui/alert";
+import { FieldGroup } from "@/components/ui/field";
 import { MIN_PASSWORD_LENGTH } from "@/lib/domain";
 
 const blank = { currentPassword: "", newPassword: "", repeat: "" };
@@ -51,33 +53,37 @@ export function PasswordForm() {
     value: values[name],
     onChange: (value: string) => {
       setSaved(false);
+      setError(null);
       setValues((current) => ({ ...current, [name]: value }));
     },
   });
 
   return (
-    <form method="post" className="grid gap-4" onSubmit={submit}>
-      <TextField
-        label="Current password"
-        autoComplete="current-password"
-        {...field("currentPassword")}
-      />
-      <TextField
-        label={`New password (${MIN_PASSWORD_LENGTH}+ characters)`}
-        autoComplete="new-password"
-        minLength={MIN_PASSWORD_LENGTH}
-        {...field("newPassword")}
-      />
-      <TextField label="Repeat new password" autoComplete="new-password" {...field("repeat")} />
-      <FormError error={error} />
-      {saved && (
-        <p role="status" className="text-sm">
-          Password changed. Your other devices have been signed out.
-        </p>
-      )}
-      <Button type="submit" className="justify-self-start" disabled={pending}>
-        {pending ? "Saving…" : "Change password"}
-      </Button>
+    <form method="post" onSubmit={submit}>
+      <FieldGroup className="gap-4">
+        <TextField
+          label="Current password"
+          autoComplete="current-password"
+          {...field("currentPassword")}
+        />
+        <TextField
+          label={`New password (${MIN_PASSWORD_LENGTH}+ characters)`}
+          autoComplete="new-password"
+          minLength={MIN_PASSWORD_LENGTH}
+          {...field("newPassword")}
+        />
+        <TextField label="Repeat new password" autoComplete="new-password" {...field("repeat")} />
+        <FormError error={error} />
+        {saved && (
+          <Alert role="status" className="border-done/30 bg-done-surface">
+            <CircleCheck aria-hidden="true" />
+            <AlertTitle>Password changed. Your other devices have been signed out.</AlertTitle>
+          </Alert>
+        )}
+        <SubmitButton pending={pending} className="self-start">
+          Change password
+        </SubmitButton>
+      </FieldGroup>
     </form>
   );
 }

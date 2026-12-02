@@ -1,44 +1,26 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { Plus } from "lucide-react";
 
 import { ProjectBoard } from "@/components/board/lazy";
 import { FormDialog } from "@/components/form-dialog";
-import { FormError } from "@/components/form-fields";
 import { PageHeader } from "@/components/layout/page-header";
 import { Segments } from "@/components/layout/segments";
-import { api } from "@/lib/api";
 import type { BoardProjectDto } from "@/lib/board";
-import type { ProjectDto } from "@/lib/domain";
 
 import { ProjectForm } from "./project-form";
-import { ProjectTable } from "./project-table";
+import { ProjectList } from "./project-list";
 
-function ProjectList({ mine, initialProjects }: { mine: boolean; initialProjects: ProjectDto[] }) {
-  const { data: projects, error } = useQuery({
-    queryKey: mine ? ["projects", "mine"] : ["projects"],
-    queryFn: () => api<ProjectDto[]>(mine ? "/projects?mine=true" : "/projects"),
-    initialData: initialProjects,
-  });
-  return (
-    <>
-      <FormError error={error} />
-      <ProjectTable projects={projects} />
-    </>
-  );
-}
-
-/** A list of projects, or the board of them. Whichever the page loaded. */
+/** The projects as a list, or as a board by stage. */
 export function ProjectsView({
+  board,
   mine,
   initialProjects,
-  initialBoard,
 }: {
+  board: boolean;
   mine: boolean;
-  initialProjects?: ProjectDto[];
-  initialBoard?: BoardProjectDto[];
+  initialProjects: BoardProjectDto[];
 }) {
-  const board = initialBoard !== undefined;
   const boardHref = (whose: boolean) => `/projects?view=board${whose ? "&whose=mine" : ""}`;
   const listHref = (whose: boolean) => `/projects${whose ? "?view=mine" : ""}`;
   const href = board ? boardHref : listHref;
@@ -47,7 +29,13 @@ export function ProjectsView({
       <PageHeader
         title="Projects"
         actions={
-          <FormDialog title="New project">{(close) => <ProjectForm onSaved={close} />}</FormDialog>
+          <FormDialog
+            title="New project"
+            icon={<Plus data-icon="inline-start" aria-hidden="true" />}
+            side
+          >
+            {(close) => <ProjectForm onSaved={close} />}
+          </FormDialog>
         }
       />
       <div className="flex flex-wrap gap-3">
@@ -67,9 +55,9 @@ export function ProjectsView({
         />
       </div>
       {board ? (
-        <ProjectBoard mine={mine} initialCards={initialBoard} />
+        <ProjectBoard mine={mine} initialCards={initialProjects} />
       ) : (
-        <ProjectList mine={mine} initialProjects={initialProjects ?? []} />
+        <ProjectList mine={mine} initialProjects={initialProjects} />
       )}
     </div>
   );

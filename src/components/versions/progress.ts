@@ -1,6 +1,6 @@
 // What a version's history and a deliverable's status mean for the screen.
 import type { Tone } from "@/components/status";
-import type { ReviewEventDto, StaffDeliverableDto } from "@/lib/domain";
+import type { ReviewEventDto, StaffDeliverableDto, VersionDto } from "@/lib/domain";
 
 /** The path every version walks before it is finished. */
 export function versionPath({ status, review }: Pick<StaffDeliverableDto, "status" | "review">) {
@@ -21,6 +21,31 @@ export function versionPath({ status, review }: Pick<StaffDeliverableDto, "statu
     case "not_started":
       return at(0, "idle");
   }
+}
+
+/**
+ * An internal decision was made and the work was then moved out of review by hand.
+ * A decided version cannot be submitted again.
+ */
+export function approvalLapsed(
+  { status, review }: Pick<StaffDeliverableDto, "status" | "review">,
+  version: Pick<VersionDto, "fixed"> | undefined,
+) {
+  return (
+    review === "lapsed" &&
+    status !== "with_client" &&
+    status !== "approved" &&
+    version?.fixed === true
+  );
+}
+
+/** Whether a new version is the next step, so the panel offers it and the header does not. */
+export function startsNewVersionHere(
+  deliverable: Pick<StaffDeliverableDto, "status" | "review">,
+  version: Pick<VersionDto, "fixed"> | undefined,
+) {
+  const { review } = deliverable;
+  return review === "returned" || review === "client_changes" || approvalLapsed(deliverable, version);
 }
 
 /** The latest thing that still counts: a withdrawal cancels the client decision before it. */

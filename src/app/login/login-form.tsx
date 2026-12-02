@@ -3,8 +3,8 @@
 import { useState } from "react";
 
 import { authClient } from "@/auth/client";
-import { FormError, TextField } from "@/components/form-fields";
-import { Button } from "@/components/ui/button";
+import { FormError, SubmitButton, TextField } from "@/components/form-fields";
+import { FieldGroup } from "@/components/ui/field";
 
 export function LoginForm() {
   const [email, setEmail] = useState("");
@@ -34,27 +34,29 @@ export function LoginForm() {
 
   return (
     // method="post" keeps the password out of the URL if the page script has not loaded.
-    <form method="post" className="grid gap-4" onSubmit={signIn}>
-      <TextField
-        label="Email"
-        type="email"
-        autoComplete="username"
-        required
-        value={email}
-        onChange={setEmail}
-      />
-      <TextField
-        label="Password"
-        type="password"
-        autoComplete="current-password"
-        required
-        value={password}
-        onChange={setPassword}
-      />
-      <FormError error={error} />
-      <Button type="submit" disabled={pending}>
-        {pending ? "Signing in…" : "Sign in"}
-      </Button>
+    <form method="post" onSubmit={signIn}>
+      <FieldGroup className="gap-4">
+        <TextField
+          label="Email"
+          type="email"
+          autoComplete="username"
+          required
+          value={email}
+          onChange={setEmail}
+        />
+        <TextField
+          label="Password"
+          type="password"
+          autoComplete="current-password"
+          required
+          value={password}
+          onChange={setPassword}
+        />
+        <FormError error={error} />
+        <SubmitButton pending={pending} pendingLabel="Signing in…">
+          Sign in
+        </SubmitButton>
+      </FieldGroup>
     </form>
   );
 }

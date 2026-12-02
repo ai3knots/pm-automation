@@ -30,7 +30,7 @@ export function Section({
       )}
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-col gap-0.5">
+        <div className="flex min-w-0 flex-1 basis-52 flex-col gap-0.5">
           <h2 id={id} className="font-heading text-lg font-semibold">
             {title}
           </h2>

@@ -13,7 +13,7 @@ import type { ProjectDto, StaffDeliverableDto, VersionDto } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 
 import { ClientDecisionForm, WithdrawForm } from "./client-decision-forms";
-import { latestStanding } from "./progress";
+import { approvalLapsed, latestStanding } from "./progress";
 import { ReviewForm, SendForm, WithdrawApprovalForm } from "./review-forms";
 import { useReview } from "./use-review";
 import { EditVersionForm, NewVersionForm } from "./version-forms";
@@ -67,10 +67,6 @@ function Said({ label, children }: { label: string; children: string }) {
     </div>
   );
 }
-
-/** Where the states whose next step is a new version offer it. */
-export const startsNewVersionHere = (review: StaffDeliverableDto["review"]) =>
-  review === "returned" || review === "client_changes";
 
 export function StartVersionButton({
   deliverable,
@@ -278,6 +274,20 @@ export function NextPanel({ deliverable, project, version, canReview }: Props) {
     return (
       <Panel tone="done" title={`Version ${number} is approved`}>
         <p>No review or client decision is recorded for this version.</p>
+      </Panel>
+    );
+  }
+
+  if (approvalLapsed(deliverable, version)) {
+    return (
+      <Panel tone="ours" title={`Carry on in version ${number + 1}`} badge={badge}>
+        <p>
+          Version {number} was decided on, then moved out of review by hand. It cannot be submitted
+          again, so the next round of work goes into a new version.
+        </p>
+        <Actions>
+          <StartVersionButton deliverable={deliverable} primary />
+        </Actions>
       </Panel>
     );
   }

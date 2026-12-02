@@ -1,9 +1,14 @@
 "use client";
 
+import { Plus } from "lucide-react";
+import { useState } from "react";
+
 import { DueDate } from "@/components/due-date";
 import { FormDialog } from "@/components/form-dialog";
+import { Section } from "@/components/layout/section";
 import { TaskForm } from "@/components/tasks/task-form";
 import { TaskStatusButton } from "@/components/tasks/task-status-button";
+import { Button } from "@/components/ui/button";
 import { type TaskDto, TASK_STATUS_LABELS } from "@/lib/domain";
 
 export function TasksSection({
@@ -15,32 +20,44 @@ export function TasksSection({
   selfId: string;
   tasks: TaskDto[];
 }) {
+  const [adding, setAdding] = useState(false);
   const open = tasks.filter((t) => t.status === "open");
   const closed = tasks.filter((t) => t.status !== "open");
 
   return (
-    <section aria-labelledby="tasks-heading" className="grid gap-3">
-      <div>
-        <h2 id="tasks-heading" className="text-lg font-semibold">
-          Tasks
-        </h2>
-        <p className="text-sm text-muted-foreground">Internal. Never part of what a client hears.</p>
-      </div>
-      <div className="rounded-lg border p-4">
+    <Section
+      title="Tasks"
+      description="Internal. Never part of what a client hears."
+      actions={
+        <Button
+          variant="outline"
+          size="sm"
+          aria-expanded={adding}
+          onClick={() => setAdding((was) => !was)}
+        >
+          {!adding && <Plus data-icon="inline-start" aria-hidden="true" />}
+          {adding ? "Close" : "Add a task"}
+        </Button>
+      }
+    >
+      {/* Hidden rather than removed, so closing it keeps what was typed. */}
+      <div hidden={!adding} className="rounded-lg border bg-background p-3">
         <TaskForm projectId={projectId} selfId={selfId} />
       </div>
       {open.length === 0 ? (
-        <p className="text-muted-foreground">No open tasks.</p>
+        <p className="text-sm text-muted-foreground">No open tasks.</p>
       ) : (
-        <ul className="grid divide-y">
+        <ul className="divide-y">
           {open.map((task) => (
-            <li key={task.id} className="flex flex-wrap items-center gap-3 py-2">
-              <span className="font-medium">{task.title}</span>
-              <span className="text-sm text-muted-foreground">{task.assigneeName}</span>
-              <span className="text-sm">
-                <DueDate date={task.dueDate} overdue={task.overdue} />
-              </span>
-              <span className="ml-auto flex items-center gap-2">
+            <li key={task.id} className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0">
+              <div className="flex flex-col gap-0.5">
+                <span className="font-semibold break-words">{task.title}</span>
+                <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+                  <span>{task.assigneeName}</span>
+                  <DueDate date={task.dueDate} overdue={task.overdue} />
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1">
                 <TaskStatusButton taskId={task.id} taskTitle={task.title} to="done" label="Done" />
                 <FormDialog title="Edit task" trigger="Edit" variant="ghost" size="sm">
                   {(close) => (
@@ -53,7 +70,7 @@ export function TasksSection({
                   to="cancelled"
                   label="Cancel task"
                 />
-              </span>
+              </div>
             </li>
           ))}
         </ul>
@@ -63,10 +80,10 @@ export function TasksSection({
           <summary className="cursor-pointer text-muted-foreground">
             Finished and cancelled ({closed.length})
           </summary>
-          <ul className="mt-2 grid gap-2">
+          <ul className="mt-2 flex flex-col gap-2">
             {closed.map((task) => (
-              <li key={task.id} className="flex flex-wrap items-center gap-3">
-                <span>{task.title}</span>
+              <li key={task.id} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="break-words">{task.title}</span>
                 <span className="text-muted-foreground">{TASK_STATUS_LABELS[task.status]}</span>
                 <TaskStatusButton taskId={task.id} taskTitle={task.title} to="open" label="Reopen" />
               </li>
@@ -74,6 +91,6 @@ export function TasksSection({
           </ul>
         </details>
       )}
-    </section>
+    </Section>
   );
 }

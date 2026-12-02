@@ -1,13 +1,18 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { Pencil } from "lucide-react";
 
 import { FormDialog } from "@/components/form-dialog";
 import { FormError } from "@/components/form-fields";
-import { Badge } from "@/components/ui/badge";
+import { Section } from "@/components/layout/section";
+import { Stepper } from "@/components/layout/stepper";
+import type { Tone } from "@/components/status";
 import { api } from "@/lib/api";
 import { formatDateTime } from "@/lib/dates";
 import {
+  PROJECT_STAGES,
+  type ProjectDto,
   type ProjectStatusDto,
   STAGE_LABELS,
   STATE_LABELS,
@@ -20,9 +25,17 @@ import {
 import { DeliverablesSection } from "./deliverables-section";
 import { ProjectForm } from "./project-form";
 import { ProjectHeading } from "./project-heading";
-import { BottleneckCard, PackageCard } from "./project-summary";
+import { Bottleneck, PackageSummary } from "./project-summary";
+import { SetupChecklist } from "./setup-checklist";
 import { TasksSection } from "./tasks-section";
 import { TimelineSection } from "./timeline-section";
+
+const STAGE_STEPS = PROJECT_STAGES.map((stage) => STAGE_LABELS[stage]);
+
+function stageTone({ stage, state }: ProjectDto): Tone {
+  if (state === "completed" || stage === "published") return "done";
+  return state === "active" ? "ours" : "idle";
+}
 
 /** The status view: where is this book, and what happens next? */
 export function ProjectDetail(props: {
@@ -60,73 +73,96 @@ export function ProjectDetail(props: {
   ).length;
 
   return (
-    <div className="grid gap-8">
-      <div className="grid gap-3">
-        <ProjectHeading
-          project={project}
-          actions={
-            <FormDialog title="Edit project" variant="outline">
-              {(close) => (
-                <ProjectForm project={project} hasPlans={plans.length > 0} onSaved={close} />
-              )}
-            </FormDialog>
-          }
+    <div className="flex flex-col gap-6">
+      <ProjectHeading
+        project={project}
+        actions={
+          <FormDialog
+            title="Edit project"
+            variant="outline"
+            icon={<Pencil data-icon="inline-start" aria-hidden="true" />}
+            side
+          >
+            {(close) => (
+              <ProjectForm project={project} hasPlans={plans.length > 0} onSaved={close} />
+            )}
+          </FormDialog>
+        }
+      />
+      <FormError error={status.error ?? deliverables.error ?? tasks.error ?? timeline.error} />
+
+      <div className="flex flex-col gap-4">
+        <Stepper
+          label="Stage of the project"
+          steps={STAGE_STEPS}
+          current={PROJECT_STAGES.indexOf(project.stage)}
+          tone={stageTone(project)}
         />
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm sm:grid-cols-3">
+        <dl className="grid grid-cols-2 gap-x-10 gap-y-3 text-sm sm:flex sm:flex-wrap">
           {[
-            ["Stage", STAGE_LABELS[project.stage]],
             ["State", STATE_LABELS[project.state]],
-            ["Genre", project.genre ?? "—"],
+            ["Genre", project.genre ?? "Not recorded"],
             ["Project Manager", project.pmName ?? "Not assigned"],
             ["Account Manager", project.amName ?? "Not assigned"],
             ["Last updated", formatDateTime(lastUpdatedAt, timeZone)],
           ].map(([term, value]) => (
-            <div key={term}>
+            <div key={term} className="min-w-0">
               <dt className="text-muted-foreground">{term}</dt>
-              <dd>{value}</dd>
+              <dd className="break-words">{value}</dd>
             </div>
           ))}
         </dl>
-        <FormError error={status.error ?? deliverables.error ?? tasks.error ?? timeline.error} />
       </div>
 
-      <div className="grid gap-4 md:grid-cols-2">
-        <BottleneckCard
+      {deliverables.data.length === 0 && (
+        <SetupChecklist
+          project={project}
+          hasPackage={plans.length > 0 || project.package !== null}
+        />
+      )}
+
+      {/* The work on the left, what surrounds it on the right. On a phone it all
+          stacks in this order: bottleneck, deliverables, the rest, timeline. */}
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:grid-rows-[auto_auto_1fr]">
+        <Bottleneck
           bottleneck={bottleneck}
           internalNextStep={
             deliverables.data.find((d) => d.id === bottleneck?.id)?.internalNextStep ?? null
           }
           others={Math.max(waiting - 1, 0)}
+          className="lg:col-start-1"
         />
-        <PackageCard project={project} plans={plans} />
+        <div className="min-w-0 lg:col-start-1">
+          <DeliverablesSection projectId={id} deliverables={deliverables.data} />
+        </div>
+        <div className="flex min-w-0 flex-col gap-6 lg:col-start-2 lg:row-span-3 lg:row-start-1">
+          <PackageSummary project={project} plans={plans} />
+          <TasksSection projectId={id} selfId={props.selfId} tasks={tasks.data} />
+          <Section title="Safe to tell the client">
+            {recentClientSafeEntries.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No client-safe entries.</p>
+            ) : (
+              <ul className="divide-y text-sm">
+                {recentClientSafeEntries.map((entry) => (
+                  <li key={entry.id} className="flex flex-col gap-1 py-2.5 first:pt-0 last:pb-0">
+                    <span className="text-xs text-muted-foreground">
+                      {TIMELINE_KIND_LABELS[entry.kind]},{" "}
+                      {formatDateTime(entry.occurredAt, timeZone)}
+                    </span>
+                    <span className="break-words whitespace-pre-wrap">{entry.summary}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Section>
+        </div>
+        <TimelineSection
+          projectId={id}
+          entries={timeline.data}
+          timeZone={timeZone}
+          className="lg:col-start-1"
+        />
       </div>
-
-      <DeliverablesSection projectId={id} deliverables={deliverables.data} />
-
-      <TasksSection projectId={id} selfId={props.selfId} tasks={tasks.data} />
-
-      <section aria-labelledby="client-safe-heading" className="grid gap-3">
-        <h2 id="client-safe-heading" className="text-lg font-semibold">
-          Safe to tell the client
-        </h2>
-        {recentClientSafeEntries.length === 0 ? (
-          <p className="text-muted-foreground">No client-safe entries.</p>
-        ) : (
-          <ul className="grid gap-2">
-            {recentClientSafeEntries.map((entry) => (
-              <li key={entry.id} className="flex flex-wrap items-baseline gap-2">
-                <Badge variant="secondary">{TIMELINE_KIND_LABELS[entry.kind]}</Badge>
-                <span className="text-sm text-muted-foreground">
-                  {formatDateTime(entry.occurredAt, timeZone)}
-                </span>
-                <span>{entry.summary}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <TimelineSection projectId={id} entries={timeline.data} timeZone={timeZone} />
     </div>
   );
 }
