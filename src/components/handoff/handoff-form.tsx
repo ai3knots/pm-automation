@@ -1,17 +1,27 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { TriangleAlert } from "lucide-react";
 
-import { FormError, SelectField, TextAreaField, TextField } from "@/components/form-fields";
+import {
+  CheckField,
+  SelectField,
+  TextAreaField,
+  TextField,
+} from "@/components/form-fields";
+import { SaveBar } from "@/components/layout/save-bar";
 import { SensitiveWarning } from "@/components/sensitive-warning";
-import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Label } from "@/components/ui/label";
+import { Alert, AlertTitle } from "@/components/ui/alert";
 import { api } from "@/lib/api";
 import { optionsFrom } from "@/lib/brief-fields";
+import { useDraft } from "@/lib/draft";
+import type { HandoffFieldKey } from "@/lib/handoff";
 import { MANUSCRIPT_STATUSES, MANUSCRIPT_STATUS_LABELS } from "@/lib/intake";
 import type { HandoffDto } from "@/lib/intake-types";
+import { useUnsavedWarning } from "@/lib/unsaved";
+
+/** Where a checklist field sits in this form, for jumping to it. */
+export const salesId = (key: HandoffFieldKey) => `sales-${key}`;
 
 /** An ISO time as the date-and-time input wants it, in the browser's own time. */
 function toLocalInput(iso: string | null | undefined) {
@@ -41,7 +51,10 @@ function toBody(values: Values) {
   const text = (key: keyof Values) => (values[key] as string).trim() || null;
   const list = (key: "promises" | "futureRequirements", none: boolean) => {
     if (none) return [];
-    const items = (values[key] as string).split("\n").map((line) => line.trim()).filter(Boolean);
+    const items = (values[key] as string)
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean);
     return items.length > 0 ? items : null;
   };
   return {
@@ -57,35 +70,14 @@ function toBody(values: Values) {
   };
 }
 
-function None({
-  label,
-  checked,
-  onChange,
-}: {
-  label: string;
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-}) {
-  const id = useId();
-  return (
-    <div className="flex items-center gap-2">
-      <Checkbox id={id} checked={checked} onCheckedChange={(value) => onChange(value === true)} />
-      <Label htmlFor={id} className="font-normal">
-        {label}
-      </Label>
-    </div>
-  );
-}
-
 export function HandoffForm({ handoff }: { handoff: HandoffDto }) {
   const queryClient = useQueryClient();
-  // What was last saved, to tell which fields this person changed.
-  const [initial, setInitial] = useState<Values>(() => toValues(handoff.details));
-  const [values, setValues] = useState(initial);
+  const draft = useDraft<Values>(toValues(handoff.details));
+  useUnsavedWarning(draft.dirty);
 
   const save = useMutation({
-    mutationFn: () => {
-      const before = toBody(initial);
+    mutationFn: (values: Values) => {
+      const before = toBody(draft.saved);
       const changed = Object.entries(toBody(values)).filter(
         ([key, value]) => JSON.stringify(value) !== JSON.stringify(before[key as keyof typeof before]),
       );
@@ -94,84 +86,97 @@ export function HandoffForm({ handoff }: { handoff: HandoffDto }) {
         body: Object.fromEntries(changed),
       });
     },
-    onSuccess: async () => {
-      setInitial(values);
+    onSuccess: async (_data, sent) => {
+      draft.accept(sent);
       await queryClient.invalidateQueries({ queryKey: ["projects"] });
     },
   });
 
   function set(key: keyof Values, value: string | boolean) {
     save.reset();
-    setValues((current) => ({ ...current, [key]: value }));
+    draft.set(key, value);
   }
   const text = (key: keyof Values) => ({
-    value: values[key] as string,
+    value: draft.values[key] as string,
     onChange: (value: string) => set(key, value),
   });
+  const confirmed = handoff.status === "confirmed";
 
   return (
     <form
-      className="grid max-w-2xl gap-4"
+      className="flex flex-col gap-5"
       onSubmit={(event) => {
         event.preventDefault();
-        save.mutate();
+        save.mutate(draft.values);
       }}
     >
-      <div className="grid gap-4 sm:grid-cols-2">
-        <SelectField
-          label="Manuscript status"
-          noneLabel="Not confirmed"
-          options={optionsFrom(MANUSCRIPT_STATUSES, MANUSCRIPT_STATUS_LABELS)}
-          {...text("manuscriptStatus")}
-        />
-        <TextField label="Word count" type="number" min={0} {...text("manuscriptWordCount")} />
-      </div>
-      <TextAreaField label="Manuscript notes" {...text("manuscriptNotes")} />
-      <TextAreaField label="Client expectations" {...text("clientExpectations")} />
-      <div className="grid gap-2">
-        <TextAreaField
-          label="Promises made during the sale (one per line)"
-          disabled={values.noPromises as boolean}
-          {...text("promises")}
-        />
-        <None
-          label="No promises were made"
-          checked={values.noPromises as boolean}
-          onChange={(checked) => set("noPromises", checked)}
-        />
-      </div>
-      <div className="grid gap-2">
-        <TextAreaField
-          label="Potential future requirements (one per line)"
-          disabled={values.noFutureRequirements as boolean}
-          {...text("futureRequirements")}
-        />
-        <None
-          label="No future requirements identified"
-          checked={values.noFutureRequirements as boolean}
-          onChange={(checked) => set("noFutureRequirements", checked)}
-        />
-      </div>
-      <TextField
-        label="Welcome call time (your local time)"
-        type="datetime-local"
-        {...text("welcomeCallAt")}
-      />
-      <p className="text-xs text-muted-foreground">
-        Changes here, including earlier wording, are kept on the timeline for good.
-      </p>
+      {confirmed && (
+        <Alert className="border-theirs/30 bg-theirs-surface text-theirs">
+          <TriangleAlert aria-hidden="true" />
+          <AlertTitle>
+            This handoff is confirmed. Saving a change here means it has to be confirmed again.
+          </AlertTitle>
+        </Alert>
+      )}
       <SensitiveWarning />
-      <FormError error={save.error} />
-      <div className="flex items-center gap-3">
-        <Button type="submit" disabled={save.isPending}>
-          {save.isPending ? "Saving…" : "Save handoff"}
-        </Button>
-        {save.isSuccess && (
-          <span role="status" className="text-sm text-muted-foreground">
-            Handoff saved
-          </span>
-        )}
+      <div className="flex max-w-2xl flex-col gap-5">
+        <div id={salesId("manuscriptStatus")} className="flex scroll-mt-6 flex-col gap-5">
+          <div className="grid items-start gap-4 sm:grid-cols-2">
+            <SelectField
+              label="Manuscript status"
+              noneLabel="Not confirmed"
+              options={optionsFrom(MANUSCRIPT_STATUSES, MANUSCRIPT_STATUS_LABELS)}
+              {...text("manuscriptStatus")}
+            />
+            <TextField label="Word count" type="number" min={0} {...text("manuscriptWordCount")} />
+          </div>
+          <TextAreaField label="Manuscript notes" {...text("manuscriptNotes")} />
+        </div>
+        <div id={salesId("clientExpectations")} className="scroll-mt-6">
+          <TextAreaField label="Client expectations" {...text("clientExpectations")} />
+        </div>
+        <div id={salesId("promisesMade")} className="flex scroll-mt-6 flex-col gap-2">
+          <TextAreaField
+            label="Promises made during the sale (one per line)"
+            disabled={draft.values.noPromises as boolean}
+            {...text("promises")}
+          />
+          <CheckField
+            label="No promises were made"
+            checked={draft.values.noPromises as boolean}
+            onChange={(checked) => set("noPromises", checked)}
+          />
+        </div>
+        <div id={salesId("futureRequirements")} className="flex scroll-mt-6 flex-col gap-2">
+          <TextAreaField
+            label="Potential future requirements (one per line)"
+            disabled={draft.values.noFutureRequirements as boolean}
+            {...text("futureRequirements")}
+          />
+          <CheckField
+            label="No future requirements identified"
+            checked={draft.values.noFutureRequirements as boolean}
+            onChange={(checked) => set("noFutureRequirements", checked)}
+          />
+        </div>
+        <div id={salesId("welcomeCallTime")} className="scroll-mt-6">
+          <TextField
+            label="Welcome call time (your local time)"
+            type="datetime-local"
+            {...text("welcomeCallAt")}
+          />
+        </div>
+        <p className="text-sm text-muted-foreground">
+          Changes here, including earlier wording, are kept on the timeline for good.
+        </p>
       </div>
+      <SaveBar
+        label="Save handoff"
+        dirty={draft.dirty}
+        pending={save.isPending}
+        error={save.error}
+        saved={save.isSuccess ? "Handoff saved" : null}
+      />
     </form>
   );
 }

@@ -205,11 +205,13 @@ export function CheckField({
 /** Several choices from a list. */
 export function CheckboxGroup({
   label,
+  hint,
   options,
   value,
   onChange,
 }: {
   label: string;
+  hint?: React.ReactNode;
   options: Choice[];
   value: string[];
   onChange: (value: string[]) => void;
@@ -217,7 +219,7 @@ export function CheckboxGroup({
   const id = useId();
   const markDirty = useMarkDirty();
   return (
-    <FieldSet className="gap-2">
+    <FieldSet className="gap-2" aria-describedby={hint ? `${id}-hint` : undefined}>
       <FieldLegend variant="label">{label}</FieldLegend>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-x-4 gap-y-2.5">
         {options.map((option) => (
@@ -242,6 +244,7 @@ export function CheckboxGroup({
           </div>
         ))}
       </div>
+      <Hint id={`${id}-hint`}>{hint}</Hint>
     </FieldSet>
   );
 }

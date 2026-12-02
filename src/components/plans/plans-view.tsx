@@ -1,22 +1,67 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { Package, Pencil, Plus } from "lucide-react";
 
 import { FormDialog } from "@/components/form-dialog";
 import { FormError } from "@/components/form-fields";
+import { EmptyState } from "@/components/layout/empty-state";
 import { ProjectHeading } from "@/components/projects/project-heading";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { PurchaseStatusBadge } from "@/components/status";
 import { api } from "@/lib/api";
-import { PLAN_CATALOG, PURCHASE_STATUS_LABELS } from "@/lib/catalog";
+import { PLAN_CATALOG } from "@/lib/catalog";
 import { describeRevisions, type ProjectDto } from "@/lib/domain";
 import type { PlanDto } from "@/lib/intake-types";
 import { formatMoney, formatPriceRange } from "@/lib/money";
+import { cn } from "@/lib/utils";
 
 import { AddPlanForm } from "./add-plan-form";
 import { EditPlanForm } from "./edit-plan-form";
 import { describePlatforms, describeTerm, Facts, Inclusions } from "./plan-facts";
 import { StaffCautions } from "./staff-cautions";
+
+function PlanCard({ plan, parent }: { plan: PlanDto; parent?: PlanDto }) {
+  const term = describeTerm(plan);
+  return (
+    <article
+      aria-label={plan.name}
+      className={cn(
+        "flex flex-col gap-4 rounded-xl border bg-card p-4 sm:p-5",
+        plan.status === "cancelled" && "bg-muted/60",
+      )}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <h2 className="font-heading text-lg font-semibold break-words">{plan.name}</h2>
+          <PurchaseStatusBadge status={plan.status} />
+        </div>
+        <FormDialog
+          title={`Edit ${plan.name}`}
+          trigger="Edit"
+          variant="outline"
+          size="sm"
+          icon={<Pencil data-icon="inline-start" aria-hidden="true" />}
+        >
+          {(close) => <EditPlanForm plan={plan} onSaved={close} />}
+        </FormDialog>
+      </div>
+      <Facts
+        items={[
+          [
+            "Agreed price",
+            parent ? `No charge, included with ${parent.name}` : formatMoney(plan.agreedPriceCents),
+          ],
+          ["List price", formatPriceRange(plan.listPriceMinCents, plan.listPriceMaxCents)],
+          ["Revision rounds", describeRevisions(plan.revisionPolicy, plan.revisionRounds)],
+          ["Platforms", describePlatforms(plan)],
+          ["Term", term ?? "No dates recorded"],
+        ]}
+      />
+      <Inclusions items={plan.inclusions} />
+      <StaffCautions notes={PLAN_CATALOG[plan.planCode].internalNotes} />
+    </article>
+  );
+}
 
 export function PlansView({
   initialProject,
@@ -38,57 +83,37 @@ export function PlansView({
   });
 
   return (
-    <div className="grid gap-6">
-      <ProjectHeading project={project.data} />
-      <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold">Purchased plans</h2>
-        <FormDialog title="Add purchased plan">
-          {(close) => <AddPlanForm projectId={id} plans={plans.data} onSaved={close} />}
-        </FormDialog>
-      </div>
+    <div className="flex flex-col gap-6">
+      <ProjectHeading
+        project={project.data}
+        actions={
+          <FormDialog
+            title="Add purchased plan"
+            icon={<Plus data-icon="inline-start" aria-hidden="true" />}
+            side
+          >
+            {(close) => <AddPlanForm projectId={id} plans={plans.data} onSaved={close} />}
+          </FormDialog>
+        }
+      />
       <FormError error={project.error ?? plans.error} />
-      {plans.data.length === 0 && (
-        <p className="text-muted-foreground">
-          No purchased plans yet. Adding one also starts tracking the briefs it normally needs.
-        </p>
+      {plans.data.length === 0 ? (
+        <EmptyState
+          icon={Package}
+          title="No purchased plans yet."
+          description="Record what the client bought with Add purchased plan. That sets the revision allowance and starts tracking the briefs it normally needs."
+        />
+      ) : (
+        <div className="grid items-start gap-4 xl:grid-cols-2">
+          {plans.data.map((plan) => (
+            <PlanCard
+              key={plan.id}
+              plan={plan}
+              parent={plans.data.find((p) => p.id === plan.includedWithId)}
+            />
+          ))}
+        </div>
       )}
-      {plans.data.map((plan) => {
-        const parent = plans.data.find((p) => p.id === plan.includedWithId);
-        const term = describeTerm(plan);
-        return (
-          <Card key={plan.id} role="article" aria-label={plan.name}>
-            <CardHeader className="flex flex-row items-center justify-between gap-4">
-              <CardTitle className="flex flex-wrap items-center gap-2">
-                {plan.name}
-                <Badge variant={plan.status === "active" ? "default" : "secondary"}>
-                  {PURCHASE_STATUS_LABELS[plan.status]}
-                </Badge>
-              </CardTitle>
-              <FormDialog title={`Edit ${plan.name}`} trigger="Edit" variant="outline" size="sm">
-                {(close) => <EditPlanForm plan={plan} onSaved={close} />}
-              </FormDialog>
-            </CardHeader>
-            <CardContent className="grid gap-3">
-              <Facts
-                items={[
-                  [
-                    "Agreed price",
-                    parent
-                      ? `No charge, included with ${parent.name}`
-                      : formatMoney(plan.agreedPriceCents),
-                  ],
-                  ["List price", formatPriceRange(plan.listPriceMinCents, plan.listPriceMaxCents)],
-                  ["Revision rounds", describeRevisions(plan.revisionPolicy, plan.revisionRounds)],
-                  ["Platforms", describePlatforms(plan)],
-                  ["Term", term ?? "No dates recorded"],
-                ]}
-              />
-              <Inclusions items={plan.inclusions} />
-              <StaffCautions notes={PLAN_CATALOG[plan.planCode].internalNotes} />
-            </CardContent>
-          </Card>
-        );
-      })}
     </div>
   );
 }

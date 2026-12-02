@@ -75,7 +75,7 @@ try {
     // Added by the overhaul; skipped while they do not exist.
     ["projects-board", "/projects?view=board", "optional"],
     ["deliverables-board", "/deliverables", "optional"],
-    ["brief-answers", `/projects/${book.id}/briefs/cover_design`, "optional"],
+    ["brief-answers", `/projects/${book.id}/briefs/cover_design`],
   ];
   for (const [name, path, optional] of signedIn) {
     if (optional) {

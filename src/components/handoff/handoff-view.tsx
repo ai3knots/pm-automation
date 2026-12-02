@@ -1,31 +1,27 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import Link from "next/link";
+import { CircleCheck, CircleDashed } from "lucide-react";
 import { useSyncExternalStore } from "react";
 
 import { ClientForm } from "@/components/clients/client-form";
 import { FormDialog } from "@/components/form-dialog";
-import { FormError } from "@/components/form-fields";
+import { FormError, SubmitButton } from "@/components/form-fields";
+import { GuardedLink } from "@/components/layout/guarded-link";
+import { ProgressRing } from "@/components/layout/progress-ring";
+import { Section } from "@/components/layout/section";
 import { ProjectForm } from "@/components/projects/project-form";
 import { ProjectHeading } from "@/components/projects/project-heading";
-import { Badge } from "@/components/ui/badge";
+import { ProblemBadge, ToneBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
 import { formatDateTime } from "@/lib/dates";
 import type { ClientDto, ProjectDto } from "@/lib/domain";
 import type { HandoffFieldKey } from "@/lib/handoff";
 import type { HandoffDto, PlanDto } from "@/lib/intake-types";
 
-import { HandoffForm } from "./handoff-form";
+import { HandoffForm, salesId } from "./handoff-form";
 
 const subscribe = () => () => {};
 /** False while rendering on the server, true in the browser. */
@@ -35,6 +31,13 @@ const useInBrowser = () =>
     () => true,
     () => false,
   );
+
+/** Brings a question into view and puts the cursor in it. */
+function jumpTo(key: HandoffFieldKey) {
+  const question = document.getElementById(salesId(key));
+  question?.scrollIntoView({ block: "center" });
+  question?.querySelector<HTMLElement>("input, textarea, button")?.focus({ preventScroll: true });
+}
 
 export function HandoffView(props: {
   timeZone: string;
@@ -68,104 +71,129 @@ export function HandoffView(props: {
   });
   const confirm = useMutation({
     mutationFn: () => api(`/projects/${id}/handoff/confirm`, { method: "POST", body: {} }),
+    meta: { success: "Handoff confirmed" },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
   });
   const { status, confirmedBy, confirmedAt, fields, missing } = handoff.data;
+  const confirmed = status === "confirmed";
   const hasPlans = plans.data.some((p) => p.status !== "cancelled");
+  const answered = fields.filter((f) => f.value).length;
 
-  const editProject = (
-    <FormDialog title="Edit project" trigger="Edit" variant="outline" size="sm">
-      {(close) => <ProjectForm project={project.data} hasPlans={hasPlans} onSaved={close} />}
-    </FormDialog>
-  );
-  const editClient = (
-    <FormDialog title="Edit client" trigger="Edit" variant="outline" size="sm">
-      {(close) => <ClientForm client={client.data} onSaved={close} />}
-    </FormDialog>
-  );
-  const goTo = (path: string, label: string) => (
-    <Button asChild variant="outline" size="sm">
-      <Link href={`/projects/${id}/${path}`}>{label}</Link>
-    </Button>
-  );
-  const below = <span className="text-xs text-muted-foreground">In the form below</span>;
-  const fix: Record<HandoffFieldKey, React.ReactNode> = {
-    clientName: editClient,
-    bookTitle: editProject,
-    genre: editProject,
-    packagePurchased: goTo("plans", "Plans"),
-    manuscriptStatus: below,
-    coverForm: goTo("briefs", "Briefs"),
-    clientExpectations: below,
-    promisesMade: below,
-    preferredCommunication: editClient,
-    welcomeCallTime: below,
-    futureRequirements: below,
-  };
+  /** Where each field is changed: here below, in a dialog, or on another screen. */
+  function change({ key, label, value }: HandoffDto["fields"][number]) {
+    const verb = value ? "Edit" : "Add";
+    const dialog = (title: string, form: (close: () => void) => React.ReactNode) => (
+      <FormDialog title={title} trigger="Edit" variant="outline" size="sm" side>
+        {form}
+      </FormDialog>
+    );
+    const screen = (path: string, name: string) => (
+      <Button asChild variant="outline" size="sm">
+        <GuardedLink href={`/projects/${id}/${path}`}>{name}</GuardedLink>
+      </Button>
+    );
+    switch (key) {
+      case "clientName":
+      case "preferredCommunication":
+        return dialog("Edit client", (close) => <ClientForm client={client.data} onSaved={close} />);
+      case "bookTitle":
+      case "genre":
+        return dialog("Edit project", (close) => (
+          <ProjectForm project={project.data} hasPlans={hasPlans} onSaved={close} />
+        ));
+      case "packagePurchased":
+        return screen("plans", "Plans");
+      case "coverForm":
+        return screen("briefs", "Briefs");
+      default:
+        return (
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label={`${verb} below: ${label}`}
+            onClick={() => jumpTo(key)}
+          >
+            {verb} below
+          </Button>
+        );
+    }
+  }
 
   return (
-    <div className="grid gap-8">
+    <div className="flex flex-col gap-6">
       <ProjectHeading project={project.data} />
       <FormError error={project.error ?? client.error ?? plans.error ?? handoff.error} />
 
-      <section aria-labelledby="checklist-heading" className="grid gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="grid gap-1">
-            <h2 id="checklist-heading" className="flex items-center gap-2 text-lg font-semibold">
-              Sales handoff
-              <Badge variant={status === "confirmed" ? "default" : "secondary"}>
-                {status === "confirmed" ? "Confirmed" : "Not confirmed"}
-              </Badge>
-            </h2>
+      <Section
+        title="Sales handoff"
+        actions={
+          confirmed ? (
+            <ToneBadge tone="done" icon={CircleCheck}>
+              Confirmed
+            </ToneBadge>
+          ) : (
+            <ToneBadge tone="idle" icon={CircleDashed}>
+              Not confirmed
+            </ToneBadge>
+          )
+        }
+      >
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-lg border bg-background p-4">
+          <ProgressRing done={answered} total={fields.length} />
+          <div className="flex min-w-0 flex-1 basis-56 flex-col gap-0.5">
+            <p className="font-semibold">
+              {missing.length === 0
+                ? "All eleven fields are answered."
+                : `${missing.length} of ${fields.length} fields still missing.`}
+            </p>
             <p className="text-sm text-muted-foreground">
-              {status === "confirmed" && confirmedAt
+              {confirmed && confirmedAt
                 ? `Confirmed by ${confirmedBy} on ${formatDateTime(confirmedAt, props.timeZone)}.`
                 : missing.length === 0
-                  ? "All eleven fields are answered."
-                  : `${missing.length} of ${fields.length} fields still missing.`}
+                  ? "Check them over, then confirm the handoff."
+                  : "It can be confirmed once every field is answered."}
             </p>
           </div>
-          {status !== "confirmed" && (
-            <Button
-              disabled={missing.length > 0 || confirm.isPending}
+          {!confirmed && (
+            <SubmitButton
+              type="button"
+              pending={confirm.isPending}
+              disabled={missing.length > 0}
+              pendingLabel="Confirming…"
               onClick={() => confirm.mutate()}
             >
               Confirm handoff
-            </Button>
+            </SubmitButton>
           )}
         </div>
         <FormError error={confirm.error} />
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Field</TableHead>
-              <TableHead>Answer</TableHead>
-              <TableHead>
-                <span className="sr-only">Where to change it</span>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {fields.map((field) => (
-              <TableRow key={field.key}>
-                <TableCell className="font-medium">{field.label}</TableCell>
-                <TableCell className="whitespace-normal">
-                  {field.value ?? <Badge variant="destructive">Missing</Badge>}
-                </TableCell>
-                <TableCell className="text-right">{fix[field.key]}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </section>
+        <ul aria-label="The eleven fields" className="divide-y">
+          {fields.map((field) => (
+            <li
+              key={field.key}
+              className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 py-3 text-sm first:pt-0 last:pb-0"
+            >
+              {field.value ? (
+                <CircleCheck aria-hidden="true" className="size-5 text-done" />
+              ) : (
+                <CircleDashed aria-hidden="true" className="size-5 text-destructive" />
+              )}
+              <div className="grid min-w-0 gap-x-4 gap-y-1 md:grid-cols-[15rem_minmax(0,1fr)]">
+                <span className="font-semibold">{field.label}</span>
+                <span className="min-w-0 break-words whitespace-pre-wrap">
+                  {field.value ?? <ProblemBadge>Missing</ProblemBadge>}
+                </span>
+              </div>
+              {change(field)}
+            </li>
+          ))}
+        </ul>
+      </Section>
 
-      <section aria-labelledby="sales-heading" className="grid gap-3">
-        <h2 id="sales-heading" className="text-lg font-semibold">
-          From front sales
-        </h2>
+      <Section title="From front sales">
         {/* Rendered in the browser only, because the call time is shown in its time zone. */}
-        {inBrowser && <HandoffForm handoff={handoff.data} />}
-      </section>
+        {inBrowser ? <HandoffForm handoff={handoff.data} /> : <Skeleton className="h-96" />}
+      </Section>
     </div>
   );
 }

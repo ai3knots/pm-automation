@@ -52,6 +52,87 @@ const field = (
 const need = { required: true };
 const categories = optionsFrom(BOOK_CATEGORIES, BOOK_CATEGORY_LABELS);
 
+/** How each brief's questions are grouped on screen. Every question is in one group. */
+export const BRIEF_SECTIONS: Record<BriefType, { title: string; keys: string[] }[]> = {
+  editing_proofreading: [
+    { title: "Author and book", keys: ["authorName", "contactEmail", "bookDescription", "wordCount"] },
+    {
+      title: "The editing wanted",
+      keys: [
+        "serviceTypes",
+        "serviceTypesOther",
+        "deadline",
+        "previouslyEdited",
+        "focusAreas",
+        "wantsContentFeedback",
+        "additionalRequirements",
+      ],
+    },
+    {
+      title: "The manuscript",
+      keys: ["majorPlotPoints", "contentWarnings", "characterNotes", "styleGuide", "areasToEdit"],
+    },
+  ],
+  formatting_publishing: [
+    {
+      title: "Author and book",
+      keys: ["title", "subtitle", "authorName", "contactEmail", "contributors", "category", "bookDescription"],
+    },
+    {
+      title: "Publishing",
+      keys: [
+        "platforms",
+        "formats",
+        "trimSizes",
+        "trimSizeOther",
+        "hasPublishingAccount",
+        "existingAccountPlatforms",
+        "ownsPublishingRights",
+        "manuscriptFinalized",
+      ],
+    },
+    {
+      title: "The listing",
+      keys: [
+        "keywords",
+        "publishingCategories",
+        "isbnEbook",
+        "isbnPaperback",
+        "isbnHardcover",
+        "imprintName",
+        "ebookPrice",
+        "printPrice",
+      ],
+    },
+    {
+      title: "Layout and design",
+      keys: [
+        "formattingInstructions",
+        "specialElements",
+        "spacingPreferences",
+        "citationNeeds",
+        "designElements",
+        "imagePlacement",
+        "footnoteNeeds",
+        "fontPreferences",
+        "colorOrBlackAndWhite",
+      ],
+    },
+  ],
+  cover_design: [
+    {
+      title: "Author and book",
+      keys: ["title", "subtitle", "authorName", "contactEmail", "category", "isbnAnswer"],
+    },
+    { title: "The cover", keys: ["trimSizes", "concept", "backCoverText", "styleCategory", "styleOther"] },
+    { title: "About the book", keys: ["aboutBook", "keywords"] },
+  ],
+  illustration: [
+    { title: "Author and book", keys: ["contactEmail", "title", "authorName"] },
+    { title: "The illustrations", keys: ["sizes", "concept", "keywords", "styleCategory"] },
+  ],
+};
+
 export const BRIEF_FIELDS: Record<BriefType, BriefField[]> = {
   editing_proofreading: [
     field("authorName", "Name of the author", "text", need),

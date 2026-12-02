@@ -3,22 +3,25 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { FormError, SelectField, TextField } from "@/components/form-fields";
-import { Button } from "@/components/ui/button";
+import { FormError, SelectField, SubmitButton, TextField } from "@/components/form-fields";
+import { FieldGroup } from "@/components/ui/field";
 import { api } from "@/lib/api";
 import { changedFields } from "@/lib/forms";
-import { BRIEF_STATUSES, BRIEF_STATUS_LABELS, type BriefType } from "@/lib/intake";
+import { BRIEF_STATUSES, BRIEF_STATUS_LABELS, type BriefStatus, type BriefType } from "@/lib/intake";
 import type { BriefDto } from "@/lib/intake-types";
 
 export function BriefStatusForm({
   projectId,
   type,
   brief,
+  suggest,
   onSaved,
 }: {
   projectId: string;
   type: BriefType;
   brief?: BriefDto;
+  /** The status this form was opened to record, chosen already. */
+  suggest?: BriefStatus;
   onSaved: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -27,7 +30,10 @@ export function BriefStatusForm({
     sentOn: brief?.sentOn ?? "",
     submittedOn: brief?.submittedOn ?? "",
   });
-  const [values, setValues] = useState<Record<keyof typeof initial, string>>(initial);
+  const [values, setValues] = useState<Record<keyof typeof initial, string>>(() => ({
+    ...initial,
+    status: suggest ?? initial.status,
+  }));
 
   const save = useMutation({
     mutationFn: () => {
@@ -42,6 +48,7 @@ export function BriefStatusForm({
         },
       });
     },
+    meta: { success: "Brief status saved" },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["projects"] });
       onSaved();
@@ -58,28 +65,27 @@ export function BriefStatusForm({
 
   return (
     <form
-      className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault();
         save.mutate();
       }}
     >
-      <SelectField
-        label="Brief status"
-        options={BRIEF_STATUSES.map((value) => ({ value, label: BRIEF_STATUS_LABELS[value] }))}
-        {...field("status")}
-      />
-      <div className="grid gap-4 sm:grid-cols-2">
-        <TextField label="Sent on" type="date" {...field("sentOn")} />
-        <TextField label="Submitted on" type="date" {...field("submittedOn")} />
-      </div>
-      <p className="text-xs text-muted-foreground">
-        Left blank, the date is filled in with today when you move the brief to Sent or Submitted.
-      </p>
-      <FormError error={save.error} />
-      <Button type="submit" disabled={save.isPending}>
-        {save.isPending ? "Saving…" : "Save status"}
-      </Button>
+      <FieldGroup className="gap-4">
+        <SelectField
+          label="Brief status"
+          options={BRIEF_STATUSES.map((value) => ({ value, label: BRIEF_STATUS_LABELS[value] }))}
+          {...field("status")}
+        />
+        <div className="grid gap-4 sm:grid-cols-2">
+          <TextField label="Sent on" type="date" {...field("sentOn")} />
+          <TextField label="Submitted on" type="date" {...field("submittedOn")} />
+        </div>
+        <p className="text-sm text-muted-foreground">
+          Left blank, the date is filled in with today when you move the brief to Sent or Submitted.
+        </p>
+        <FormError error={save.error} />
+        <SubmitButton pending={save.isPending}>Save status</SubmitButton>
+      </FieldGroup>
     </form>
   );
 }

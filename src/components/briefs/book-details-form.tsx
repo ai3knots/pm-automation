@@ -1,19 +1,14 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
 
-import {
-  CheckboxGroup,
-  FormError,
-  SelectField,
-  TextAreaField,
-  TextField,
-} from "@/components/form-fields";
+import { CheckboxGroup, SelectField, TextAreaField, TextField } from "@/components/form-fields";
+import { SaveBar } from "@/components/layout/save-bar";
 import { SensitiveWarning } from "@/components/sensitive-warning";
-import { Button } from "@/components/ui/button";
+import { FieldLegend, FieldSet } from "@/components/ui/field";
 import { api } from "@/lib/api";
 import { optionsFrom } from "@/lib/brief-fields";
+import { useDraft } from "@/lib/draft";
 import {
   BOOK_CATEGORIES,
   BOOK_CATEGORY_LABELS,
@@ -26,6 +21,8 @@ import {
 } from "@/lib/intake";
 import type { BookDetailsDto } from "@/lib/intake-types";
 import { parseDollars, toDollars } from "@/lib/money";
+import { useUnsavedWarning } from "@/lib/unsaved";
+import { cn } from "@/lib/utils";
 
 const TEXT = [
   "subtitle",
@@ -63,10 +60,13 @@ function toValues(details: BookDetailsDto | null): Values {
 }
 
 /** Only the fields that changed, in the shape the API expects. */
-function toChanges(values: Values, initial: Values) {
-  const changed = (key: keyof Values) => String(values[key]) !== String(initial[key]);
+function toChanges(values: Values, saved: Values) {
+  const changed = (key: keyof Values) => String(values[key]) !== String(saved[key]);
   const lines = (text: string, separator: RegExp) => {
-    const list = text.split(separator).map((line) => line.trim()).filter(Boolean);
+    const list = text
+      .split(separator)
+      .map((line) => line.trim())
+      .filter(Boolean);
     return list.length > 0 ? list : null;
   };
   return Object.fromEntries([
@@ -84,139 +84,199 @@ function toChanges(values: Values, initial: Values) {
   ]);
 }
 
+function Group({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <FieldSet className="gap-4 border-t pt-4">
+      <FieldLegend className="float-left w-full font-heading font-semibold">{title}</FieldLegend>
+      {children}
+    </FieldSet>
+  );
+}
+
+/** Points out a detail a brief has just filled. */
+function Detail({ filled, children }: { filled: boolean; children: React.ReactNode }) {
+  return (
+    <div className={cn("min-w-0", filled && "rounded-lg bg-done-surface p-3")}>
+      {children}
+      {filled && <p className="mt-1.5 text-xs text-done">Filled from the brief</p>}
+    </div>
+  );
+}
+
 export function BookDetailsForm({
   projectId,
   details,
+  filled,
 }: {
   projectId: string;
   details: BookDetailsDto | null;
+  /** Details a brief has just filled. */
+  filled: string[];
 }) {
   const queryClient = useQueryClient();
-  // What was last saved, to tell which fields this person changed.
-  const [initial, setInitial] = useState(() => toValues(details));
-  const [values, setValues] = useState(initial);
-
-  // When the saved details change (a brief was copied in, say), show the new
-  // values, but keep anything typed here and not yet saved.
-  const latest = toValues(details);
-  const [seen, setSeen] = useState(() => JSON.stringify(latest));
-  if (JSON.stringify(latest) !== seen) {
-    setSeen(JSON.stringify(latest));
-    setValues(
-      Object.fromEntries(
-        Object.entries(values).map(([key, value]) => {
-          const name = key as keyof Values;
-          return [key, String(value) === String(initial[name]) ? latest[name] : value];
-        }),
-      ) as Values,
-    );
-    setInitial(latest);
-  }
+  const draft = useDraft(toValues(details));
+  useUnsavedWarning(draft.dirty);
 
   const save = useMutation({
-    mutationFn: async () =>
+    mutationFn: async (values: Values) =>
       api(`/projects/${projectId}/book-details`, {
         method: "PATCH",
-        body: toChanges(values, initial),
+        body: toChanges(values, draft.saved),
       }),
-    onSuccess: async () => {
-      setInitial(values);
+    onSuccess: async (_data, sent) => {
+      draft.accept(sent);
       await queryClient.invalidateQueries({ queryKey: ["projects"] });
     },
   });
 
   function set<K extends keyof Values>(key: K, value: Values[K]) {
     save.reset();
-    setValues((current) => ({ ...current, [key]: value }));
+    draft.set(key, value);
   }
   const text = (key: Exclude<keyof Values, (typeof CHOICES)[number]>) => ({
-    value: values[key],
+    value: draft.values[key],
     onChange: (value: string) => set(key, value),
   });
   const choices = (key: (typeof CHOICES)[number]) => ({
-    value: values[key],
+    value: draft.values[key],
     onChange: (value: string[]) => set(key, value),
   });
+  const was = (name: keyof BookDetailsDto) => filled.includes(name);
 
   return (
     <form
-      className="grid max-w-2xl gap-4"
+      className="flex flex-col gap-5"
       onSubmit={(event) => {
         event.preventDefault();
-        save.mutate();
+        save.mutate(draft.values);
       }}
     >
-      <div className="grid gap-4 sm:grid-cols-2">
-        <TextField label="Subtitle" {...text("subtitle")} />
-        <TextField label="Author or pen name" {...text("authorName")} />
-      </div>
-      <TextAreaField label="Other contributors" {...text("contributors")} />
-      <SelectField
-        label="Category"
-        noneLabel="Not confirmed"
-        options={optionsFrom(BOOK_CATEGORIES, BOOK_CATEGORY_LABELS)}
-        {...text("category")}
-      />
-      <TextAreaField label="Book description" {...text("description")} />
-      <TextAreaField label="Keywords (one per line)" {...text("keywords")} />
-      <TextAreaField
-        label="Publishing categories (up to 3, one per line)"
-        {...text("publishingCategories")}
-      />
-      <CheckboxGroup
-        label="Formats"
-        options={optionsFrom(BOOK_FORMATS, BOOK_FORMAT_LABELS)}
-        {...choices("formats")}
-      />
-      <CheckboxGroup
-        label="Target platforms"
-        options={optionsFrom(PUBLISHING_PLATFORMS, PUBLISHING_PLATFORM_LABELS)}
-        {...choices("platforms")}
-      />
-      <CheckboxGroup
-        label="Trim sizes"
-        options={optionsFrom(TRIM_SIZES, trimSizeLabel)}
-        {...choices("trimSizes")}
-      />
-      <TextField label="Other trim size" {...text("trimSizeOther")} />
-      <div className="grid gap-4 sm:grid-cols-2">
-        <TextField label="ISBN: eBook" {...text("isbnEbook")} />
-        <TextField label="ISBN: paperback" {...text("isbnPaperback")} />
-        <TextField label="ISBN: hardcover" {...text("isbnHardcover")} />
-        <TextField label="Imprint name" {...text("imprintName")} />
-        <TextField label="eBook price in dollars" inputMode="decimal" {...text("ebookPriceCents")} />
-        <TextField
-          label="Paperback price in dollars"
-          inputMode="decimal"
-          {...text("paperbackPriceCents")}
-        />
-        <TextField
-          label="Hardcover price in dollars"
-          inputMode="decimal"
-          {...text("hardcoverPriceCents")}
-        />
-      </div>
-      <SelectField
-        label="Client owns copyright and publishing rights?"
-        noneLabel="Not confirmed"
-        options={[
-          { value: "yes", label: "Yes" },
-          { value: "no", label: "No" },
-        ]}
-        {...text("rights")}
-      />
       <SensitiveWarning />
-      <FormError error={save.error} />
-      <div className="flex items-center gap-3">
-        <Button type="submit" disabled={save.isPending}>
-          {save.isPending ? "Saving…" : "Save book details"}
-        </Button>
-        {save.isSuccess && (
-          <span role="status" className="text-sm text-muted-foreground">
-            Book details saved
-          </span>
-        )}
-      </div>
+      <Group title="The book">
+        <div className="grid items-start gap-4 sm:grid-cols-2">
+          <Detail filled={was("subtitle")}>
+            <TextField label="Subtitle" {...text("subtitle")} />
+          </Detail>
+          <Detail filled={was("authorName")}>
+            <TextField label="Author or pen name" {...text("authorName")} />
+          </Detail>
+        </div>
+        <Detail filled={was("contributors")}>
+          <TextAreaField label="Other contributors" {...text("contributors")} />
+        </Detail>
+        <Detail filled={was("category")}>
+          <SelectField
+            label="Category"
+            noneLabel="Not confirmed"
+            options={optionsFrom(BOOK_CATEGORIES, BOOK_CATEGORY_LABELS)}
+            {...text("category")}
+          />
+        </Detail>
+        <Detail filled={was("description")}>
+          <TextAreaField label="Book description" {...text("description")} />
+        </Detail>
+      </Group>
+
+      <Group title="How readers find it">
+        <div className="grid items-start gap-4 sm:grid-cols-2">
+          <Detail filled={was("keywords")}>
+            <TextAreaField label="Keywords (one per line)" {...text("keywords")} />
+          </Detail>
+          <Detail filled={was("publishingCategories")}>
+            <TextAreaField
+              label="Publishing categories (up to 3, one per line)"
+              {...text("publishingCategories")}
+            />
+          </Detail>
+        </div>
+      </Group>
+
+      <Group title="Formats and where it sells">
+        <Detail filled={was("formats")}>
+          <CheckboxGroup
+            label="Formats"
+            options={optionsFrom(BOOK_FORMATS, BOOK_FORMAT_LABELS)}
+            {...choices("formats")}
+          />
+        </Detail>
+        <Detail filled={was("platforms")}>
+          <CheckboxGroup
+            label="Target platforms"
+            options={optionsFrom(PUBLISHING_PLATFORMS, PUBLISHING_PLATFORM_LABELS)}
+            {...choices("platforms")}
+          />
+        </Detail>
+        <Detail filled={was("trimSizes")}>
+          <CheckboxGroup
+            label="Trim sizes"
+            options={optionsFrom(TRIM_SIZES, trimSizeLabel)}
+            {...choices("trimSizes")}
+          />
+        </Detail>
+        <Detail filled={was("trimSizeOther")}>
+          <TextField label="Other trim size" {...text("trimSizeOther")} />
+        </Detail>
+      </Group>
+
+      <Group title="ISBNs, imprint and prices">
+        <div className="grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <Detail filled={was("isbnEbook")}>
+            <TextField label="ISBN: eBook" {...text("isbnEbook")} />
+          </Detail>
+          <Detail filled={was("isbnPaperback")}>
+            <TextField label="ISBN: paperback" {...text("isbnPaperback")} />
+          </Detail>
+          <Detail filled={was("isbnHardcover")}>
+            <TextField label="ISBN: hardcover" {...text("isbnHardcover")} />
+          </Detail>
+          <Detail filled={was("ebookPriceCents")}>
+            <TextField
+              label="eBook price in dollars"
+              inputMode="decimal"
+              {...text("ebookPriceCents")}
+            />
+          </Detail>
+          <Detail filled={was("paperbackPriceCents")}>
+            <TextField
+              label="Paperback price in dollars"
+              inputMode="decimal"
+              {...text("paperbackPriceCents")}
+            />
+          </Detail>
+          <Detail filled={was("hardcoverPriceCents")}>
+            <TextField
+              label="Hardcover price in dollars"
+              inputMode="decimal"
+              {...text("hardcoverPriceCents")}
+            />
+          </Detail>
+          <Detail filled={was("imprintName")}>
+            <TextField label="Imprint name" {...text("imprintName")} />
+          </Detail>
+        </div>
+      </Group>
+
+      <Group title="Rights">
+        <Detail filled={was("ownsPublishingRights")}>
+          <SelectField
+            label="Client owns copyright and publishing rights?"
+            noneLabel="Not confirmed"
+            options={[
+              { value: "yes", label: "Yes" },
+              { value: "no", label: "No" },
+            ]}
+            {...text("rights")}
+          />
+        </Detail>
+      </Group>
+
+      <SaveBar
+        label="Save book details"
+        dirty={draft.dirty}
+        pending={save.isPending}
+        error={save.error}
+        saved={save.isSuccess ? "Book details saved" : null}
+      />
     </form>
   );
 }

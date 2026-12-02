@@ -441,50 +441,78 @@ try {
   await tabs.getByRole("link", { name: "Briefs & book" }).click();
   await page.waitForURL("**/briefs");
   await page.waitForLoadState("networkidle");
-  const coverBrief = page.getByRole("row", { name: /Book Cover Design Brief/ });
+  const briefRow = (name) => page.getByRole("listitem", { name, exact: true });
+  const coverBrief = briefRow("Book Cover Design Brief");
   await coverBrief.getByText("Not sent").waitFor();
-  async function setBrief(status) {
-    await coverBrief.getByRole("button", { name: "Status" }).click();
-    dialog = page.getByRole("dialog");
-    await choose(dialog, "Brief status", status);
-    await dialog.getByRole("button", { name: "Save status" }).click();
-  }
-  await setBrief("Sent");
+  await coverBrief.getByRole("button", { name: "Mark as sent" }).click();
+  dialog = page.getByRole("dialog");
+  check("the suggested step opens with its status already chosen",
+    (await dialog.getByLabel("Brief status", { exact: true }).innerText()).trim() === "Sent");
+  await dialog.getByRole("button", { name: "Save status" }).click();
   await dialog.waitFor({ state: "hidden" });
   await coverBrief.getByText("Sent", { exact: true }).waitFor();
   await coverBrief.getByText(shown(0)).waitFor();
   check("a plan's briefs are tracked, and sending one dates it", true);
+  await coverBrief.getByRole("button", { name: "Mark as submitted" }).waitFor();
+  const untracked = briefRow("Illustrations Brief");
+  await untracked.getByText("Not tracked").waitFor();
+  check("a brief no plan asks for suggests no step",
+    (await untracked.getByRole("button", { name: /^Mark as/ }).count()) === 0);
+  async function setBrief(status) {
+    await coverBrief.getByRole("button", { name: "Status", exact: true }).click();
+    dialog = page.getByRole("dialog");
+    await choose(dialog, "Brief status", status);
+    await dialog.getByRole("button", { name: "Save status" }).click();
+  }
   await setBrief("Accepted");
   await dialog.getByRole("alert").filter({ hasText: /Cannot accept yet/ }).waitFor();
   check("a brief cannot be accepted without its required answers", true);
   await discard(dialog);
 
-  await coverBrief.getByRole("button", { name: "Answers" }).click();
-  dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Name of the author *").fill("A. Author");
-  await dialog.getByLabel("Email address *").fill("author@example.com");
-  await choose(dialog, "Fiction or non-fiction *", "Fiction");
-  await dialog.getByLabel("Has an ISBN, or needs one? *").fill("Needs one");
-  await dialog.getByRole("checkbox", { name: "6 × 9 in" }).click();
-  await dialog.getByLabel("Cover concept to follow *").fill("A lantern at dusk");
-  await dialog.getByLabel("What the book is about *").fill("A journey");
-  await dialog.getByLabel("Keywords (7, one per line) *").fill("lantern, forest");
-  await choose(dialog, "Cover style *", "Collage");
-  await dialog.getByRole("button", { name: "Save answers" }).click();
-  await dialog.waitFor({ state: "hidden" });
-  await coverBrief.getByText("9 of 13").waitFor();
+  await coverBrief.getByRole("link", { name: "Answers", exact: true }).click();
+  await page.waitForURL("**/briefs/cover_design");
+  await page.waitForLoadState("networkidle");
+  const main = page.getByRole("main");
+  const progress = page.getByRole("region", { name: "Progress" });
+  await progress.getByText("0 of 13 answered").waitFor();
+  await progress.getByRole("button", { name: "Cover concept to follow" }).click();
+  check("a missing answer can be jumped to",
+    await main.getByLabel("Cover concept to follow *").evaluate((el) => el === document.activeElement));
+  await main.getByLabel("Name of the author *").fill("A. Author");
+  await main.getByLabel("Email address *").fill("author@example.com");
+  await choose(main, "Fiction or non-fiction *", "Fiction");
+  await main.getByLabel("Has an ISBN, or needs one? *").fill("Needs one");
+  await main.getByRole("checkbox", { name: "6 × 9 in" }).click();
+  await main.getByLabel("Cover concept to follow *").fill("A lantern at dusk");
+  await main.getByLabel("What the book is about *").fill("A journey");
+  await main.getByLabel("Keywords (7, one per line) *").fill("lantern, forest");
+  await choose(main, "Cover style *", "Collage");
+  await progress.getByText("9 of 13 answered").waitFor();
+  await progress.getByText("Everything needed to accept it is answered.").waitFor();
+  check("progress follows the answers as they are typed", true);
+  let warned = "";
+  page.once("dialog", (d) => { warned = d.message(); d.dismiss(); });
+  await tabs.getByRole("link", { name: "Briefs & book" }).click();
+  check("leaving unsaved answers asks first, and stays",
+    warned !== "" && page.url().endsWith("/briefs/cover_design"), warned);
+  await main.getByRole("button", { name: "Save answers" }).click();
+  await main.getByRole("status").filter({ hasText: "Answers saved" }).waitFor();
+  await page.screenshot({ path: `${shots}/brief-answers.png`, fullPage: true });
+  await tabs.getByRole("link", { name: "Briefs & book" }).click();
+  await page.waitForURL("**/briefs");
+  await coverBrief.getByText("9 of 13 answered").waitFor();
   await setBrief("Accepted");
   await dialog.waitFor({ state: "hidden" });
-  await coverBrief.getByText("Accepted").waitFor();
+  await coverBrief.getByText("Accepted", { exact: true }).waitFor();
   check("answers are saved and the brief is accepted", true);
-  await page.getByRole("row", { name: /Formatting and Publishing Brief/ })
-    .getByRole("button", { name: "Answers" }).click();
-  dialog = page.getByRole("dialog");
-  await dialog.getByText(/Do not copy any of those/).waitFor();
+  await briefRow("Formatting and Publishing Brief")
+    .getByRole("link", { name: "Answers", exact: true }).click();
+  await page.waitForURL("**/briefs/formatting_publishing");
+  await main.getByText(/Do not copy any of those/).waitFor();
   check("the formatting brief has no password, birth date or address field",
-    (await dialog.getByLabel(/password|birth|address line|postal/i).count()) === 0);
-  await page.keyboard.press("Escape");
-  await dialog.waitFor({ state: "hidden" });
+    (await main.getByLabel(/password|birth|address line|postal/i).count()) === 0);
+  await tabs.getByRole("link", { name: "Briefs & book" }).click();
+  await page.waitForURL("**/briefs");
 
   const book = page.getByRole("region", { name: "Book details" });
   await book.getByLabel("Subtitle").fill("typed but not saved");
@@ -498,12 +526,19 @@ try {
     (await book.getByLabel("Author or pen name").inputValue()) === "A. Author" &&
     (await book.getByRole("checkbox", { name: "6 × 9 in" }).isChecked()) &&
     (await book.getByLabel("Subtitle").inputValue()) === "typed but not saved");
+  check("the details just filled are pointed out",
+    (await book.getByText("Filled from the brief", { exact: true }).count()) === 4);
   await coverBrief.getByRole("button", { name: "Fill details" }).click();
   dialog = page.getByRole("dialog");
   await dialog.getByText(/Nothing: no empty detail/).waitFor();
   check("filling again has nothing left to do", await dialog.getByRole("button", { name: "Fill 0 empty fields" }).isDisabled());
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
+  warned = "";
+  page.once("dialog", (d) => { warned = d.message(); d.dismiss(); });
+  await go("Clients");
+  check("leaving unsaved book details asks first, and stays",
+    warned !== "" && page.url().endsWith("/briefs"), warned);
   await book.getByLabel("Subtitle").fill("A Subtitle");
   await book.getByRole("checkbox", { name: "Hardcover", exact: true }).click();
   await book.getByRole("checkbox", { name: "Amazon KDP" }).click();
@@ -521,20 +556,27 @@ try {
   await tabs.getByRole("link", { name: "Handoff" }).click();
   await page.waitForURL("**/handoff");
   await page.waitForLoadState("networkidle");
+  const eleven = page.getByRole("list", { name: "The eleven fields" });
+  /** A line of the checklist, found by the label it starts with. */
+  const line = (pattern) => eleven.getByRole("listitem").filter({ hasText: pattern });
   const confirmButton = page.getByRole("button", { name: "Confirm handoff" });
-  check("an incomplete handoff cannot be confirmed", await confirmButton.isDisabled());
-  await page.getByRole("row", { name: /^Genre/ }).getByRole("button", { name: "Edit" }).click();
+  check("an incomplete handoff cannot be confirmed",
+    (await confirmButton.isDisabled()) && (await eleven.getByRole("listitem").count()) === 11);
+  await line(/^Genre/).getByRole("button", { name: "Edit" }).click();
   dialog = page.getByRole("dialog");
   await dialog.getByLabel("Genre").fill("Fantasy");
   await dialog.getByRole("button", { name: "Save changes" }).click();
   await dialog.waitFor({ state: "hidden" });
-  await page.getByRole("row", { name: /^Preferred Communication/ }).getByRole("button", { name: "Edit" }).click();
+  await line(/^Preferred Communication/).getByRole("button", { name: "Edit" }).click();
   dialog = page.getByRole("dialog");
   await dialog.getByLabel("Preferred channel").fill("Email");
   await dialog.getByRole("button", { name: "Save changes" }).click();
   await dialog.waitFor({ state: "hidden" });
 
   const sales = page.getByRole("region", { name: "From front sales" });
+  await line(/^Client Expectations/).getByRole("button", { name: "Add below: Client Expectations" }).click();
+  check("a missing sales field takes you to its question",
+    await sales.getByLabel("Client expectations").evaluate((el) => el === document.activeElement));
   await choose(sales, "Manuscript status", "Complete, not edited");
   await sales.getByLabel("Word count").fill("48000");
   await sales.getByLabel("Client expectations").fill("Published before March");
@@ -542,14 +584,17 @@ try {
   await sales.getByLabel(/Potential future requirements \(one/).fill("A second book");
   await sales.getByLabel(/Welcome call time/).fill("2026-12-03T18:00");
   await sales.getByRole("button", { name: "Save handoff" }).click();
+  await sales.getByRole("status").filter({ hasText: "Handoff saved" }).waitFor();
   await page.getByText("All eleven fields are answered.").waitFor();
   check("the handoff checklist fills in from every screen",
-    (await page.getByRole("row", { name: /^Package Purchased.*Silver.*Global/ }).count()) === 1 &&
-    (await page.getByRole("row", { name: /^Cover Form.*Accepted/ }).count()) === 1 &&
-    (await page.getByRole("row", { name: /^Promises Made.*None/ }).count()) === 1);
+    (await line(/^Package Purchased.*Silver.*Global/).count()) === 1 &&
+    (await line(/^Cover Form.*Accepted/).count()) === 1 &&
+    (await line(/^Promises Made.*None/).count()) === 1);
   await confirmButton.click();
   await page.getByText(/Confirmed by Test Admin on/).waitFor();
   check("a complete handoff is confirmed", true);
+  await sales.getByText(/Saving a change here means it has to be confirmed again/).waitFor();
+  check("a confirmed handoff says that saving a change reopens it", true);
   await page.screenshot({ path: `${shots}/handoff.png`, fullPage: true });
   await page.reload();
   await page.waitForLoadState("networkidle");
@@ -558,7 +603,8 @@ try {
   await sales.getByRole("checkbox", { name: "No promises were made" }).click();
   await sales.getByLabel(/Promises made during the sale/).fill("Cover concept within 7 days");
   await sales.getByRole("button", { name: "Save handoff" }).click();
-  await page.getByText("All eleven fields are answered.").waitFor();
+  await confirmButton.waitFor();
+  await line(/^Promises Made.*Cover concept within 7 days/).waitFor();
   check("changing a confirmed handoff reopens it", await confirmButton.isEnabled());
 
   // ---- Version history ----

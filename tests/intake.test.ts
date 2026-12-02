@@ -2,7 +2,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { Db } from "../src/db/client";
-import { BRIEF_FIELDS } from "../src/lib/brief-fields";
+import { BRIEF_FIELDS, BRIEF_SECTIONS } from "../src/lib/brief-fields";
+import { nextBriefStep } from "../src/lib/brief-progress";
 import { PLAN_CATALOG, PLAN_CODES } from "../src/lib/catalog";
 import { HANDOFF_FIELDS } from "../src/lib/handoff";
 import { BRIEF_TYPES } from "../src/lib/intake";
@@ -59,6 +60,35 @@ describe("brief screens", () => {
       Object.keys(BRIEF_ANSWERS[type].shape).sort(),
     );
   });
+
+  it.each(BRIEF_TYPES)("put every %s question in exactly one section", (type) => {
+    expect(BRIEF_SECTIONS[type].flatMap((s) => s.keys).sort()).toEqual(
+      BRIEF_FIELDS[type].map((f) => f.key).sort(),
+    );
+  });
+
+  it("suggest accepting a returned brief only when the rules would allow it", () =>
+    rolledBack(async (db) => {
+      const { pm, project } = await addProject(db);
+      const save = (values: object) => saveBrief(db, pm, project.id, "illustration", values);
+      expect(nextBriefStep("illustration", undefined)).toBeNull();
+      const returned = await save({ status: "submitted", answers: { title: "T" } });
+      expect(nextBriefStep("illustration", returned)).toMatchObject({ kind: "answers" });
+      await expect(save({ status: "accepted" })).rejects.toThrow(/Missing/);
+
+      const complete = await save({
+        answers: {
+          contactEmail: "a@example.com",
+          title: "T",
+          authorName: "A",
+          sizes: ["8x8"],
+          concept: "C",
+          styleCategory: "Watercolour",
+        },
+      });
+      expect(nextBriefStep("illustration", complete)).toMatchObject({ status: "accepted" });
+      expect(await save({ status: "accepted" })).toMatchObject({ status: "accepted" });
+    }));
 });
 
 describe("briefs", () => {
