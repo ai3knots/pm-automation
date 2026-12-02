@@ -32,10 +32,17 @@ On Windows, `createdb` is in `C:\Program Files\PostgreSQL\16\bin`. pgAdmin can c
 | `npm run typecheck` | Type check |
 | `npm run test:db` | Test database guarantees, business rules and sign-in (uses the test database) |
 | `npm run test:e2e` | Walk through the app in a browser, then check every screen and open form (see below) |
+| `npm run db:seed:demo` | Fill your local database with rich demo data (see below) |
 | `npm run staff:create` | Create a staff account, or reset an existing one's password |
 | `npm run db:generate` | Create a migration after editing `src/db/schema.ts` |
 | `npm run db:migrate` | Apply migrations |
 | `npm run db:studio` | Browse the database |
+
+## Demo data
+
+`npm run db:seed:demo` adds invented clients, projects and history covering the states the screens can show. Run it after creating your admin account; with several admins, name yourself with `-- --owner you@example.com`. It also creates demo PM and account manager sign-ins and prints their password once (or uses `DEMO_PASSWORD`).
+
+It only runs against a database on this machine, only adds, saves all or nothing, and does nothing the second time. `-- --dry-run` shows the counts without saving. The timeline cannot be deleted, so removing demo data means restoring or recreating the database. Due dates are set around the day you run it. The data is in `scripts/demo-data.ts`.
 
 ## Browser checks
 

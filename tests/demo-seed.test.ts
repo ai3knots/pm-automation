@@ -1,0 +1,132 @@
+// The demo data has to keep working as the rules change, and keep covering the
+// states it is there to show.
+import { describe, expect, it } from "vitest";
+
+import { requireLocalDatabase, seedDemo } from "../scripts/demo-data";
+import type { Db } from "../src/db/client";
+import { briefs } from "../src/db/schema";
+import { DELIVERABLE_STATUSES, PROJECT_STAGES, PROJECT_STATES } from "../src/lib/domain";
+import { BRIEF_STATUSES } from "../src/lib/intake";
+import { needsYou } from "../src/lib/queue";
+import { listBoardDeliverables, listBoardProjects } from "../src/server/boards";
+import { getHandoff } from "../src/server/handoff";
+import { getMyWork } from "../src/server/my-work";
+import { listProjects } from "../src/server/projects";
+import { getProjectStatus } from "../src/server/status";
+import { listTimeline } from "../src/server/timeline";
+import { addStaff, password, setupTestDb } from "./helpers";
+
+const rolledBack = setupTestDb();
+const slow = 60_000;
+
+async function seeded(db: Db) {
+  const owner = await addStaff(db, "admin");
+  expect(await seedDemo(db, owner, password)).toBe(true);
+  return owner;
+}
+
+describe("demo data", () => {
+  it(
+    "fills both boards and My work",
+    () =>
+      rolledBack(async (db) => {
+        const owner = await seeded(db);
+
+        const projects = (await listBoardProjects(db, owner)).map((p) => p.project);
+        for (const stage of PROJECT_STAGES) expect(projects.map((p) => p.stage)).toContain(stage);
+        for (const state of PROJECT_STATES) expect(projects.map((p) => p.state)).toContain(state);
+
+        const cards = (await listBoardDeliverables(db, owner)).map((c) => c.deliverable);
+        for (const status of DELIVERABLE_STATUSES) {
+          expect(cards.map((d) => d.status)).toContain(status);
+        }
+        for (const review of [
+          "awaiting_review",
+          "ready_to_send",
+          "returned",
+          "sent",
+          "client_approved",
+          "client_changes",
+          "lapsed",
+        ]) {
+          expect(cards.map((d) => d.review)).toContain(review);
+        }
+        for (const waitingOn of ["team", "client"]) {
+          expect(cards.some((d) => d.overdue && d.waitingOn === waitingOn)).toBe(true);
+        }
+
+        const queue = needsYou(await getMyWork(db, owner));
+        expect(queue.some((i) => i.overdue)).toBe(true);
+        expect(queue.some((i) => i.dueToday)).toBe(true);
+        expect(queue.some((i) => i.kind === "task")).toBe(true);
+        expect(queue.some((i) => i.review === "awaiting_review")).toBe(true);
+        expect(queue.some((i) => i.review === "ready_to_send")).toBe(true);
+        expect(queue.some((i) => i.rounds)).toBe(true);
+
+        const mine = await listProjects(db, { mineFor: owner.id });
+        expect(mine.length).toBeGreaterThan(0);
+        expect(mine.length).toBeLessThan(projects.length);
+      }),
+    slow,
+  );
+
+  it(
+    "covers the briefs, handoffs and corrected timeline entries",
+    () =>
+      rolledBack(async (db) => {
+        const owner = await seeded(db);
+
+        const statuses = (await db.select({ status: briefs.status }).from(briefs)).map((b) => b.status);
+        for (const status of BRIEF_STATUSES) expect(statuses).toContain(status);
+
+        const projects = await listProjects(db, { mineFor: owner.id });
+        const named = (title: string) => projects.find((p) => p.bookTitle === title)!.id;
+        const confirmed = await getHandoff(db, named("Beneath the Banyan"));
+        expect(confirmed).toMatchObject({ status: "confirmed", missing: [] });
+        expect(await getHandoff(db, named("Salt and Cedar"))).toMatchObject({
+          status: "draft",
+          missing: [],
+        });
+        // Its plan is finished, which still counts as having been bought.
+        expect(await getHandoff(db, named("Orbit of Small Things"))).toMatchObject({
+          status: "confirmed",
+          missing: [],
+        });
+        const partial = await getHandoff(db, named("The Lighthouse Keeper’s Daughter"));
+        expect(partial.missing.length).toBeGreaterThan(0);
+
+        const banyan = named("Beneath the Banyan");
+        const corrected = (await listTimeline(db, banyan)).filter((e) => e.correctedById);
+        expect(corrected).toHaveLength(2);
+        const told = (await getProjectStatus(db, banyan)).recentClientSafeEntries.map((e) => e.id);
+        for (const entry of corrected) expect(told).not.toContain(entry.id);
+      }),
+    slow,
+  );
+
+  it(
+    "adds nothing the second time",
+    () =>
+      rolledBack(async (db) => {
+        const owner = await seeded(db);
+        const before = await listProjects(db);
+        expect(await seedDemo(db, owner, password)).toBe(false);
+        expect(await listProjects(db)).toHaveLength(before.length);
+      }),
+    slow,
+  );
+
+  it("needs an admin to own it", () =>
+    rolledBack(async (db) => {
+      const pm = await addStaff(db, "pm");
+      await expect(seedDemo(db, pm, password)).rejects.toThrow("admin");
+      expect(await listProjects(db, { mineFor: pm.id })).toHaveLength(0);
+    }));
+
+  it("goes only into a database on this machine", () => {
+    expect(requireLocalDatabase("postgres://u:p@localhost:5432/pm")).toBe("pm on localhost");
+    expect(() => requireLocalDatabase("postgres://u:p@db.example.com/pm")).toThrow("Refusing");
+    expect(() => requireLocalDatabase("postgres://u:p@localhost/pm", "production")).toThrow("Refusing");
+    expect(() => requireLocalDatabase(undefined)).toThrow("DATABASE_URL");
+  });
+});
