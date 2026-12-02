@@ -50,6 +50,8 @@ export async function listVersions(db: Db, deliverableId: string): Promise<Versi
         comment: e.comment,
         checks: e.checks,
         overrideReason: e.overrideReason,
+        channel: e.channel,
+        saidAt: e.saidAt?.toISOString() ?? null,
         ownWork: e.kind === "approved" && e.actorId === v.createdById,
       })),
       fixed: own.some(({ event }) => event.kind !== "submitted"),

@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   COVER_CHECKS,
   type CoverCheckKey,
+  DECISION_CHANNELS,
   DELIVERABLE_STATUSES,
   DELIVERABLE_TYPES,
   LOGGABLE_KINDS,
@@ -37,6 +38,14 @@ export const optionalDate = z
   .optional();
 
 const email = z.string().trim().toLowerCase().pipe(z.email("Enter a valid email address"));
+
+// Allows for a little difference between the browser's clock and the server's.
+const CLOCK_SKEW_MS = 5 * 60 * 1000;
+/** When something happened: never in the future. */
+const pastTime = z.iso
+  .datetime({ offset: true, error: "Enter a valid date and time" })
+  .transform((value) => new Date(value))
+  .refine((date) => date.getTime() <= Date.now() + CLOCK_SKEW_MS, "That time is in the future");
 
 export const clientCreate = z.strictObject({
   name: requiredText("Name"),
@@ -121,6 +130,13 @@ const coverChecks = z.strictObject(
 );
 // The version the person was looking at, so nobody decides on one they have not seen.
 const seen = { version: z.number().int().min(1) };
+const clientSaid = {
+  channel: z.enum(DECISION_CHANNELS, "Say how the client told you"),
+  // Left out means now.
+  saidAt: pastTime.optional(),
+};
+const reason = (message: string) =>
+  z.string(message).trim().min(1, message).max(2000, "Text is too long");
 export const reviewAction = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("submit"), ...seen }),
   z.strictObject({
@@ -133,13 +149,32 @@ export const reviewAction = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("return"),
     ...seen,
-    comment: z.string().trim().min(1, "Say what needs fixing").max(2000, "Text is too long"),
+    comment: reason("Say what needs fixing"),
   }),
   z.strictObject({
     action: z.literal("send"),
     ...seen,
     dueDate: optionalDate,
     clientNextStep: optionalText,
+  }),
+  z.strictObject({
+    action: z.literal("client_approve"),
+    ...seen,
+    ...clientSaid,
+    comment: optionalTextUpTo(2000),
+  }),
+  z.strictObject({
+    action: z.literal("client_changes"),
+    ...seen,
+    ...clientSaid,
+    comment: reason("Say what they asked for"),
+    dueDate: optionalDate,
+    clientNextStep: optionalText,
+  }),
+  z.strictObject({
+    action: z.literal("client_withdraw"),
+    ...seen,
+    comment: reason("Say why it is being withdrawn"),
   }),
 ]);
 export const deliverableArchive = z.strictObject({ archived: z.boolean() });
@@ -154,16 +189,9 @@ export const taskUpdate = z
   .strictObject({ ...taskFields, status: z.enum(TASK_STATUSES) })
   .partial();
 
-// Allows for a little difference between the browser's clock and the server's.
-const CLOCK_SKEW_MS = 5 * 60 * 1000;
-
 export const interactionCreate = z.strictObject({
   kind: z.enum(LOGGABLE_KINDS, "Choose a kind"),
-  occurredAt: z.iso
-    .datetime({ offset: true, error: "Enter a valid date and time" })
-    .transform((value) => new Date(value))
-    .refine((date) => date.getTime() <= Date.now() + CLOCK_SKEW_MS, "That time is in the future")
-    .optional(),
+  occurredAt: pastTime.optional(),
   summary: z.string().trim().min(1, "Summary is required").max(2000, "Summary is too long"),
   // Internal unless explicitly marked.
   clientSafe: z.boolean().default(false),

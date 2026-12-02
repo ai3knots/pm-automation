@@ -1,6 +1,5 @@
 "use client";
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 
 import { FormDialog } from "@/components/form-dialog";
@@ -9,7 +8,6 @@ import { SensitiveWarning } from "@/components/sensitive-warning";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import { api } from "@/lib/api";
 import {
   COVER_CHECKS,
   type CoverChecks,
@@ -17,20 +15,8 @@ import {
   type StaffDeliverableDto,
 } from "@/lib/domain";
 
-function useReview(deliverable: StaffDeliverableDto, onDone?: () => void) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (body: Record<string, unknown>) =>
-      api(`/deliverables/${deliverable.id}/review`, {
-        method: "POST",
-        body: { ...body, version: deliverable.version },
-      }),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["projects"] });
-      onDone?.();
-    },
-  });
-}
+import { ClientDecisionForm, WithdrawForm } from "./client-decision-forms";
+import { useReview } from "./use-review";
 
 type FormProps = { deliverable: StaffDeliverableDto; onDone: () => void };
 
@@ -169,7 +155,7 @@ function SendForm({ deliverable, onDone }: FormProps) {
   );
 }
 
-/** What can happen next to the current version in internal review. */
+/** What can happen next to the current version, in review or with the client. */
 export function ReviewPanel({
   deliverable,
   canReview,
@@ -185,13 +171,16 @@ export function ReviewPanel({
 
   const message = review
     ? REVIEW_STATE_LABELS[review]
-    : open
-      ? "Not yet submitted for internal review."
-      : "No internal review is recorded for this version.";
+    : status === "with_client"
+      ? "With the client. No internal review is recorded for this version."
+      : open
+        ? "Not yet submitted for internal review."
+        : "No review or client decision is recorded for this version.";
+  const decided = review === "client_approved" || review === "client_changes";
 
   return (
-    <section aria-label="Internal review" className="grid gap-3 rounded-lg border p-4">
-      <h3 className="font-semibold">Internal review of version {version}</h3>
+    <section aria-label="Review and approval" className="grid gap-3 rounded-lg border p-4">
+      <h3 className="font-semibold">Review and approval of version {version}</h3>
       <p className="text-sm">{message}</p>
       <div className="flex flex-wrap items-center gap-2">
         {canSubmit && (
@@ -214,6 +203,41 @@ export function ReviewPanel({
               The project&apos;s PM or an admin approves or returns it.
             </p>
           ))}
+        {status === "with_client" && (
+          <>
+            <FormDialog title={`Client approved version ${version}`} trigger="Client approved">
+              {(close) => (
+                <ClientDecisionForm
+                  deliverable={deliverable}
+                  decision="client_approve"
+                  onDone={close}
+                />
+              )}
+            </FormDialog>
+            <FormDialog
+              title={`Client asked for changes to version ${version}`}
+              trigger="Client asked for changes"
+              variant="outline"
+            >
+              {(close) => (
+                <ClientDecisionForm
+                  deliverable={deliverable}
+                  decision="client_changes"
+                  onDone={close}
+                />
+              )}
+            </FormDialog>
+          </>
+        )}
+        {decided && canReview && (
+          <FormDialog
+            title={`Withdraw the client decision on version ${version}`}
+            trigger="Withdraw this decision"
+            variant="outline"
+          >
+            {(close) => <WithdrawForm deliverable={deliverable} onDone={close} />}
+          </FormDialog>
+        )}
         {review === "ready_to_send" && (
           <>
             <FormDialog title={`Send version ${version}`} trigger="Mark sent to client">

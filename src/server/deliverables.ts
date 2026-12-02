@@ -23,7 +23,7 @@ import {
 } from "../lib/domain";
 import { requireActiveStaff } from "./assignees";
 import { AppError } from "./errors";
-import { currentVersionEvents, reviewState } from "./review-state";
+import { currentVersionEvents, isClientDecision, reviewState } from "./review-state";
 import { businessTimeZone } from "./time-zone";
 import { diff, recordChange } from "./timeline";
 import {
@@ -138,20 +138,31 @@ export async function getDeliverable(db: Db, id: string) {
   return toDto(row, todayAt(new Date()), events);
 }
 
-/** Nothing reaches the client without internal approval, so some statuses cannot be typed in. */
-async function checkHandSetStatus(db: Db, current: Row, status: Row["status"]) {
-  if (status === current.status) return;
-  if (status === "internal_review") {
-    throw new AppError(400, "Use Submit for review on the deliverable's page");
+const FOLLOWS_CLIENT =
+  "This follows the client's decision: record it on the deliverable's page, or start a new version";
+
+/**
+ * Review and the client's decisions move a deliverable, not typing. Once it is
+ * with the client, its status and who has the next move cannot be edited.
+ */
+async function checkHandEdit(
+  db: Db,
+  current: Row,
+  values: Partial<Pick<Row, "status" | "waitingOn">>,
+) {
+  const status = values.status !== current.status ? values.status : undefined;
+  const moves = values.waitingOn !== undefined && values.waitingOn !== current.waitingOn;
+  if (!status && !moves) return;
+  if (current.status === "with_client" || current.status === "approved") {
+    throw new AppError(409, FOLLOWS_CLIENT);
   }
-  if (status === "with_client") {
-    throw new AppError(400, "It reaches the client through review: approve it, then mark it sent");
+  if (!status) return;
+  const events = (await currentVersionEvents(db, [current.id])).get(current.id) ?? [];
+  if (events.includes("sent_to_client") || events.some(isClientDecision)) {
+    throw new AppError(409, FOLLOWS_CLIENT);
   }
-  if (status === "approved" && current.status !== "with_client") {
-    const events = await currentVersionEvents(db, [current.id]);
-    if (!events.get(current.id)?.includes("sent_to_client")) {
-      throw new AppError(400, "Only a version that has gone to the client can be marked approved");
-    }
+  if (!(HAND_SET_STATUSES as readonly string[]).includes(status)) {
+    throw new AppError(400, "That status comes from review and the client's decision");
   }
 }
 
@@ -282,7 +293,7 @@ export async function updateDeliverable(db: Db, actor: StaffDto, id: string, inp
   return db.transaction(async (tx) => {
     const current = await lockDeliverable(tx, id);
     if (current.archivedAt) throw new AppError(409, "Restore this deliverable before editing it");
-    if (values.status) await checkHandSetStatus(tx, current, values.status);
+    await checkHandEdit(tx, current, values);
     if (values.type && values.type !== current.type) {
       const events = (await currentVersionEvents(tx, [current.id])).get(current.id);
       if (events?.some((kind) => kind !== "submitted")) {

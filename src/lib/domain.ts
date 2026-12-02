@@ -34,10 +34,21 @@ export const DELIVERABLE_STATUSES = [
 ] as const;
 export const WAITING_ON = ["team", "client", "nobody"] as const;
 export const TASK_STATUSES = ["open", "done", "cancelled"] as const;
-/** What happened to a version in internal review. Step 3.3 adds the client's decisions. */
-export const REVIEW_KINDS = ["submitted", "approved", "returned", "sent_to_client"] as const;
-/** Statuses a person may set by hand. The others are reached through review. */
-export const HAND_SET_STATUSES = ["not_started", "in_progress", "changes_requested"] as const;
+/** What happened to a version: internal review, then the client's answer. */
+export const REVIEW_KINDS = [
+  "submitted",
+  "approved",
+  "returned",
+  "sent_to_client",
+  "client_approved",
+  "client_changes_requested",
+  // Takes back a client decision that was recorded in error.
+  "client_decision_withdrawn",
+] as const;
+/** How the client told us. */
+export const DECISION_CHANNELS = ["call", "email", "message", "meeting"] as const;
+/** Statuses a person may set by hand. The others follow from review and client decisions. */
+export const HAND_SET_STATUSES = ["not_started", "in_progress"] as const;
 
 /** The internal quality checks on a cover, from slide 9 of the SOP. */
 export const COVER_CHECKS = [
@@ -76,20 +87,40 @@ export type WaitingOn = (typeof WAITING_ON)[number];
 export type TimelineKind = (typeof TIMELINE_KINDS)[number];
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 export type ReviewKind = (typeof REVIEW_KINDS)[number];
-/** Where the current version stands in review. Null: not yet submitted. */
-export type ReviewState = "awaiting_review" | "ready_to_send" | "returned" | "sent" | "lapsed";
+export type DecisionChannel = (typeof DECISION_CHANNELS)[number];
+/** Where the current version stands. Null: not yet submitted. */
+export type ReviewState =
+  | "awaiting_review"
+  | "ready_to_send"
+  | "returned"
+  | "sent"
+  | "client_approved"
+  | "client_changes"
+  | "lapsed";
+
+export const DECISION_CHANNEL_LABELS: Record<DecisionChannel, string> = {
+  call: "Phone call",
+  email: "Email",
+  message: "Message",
+  meeting: "Meeting",
+};
 
 export const REVIEW_KIND_LABELS: Record<ReviewKind, string> = {
   submitted: "Submitted for review",
   approved: "Approved internally",
   returned: "Returned to the team",
   sent_to_client: "Sent to the client",
+  client_approved: "Client approved",
+  client_changes_requested: "Client asked for changes",
+  client_decision_withdrawn: "Client decision withdrawn",
 };
 export const REVIEW_STATE_LABELS: Record<ReviewState, string> = {
   awaiting_review: "Awaiting internal review",
   ready_to_send: "Approved, not yet sent",
   returned: "Returned, needs a new version",
   sent: "Sent to the client",
+  client_approved: "Approved by the client",
+  client_changes: "Client asked for changes, needs a new version",
   lapsed: "Approval no longer applies",
 };
 
@@ -241,6 +272,9 @@ export type ReviewEventDto = {
   checks: CoverChecks | null;
   /** Why a cover was approved without passing every check. */
   overrideReason: string | null;
+  /** For a client decision: how they told us, and when they did. */
+  channel: DecisionChannel | null;
+  saidAt: string | null;
   /** The person who approved had also started the version. */
   ownWork: boolean;
 };

@@ -33,6 +33,7 @@ import {
   PROJECT_STAGES,
   PROJECT_STATES,
   type CoverChecks,
+  DECISION_CHANNELS,
   REVIEW_KINDS,
   REVISION_POLICIES,
   STAFF_ROLES,
@@ -61,6 +62,15 @@ export const taskStatus = pgEnum("task_status", TASK_STATUSES);
 
 export const revisionPolicy = pgEnum("revision_policy", REVISION_POLICIES);
 export const reviewKind = pgEnum("review_kind", REVIEW_KINDS);
+export const decisionChannel = pgEnum("decision_channel", DECISION_CHANNELS);
+
+/** What a client decision replaced, so that withdrawing it can put things back. */
+export type BeforeDecision = {
+  waitingSince: string | null;
+  dueDate: string | null;
+  clientNextStep: string | null;
+  internalNextStep: string | null;
+};
 
 export const bookCategory = pgEnum("book_category", BOOK_CATEGORIES);
 export const bookFormat = pgEnum("book_format", BOOK_FORMATS);
@@ -261,8 +271,9 @@ export const deliverableVersions = pgTable(
   ],
 );
 
-// What happened to each version in review. Append-only: a database trigger rejects
-// update, delete and truncate. A mistaken decision is followed by another.
+// What happened to each version, from submission to the client's answer. Append-only:
+// a database trigger rejects update, delete and truncate. A mistake is followed by
+// another event.
 export const versionEvents = pgTable(
   "version_events",
   {
@@ -280,6 +291,10 @@ export const versionEvents = pgTable(
     // Recorded when a cover is approved.
     checks: jsonb("checks").$type<CoverChecks>(),
     overrideReason: text("override_reason"),
+    // For client decisions, which staff record: how and when the client said it.
+    channel: decisionChannel("channel"),
+    saidAt: timestamp("said_at", { withTimezone: true }),
+    before: jsonb("before").$type<BeforeDecision>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("version_events_version_idx").on(t.versionId, t.sequence)],

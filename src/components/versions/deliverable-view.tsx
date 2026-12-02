@@ -15,6 +15,7 @@ import { api } from "@/lib/api";
 import { formatDateTime } from "@/lib/dates";
 import {
   COVER_CHECKS,
+  DECISION_CHANNEL_LABELS,
   DELIVERABLE_STATUS_LABELS,
   deliverableTitle,
   type ProjectDto,
@@ -32,7 +33,11 @@ function ReviewEvent({ event, timeZone }: { event: ReviewEventDto; timeZone: str
   return (
     <li className="grid gap-0.5 border-l-2 pl-3 text-sm">
       <span>
-        <span className="font-medium">{REVIEW_KIND_LABELS[event.kind]}</span> by {event.actorName}
+        <span className="font-medium">{REVIEW_KIND_LABELS[event.kind]}</span>
+        {event.channel
+          ? `, ${DECISION_CHANNEL_LABELS[event.channel].toLowerCase()} on ${formatDateTime(event.saidAt!, timeZone)}. Recorded`
+          : ""}{" "}
+        by {event.actorName}
         {event.ownWork && " (their own version)"}, {formatDateTime(event.createdAt, timeZone)}
       </span>
       {event.checks && failed.length === 0 && <span>All six cover checks passed.</span>}

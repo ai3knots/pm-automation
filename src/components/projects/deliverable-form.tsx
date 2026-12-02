@@ -46,13 +46,15 @@ export function DeliverableForm({
   });
   const [values, setValues] = useState<Record<keyof typeof initial, string>>(initial);
 
-  // The current status, those anyone may set, and "approved" once it has been with the client.
-  const reachedClient = deliverable?.status === "with_client" || deliverable?.review === "sent";
+  // Once it is with the client, review and the client's decision move it, not this form.
+  const withClientOrDone =
+    deliverable?.status === "with_client" || deliverable?.status === "approved";
+  const statusFollows =
+    withClientOrDone ||
+    ["sent", "client_approved", "client_changes"].includes(deliverable?.review ?? "");
   const statuses = DELIVERABLE_STATUSES.filter(
     (status) =>
-      status === deliverable?.status ||
-      (HAND_SET_STATUSES as readonly string[]).includes(status) ||
-      (status === "approved" && reachedClient),
+      status === deliverable?.status || (HAND_SET_STATUSES as readonly string[]).includes(status),
   );
 
   const done = async () => {
@@ -120,17 +122,21 @@ export function DeliverableForm({
         {!deliverable && (
           <TextField label="Starting version" type="number" min={1} required {...field("version")} />
         )}
-        <SelectField
-          label="Status"
-          options={statuses.map((value) => ({ value, label: DELIVERABLE_STATUS_LABELS[value] }))}
-          {...field("status")}
-        />
-        <SelectField
-          label="Waiting on"
-          placeholder="Who has the next move?"
-          options={WAITING_ON.map((value) => ({ value, label: WAITING_ON_LABELS[value] }))}
-          {...field("waitingOn")}
-        />
+        {!statusFollows && (
+          <SelectField
+            label="Status"
+            options={statuses.map((value) => ({ value, label: DELIVERABLE_STATUS_LABELS[value] }))}
+            {...field("status")}
+          />
+        )}
+        {!withClientOrDone && (
+          <SelectField
+            label="Waiting on"
+            placeholder="Who has the next move?"
+            options={WAITING_ON.map((value) => ({ value, label: WAITING_ON_LABELS[value] }))}
+            {...field("waitingOn")}
+          />
+        )}
         <TextField label="Due date" type="date" {...field("dueDate")} />
         <TextField label="Waiting since" type="date" {...field("waitingSince")} />
       </div>
@@ -143,7 +149,9 @@ export function DeliverableForm({
       />
       <SensitiveWarning />
       <p className="text-xs text-muted-foreground">
-        Internal review and sending to the client are done on the deliverable&apos;s page.
+        {statusFollows
+          ? "Status follows the client's decision, recorded on the deliverable's page."
+          : "Review, sending and the client's decision are recorded on the deliverable's page."}
       </p>
       <p className="text-xs text-muted-foreground">
         A blank due date means not confirmed. “Waiting since” is set to today when “Waiting on”

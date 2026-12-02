@@ -54,6 +54,17 @@ export async function sendToClient(db: Db, deliverableId: string, sent: object =
   return step({ action: "send", ...sent });
 }
 
+/** Records the client's approval of a deliverable that is with them. */
+export async function approveByClient(db: Db, deliverableId: string) {
+  const staff = await addStaff(db, "am");
+  const { version } = await getDeliverable(db, deliverableId);
+  return reviewDeliverable(db, staff, deliverableId, {
+    action: "client_approve",
+    version,
+    channel: "email",
+  });
+}
+
 export async function addProject(db: Db, bookTitle = "Test Book") {
   const pm = await addStaff(db, "pm");
   const client = await createClient(db, { name: "Test Client" });

@@ -39,7 +39,7 @@ describe("version history", () => {
   it("starts the next version fresh, keeping the earlier one and the old values", () =>
     rolledBack(async (db) => {
       const { pm, project, cover } = await addCover(db, {
-        status: "changes_requested",
+        status: "in_progress",
         waitingOn: "client",
         dueDate: "2026-11-20",
         clientNextStep: "Old step",

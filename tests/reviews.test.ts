@@ -31,15 +31,15 @@ async function setUp(db: Db, values: object = {}) {
 }
 
 describe("the gate", () => {
-  it.each(["internal_review", "with_client", "approved"])(
-    "does not let a deliverable be created as %s",
-    (status) =>
-      rolledBack(async (db) => {
-        await expect(setUp(db, { status })).rejects.toThrow(/through internal review/);
-      }),
+  const reached = ["internal_review", "with_client", "changes_requested", "approved"];
+
+  it.each(reached)("does not let a deliverable be created as %s", (status) =>
+    rolledBack(async (db) => {
+      await expect(setUp(db, { status })).rejects.toThrow(/through internal review/);
+    }),
   );
 
-  it.each(["internal_review", "with_client", "approved"])(
+  it.each(reached)(
     "does not let the status be typed in as %s",
     (status) =>
       rolledBack(async (db) => {
@@ -75,9 +75,6 @@ describe("the gate", () => {
       const timeline = JSON.stringify(await listTimeline(db, project.id));
       expect(timeline).toContain("Cover v1: Approved internally");
       expect(timeline).toContain("Due date changed from 20 Dec 2026 to 28 Dec 2026");
-      expect(await updateDeliverable(db, pm, item.id, { status: "approved" })).toMatchObject({
-        status: "approved",
-      });
     }));
 });
 

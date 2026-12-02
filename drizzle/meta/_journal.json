@@ -85,6 +85,13 @@
       "when": 1796217140123,
       "tag": "0011_version_events_append_only",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796217525930,
+      "tag": "0012_client_decisions",
+      "breakpoints": true
     }
   ]
 }

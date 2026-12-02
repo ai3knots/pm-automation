@@ -17,7 +17,7 @@ import { getProjectStatus } from "../src/server/status";
 import { createTask, updateTask } from "../src/server/tasks";
 import { businessTimeZone } from "../src/server/time-zone";
 import { listTimeline } from "../src/server/timeline";
-import { addProject, addStaff, sendToClient, setupTestDb } from "./helpers";
+import { addProject, addStaff, approveByClient, sendToClient, setupTestDb } from "./helpers";
 
 const rolledBack = setupTestDb();
 
@@ -90,7 +90,7 @@ describe("current bottleneck", () => {
       await add(db, pm, project.id, { version: 3, dueDate: "2026-11-20" });
       const done = await add(db, pm, project.id, { version: 4 });
       await sendToClient(db, done.id, { dueDate: "2026-11-01" });
-      await updateDeliverable(db, pm, done.id, { status: "approved" });
+      await approveByClient(db, done.id);
       await add(db, pm, project.id, { version: 5, dueDate: "2026-11-01", waitingOn: "nobody" });
       const { bottleneck } = await getProjectStatus(db, project.id, NOW);
       expect(bottleneck).toMatchObject({ version: 3, overdue: true });

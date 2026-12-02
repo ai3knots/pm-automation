@@ -1,12 +1,21 @@
-// Internal review: nothing reaches the client without it (SOP slides 7 and 9).
-import { and, eq, inArray, isNull } from "drizzle-orm";
+// Internal review, then the client's answer. Nothing reaches the client without
+// review (SOP slides 7 and 9), and every decision is only ever added to.
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 
 import type { Db } from "../db/client";
-import { deliverables, deliverableVersions, projects, versionEvents } from "../db/schema";
-import { dateIn } from "../lib/dates";
+import {
+  type BeforeDecision,
+  deliverables,
+  deliverableVersions,
+  projects,
+  versionEvents,
+} from "../db/schema";
+import { dateIn, formatDate } from "../lib/dates";
 import {
   COVER_CHECKS,
   type CoverChecks,
+  DECISION_CHANNEL_LABELS,
+  type DecisionChannel,
   deliverableTitle,
   REVIEW_KIND_LABELS,
   type ReviewKind,
@@ -15,7 +24,7 @@ import {
 } from "../lib/domain";
 import { describeChanges, getDeliverable, lockDeliverable } from "./deliverables";
 import { AppError } from "./errors";
-import { currentVersionEvents, reviewState } from "./review-state";
+import { currentVersionEvents, effective, isClientDecision, reviewState } from "./review-state";
 import { businessTimeZone } from "./time-zone";
 import { diff, recordChange } from "./timeline";
 import { compareUrgency } from "./urgency";
@@ -62,20 +71,26 @@ export async function reviewDeliverable(
     const events = (await currentVersionEvents(tx, [current.id])).get(current.id) ?? [];
     const state = reviewState(current.status, events);
 
-    if (values.action === "approve" || values.action === "return") {
+    if (["approve", "return", "client_withdraw"].includes(values.action)) {
       const [project] = await tx
         .select({ pmId: projects.pmId })
         .from(projects)
         .where(eq(projects.id, current.projectId));
       if (!canReview(actor, project.pmId)) {
-        throw new AppError(403, "Only the project's PM or an admin can approve or return");
+        throw new AppError(403, "Only the project's PM or an admin can approve, return or withdraw");
       }
     }
 
     let kind: ReviewKind;
     let next: Partial<typeof current> = {};
-    let decision: { comment?: string | null; checks?: CoverChecks; overrideReason?: string | null } =
-      {};
+    let decision: {
+      comment?: string | null;
+      checks?: CoverChecks;
+      overrideReason?: string | null;
+      channel?: DecisionChannel;
+      saidAt?: Date;
+      before?: BeforeDecision;
+    } = {};
     let remark = "";
     const today = dateIn(businessTimeZone(), new Date());
     const withTeam = {
@@ -130,6 +145,59 @@ export async function reviewDeliverable(
           internalNextStep: null,
         };
         break;
+      case "client_approve":
+      case "client_changes": {
+        // Includes deliverables that were with the client before review existed.
+        if (current.status !== "with_client") {
+          throw new AppError(409, "A client decision can be recorded only while it is with them");
+        }
+        const saidAt = values.saidAt ?? new Date();
+        const { waitingSince, dueDate, clientNextStep, internalNextStep } = current;
+        decision = {
+          comment: values.comment,
+          channel: values.channel,
+          saidAt,
+          before: { waitingSince, dueDate, clientNextStep, internalNextStep },
+        };
+        const channel = DECISION_CHANNEL_LABELS[values.channel].toLowerCase();
+        remark = `, by ${channel} on ${formatDate(dateIn(businessTimeZone(), saidAt))}`;
+        if (values.action === "client_approve") {
+          kind = "client_approved";
+          // Nobody has a next move, and the old date and next steps are spent.
+          next = {
+            status: "approved",
+            waitingOn: "nobody",
+            waitingSince: null,
+            dueDate: null,
+            clientNextStep: null,
+            internalNextStep: null,
+          };
+        } else {
+          kind = "client_changes_requested";
+          next = {
+            status: "changes_requested",
+            waitingOn: "team",
+            waitingSince: today,
+            dueDate: values.dueDate ?? null,
+            clientNextStep: values.clientNextStep ?? null,
+            internalNextStep: null,
+          };
+        }
+        break;
+      }
+      case "client_withdraw": {
+        const history = await tx
+          .select({ kind: versionEvents.kind, before: versionEvents.before })
+          .from(versionEvents)
+          .where(eq(versionEvents.versionId, version.id))
+          .orderBy(asc(versionEvents.sequence));
+        const standing = effective(history, (e) => e.kind).findLast((e) => isClientDecision(e.kind));
+        if (!standing?.before) throw new AppError(409, "There is no client decision to withdraw");
+        kind = "client_decision_withdrawn";
+        decision = { comment: values.comment };
+        next = { status: "with_client", waitingOn: "client", ...standing.before };
+        break;
+      }
     }
 
     await tx
