@@ -26,6 +26,7 @@ export function DeliverablesView({
           { label: "My deliverables", href: "/deliverables?view=mine", selected: mine },
         ]}
       />
+      <h2 className="sr-only">Board</h2>
       <DeliverableBoard mine={mine} initialCards={initialCards} />
     </div>
   );

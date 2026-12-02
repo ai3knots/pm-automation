@@ -128,7 +128,7 @@ export const trimSizeLabel = (size: TrimSize) =>
 export const BOOK_CATEGORY_LABELS: Record<BookCategory, string> = {
   fiction: "Fiction",
   non_fiction: "Non-fiction",
-  childrens: "Children's book",
+  childrens: "Children’s book",
 };
 export const BOOK_FORMAT_LABELS: Record<BookFormat, string> = {
   ebook: "eBook",

@@ -57,7 +57,7 @@ function ChangePreview({ text }: { text: string }) {
           : `One revision round with ${lines.length} change${lines.length === 1 ? "" : "s"} to tick off:`}
       </p>
       {lines.length > 0 && (
-        <ul className="list-disc rounded-lg border bg-background py-2 pr-3 pl-8 break-words">
+        <ul className="list-disc rounded-lg border bg-background py-2 pr-3 pl-8 wrap-anywhere">
           {lines.map((line, index) => (
             <li key={index}>{line}</li>
           ))}

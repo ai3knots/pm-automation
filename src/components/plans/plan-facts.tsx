@@ -17,7 +17,7 @@ export function describeTerm({ startsOn, endsOn }: Pick<PackagePlanDto, "startsO
 export function Inclusions({ items }: { items: string[] }) {
   return (
     <details className="text-sm">
-      <summary className="cursor-pointer">What&apos;s included ({items.length})</summary>
+      <summary className="cursor-pointer">What’s included ({items.length})</summary>
       <ul className="mt-1 list-disc pl-5">
         {items.map((item) => (
           <li key={item}>{item}</li>
@@ -29,11 +29,11 @@ export function Inclusions({ items }: { items: string[] }) {
 
 export function Facts({ items }: { items: [string, React.ReactNode][] }) {
   return (
-    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
+    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
       {items.map(([term, value]) => (
         <div key={term} className="contents">
           <dt className="text-muted-foreground">{term}</dt>
-          <dd>{value}</dd>
+          <dd className="min-w-0 wrap-anywhere">{value}</dd>
         </div>
       ))}
     </dl>

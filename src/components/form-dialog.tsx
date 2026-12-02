@@ -30,6 +30,7 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
+import { useUnsavedWarning } from "@/lib/unsaved";
 import { cn } from "@/lib/utils";
 
 const DirtyContext = createContext<() => void>(() => {});
@@ -65,6 +66,8 @@ export function FormPanel({
   const [dirty, setDirty] = useState(false);
   const [asking, setAsking] = useState(false);
   const markDirty = useCallback(() => setDirty(true), []);
+  // Also covers reloading or closing the tab while the form is open.
+  useUnsavedWarning(open && dirty);
 
   function close() {
     setDirty(false);

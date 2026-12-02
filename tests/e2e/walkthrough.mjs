@@ -556,7 +556,7 @@ try {
   await tabs.getByRole("link", { name: "Handoff" }).click();
   await page.waitForURL("**/handoff");
   await page.waitForLoadState("networkidle");
-  const eleven = page.getByRole("list", { name: "The eleven fields" });
+  const eleven = page.getByRole("list", { name: "Handoff fields" });
   /** A line of the checklist, found by the label it starts with. */
   const line = (pattern) => eleven.getByRole("listitem").filter({ hasText: pattern });
   const confirmButton = page.getByRole("button", { name: "Confirm handoff" });
@@ -585,7 +585,7 @@ try {
   await sales.getByLabel(/Welcome call time/).fill("2026-12-03T18:00");
   await sales.getByRole("button", { name: "Save handoff" }).click();
   await sales.getByRole("status").filter({ hasText: "Handoff saved" }).waitFor();
-  await page.getByText("All eleven fields are answered.").waitFor();
+  await page.getByText("All 11 fields are answered.").waitFor();
   check("the handoff checklist fills in from every screen",
     (await line(/^Package Purchased.*Silver.*Global/).count()) === 1 &&
     (await line(/^Cover Form.*Accepted/).count()) === 1 &&
@@ -667,7 +667,7 @@ try {
   await dialog.getByRole("button", { name: "Approve" }).click();
   await dialog.getByRole("alert").filter({ hasText: /give a reason/ }).waitFor();
   check("a cover cannot be approved with checks unmet and no reason", true);
-  for (const label of ["The client's instructions were followed", "The design fits the genre", "Spelling is correct",
+  for (const label of ["The client’s instructions were followed", "The design fits the genre", "Spelling is correct",
     "Author and title information is accurate", "The design appears professionally publishable"]) {
     await dialog.getByRole("checkbox", { name: label }).click();
   }
@@ -684,7 +684,7 @@ try {
 
   await panel.getByRole("button", { name: "Mark sent to client" }).click();
   dialog = page.getByRole("dialog");
-  await dialog.getByLabel(/Client's response due/).fill(iso(SENT_DUE));
+  await dialog.getByLabel(/Client’s response due/).fill(iso(SENT_DUE));
   await dialog.getByLabel(/Client next step/).fill("Approve the cover or ask for changes");
   await dialog.getByRole("button", { name: "Mark as sent" }).click();
   await dialog.waitFor({ state: "hidden" });
@@ -838,7 +838,7 @@ try {
   await page.waitForLoadState("networkidle");
   check("a ticked change stays ticked", await roundOne.getByRole("checkbox", warmer).isChecked());
   await roundOne.getByLabel(/Add a change to round 1/).fill("PRIVATE new tagline");
-  await roundOne.getByRole("button", { name: "Add", exact: true }).click();
+  await roundOne.getByRole("button", { name: "Add change", exact: true }).click();
   await roundOne.getByText("PRIVATE new tagline").waitFor();
   check("requested changes can be ticked off and added to, still as one round",
     (await rounds.getByText(/1 used, none included/).count()) === 1);
@@ -871,7 +871,7 @@ try {
   await deliverables.getByRole("link", { name: "Editorial review v1" }).click();
   await page.waitForURL("**/deliverables/**");
   await page.waitForLoadState("networkidle");
-  const pathLabel = "Client's revision path after the editorial review";
+  const pathLabel = "Client’s revision path after the editorial review";
   check("no revision path is offered before the client has the review",
     (await rounds.getByLabel(pathLabel).count()) === 0);
   await panel.getByRole("button", { name: "Submit for review" }).click();
@@ -1006,6 +1006,21 @@ try {
   await page.getByRole("radio", { name: "Board" }).click();
   await cardIn("In progress", "Cover v2").waitFor();
   check("a project shows its own deliverables as a board", true);
+  await page.reload();
+  await page.waitForLoadState("networkidle");
+  await cardIn("In progress", "Cover v2").waitFor();
+  check("the board stays chosen after a reload", page.url().includes("deliverables=board"), page.url());
+  await page.getByRole("button", { name: "Log an interaction" }).click();
+  const composer = page.getByRole("region", { name: "Timeline" });
+  await composer.getByLabel("Summary").fill("typed and not saved");
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  let leaving = "";
+  page.once("dialog", (d) => { leaving = d.message(); d.dismiss(); });
+  await go("Clients");
+  check("leaving with an unsaved entry asks first, even with its form closed",
+    leaving !== "" && page.url().includes(boardBook.id), leaving);
+  await page.getByRole("button", { name: "Log an interaction" }).click();
+  await composer.getByLabel("Summary").fill("");
   await page.setViewportSize({ width: 1280, height: 900 });
 
   // Approved internally, then taken back to in progress by hand: it cannot go in again.

@@ -105,7 +105,7 @@ export function StaffView({ initialStaff, selfId }: { initialStaff: StaffDto[]; 
             className="grid items-center gap-x-6 gap-y-2 p-4 text-sm md:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_auto_minmax(7.5rem,auto)]"
           >
             <span className="flex min-w-0 flex-col">
-              <span className="font-heading text-base font-semibold break-words">{person.name}</span>
+              <span className="font-heading text-base font-semibold wrap-anywhere">{person.name}</span>
               <span className="break-all text-muted-foreground">{person.email}</span>
             </span>
             <span>{ROLE_LABELS[person.role]}</span>

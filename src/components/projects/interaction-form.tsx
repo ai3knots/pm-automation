@@ -15,6 +15,7 @@ import { SensitiveWarning } from "@/components/sensitive-warning";
 import { FieldGroup } from "@/components/ui/field";
 import { api } from "@/lib/api";
 import { LOGGABLE_KINDS, type TimelineEntryDto, TIMELINE_KIND_LABELS } from "@/lib/domain";
+import { useUnsavedWarning } from "@/lib/unsaved";
 
 /** Logs an interaction or, when `corrects` is given, a correction of an earlier entry. */
 export function InteractionForm({
@@ -35,6 +36,7 @@ export function InteractionForm({
     clientSafe: false,
   };
   const [values, setValues] = useState(blank);
+  useUnsavedWarning(JSON.stringify(values) !== JSON.stringify(blank));
 
   const save = useMutation({
     mutationFn: () =>

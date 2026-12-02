@@ -143,7 +143,7 @@ export function HandoffView(props: {
           <div className="flex min-w-0 flex-1 basis-56 flex-col gap-0.5">
             <p className="font-semibold">
               {missing.length === 0
-                ? "All eleven fields are answered."
+                ? "All 11 fields are answered."
                 : `${missing.length} of ${fields.length} fields still missing.`}
             </p>
             <p className="text-sm text-muted-foreground">
@@ -167,7 +167,7 @@ export function HandoffView(props: {
           )}
         </div>
         <FormError error={confirm.error} />
-        <ul aria-label="The eleven fields" className="divide-y">
+        <ul aria-label="Handoff fields" className="divide-y">
           {fields.map((field) => (
             <li
               key={field.key}
@@ -180,7 +180,7 @@ export function HandoffView(props: {
               )}
               <div className="grid min-w-0 gap-x-4 gap-y-1 md:grid-cols-[15rem_minmax(0,1fr)]">
                 <span className="font-semibold">{field.label}</span>
-                <span className="min-w-0 break-words whitespace-pre-wrap">
+                <span className="min-w-0 wrap-anywhere whitespace-pre-wrap">
                   {field.value ?? <ProblemBadge>Missing</ProblemBadge>}
                 </span>
               </div>

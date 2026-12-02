@@ -55,7 +55,7 @@ export const HAND_SET_STATUSES = ["not_started", "in_progress"] as const;
 
 /** The internal quality checks on a cover, from slide 9 of the SOP. */
 export const COVER_CHECKS = [
-  { key: "instructionsFollowed", label: "The client's instructions were followed" },
+  { key: "instructionsFollowed", label: "The client’s instructions were followed" },
   { key: "fitsGenre", label: "The design fits the genre" },
   { key: "spellingCorrect", label: "Spelling is correct" },
   { key: "authorAndTitleAccurate", label: "Author and title information is accurate" },

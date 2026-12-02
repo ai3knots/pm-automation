@@ -108,7 +108,7 @@ export function ProjectDetail(props: {
           ].map(([term, value]) => (
             <div key={term} className="min-w-0">
               <dt className="text-muted-foreground">{term}</dt>
-              <dd className="break-words">{value}</dd>
+              <dd className="wrap-anywhere">{value}</dd>
             </div>
           ))}
         </dl>
@@ -149,7 +149,7 @@ export function ProjectDetail(props: {
                       {TIMELINE_KIND_LABELS[entry.kind]},{" "}
                       {formatDateTime(entry.occurredAt, timeZone)}
                     </span>
-                    <span className="break-words whitespace-pre-wrap">{entry.summary}</span>
+                    <span className="wrap-anywhere whitespace-pre-wrap">{entry.summary}</span>
                   </li>
                 ))}
               </ul>

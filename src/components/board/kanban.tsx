@@ -159,8 +159,9 @@ function CardShell<C extends string>({
           >
             <GripVertical aria-hidden="true" />
           </Button>
-          {/* The same moves without dragging, for touch and keyboard. */}
-          <DropdownMenu>
+          {/* The same moves without dragging, for touch and keyboard. Not modal, so
+              nothing that can still be tabbed to is hidden from screen readers. */}
+          <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
               <Button
                 variant="ghost"
@@ -270,7 +271,7 @@ export function Kanban<T, C extends string>({
         role="region"
         aria-label={label}
         tabIndex={0}
-        className="flex items-start gap-3 overflow-x-auto pb-3"
+        className="flex items-start gap-3 overflow-x-auto overscroll-x-contain pb-3"
       >
         {columns.map((column) => {
           const own = cards.filter((card) => columnOf(card) === column.id);

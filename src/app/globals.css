@@ -111,6 +111,15 @@
     color-scheme: light;
     -webkit-tap-highlight-color: transparent;
   }
+  /* A save bar stuck to the foot of the window must not cover the focused field. */
+  html:has([data-save-bar]) {
+    scroll-padding-bottom: 6rem;
+  }
+  /* Plain links and buttons. The components draw their own ring. */
+  :is(a, button, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
   body {
     @apply bg-background text-foreground;
   }

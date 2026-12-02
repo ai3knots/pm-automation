@@ -88,7 +88,7 @@ export function ClientsView({
                   >
                     <Link
                       href={`/clients/${client.id}`}
-                      className="justify-self-start font-heading text-base font-semibold break-words hover:underline"
+                      className="justify-self-start font-heading text-base font-semibold wrap-anywhere hover:underline"
                     >
                       {client.name}
                     </Link>

@@ -51,7 +51,7 @@ export function TasksSection({
           {open.map((task) => (
             <li key={task.id} className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0">
               <div className="flex flex-col gap-0.5">
-                <span className="font-semibold break-words">{task.title}</span>
+                <span className="font-semibold wrap-anywhere">{task.title}</span>
                 <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
                   <span>{task.assigneeName}</span>
                   <DueDate date={task.dueDate} overdue={task.overdue} />
@@ -83,7 +83,7 @@ export function TasksSection({
           <ul className="mt-2 flex flex-col gap-2">
             {closed.map((task) => (
               <li key={task.id} className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span className="break-words">{task.title}</span>
+                <span className="wrap-anywhere">{task.title}</span>
                 <span className="text-muted-foreground">{TASK_STATUS_LABELS[task.status]}</span>
                 <TaskStatusButton taskId={task.id} taskTitle={task.title} to="open" label="Reopen" />
               </li>

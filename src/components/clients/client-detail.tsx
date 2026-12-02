@@ -81,7 +81,7 @@ export function ClientDetail(props: {
           ].map(([term, value]) => (
             <div key={term as string} className="min-w-0">
               <dt className="text-muted-foreground">{term}</dt>
-              <dd className="break-words">{value}</dd>
+              <dd className="wrap-anywhere">{value}</dd>
             </div>
           ))}
         </dl>

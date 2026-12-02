@@ -54,6 +54,7 @@ export function ProjectsView({
           ]}
         />
       </div>
+      <h2 className="sr-only">{board ? "Board" : "List"}</h2>
       {board ? (
         <ProjectBoard mine={mine} initialCards={initialProjects} />
       ) : (

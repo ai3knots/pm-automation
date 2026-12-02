@@ -3,7 +3,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { FormError, TextField } from "@/components/form-fields";
+import { FormError, SubmitButton, TextField } from "@/components/form-fields";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import type { ClientDto } from "@/lib/domain";
@@ -55,9 +55,15 @@ export function QuickClient({
       />
       <FormError error={add.error} />
       <div className="flex flex-wrap gap-2">
-        <Button type="button" disabled={!name.trim() || add.isPending} onClick={() => add.mutate()}>
-          {add.isPending ? "Adding…" : "Add client"}
-        </Button>
+        <SubmitButton
+          type="button"
+          pending={add.isPending}
+          pendingLabel="Adding…"
+          disabled={!name.trim()}
+          onClick={() => add.mutate()}
+        >
+          Add client
+        </SubmitButton>
         <Button type="button" variant="ghost" onClick={onCancel}>
           Choose an existing one
         </Button>

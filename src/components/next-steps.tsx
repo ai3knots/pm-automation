@@ -2,7 +2,7 @@
 export function NextSteps({ client, internal }: { client: string | null; internal: string | null }) {
   if (!client && !internal) return <span className="text-muted-foreground">Not set</span>;
   const line = (label: string, text: string) => (
-    <span className="block break-words">
+    <span className="block wrap-anywhere">
       <span className="mr-1.5 text-xs font-semibold text-muted-foreground">{label}</span>
       {text}
     </span>

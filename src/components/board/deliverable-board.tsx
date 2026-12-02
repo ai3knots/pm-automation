@@ -63,11 +63,11 @@ function Card({
       <div className="flex flex-col gap-0.5">
         <Link
           href={`/projects/${d.projectId}/deliverables/${d.id}`}
-          className="font-heading font-semibold break-words hover:underline"
+          className="font-heading font-semibold wrap-anywhere hover:underline"
         >
           {title}
         </Link>
-        {showBook && <span className="text-xs break-words text-muted-foreground">{bookTitle}</span>}
+        {showBook && <span className="text-xs wrap-anywhere text-muted-foreground">{bookTitle}</span>}
       </div>
       {d.waitingOn !== "nobody" && <WaitingOn item={d} />}
       {d.dueDate && <DueDate date={d.dueDate} overdue={d.overdue} />}

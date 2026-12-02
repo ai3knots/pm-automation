@@ -22,7 +22,7 @@ function UnderReview({ version }: { version?: VersionDto }) {
   return (
     <div className="flex flex-col gap-1.5 rounded-lg border bg-background p-3">
       <span className="text-sm font-semibold">What you are reviewing</span>
-      <p className="text-sm break-words whitespace-pre-wrap">
+      <p className="text-sm wrap-anywhere whitespace-pre-wrap">
         {version.note ?? <span className="text-muted-foreground">No note on this version.</span>}
       </p>
       {version.fileUrl ? (
@@ -229,7 +229,7 @@ export function SendForm({ deliverable, onDone }: FormProps) {
           Record this once you have sent it. The CRM does not send anything itself.
         </p>
         <TextField
-          label="Client's response due (blank if not agreed)"
+          label="Client’s response due (blank if not agreed)"
           type="date"
           value={dueDate}
           onChange={setDueDate}

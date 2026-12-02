@@ -35,7 +35,7 @@ function Row({ item }: { item: QueueItem }) {
             <ProblemBadge>Over allowance: {describeRounds(item.rounds)}</ProblemBadge>
           )}
         </div>
-        <Link id={titleId} href={placeOf(item)} className="font-semibold break-words hover:underline">
+        <Link id={titleId} href={placeOf(item)} className="font-semibold wrap-anywhere hover:underline">
           {item.title}
         </Link>
         <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">

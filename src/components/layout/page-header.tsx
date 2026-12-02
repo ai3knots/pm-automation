@@ -41,10 +41,12 @@ export function PageHeader({
                 <BreadcrumbItem className="min-w-0">
                   {crumb.href ? (
                     <BreadcrumbLink asChild>
-                      <GuardedLink href={crumb.href}>{crumb.label}</GuardedLink>
+                      <GuardedLink className="wrap-anywhere" href={crumb.href}>
+                        {crumb.label}
+                      </GuardedLink>
                     </BreadcrumbLink>
                   ) : (
-                    <BreadcrumbPage className="break-words">{crumb.label}</BreadcrumbPage>
+                    <BreadcrumbPage className="wrap-anywhere">{crumb.label}</BreadcrumbPage>
                   )}
                 </BreadcrumbItem>
               </Fragment>
@@ -55,7 +57,7 @@ export function PageHeader({
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
         <div className="flex min-w-0 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-3">
-            <h1 className="font-heading text-2xl font-semibold break-words sm:text-3xl">{title}</h1>
+            <h1 className="font-heading text-2xl font-semibold wrap-anywhere sm:text-3xl">{title}</h1>
             {badges}
           </div>
           {description && <div className="text-muted-foreground">{description}</div>}

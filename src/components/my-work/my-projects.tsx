@@ -14,7 +14,7 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
       <span className="text-xs text-muted-foreground">{label}</span>
-      <span className="min-w-0 break-words">{children}</span>
+      <span className="min-w-0 wrap-anywhere">{children}</span>
     </div>
   );
 }
@@ -27,7 +27,7 @@ function Project({ item, today }: { item: WorkProjectDto; today: string }) {
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           <Link
             href={`/projects/${project.id}`}
-            className="font-heading font-semibold break-words hover:underline"
+            className="font-heading font-semibold wrap-anywhere hover:underline"
           >
             {project.bookTitle}
           </Link>

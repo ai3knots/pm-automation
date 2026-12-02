@@ -86,7 +86,7 @@ export function AddPlanForm({
             </p>
             <details>
               <summary className="cursor-pointer">
-                What&apos;s included ({plan.inclusions.length})
+                What’s included ({plan.inclusions.length})
               </summary>
               <ul className="mt-1 list-disc pl-5">
                 {plan.inclusions.map((item) => (

@@ -71,7 +71,7 @@ export function TimelineSection({
               <div className="flex items-start justify-between gap-3">
                 <p
                   className={cn(
-                    "min-w-0 break-words whitespace-pre-wrap",
+                    "min-w-0 wrap-anywhere whitespace-pre-wrap",
                     entry.correctedById && "text-muted-foreground line-through",
                   )}
                 >

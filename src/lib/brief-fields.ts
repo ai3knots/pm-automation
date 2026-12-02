@@ -181,7 +181,7 @@ export const BRIEF_FIELDS: Record<BriefType, BriefField[]> = {
     }),
     field("bookDescription", "Book description to publish", "long"),
     field("ownsPublishingRights", "Owns copyright and publishing rights?", "yesno"),
-    field("category", "Fiction, non-fiction or children's", "choice", {
+    field("category", "Fiction, non-fiction or children’s", "choice", {
       ...need,
       options: categories,
     }),

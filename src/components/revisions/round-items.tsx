@@ -50,7 +50,7 @@ function RequestedChange({
       <Label
         htmlFor={id}
         className={cn(
-          "min-w-0 grow basis-40 leading-snug font-normal break-words",
+          "-ml-3 min-w-0 grow basis-40 self-stretch pl-3 leading-snug font-normal wrap-anywhere",
           item.status !== "open" && "text-muted-foreground line-through",
         )}
       >
@@ -127,7 +127,7 @@ export function RoundItems({ round }: { round: RevisionRoundDto }) {
           />
         </div>
         <Button type="submit" variant="outline" disabled={!description.trim() || add.isPending}>
-          Add
+          Add change
         </Button>
       </form>
       <FormError error={setStatus.error ?? add.error} />

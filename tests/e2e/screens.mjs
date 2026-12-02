@@ -1,5 +1,5 @@
-// Photographs every screen on a desktop and a phone, and checks each for sideways
-// scrolling and serious accessibility faults. Run after the walk-through, which
+// Photographs every screen, and the main forms and menus open on it, on a desktop
+// and a phone, and checks each for sideways scrolling and serious accessibility faults. Run after the walk-through, which
 // leaves the database full of examples.
 // Usage: node screens.mjs <base url> <folder> [browser channel] [--strict]
 import { mkdirSync } from "node:fs";
@@ -16,6 +16,8 @@ const browser = await chromium.launch({ channel });
 try {
   const context = await browser.newContext({ viewport: sizes.desktop });
   const page = await context.newPage();
+  // Leaving a half-filled form asks first; here that is expected.
+  page.on("dialog", (d) => d.accept());
 
   async function visit(path) {
     await page.goto(base + path);
@@ -26,24 +28,45 @@ try {
 
   // The signed-out screen first.
   const screens = [["sign-in", "/login"]];
+  /** Photographs what is on screen and notes sideways scrolling and serious faults. */
+  async function inspect(name, size, { kind = "screens", layer } = {}) {
+    mkdirSync(`${folder}/${kind}/${size}`, { recursive: true });
+    await page.screenshot({ path: `${folder}/${kind}/${size}/${name}.png`, fullPage: !layer });
+    const sideways = (el) => el.scrollWidth - el.clientWidth;
+    const overflow = Math.max(
+      await page.locator("html").evaluate(sideways),
+      layer ? await layer.evaluate(sideways) : 0,
+    );
+    if (overflow > 1) problems.push(`${name} (${size}): scrolls sideways by ${overflow}px`);
+    const { violations } = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+      .analyze();
+    for (const v of violations.filter((v) => ["serious", "critical"].includes(v.impact))) {
+      problems.push(`${name} (${size}): ${v.id}, ${v.nodes.length} element(s): ${v.nodes[0].target}`);
+    }
+  }
   async function capture([name, path]) {
     for (const [size, viewport] of Object.entries(sizes)) {
       await page.setViewportSize(viewport);
       await visit(path);
-      mkdirSync(`${folder}/screens/${size}`, { recursive: true });
-      await page.screenshot({ path: `${folder}/screens/${size}/${name}.png`, fullPage: true });
-      const overflow = await page.evaluate(
-        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      );
-      if (overflow > 1) problems.push(`${name} (${size}): scrolls sideways by ${overflow}px`);
-      const { violations } = await new AxeBuilder({ page })
-        .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
-        .analyze();
-      for (const v of violations.filter((v) => ["serious", "critical"].includes(v.impact))) {
-        problems.push(`${name} (${size}): ${v.id}, ${v.nodes.length} element(s): ${v.nodes[0].target}`);
-      }
+      await inspect(name, size);
     }
   }
+  /** The same checks with a form, question or menu open. */
+  async function opened(name, path, open) {
+    for (const [size, viewport] of Object.entries(sizes)) {
+      await page.setViewportSize(viewport);
+      await visit(path);
+      await open();
+      const layer = page.locator('[role="dialog"], [role="alertdialog"], [role="menu"]').last();
+      await layer.waitFor();
+      await page.waitForLoadState("networkidle");
+      // Let the opening animation finish, so colours are measured as they settle.
+      await page.waitForTimeout(500);
+      await inspect(name, size, { kind: "open", layer });
+    }
+  }
+  const press = (name, scope = page) => scope.getByRole("button", { name, exact: true }).first().click();
   await capture(screens[0]);
 
   await page.setViewportSize(sizes.desktop);
@@ -73,17 +96,61 @@ try {
     ["staff", "/staff"],
     ["account", "/account"],
     // Added by the overhaul; skipped while they do not exist.
-    ["projects-board", "/projects?view=board", "optional"],
-    ["deliverables-board", "/deliverables", "optional"],
+    ["projects-board", "/projects?view=board"],
+    ["deliverables-board", "/deliverables"],
     ["brief-answers", `/projects/${book.id}/briefs/cover_design`],
   ];
-  for (const [name, path, optional] of signedIn) {
-    if (optional) {
-      const response = await page.goto(base + path);
-      if (response.status() === 404) continue;
-    }
-    await capture([name, path]);
+  for (const screen of signedIn) await capture(screen);
+
+  // Work at the two points where a decision is recorded, one with very long
+  // unbroken text, which must wrap rather than push a page sideways.
+  async function post(path, data) {
+    const response = await context.request.post(`${base}/api${path}`, { headers: { origin: base }, data });
+    if (!response.ok()) throw new Error(`${path}: ${response.status()} ${await response.text()}`);
+    return response.json();
   }
+  const long = "Unbroken".repeat(20);
+  const add = (extra) => post(`/projects/${book.id}/deliverables`, { type: "cover", waitingOn: "team", ...extra });
+  const toReview = await add({ name: long, internalNextStep: long, clientNextStep: long });
+  await post(`/deliverables/${toReview.id}/review`, { action: "submit", version: 1 });
+  const withClient = await add({ name: "With the client" });
+  for (const action of ["submit", "approve", "send"]) {
+    const checks = Object.fromEntries(
+      ["instructionsFollowed", "fitsGenre", "spellingCorrect", "authorAndTitleAccurate", "frontAndBackConsistent", "professionallyPublishable"].map((k) => [k, true]),
+    );
+    await post(`/deliverables/${withClient.id}/review`, { action, version: 1, ...(action === "approve" ? { checks } : {}) });
+  }
+  const at = (d) => `/projects/${book.id}/deliverables/${d.id}`;
+  await capture(["long-text-deliverable", at(toReview)]);
+  await capture(["long-text-overview", `/projects/${book.id}`]);
+  await capture(["long-text-my-work", "/my-work"]);
+
+  const project = `/projects/${book.id}`;
+  await opened("new-project", "/projects", () => press("New project"));
+  await opened("move-menu", "/deliverables", () => page.getByRole("button", { name: /^Move .* to…$/ }).first().click());
+  await opened("edit-project", project, () => press("Edit project"));
+  await opened("add-deliverable", project, () => press("Add deliverable"));
+  await opened("review", at(toReview), () => press("Approve"));
+  await opened("client-changes", at(withClient), () => press("Client asked for changes"));
+  await opened("edit-deliverable", at(withClient), () => press("Edit"));
+  await opened("add-plan", `${project}/plans`, async () => {
+    await press("Add purchased plan");
+    await page.getByRole("dialog").getByLabel("Plan", { exact: true }).click();
+    await page.getByRole("option", { name: /^Gold Marketing Bundle \(12/ }).click();
+  });
+  await opened("edit-plan", `${project}/plans`, () => press("Edit"));
+  await opened("brief-status", `${project}/briefs`, () => press("Status"));
+  await opened("brief-fill", `${project}/briefs`, () => press("Copy from cover brief"));
+  await opened("handoff-edit-client", `${project}/handoff`, () => press("Edit"));
+  await opened("new-client", "/clients", () => press("New client"));
+  await opened("discard", "/clients", async () => {
+    await press("New client");
+    await page.getByRole("dialog").getByLabel("Name").fill("Half typed");
+    await page.keyboard.press("Escape");
+    await page.getByRole("alertdialog").waitFor();
+  });
+  await opened("new-staff", "/staff", () => press("New staff member"));
+  await opened("deactivate", "/staff", () => page.getByRole("button", { name: /^Deactivate / }).first().click());
 } finally {
   await browser.close();
 }

@@ -3,7 +3,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Layers, Plus } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useSearchParams } from "next/navigation";
 
 import { DeliverableBoard } from "@/components/board/lazy";
 import { DueDate } from "@/components/due-date";
@@ -16,6 +16,7 @@ import { DeliverableStatusBadge, ProblemBadge, ReviewStateBadge } from "@/compon
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { WaitingOn } from "@/components/waiting-on";
+import { setAddress } from "@/lib/address";
 import { api } from "@/lib/api";
 import { deliverableTitle, describeRounds, type StaffDeliverableDto } from "@/lib/domain";
 
@@ -37,7 +38,7 @@ function Row({ deliverable: d }: { deliverable: StaffDeliverableDto }) {
       <div className="flex items-start gap-3">
         <div className="flex min-w-0 grow flex-wrap items-center gap-x-3 gap-y-1.5">
           <Link
-            className="font-heading font-semibold break-words hover:underline"
+            className="font-heading font-semibold wrap-anywhere hover:underline"
             href={`/projects/${d.projectId}/deliverables/${d.id}`}
           >
             {title}
@@ -88,7 +89,7 @@ export function DeliverablesSection({
     meta: { success: "Deliverable restored" },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
   });
-  const [layout, setLayout] = useState("list");
+  const layout = useSearchParams().get("deliverables") === "board" ? "board" : "list";
   const current = deliverables.filter((d) => !d.archived);
   const archived = deliverables.filter((d) => d.archived);
 
@@ -104,7 +105,7 @@ export function DeliverablesSection({
             spacing={0}
             aria-label="Show deliverables as"
             value={layout}
-            onValueChange={(next) => next && setLayout(next)}
+            onValueChange={(next) => next && setAddress({ deliverables: next === "board" ? next : "" })}
           >
             <ToggleGroupItem value="list">List</ToggleGroupItem>
             <ToggleGroupItem value="board">Board</ToggleGroupItem>

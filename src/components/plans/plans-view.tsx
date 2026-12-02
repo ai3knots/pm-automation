@@ -32,7 +32,7 @@ function PlanCard({ plan, parent }: { plan: PlanDto; parent?: PlanDto }) {
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-          <h2 className="font-heading text-lg font-semibold break-words">{plan.name}</h2>
+          <h2 className="font-heading text-lg font-semibold wrap-anywhere">{plan.name}</h2>
           <PurchaseStatusBadge status={plan.status} />
         </div>
         <FormDialog

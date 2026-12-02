@@ -185,7 +185,7 @@ export function CheckField({
   const id = useId();
   const markDirty = useMarkDirty();
   return (
-    <Field orientation="horizontal" className="gap-2.5">
+    <Field orientation="horizontal" className="gap-0">
       <Checkbox
         id={id}
         checked={checked}
@@ -195,7 +195,7 @@ export function CheckField({
           onChange(value === true);
         }}
       />
-      <FieldLabel htmlFor={id} className="font-normal">
+      <FieldLabel htmlFor={id} className="pl-2.5 font-normal">
         {label}
       </FieldLabel>
     </Field>
@@ -223,7 +223,7 @@ export function CheckboxGroup({
       <FieldLegend variant="label">{label}</FieldLegend>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-x-4 gap-y-2.5">
         {options.map((option) => (
-          <div key={option.value} className="flex items-start gap-2.5">
+          <div key={option.value} className="flex items-start">
             <Checkbox
               id={`${id}-${option.value}`}
               className="mt-0.5"
@@ -238,7 +238,7 @@ export function CheckboxGroup({
                 );
               }}
             />
-            <FieldLabel htmlFor={`${id}-${option.value}`} className="font-normal">
+            <FieldLabel htmlFor={`${id}-${option.value}`} className="grow pl-2.5 font-normal">
               {option.label}
             </FieldLabel>
           </div>

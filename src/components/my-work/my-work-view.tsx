@@ -63,7 +63,7 @@ function Tasks({ tasks, today, queued }: { tasks: TaskDto[]; today: string; queu
           {tasks.map((task) => (
             <li key={task.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3 first:pt-0 last:pb-0">
               <div className="flex min-w-0 grow basis-64 flex-col gap-0.5">
-                <span className="break-words">{task.title}</span>
+                <span className="wrap-anywhere">{task.title}</span>
                 <span className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
                   <Link href={`/projects/${task.projectId}`} className="hover:underline">
                     {task.bookTitle}

@@ -31,18 +31,18 @@ function Card({ card }: { card: BoardProjectDto }) {
       <div className="flex flex-col gap-0.5">
         <Link
           href={`/projects/${project.id}`}
-          className="font-heading font-semibold break-words hover:underline"
+          className="font-heading font-semibold wrap-anywhere hover:underline"
         >
           {project.bookTitle}
         </Link>
-        <span className="text-xs break-words text-muted-foreground">{project.clientName}</span>
+        <span className="text-xs wrap-anywhere text-muted-foreground">{project.clientName}</span>
       </div>
       {project.state !== "active" && <ProjectStateBadge state={project.state} />}
       {bottleneck ? (
         <div className="flex flex-col gap-1.5 border-t pt-2">
           <Link
             href={`/projects/${project.id}/deliverables/${bottleneck.id}`}
-            className="font-semibold break-words text-primary hover:underline"
+            className="font-semibold wrap-anywhere text-primary hover:underline"
           >
             {deliverableTitle(bottleneck)}
           </Link>

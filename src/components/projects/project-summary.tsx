@@ -43,7 +43,7 @@ export function Bottleneck({
       {bottleneck ? (
         <>
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="min-w-0 font-heading text-xl font-semibold break-words">
+            <p className="min-w-0 font-heading text-xl font-semibold wrap-anywhere">
               {deliverableTitle(bottleneck)}
             </p>
             <Button asChild size="sm">

@@ -208,7 +208,7 @@ export function DeliverableForm({
           {staff.data ? (
             <SelectField
               label="Follow-up owner on our side"
-              noneLabel="The project's PM"
+              noneLabel="The project’s PM"
               options={staff.data
                 .filter((s) => s.isActive || s.id === deliverable?.ownerId)
                 .map((s) => ({ value: s.id, label: s.isActive ? s.name : `${s.name} (inactive)` }))}

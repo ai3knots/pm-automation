@@ -18,13 +18,13 @@ export function ProjectRows({ projects }: { projects: BoardProjectDto[] }) {
           <div className="flex min-w-0 flex-col items-start gap-0.5">
             <Link
               href={`/projects/${project.id}`}
-              className="font-heading text-base font-semibold break-words hover:underline"
+              className="font-heading text-base font-semibold wrap-anywhere hover:underline"
             >
               {project.bookTitle}
             </Link>
             <Link
               href={`/clients/${project.clientId}`}
-              className="break-words text-muted-foreground hover:underline"
+              className="wrap-anywhere text-muted-foreground hover:underline"
             >
               {project.clientName}
             </Link>
@@ -32,10 +32,10 @@ export function ProjectRows({ projects }: { projects: BoardProjectDto[] }) {
           <div className="flex min-w-0 flex-col items-start gap-1">
             <span className="font-semibold">{STAGE_LABELS[project.stage]}</span>
             {project.state !== "active" && <ProjectStateBadge state={project.state} />}
-            <span className="text-xs break-words text-muted-foreground">
+            <span className="text-xs wrap-anywhere text-muted-foreground">
               PM: {project.pmName ?? "not assigned"}
             </span>
-            <span className="text-xs break-words text-muted-foreground">
+            <span className="text-xs wrap-anywhere text-muted-foreground">
               AM: {project.amName ?? "not assigned"}
             </span>
           </div>
@@ -44,7 +44,7 @@ export function ProjectRows({ projects }: { projects: BoardProjectDto[] }) {
               <div className="flex min-w-0 flex-col items-start gap-1">
                 <Link
                   href={`/projects/${project.id}/deliverables/${bottleneck.id}`}
-                  className="font-semibold break-words text-primary hover:underline"
+                  className="font-semibold wrap-anywhere text-primary hover:underline"
                 >
                   {deliverableTitle(bottleneck)}
                 </Link>

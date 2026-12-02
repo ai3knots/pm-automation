@@ -49,8 +49,8 @@ function Compare({
           {rows.map((row) => (
             <TableRow key={row.name}>
               <TableCell className="font-semibold whitespace-normal">{row.name}</TableCell>
-              <TableCell className="break-words whitespace-normal">{row.first}</TableCell>
-              <TableCell className="break-words whitespace-normal">{row.second}</TableCell>
+              <TableCell className="wrap-anywhere whitespace-normal">{row.first}</TableCell>
+              <TableCell className="wrap-anywhere whitespace-normal">{row.second}</TableCell>
             </TableRow>
           ))}
         </TableBody>
@@ -92,7 +92,7 @@ export function BriefFillPanel({
     return preview.error ? (
       <FormError error={preview.error} />
     ) : (
-      <div role="status" aria-label="Checking the brief" className="flex flex-col gap-2">
+      <div role="status" aria-label="Checking the brief…" className="flex flex-col gap-2">
         <Skeleton className="h-6 w-40" />
         <Skeleton className="h-24" />
       </div>

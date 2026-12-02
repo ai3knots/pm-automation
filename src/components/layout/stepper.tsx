@@ -53,7 +53,7 @@ export function Stepper({
               />
               <span
                 className={cn(
-                  "flex flex-wrap items-center gap-1 text-xs leading-tight break-words @lg:text-sm",
+                  "flex flex-wrap items-center gap-1 text-xs leading-tight wrap-anywhere @lg:text-sm",
                   here ? "font-semibold" : "text-muted-foreground",
                   crowded && "@max-xl:sr-only",
                 )}

@@ -16,7 +16,7 @@ export default async function AccountPage() {
       <Section title="You">
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-2 text-sm">
           <dt className="text-muted-foreground">Name</dt>
-          <dd className="break-words">{staff.name}</dd>
+          <dd className="wrap-anywhere">{staff.name}</dd>
           <dt className="text-muted-foreground">Email</dt>
           <dd className="break-all">{staff.email}</dd>
           <dt className="text-muted-foreground">Role</dt>

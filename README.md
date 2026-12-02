@@ -31,10 +31,17 @@ On Windows, `createdb` is in `C:\Program Files\PostgreSQL\16\bin`. pgAdmin can c
 | `npm run lint` | Lint |
 | `npm run typecheck` | Type check |
 | `npm run test:db` | Test database guarantees, business rules and sign-in (uses the test database) |
+| `npm run test:e2e` | Walk through the app in a browser, then check every screen and open form (see below) |
 | `npm run staff:create` | Create a staff account, or reset an existing one's password |
 | `npm run db:generate` | Create a migration after editing `src/db/schema.ts` |
 | `npm run db:migrate` | Apply migrations |
 | `npm run db:studio` | Browse the database |
+
+## Browser checks
+
+`npm run test:e2e` needs `E2E_DATABASE_URL`, pointing at a database whose name contains `e2e`. **Everything in it is deleted on each run.** It uses the installed Microsoft Edge; set `E2E_BROWSER_CHANNEL` for another browser.
+
+It builds the app, runs the walk-through in `tests/e2e/walkthrough.mjs`, then photographs each screen and main form at desktop and phone widths and checks them for sideways scrolling and serious accessibility faults. Screenshots go to `tests/e2e/output/`. Add `-- --strict` to fail on screen problems, and `-- --skip-build` to reuse the last build.
 
 ## Access
 
@@ -57,8 +64,16 @@ On Windows, `createdb` is in `C:\Program Files\PostgreSQL\16\bin`. pgAdmin can c
 | `src/app/api` | The API the screens use, and that agents will use later |
 | `src/auth` | Sign-in and sessions |
 | `src/db` | Schema and connection |
+| `src/components` | The screens. Shared page pieces are in `layout/`, form controls in `form-fields.tsx` and `form-dialog.tsx` |
+| `src/lib` | Types, labels and small rules shared by server and browser |
 
-## UI components
+## UI
+
+- Colour says whose move it is: grey for nobody yet, blue for ours, amber for the client’s, green for finished. Red is only for problems. Use the badges in `src/components/status.tsx`.
+- Colour tokens are in `src/app/globals.css`; `tests/design-tokens.test.ts` checks their contrast.
+- Boards: what a drag may do is decided in `src/lib/board.ts`. A drop saves an allowed change, opens the same form as the button, or is refused. The server still decides.
+- A long form on a page uses `useDraft`, `useUnsavedWarning` and `SaveBar`. Links away from such a page use `GuardedLink`.
+- Text that people type is shown with `wrap-anywhere`, so a long unbroken string cannot widen a page.
 
 - shadcn/ui: `npx shadcn@latest add <name>`
 - Magic UI: `npx shadcn@latest add @magicui/<name>`

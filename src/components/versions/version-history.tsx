@@ -32,7 +32,7 @@ const OUTCOME: Partial<Record<ReviewKind, [Tone, LucideIcon, string]>> = {
 function ReviewEvent({ event, timeZone }: { event: ReviewEventDto; timeZone: string }) {
   const failed = event.checks ? COVER_CHECKS.filter((c) => !event.checks![c.key]) : [];
   return (
-    <li className="flex flex-col gap-0.5 border-l-2 pl-3 text-sm break-words">
+    <li className="flex flex-col gap-0.5 border-l-2 pl-3 text-sm wrap-anywhere">
       <span>
         <span className="font-semibold">{REVIEW_KIND_LABELS[event.kind]}</span>
         {event.channel
@@ -41,7 +41,7 @@ function ReviewEvent({ event, timeZone }: { event: ReviewEventDto; timeZone: str
         by {event.actorName}
         {event.ownWork && " (their own version)"}, {formatDateTime(event.createdAt, timeZone)}
       </span>
-      {event.checks && failed.length === 0 && <span>All six cover checks passed.</span>}
+      {event.checks && failed.length === 0 && <span>All 6 cover checks passed.</span>}
       {failed.length > 0 && (
         <span className="text-destructive">
           Approved without: {failed.map((c) => c.label).join("; ")}. Reason: {event.overrideReason}
@@ -97,7 +97,7 @@ function Version({
           ? `Started by ${version.createdByName}, ${formatDateTime(version.createdAt, timeZone)}`
           : "Recorded before version history was kept"}
       </p>
-      <p className="break-words whitespace-pre-wrap">
+      <p className="wrap-anywhere whitespace-pre-wrap">
         {version.note ?? <span className="text-muted-foreground">No note.</span>}
       </p>
       {version.fileUrl && <FileLink url={version.fileUrl} />}

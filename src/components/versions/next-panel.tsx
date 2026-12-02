@@ -63,7 +63,7 @@ function Said({ label, children }: { label: string; children: string }) {
   return (
     <div className="rounded-lg border bg-background p-3 text-sm">
       <p className="font-semibold">{label}</p>
-      <p className="break-words whitespace-pre-wrap">{children}</p>
+      <p className="wrap-anywhere whitespace-pre-wrap">{children}</p>
     </div>
   );
 }
@@ -182,7 +182,7 @@ export function NextPanel({ deliverable, project, version, canReview }: Props) {
               </Actions>
             </>
           ) : (
-            <p>The project&apos;s PM or an admin approves or returns it.{reviewer}</p>
+            <p>The project’s PM or an admin approves or returns it.{reviewer}</p>
           )}
         </Panel>
       );

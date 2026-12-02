@@ -36,7 +36,7 @@ function Complimentary({
 }) {
   return (
     <div className="flex flex-wrap items-center gap-2 rounded-md bg-done-surface px-3 py-2 text-sm">
-      <span className="min-w-0 grow basis-56 break-words">
+      <span className="min-w-0 grow basis-56 wrap-anywhere">
         <span className="font-semibold">No charge</span>, approved by {entry.approvedBy} on{" "}
         {formatDateTime(entry.approvedAt, timeZone)}: {entry.note}
       </span>
@@ -157,7 +157,7 @@ export function RevisionsSection({
       {canChoosePath && (
         <div className="max-w-sm">
           <SelectField
-            label="Client's revision path after the editorial review"
+            label="Client’s revision path after the editorial review"
             hint="Saved as soon as you choose."
             noneLabel="Not chosen yet"
             disabled={choosePath.isPending}

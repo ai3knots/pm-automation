@@ -20,7 +20,7 @@ export function WaitingOn({
         <span>Nobody</span>
       ) : (
         <span className="grid min-w-0">
-          <span className="break-words">
+          <span className="wrap-anywhere">
             {WAITING_ON_LABELS[item.waitingOn]}: {item.ownerName ?? "no one assigned"}
           </span>
           <span className="text-xs text-muted-foreground">

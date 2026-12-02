@@ -215,7 +215,7 @@ export const PLAN_CATALOG: Record<PlanCode, PlanDefinition> = {
     internalNotes: [
       "The proposal promises a guaranteed Amazon Best Seller tag. The SOP forbids that promise. Do not repeat it.",
       "The proposal cites press coverage on named news outlets. Do not repeat it unless evidenced.",
-      "The proposal also offers a 'Basic' publishing plan, which no publishing proposal defines.",
+      "The proposal also offers a “Basic” publishing plan, which no publishing proposal defines.",
     ],
   },
   marketing_silver_6m: {

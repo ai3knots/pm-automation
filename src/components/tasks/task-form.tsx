@@ -10,6 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
 import type { StaffDto, TaskDto } from "@/lib/domain";
 import { changedFields } from "@/lib/forms";
+import { useUnsavedWarning } from "@/lib/unsaved";
 
 export function TaskForm({
   projectId,
@@ -30,6 +31,7 @@ export function TaskForm({
     dueDate: task?.dueDate ?? "",
   });
   const [values, setValues] = useState(initial);
+  useUnsavedWarning(Object.keys(changedFields(values, initial)).length > 0);
 
   const save = useMutation({
     mutationFn: () => {

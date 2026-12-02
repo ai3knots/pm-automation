@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
 
+import { requireStaff } from "@/auth/session";
 import { HandoffView } from "@/components/handoff/handoff-view";
 import { getDb } from "@/db";
 import { getClient } from "@/server/clients";
 import { getHandoff } from "@/server/handoff";
+import { orNotFound } from "@/server/or-not-found";
 import { loadProject } from "@/server/page-data";
 import { listPlans } from "@/server/plans";
 import { businessTimeZone } from "@/server/time-zone";
@@ -14,12 +16,15 @@ export async function generateMetadata({ params }: PageProps<"/projects/[id]/han
 
 export default async function HandoffPage({ params }: PageProps<"/projects/[id]/handoff">) {
   const { id } = await params;
-  const project = await loadProject(id);
+  await requireStaff();
   const db = getDb();
-  const [client, plans, handoff] = await Promise.all([
-    getClient(db, project.clientId),
-    listPlans(db, id),
-    getHandoff(db, id),
+  const loading = loadProject(id);
+  const [project, client, plans, handoff] = await Promise.all([
+    loading,
+    // The one read that has to wait: it needs to know whose book this is.
+    loading.then((found) => getClient(db, found.clientId)),
+    orNotFound(listPlans(db, id)),
+    orNotFound(getHandoff(db, id)),
   ]);
   return (
     <HandoffView
