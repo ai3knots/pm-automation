@@ -1,26 +1,16 @@
-import { Badge } from "@/components/ui/badge";
-
 /** Staff view of both next steps, each clearly labelled. */
 export function NextSteps({ client, internal }: { client: string | null; internal: string | null }) {
-  if (!client && !internal) return <span>—</span>;
+  if (!client && !internal) return <span className="text-muted-foreground">Not set</span>;
+  const line = (label: string, text: string) => (
+    <span className="block break-words">
+      <span className="mr-1.5 text-xs font-semibold text-muted-foreground">{label}</span>
+      {text}
+    </span>
+  );
   return (
     <span className="grid gap-1">
-      {client && (
-        <span>
-          <Badge variant="default" className="mr-1.5">
-            Client
-          </Badge>
-          {client}
-        </span>
-      )}
-      {internal && (
-        <span>
-          <Badge variant="secondary" className="mr-1.5">
-            Internal
-          </Badge>
-          {internal}
-        </span>
-      )}
+      {client && line("Client", client)}
+      {internal && line("Internal", internal)}
     </span>
   );
 }

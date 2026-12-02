@@ -52,6 +52,15 @@ async function signIn(user) {
   await page.getByLabel("Password").fill(user.password);
   await page.getByRole("button", { name: "Sign in" }).click();
 }
+/** The side menu, as opposed to links of the same name within a page. */
+const menu = page.getByRole("navigation", { name: "Main" });
+const go = (name) => menu.getByRole("link", { name, exact: true }).click();
+/** Closes a form that has been typed into, which asks before throwing it away. */
+async function discard(form) {
+  await page.keyboard.press("Escape");
+  await page.getByRole("alertdialog").getByRole("button", { name: "Discard" }).click();
+  await form.waitFor({ state: "hidden" });
+}
 async function choose(scope, label, option) {
   await scope.getByLabel(label, { exact: true }).click();
   await page.getByRole("option", { name: option, exact: true }).click();
@@ -72,11 +81,11 @@ try {
   await signIn(admin);
   await page.waitForURL("**/my-work");
   await page.getByText("No active projects are assigned to you.").waitFor();
-  await page.getByRole("link", { name: "Projects", exact: true }).click();
+  await go("Projects");
   await page.getByRole("link", { name: "Northbound" }).waitFor();
   check("sign-in lands on My work, and all projects are one click away", true);
 
-  await page.getByRole("link", { name: "Staff" }).click();
+  await go("Staff");
   await page.getByRole("button", { name: "New staff member" }).click();
   let dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name").fill("Nadia PM");
@@ -87,7 +96,7 @@ try {
   await page.getByRole("cell", { name: pm.email }).waitFor();
   check("admin adds a staff member", true);
 
-  await page.getByRole("link", { name: "Clients" }).click();
+  await go("Clients");
   await page.getByRole("button", { name: "New client" }).click();
   dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name").fill("Walkthrough Client");
@@ -97,7 +106,7 @@ try {
   await page.getByRole("link", { name: "Walkthrough Client" }).waitFor();
   check("client is created and listed", true);
 
-  await page.getByRole("link", { name: "Projects", exact: true }).click();
+  await go("Projects");
   await page.getByRole("button", { name: "New project" }).click();
   dialog = page.getByRole("dialog");
   await choose(dialog, "Client", "Walkthrough Client");
@@ -271,12 +280,12 @@ try {
   const edit = await context.request.delete(`${base}/api/projects/${projectId}/timeline`, { headers: { origin: base } });
   check("timeline cannot be deleted through the API", edit.status() === 405, edit.status());
 
-  await page.getByRole("link", { name: "My work" }).click();
+  await go("My work");
   const attention = page.getByRole("region", { name: "Needs attention" });
   await attention.getByRole("row", { name: /Editorial review v1.*Northbound.*Overdue/ }).waitFor();
   check("My work updates when I take on a project", true);
 
-  await page.getByRole("link", { name: "Projects", exact: true }).click();
+  await go("Projects");
   await page.getByRole("link", { name: "My projects" }).click();
   await page.waitForURL("**/projects?view=mine");
   await page.getByRole("link", { name: "Northbound" }).waitFor();
@@ -335,14 +344,18 @@ try {
     d.getByRole("note", { name: "Staff only" }).getByText(/guaranteed Amazon Best Seller tag/).waitFor());
   check("the Gold bundle shows its staff-only caution before it is added", true);
   await page.keyboard.press("Escape");
-  await dialog.waitFor({ state: "hidden" });
+  const asked = page.getByRole("alertdialog", { name: "Discard what you entered?" });
+  await asked.getByRole("button", { name: "Keep editing" }).click();
+  await asked.waitFor({ state: "hidden" });
+  check("closing a form after choosing something asks first, and keeps it",
+    (await dialog.getByLabel("Plan", { exact: true }).innerText()).includes("Gold"));
+  await discard(dialog);
 
   await addPlan("Kickstarter Publishing Plan", async (d) => d.getByLabel(/Agreed price/).fill("about 600"));
   await submitPlan();
   await dialog.getByRole("alert").filter({ hasText: /not an amount/ }).waitFor();
   check("a price that is not an amount is refused", true);
-  await page.keyboard.press("Escape");
-  await dialog.waitFor({ state: "hidden" });
+  await discard(dialog);
   await page.screenshot({ path: `${shots}/plans.png`, fullPage: true });
 
   await tabs.getByRole("link", { name: "Overview" }).click();
@@ -381,8 +394,7 @@ try {
   await setBrief("Accepted");
   await dialog.getByRole("alert").filter({ hasText: /Cannot accept yet/ }).waitFor();
   check("a brief cannot be accepted without its required answers", true);
-  await page.keyboard.press("Escape");
-  await dialog.waitFor({ state: "hidden" });
+  await discard(dialog);
 
   await coverBrief.getByRole("button", { name: "Answers" }).click();
   dialog = page.getByRole("dialog");
@@ -530,7 +542,7 @@ try {
   await panel.getByRole("button", { name: "Submit for review" }).click();
   await panel.getByText("Awaiting internal review").waitFor();
   check("a version is submitted for review", true);
-  await page.getByRole("link", { name: "My work" }).click();
+  await go("My work");
   const reviewQueue = page.getByRole("region", { name: "Reviews" });
   await reviewQueue.getByRole("listitem").filter({ hasText: "End To End Book" }).getByRole("link", { name: "Cover v2" }).click();
   await page.waitForURL("**/deliverables/**");
@@ -712,7 +724,7 @@ try {
   check("requested changes can be ticked off and added to, still as one round",
     (await rounds.getByText(/1 of 0 used/).count()) === 1);
 
-  await page.getByRole("link", { name: "My work" }).click();
+  await go("My work");
   const overSection = page.getByRole("region", { name: "Over the revision allowance" });
   await overSection.getByRole("listitem").filter({ hasText: "End To End Book" }).waitFor();
   check("My work flags the overage", true);

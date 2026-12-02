@@ -1,5 +1,6 @@
-import { Badge } from "@/components/ui/badge";
+import { ProblemBadge, ToneBadge } from "@/components/status";
 import { formatDate } from "@/lib/dates";
+import { cn } from "@/lib/utils";
 
 export function DueDate({
   date,
@@ -11,10 +12,12 @@ export function DueDate({
   dueToday?: boolean;
 }) {
   return (
-    <span className="flex items-center gap-2 whitespace-nowrap">
-      {date ? formatDate(date) : "Not confirmed"}
-      {overdue && <Badge variant="destructive">Overdue</Badge>}
-      {dueToday && <Badge variant="outline">Due today</Badge>}
+    <span className="inline-flex flex-wrap items-center gap-2 tabular-nums">
+      <span className={cn("whitespace-nowrap", !date && "text-muted-foreground")}>
+        {date ? formatDate(date) : "Not confirmed"}
+      </span>
+      {overdue && <ProblemBadge>Overdue</ProblemBadge>}
+      {dueToday && <ToneBadge tone="ours">Due today</ToneBadge>}
     </span>
   );
 }

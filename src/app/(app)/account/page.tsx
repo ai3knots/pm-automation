@@ -1,6 +1,9 @@
+import type { Metadata } from "next";
 import { requireStaff } from "@/auth/session";
 import { PasswordForm } from "@/components/account/password-form";
 import { ROLE_LABELS } from "@/lib/domain";
+
+export const metadata: Metadata = { title: "Account" };
 
 export default async function AccountPage() {
   const staff = await requireStaff();

@@ -1,5 +1,8 @@
 import { formatDate } from "@/lib/dates";
-import { type DeliverableDto, WAITING_ON_LABELS } from "@/lib/domain";
+import { type DeliverableDto, type WaitingOn as Who, WAITING_ON_LABELS } from "@/lib/domain";
+import { cn } from "@/lib/utils";
+
+const DOT: Record<Who, string> = { team: "bg-ours", client: "bg-theirs", nobody: "bg-idle" };
 
 /** Who has the next move, and since when. */
 export function WaitingOn({
@@ -7,15 +10,24 @@ export function WaitingOn({
 }: {
   item: Pick<DeliverableDto, "waitingOn" | "ownerName" | "waitingSince">;
 }) {
-  if (item.waitingOn === "nobody") return <span>Nobody</span>;
+  const dot = (
+    <span aria-hidden="true" className={cn("mt-1.5 size-2 shrink-0 rounded-full", DOT[item.waitingOn])} />
+  );
   return (
-    <span className="grid">
-      <span>
-        {WAITING_ON_LABELS[item.waitingOn]}: {item.ownerName ?? "no one assigned"}
-      </span>
-      <span className="text-xs text-muted-foreground">
-        {item.waitingSince ? `since ${formatDate(item.waitingSince)}` : "start date not recorded"}
-      </span>
+    <span className="inline-flex min-w-0 items-start gap-2">
+      {dot}
+      {item.waitingOn === "nobody" ? (
+        <span>Nobody</span>
+      ) : (
+        <span className="grid min-w-0">
+          <span className="break-words">
+            {WAITING_ON_LABELS[item.waitingOn]}: {item.ownerName ?? "no one assigned"}
+          </span>
+          <span className="text-xs text-muted-foreground">
+            {item.waitingSince ? `since ${formatDate(item.waitingSince)}` : "start date not recorded"}
+          </span>
+        </span>
+      )}
     </span>
   );
 }
