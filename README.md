@@ -1,6 +1,6 @@
 # PM CRM
 
-Client and project record for project and account managers. The current scope is in [docs/step-1-record.md](docs/step-1-record.md). The files in `draft/` are exploratory, not requirements.
+Client and project record for project and account managers. Scope is defined in [docs/step-1-record.md](docs/step-1-record.md) (the core record) and [docs/step-2-daily-work.md](docs/step-2-daily-work.md) (daily work). The files in `draft/` are exploratory, not requirements.
 
 **Stack:** TypeScript, Next.js (App Router), PostgreSQL, Drizzle ORM, Better Auth, TanStack Query, Tailwind CSS, shadcn/ui and Magic UI.
 
@@ -36,7 +36,8 @@ On Windows, `createdb` is in `C:\Program Files\PostgreSQL\16\bin`. pgAdmin can c
 
 ## Access
 
-- There is no public sign-up. Admins add staff on the Staff page.
+- There is no public sign-up. Admins add staff on the Staff page, and staff change their own password on the Account page.
+- Project status (`/api/projects/[id]/status`) must stay safe to read to a client: no internal next steps, tasks or internal timeline entries.
 - Every signed-in staff member can view and edit all clients and projects. Only admins manage staff.
 - Pages call `requireStaff()` and API routes use `route()`. Every new page or route must do the same.
 

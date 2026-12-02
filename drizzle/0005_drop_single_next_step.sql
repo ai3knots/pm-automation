@@ -1,0 +1,1 @@
+ALTER TABLE "deliverables" DROP COLUMN "next_step";

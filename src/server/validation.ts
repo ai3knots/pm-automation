@@ -8,6 +8,7 @@ import {
   PROJECT_STAGES,
   PROJECT_STATES,
   STAFF_ROLES,
+  TASK_STATUSES,
   WAITING_ON,
 } from "../lib/domain";
 import { AppError } from "./errors";
@@ -16,15 +17,21 @@ const requiredText = (label: string) =>
   z.string().trim().min(1, `${label} is required`).max(200, `${label} is too long`);
 
 // Left out means "do not change". Empty or null means "no value".
-const optionalText = z
-  .string()
-  .trim()
-  .max(200, "Text is too long")
-  .nullable()
-  .transform((value) => value || null)
-  .optional();
+const optionalTextUpTo = (length: number) =>
+  z
+    .string()
+    .trim()
+    .max(length, "Text is too long")
+    .nullable()
+    .transform((value) => value || null)
+    .optional();
+const optionalText = optionalTextUpTo(200);
 
 const optionalId = z.uuid().nullable().optional();
+
+const optionalDate = z
+  .union([z.iso.date("Enter a valid date"), z.literal("").transform(() => null), z.null()])
+  .optional();
 
 const email = z.string().trim().toLowerCase().pipe(z.email("Enter a valid email address"));
 
@@ -43,6 +50,15 @@ const projectFields = {
   bookTitle: requiredText("Book title"),
   genre: optionalText,
   package: optionalText,
+  revisionRounds: z
+    .number("Revision rounds must be a number")
+    .int("Revision rounds must be a whole number")
+    .min(0, "Revision rounds cannot be negative")
+    .max(99, "Revision rounds is too large")
+    .nullable()
+    .optional(),
+  platforms: optionalText,
+  inclusions: optionalTextUpTo(1000),
   pmId: optionalId,
   amId: optionalId,
   stage: z.enum(PROJECT_STAGES).optional(),
@@ -62,10 +78,11 @@ const deliverableFields = {
   status: z.enum(DELIVERABLE_STATUSES),
   // Required: someone has to say who has the next move.
   waitingOn: z.enum(WAITING_ON, "Choose who we are waiting on"),
-  dueDate: z
-    .union([z.iso.date("Enter a valid date"), z.literal("").transform(() => null), z.null()])
-    .optional(),
-  nextStep: optionalText,
+  dueDate: optionalDate,
+  waitingSince: optionalDate,
+  ownerId: optionalId,
+  clientNextStep: optionalText,
+  internalNextStep: optionalTextUpTo(2000),
 };
 export const deliverableCreate = z.strictObject({
   ...deliverableFields,
@@ -73,6 +90,17 @@ export const deliverableCreate = z.strictObject({
   status: deliverableFields.status.optional(),
 });
 export const deliverableUpdate = z.strictObject(deliverableFields).partial();
+export const deliverableArchive = z.strictObject({ archived: z.boolean() });
+
+const taskFields = {
+  title: requiredText("Title"),
+  assigneeId: z.uuid("Choose who does it"),
+  dueDate: optionalDate,
+};
+export const taskCreate = z.strictObject(taskFields);
+export const taskUpdate = z
+  .strictObject({ ...taskFields, status: z.enum(TASK_STATUSES) })
+  .partial();
 
 // Allows for a little difference between the browser's clock and the server's.
 const CLOCK_SKEW_MS = 5 * 60 * 1000;

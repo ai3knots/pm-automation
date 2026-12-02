@@ -99,6 +99,26 @@ describe("staff and sign-in", () => {
       expect(response.headers.get("set-cookie") ?? "").not.toMatch(/session_token=[^;]/);
     }));
 
+  it("lets someone change their own password, signing out other devices", () =>
+    rolledBack(async (db) => {
+      const staff = await addStaff(db, "pm");
+      const auth = createAuth(db);
+      const cookieFrom = (r: Response) => r.headers.get("set-cookie")!.split(";")[0];
+      const here = cookieFrom(await signIn(db, staff.email));
+      const elsewhere = cookieFrom(await signIn(db, staff.email));
+      const change = (currentPassword: string) =>
+        auth.api.changePassword({
+          body: { currentPassword, newPassword: "a-brand-new-password", revokeOtherSessions: true },
+          headers: new Headers({ cookie: here }),
+          asResponse: true,
+        });
+      expect((await change("not-my-password")).ok).toBe(false);
+      expect((await change(password)).ok).toBe(true);
+      expect(await auth.api.getSession({ headers: new Headers({ cookie: elsewhere }) })).toBeNull();
+      expect((await signIn(db, staff.email)).status).toBe(401);
+      expect((await signIn(db, staff.email, "a-brand-new-password")).status).toBe(200);
+    }));
+
   it("does not allow public sign-up", () =>
     rolledBack(async (db) => {
       const response = await createAuth(db).api.signUpEmail({

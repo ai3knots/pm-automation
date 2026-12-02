@@ -1,7 +1,12 @@
 "use client";
 
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+
+import { DueDate } from "@/components/due-date";
 import { FormDialog } from "@/components/form-dialog";
-import { Badge } from "@/components/ui/badge";
+import { FormError } from "@/components/form-fields";
+import { NextSteps } from "@/components/next-steps";
+import { Button } from "@/components/ui/button";
 import {
   Table,
   TableBody,
@@ -10,23 +15,35 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { formatDate } from "@/lib/dates";
+import { WaitingOn } from "@/components/waiting-on";
+import { api } from "@/lib/api";
 import {
-  type DeliverableDto,
   DELIVERABLE_STATUS_LABELS,
   DELIVERABLE_TYPE_LABELS,
-  WAITING_ON_LABELS,
+  type StaffDeliverableDto,
 } from "@/lib/domain";
 
 import { DeliverableForm } from "./deliverable-form";
+
+export const deliverableTitle = (d: Pick<StaffDeliverableDto, "type" | "version">) =>
+  `${DELIVERABLE_TYPE_LABELS[d.type]} v${d.version}`;
 
 export function DeliverablesSection({
   projectId,
   deliverables,
 }: {
   projectId: string;
-  deliverables: DeliverableDto[];
+  deliverables: StaffDeliverableDto[];
 }) {
+  const queryClient = useQueryClient();
+  const restore = useMutation({
+    mutationFn: (id: string) =>
+      api(`/deliverables/${id}/archive`, { method: "PATCH", body: { archived: false } }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
+  });
+  const current = deliverables.filter((d) => !d.archived);
+  const archived = deliverables.filter((d) => d.archived);
+
   return (
     <section aria-labelledby="deliverables-heading" className="grid gap-3">
       <div className="flex items-center justify-between">
@@ -37,7 +54,7 @@ export function DeliverablesSection({
           {(close) => <DeliverableForm projectId={projectId} onSaved={close} />}
         </FormDialog>
       </div>
-      {deliverables.length === 0 ? (
+      {current.length === 0 ? (
         <p className="text-muted-foreground">No deliverables yet.</p>
       ) : (
         <Table>
@@ -54,33 +71,59 @@ export function DeliverablesSection({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {deliverables.map((d) => {
-              const title = `${DELIVERABLE_TYPE_LABELS[d.type]} v${d.version}`;
-              return (
-                <TableRow key={d.id}>
-                  <TableCell className="font-medium">{title}</TableCell>
-                  <TableCell>{DELIVERABLE_STATUS_LABELS[d.status]}</TableCell>
-                  <TableCell>{WAITING_ON_LABELS[d.waitingOn]}</TableCell>
-                  <TableCell>
-                    <span className="flex items-center gap-2">
-                      {d.dueDate ? formatDate(d.dueDate) : "Not confirmed"}
-                      {d.overdue && <Badge variant="destructive">Overdue</Badge>}
-                    </span>
-                  </TableCell>
-                  <TableCell className="whitespace-normal">{d.nextStep ?? "—"}</TableCell>
-                  <TableCell className="text-right">
-                    <FormDialog title={`Edit ${title}`} trigger="Edit" variant="outline" size="sm">
-                      {(close) => (
-                        <DeliverableForm projectId={projectId} deliverable={d} onSaved={close} />
-                      )}
-                    </FormDialog>
-                  </TableCell>
-                </TableRow>
-              );
-            })}
+            {current.map((d) => (
+              <TableRow key={d.id}>
+                <TableCell className="font-medium">{deliverableTitle(d)}</TableCell>
+                <TableCell>{DELIVERABLE_STATUS_LABELS[d.status]}</TableCell>
+                <TableCell>
+                  <WaitingOn item={d} />
+                </TableCell>
+                <TableCell>
+                  <DueDate date={d.dueDate} overdue={d.overdue} />
+                </TableCell>
+                <TableCell className="whitespace-normal">
+                  <NextSteps client={d.clientNextStep} internal={d.internalNextStep} />
+                </TableCell>
+                <TableCell className="text-right">
+                  <FormDialog
+                    title={`Edit ${deliverableTitle(d)}`}
+                    trigger="Edit"
+                    variant="outline"
+                    size="sm"
+                  >
+                    {(close) => (
+                      <DeliverableForm projectId={projectId} deliverable={d} onSaved={close} />
+                    )}
+                  </FormDialog>
+                </TableCell>
+              </TableRow>
+            ))}
           </TableBody>
         </Table>
       )}
+      {archived.length > 0 && (
+        <details className="text-sm">
+          <summary className="cursor-pointer text-muted-foreground">
+            Archived ({archived.length})
+          </summary>
+          <ul className="mt-2 grid gap-2">
+            {archived.map((d) => (
+              <li key={d.id} className="flex items-center gap-3">
+                <span>{deliverableTitle(d)}</span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={restore.isPending}
+                  onClick={() => restore.mutate(d.id)}
+                >
+                  Restore
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      <FormError error={restore.error} />
     </section>
   );
 }

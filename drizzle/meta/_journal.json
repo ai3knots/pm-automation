@@ -29,6 +29,20 @@
       "when": 1796211532067,
       "tag": "0003_one_correction_per_entry",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796212676841,
+      "tag": "0004_daily_work",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796212752745,
+      "tag": "0005_drop_single_next_step",
+      "breakpoints": true
     }
   ]
 }

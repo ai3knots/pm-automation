@@ -11,6 +11,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 
 type TextFieldProps = Omit<React.ComponentProps<typeof Input>, "onChange"> & {
   label: string;
@@ -23,6 +24,21 @@ export function TextField({ label, onChange, ...props }: TextFieldProps) {
     <div className="grid gap-1.5">
       <Label htmlFor={id}>{label}</Label>
       <Input id={id} {...props} onChange={(event) => onChange(event.target.value)} />
+    </div>
+  );
+}
+
+type TextAreaFieldProps = Omit<React.ComponentProps<typeof Textarea>, "onChange"> & {
+  label: string;
+  onChange: (value: string) => void;
+};
+
+export function TextAreaField({ label, onChange, ...props }: TextAreaFieldProps) {
+  const id = useId();
+  return (
+    <div className="grid gap-1.5">
+      <Label htmlFor={id}>{label}</Label>
+      <Textarea id={id} {...props} onChange={(event) => onChange(event.target.value)} />
     </div>
   );
 }

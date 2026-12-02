@@ -3,7 +3,7 @@
 import { existsSync } from "node:fs";
 
 import { createDb, createPool } from "./client";
-import { clients, deliverables, projects, staffUsers, timelineEntries } from "./schema";
+import { clients, deliverables, projects, staffUsers, tasks, timelineEntries } from "./schema";
 
 if (existsSync(".env.local")) process.loadEnvFile(".env.local");
 
@@ -14,9 +14,10 @@ const pm = uid(1, 1);
 const am = uid(1, 2);
 
 const samples = [
-  { n: 1, client: "Sample Client A", title: "The Salt Road" },
-  { n: 2, client: "Sample Client B", title: "Quiet Orchard" },
-  { n: 3, client: "Sample Client C", title: "Northbound" },
+  { n: 1, client: "Sample Client A", title: "The Salt Road", revisionRounds: 2 },
+  { n: 2, client: "Sample Client B", title: "Quiet Orchard", revisionRounds: 3 },
+  // Left unconfirmed, to show how a missing answer looks.
+  { n: 3, client: "Sample Client C", title: "Northbound", revisionRounds: null },
 ];
 
 async function main() {
@@ -52,6 +53,8 @@ async function main() {
             pmId: pm,
             amId: am,
             stage: "production" as const,
+            revisionRounds: s.revisionRounds,
+            platforms: s.revisionRounds === null ? null : "Amazon KDP, Apple Books",
           })),
         )
         .onConflictDoNothing();
@@ -66,7 +69,7 @@ async function main() {
             status: "in_progress",
             waitingOn: "team",
             dueDate: "2026-12-08",
-            nextStep: "PM reviews the concept",
+            clientNextStep: "PM reviews the concept",
           },
           {
             id: uid(4, 2),
@@ -75,7 +78,7 @@ async function main() {
             status: "in_progress",
             waitingOn: "team",
             dueDate: "2026-12-11",
-            nextStep: "Editor finishes the report",
+            clientNextStep: "Editor finishes the report",
           },
           {
             id: uid(4, 3),
@@ -84,8 +87,9 @@ async function main() {
             version: 2,
             status: "with_client",
             waitingOn: "client",
+            waitingSince: "2026-11-18",
             dueDate: "2026-11-25",
-            nextStep: "Client approves or requests changes",
+            clientNextStep: "Client approves or requests changes",
           },
           {
             id: uid(4, 4),
@@ -93,8 +97,30 @@ async function main() {
             type: "editorial_review",
             status: "in_progress",
             waitingOn: "team",
+            waitingSince: "2026-11-06",
             dueDate: "2026-11-20",
-            nextStep: "PM confirms a new date",
+            clientNextStep: "PM confirms a new date",
+            internalNextStep: "Ask editorial for a replacement editor",
+          },
+        ])
+        .onConflictDoNothing();
+
+      await tx
+        .insert(tasks)
+        .values([
+          {
+            id: uid(6, 1),
+            projectId: uid(3, 3),
+            assigneeId: pm,
+            title: "Agree a new review date with editorial",
+            dueDate: "2026-12-02",
+          },
+          {
+            id: uid(6, 2),
+            projectId: uid(3, 2),
+            assigneeId: pm,
+            title: "Follow up on cover approval",
+            dueDate: "2026-11-27",
           },
         ])
         .onConflictDoNothing();

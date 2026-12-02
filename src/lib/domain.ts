@@ -21,6 +21,7 @@ export const DELIVERABLE_STATUSES = [
   "approved",
 ] as const;
 export const WAITING_ON = ["team", "client", "nobody"] as const;
+export const TASK_STATUSES = ["open", "done", "cancelled"] as const;
 export const TIMELINE_KINDS = ["call", "email", "message", "note", "record_change"] as const;
 /** The kinds a person can log. "record_change" is written by the system's own rules only. */
 export const LOGGABLE_KINDS = ["call", "email", "message", "note"] as const;
@@ -32,6 +33,13 @@ export type DeliverableType = (typeof DELIVERABLE_TYPES)[number];
 export type DeliverableStatus = (typeof DELIVERABLE_STATUSES)[number];
 export type WaitingOn = (typeof WAITING_ON)[number];
 export type TimelineKind = (typeof TIMELINE_KINDS)[number];
+export type TaskStatus = (typeof TASK_STATUSES)[number];
+
+export const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
+  open: "Open",
+  done: "Done",
+  cancelled: "Cancelled",
+};
 
 export const DELIVERABLE_TYPE_LABELS: Record<DeliverableType, string> = {
   editorial_review: "Editorial review",
@@ -112,6 +120,10 @@ export type ProjectDto = {
   bookTitle: string;
   genre: string | null;
   package: string | null;
+  /** Package inclusions. Null means not confirmed; zero rounds means none. */
+  revisionRounds: number | null;
+  platforms: string | null;
+  inclusions: string | null;
   pmId: string | null;
   pmName: string | null;
   amId: string | null;
@@ -121,6 +133,7 @@ export type ProjectDto = {
   updatedAt: string;
 };
 
+/** What may be told to the client. Project status uses only this. */
 export type DeliverableDto = {
   id: string;
   projectId: string;
@@ -128,11 +141,65 @@ export type DeliverableDto = {
   version: number;
   status: DeliverableStatus;
   waitingOn: WaitingOn;
+  /** Who has the next move. Null if nobody, or no one is assigned. */
+  ownerName: string | null;
+  /** YYYY-MM-DD. Null means not recorded. */
+  waitingSince: string | null;
   /** YYYY-MM-DD. Null means not confirmed. */
   dueDate: string | null;
-  nextStep: string | null;
+  clientNextStep: string | null;
   /** Calculated when read, never stored. */
   overdue: boolean;
+};
+
+/** For signed-in staff only. */
+export type StaffDeliverableDto = DeliverableDto & {
+  ownerId: string | null;
+  internalNextStep: string | null;
+  archived: boolean;
+};
+
+/** For signed-in staff only: tasks are internal. */
+export type TaskDto = {
+  id: string;
+  projectId: string;
+  bookTitle: string;
+  title: string;
+  assigneeId: string;
+  assigneeName: string;
+  dueDate: string | null;
+  status: TaskStatus;
+  overdue: boolean;
+};
+
+export type WorkProjectDto = {
+  project: ProjectDto;
+  bottleneck: StaffDeliverableDto | null;
+  otherBlockers: number;
+  openTasks: number;
+};
+
+/** Something that is overdue or due today. */
+export type AttentionItem = {
+  kind: "task" | "deliverable";
+  id: string;
+  projectId: string;
+  bookTitle: string;
+  title: string;
+  /** Who has the next move. */
+  who: string | null;
+  dueDate: string;
+  overdue: boolean;
+};
+
+export type MyWorkDto = {
+  /** Overdue and due today, oldest first. */
+  attention: AttentionItem[];
+  /** Most urgent first. */
+  projects: WorkProjectDto[];
+  /** Open tasks assigned to me, most urgent first. */
+  tasks: TaskDto[];
+  today: string;
 };
 
 export type TimelineEntryDto = {
@@ -152,6 +219,8 @@ export type TimelineEntryDto = {
 export type ProjectStatusDto = {
   project: ProjectDto;
   deliverables: DeliverableDto[];
+  /** The most urgent thing someone is waiting on. */
+  bottleneck: DeliverableDto | null;
   /** Newest first. Only client-safe entries that have not been corrected. */
   recentClientSafeEntries: Pick<TimelineEntryDto, "id" | "occurredAt" | "kind" | "summary">[];
   lastUpdatedAt: string;

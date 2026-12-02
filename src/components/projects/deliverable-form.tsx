@@ -1,20 +1,22 @@
 "use client";
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { FormError, SelectField, TextField } from "@/components/form-fields";
+import { FormError, SelectField, TextAreaField, TextField } from "@/components/form-fields";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import {
-  type DeliverableDto,
   DELIVERABLE_STATUSES,
   DELIVERABLE_STATUS_LABELS,
   DELIVERABLE_TYPES,
   DELIVERABLE_TYPE_LABELS,
+  type StaffDeliverableDto,
+  type StaffDto,
   WAITING_ON,
   WAITING_ON_LABELS,
 } from "@/lib/domain";
+import { changedFields } from "@/lib/forms";
 
 export function DeliverableForm({
   projectId,
@@ -22,41 +24,58 @@ export function DeliverableForm({
   onSaved,
 }: {
   projectId: string;
-  deliverable?: DeliverableDto;
+  deliverable?: StaffDeliverableDto;
   onSaved: () => void;
 }) {
   const queryClient = useQueryClient();
+  const staff = useQuery({ queryKey: ["staff"], queryFn: () => api<StaffDto[]>("/staff") });
   // Kept from when the form opened, to tell which fields this person changed.
   const [initial] = useState({
     type: deliverable?.type ?? "",
     version: String(deliverable?.version ?? 1),
     status: deliverable?.status ?? "not_started",
     waitingOn: deliverable?.waitingOn ?? "",
+    ownerId: deliverable?.ownerId ?? "",
+    waitingSince: deliverable?.waitingSince ?? "",
     dueDate: deliverable?.dueDate ?? "",
-    nextStep: deliverable?.nextStep ?? "",
+    clientNextStep: deliverable?.clientNextStep ?? "",
+    internalNextStep: deliverable?.internalNextStep ?? "",
   });
   const [values, setValues] = useState<Record<keyof typeof initial, string>>(initial);
 
+  const done = async () => {
+    await queryClient.invalidateQueries({ queryKey: ["projects"] });
+    onSaved();
+  };
+
   const save = useMutation({
     mutationFn: () => {
-      const all = { ...values, version: Number(values.version), dueDate: values.dueDate || null };
-      // An edit sends only what changed, so it cannot undo a colleague's newer change.
-      const body = deliverable
-        ? Object.fromEntries(
-            Object.entries(all).filter(
-              ([key]) => values[key as keyof typeof values] !== initial[key as keyof typeof values],
-            ),
-          )
-        : all;
-      return api<DeliverableDto>(
+      const { version, ownerId, waitingSince, dueDate, ...rest } = deliverable
+        ? changedFields(values, initial)
+        : values;
+      // Fields left out of an edit stay undefined, and so are not sent.
+      const body = {
+        ...rest,
+        version: version === undefined ? undefined : Number(version),
+        ownerId: ownerId === undefined ? undefined : ownerId || null,
+        waitingSince: waitingSince === undefined ? undefined : waitingSince || undefined,
+        dueDate: dueDate === undefined ? undefined : dueDate || null,
+      };
+      return api(
         deliverable ? `/deliverables/${deliverable.id}` : `/projects/${projectId}/deliverables`,
         { method: deliverable ? "PATCH" : "POST", body },
       );
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["projects"] });
-      onSaved();
-    },
+    onSuccess: done,
+  });
+
+  const archive = useMutation({
+    mutationFn: () =>
+      api(`/deliverables/${deliverable!.id}/archive`, {
+        method: "PATCH",
+        body: { archived: true },
+      }),
+    onSuccess: done,
   });
 
   const field = (name: keyof typeof values) => ({
@@ -75,33 +94,71 @@ export function DeliverableForm({
         save.mutate();
       }}
     >
-      <SelectField
-        label="Type"
-        placeholder="Choose a type"
-        options={DELIVERABLE_TYPES.map((value) => ({ value, label: DELIVERABLE_TYPE_LABELS[value] }))}
-        {...field("type")}
+      <div className="grid gap-4 sm:grid-cols-2">
+        <SelectField
+          label="Type"
+          placeholder="Choose a type"
+          options={DELIVERABLE_TYPES.map((value) => ({
+            value,
+            label: DELIVERABLE_TYPE_LABELS[value],
+          }))}
+          {...field("type")}
+        />
+        <TextField label="Version" type="number" min={1} required {...field("version")} />
+        <SelectField
+          label="Status"
+          options={DELIVERABLE_STATUSES.map((value) => ({
+            value,
+            label: DELIVERABLE_STATUS_LABELS[value],
+          }))}
+          {...field("status")}
+        />
+        <SelectField
+          label="Waiting on"
+          placeholder="Who has the next move?"
+          options={WAITING_ON.map((value) => ({ value, label: WAITING_ON_LABELS[value] }))}
+          {...field("waitingOn")}
+        />
+        <TextField label="Due date" type="date" {...field("dueDate")} />
+        <TextField label="Waiting since" type="date" {...field("waitingSince")} />
+      </div>
+      <p className="text-xs text-muted-foreground">
+        A blank due date means not confirmed. “Waiting since” is set to today when “Waiting on”
+        changes, unless you enter another date.
+      </p>
+      {/* Rendered once names are loaded, so the owner is never shown as blank. */}
+      {staff.data && (
+        <SelectField
+          label="Follow-up owner on our side"
+          noneLabel="The project's PM"
+          options={staff.data
+            .filter((s) => s.isActive || s.id === deliverable?.ownerId)
+            .map((s) => ({ value: s.id, label: s.isActive ? s.name : `${s.name} (inactive)` }))}
+          {...field("ownerId")}
+        />
+      )}
+      <TextField label="Client next step (may be told to the client)" {...field("clientNextStep")} />
+      <TextAreaField
+        label="Internal next step (staff only)"
+        maxLength={2000}
+        {...field("internalNextStep")}
       />
-      <TextField label="Version" type="number" min={1} required {...field("version")} />
-      <SelectField
-        label="Status"
-        options={DELIVERABLE_STATUSES.map((value) => ({
-          value,
-          label: DELIVERABLE_STATUS_LABELS[value],
-        }))}
-        {...field("status")}
-      />
-      <SelectField
-        label="Waiting on"
-        placeholder="Who has the next move?"
-        options={WAITING_ON.map((value) => ({ value, label: WAITING_ON_LABELS[value] }))}
-        {...field("waitingOn")}
-      />
-      <TextField label="Due date (blank if not confirmed)" type="date" {...field("dueDate")} />
-      <TextField label="Next step (may be told to the client)" {...field("nextStep")} />
-      <FormError error={save.error} />
-      <Button type="submit" disabled={save.isPending}>
-        {save.isPending ? "Saving…" : deliverable ? "Save changes" : "Add deliverable"}
-      </Button>
+      <FormError error={save.error ?? archive.error ?? staff.error} />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Button type="submit" disabled={save.isPending}>
+          {save.isPending ? "Saving…" : deliverable ? "Save changes" : "Add deliverable"}
+        </Button>
+        {deliverable && (
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={archive.isPending}
+            onClick={() => archive.mutate()}
+          >
+            Archive (added by mistake)
+          </Button>
+        )}
+      </div>
     </form>
   );
 }

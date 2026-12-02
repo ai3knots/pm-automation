@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { FormError, SelectField, TextField } from "@/components/form-fields";
+import { FormError, SelectField, TextAreaField, TextField } from "@/components/form-fields";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import {
@@ -15,6 +15,7 @@ import {
   STATE_LABELS,
   type StaffDto,
 } from "@/lib/domain";
+import { changedFields } from "@/lib/forms";
 
 export function ProjectForm({ project, onSaved }: { project?: ProjectDto; onSaved?: () => void }) {
   const queryClient = useQueryClient();
@@ -25,21 +26,38 @@ export function ProjectForm({ project, onSaved }: { project?: ProjectDto; onSave
     enabled: !project,
   });
 
-  const [values, setValues] = useState({
+  const [initial] = useState({
     clientId: "",
     bookTitle: project?.bookTitle ?? "",
     genre: project?.genre ?? "",
     package: project?.package ?? "",
+    revisionRounds: String(project?.revisionRounds ?? ""),
+    platforms: project?.platforms ?? "",
+    inclusions: project?.inclusions ?? "",
     pmId: project?.pmId ?? "",
     amId: project?.amId ?? "",
     stage: project?.stage ?? "onboarding",
     state: project?.state ?? "active",
   });
+  const [values, setValues] = useState<Record<keyof typeof initial, string>>(initial);
 
   const save = useMutation({
     mutationFn: () => {
-      const { clientId, pmId, amId, ...rest } = values;
-      const body = { ...rest, pmId: pmId || null, amId: amId || null };
+      const { clientId, pmId, amId, revisionRounds, ...rest } = project
+        ? changedFields(values, initial)
+        : values;
+      // Fields left out of an edit stay undefined, and so are not sent.
+      const body = {
+        ...rest,
+        pmId: pmId === undefined ? undefined : pmId || null,
+        amId: amId === undefined ? undefined : amId || null,
+        revisionRounds:
+          revisionRounds === undefined
+            ? undefined
+            : revisionRounds === ""
+              ? null
+              : Number(revisionRounds),
+      };
       return api<ProjectDto>(project ? `/projects/${project.id}` : "/projects", {
         method: project ? "PATCH" : "POST",
         body: project ? body : { ...body, clientId },
@@ -83,7 +101,23 @@ export function ProjectForm({ project, onSaved }: { project?: ProjectDto; onSave
       )}
       <TextField label="Book title" required {...field("bookTitle")} />
       <TextField label="Genre" {...field("genre")} />
-      <TextField label="Package" {...field("package")} />
+      <fieldset className="grid gap-4 rounded-lg border p-3">
+        <legend className="px-1 text-sm font-medium">Package (blank means not confirmed)</legend>
+        <TextField label="Package name" {...field("package")} />
+        <TextField
+          label="Revision rounds included"
+          type="number"
+          min={0}
+          max={99}
+          {...field("revisionRounds")}
+        />
+        <TextField label="Platforms included" {...field("platforms")} />
+        <TextAreaField
+          label="Also included (may be told to the client)"
+          maxLength={1000}
+          {...field("inclusions")}
+        />
+      </fieldset>
       {/* Rendered once names are loaded, so an assigned person is never shown as blank. */}
       {staff.data && (
         <>
@@ -112,12 +146,9 @@ export function ProjectForm({ project, onSaved }: { project?: ProjectDto; onSave
         {...field("state")}
       />
       <FormError error={save.error ?? staff.error ?? clients.error} />
-      <div className="flex items-center gap-3">
-        <Button type="submit" disabled={save.isPending}>
-          {save.isPending ? "Saving…" : project ? "Save changes" : "Create project"}
-        </Button>
-        {project && save.isSuccess && <span className="text-sm text-muted-foreground">Saved</span>}
-      </div>
+      <Button type="submit" className="justify-self-start" disabled={save.isPending}>
+        {save.isPending ? "Saving…" : project ? "Save changes" : "Create project"}
+      </Button>
     </form>
   );
 }

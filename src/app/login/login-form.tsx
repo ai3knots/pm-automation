@@ -29,7 +29,7 @@ export function LoginForm() {
     }
     // A full load on purpose, so nothing cached from an earlier session is shown.
     // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-    window.location.assign("/projects");
+    window.location.assign("/my-work");
   }
 
   return (

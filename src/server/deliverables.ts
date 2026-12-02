@@ -1,57 +1,158 @@
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 
 import type { Db } from "../db/client";
-import { deliverables, projects, type RecordChange } from "../db/schema";
+import { clients, deliverables, projects, type RecordChange, staffUsers } from "../db/schema";
 import { dateIn, formatDate } from "../lib/dates";
 import {
   type DeliverableDto,
   DELIVERABLE_STATUS_LABELS,
   DELIVERABLE_TYPE_LABELS,
+  type StaffDeliverableDto,
   type StaffDto,
   WAITING_ON_LABELS,
 } from "../lib/domain";
+import { requireActiveStaff } from "./assignees";
 import { AppError } from "./errors";
 import { businessTimeZone } from "./time-zone";
 import { diff, recordChange } from "./timeline";
-import { deliverableCreate, deliverableUpdate, parse, parseId } from "./validation";
+import {
+  deliverableArchive,
+  deliverableCreate,
+  deliverableUpdate,
+  parse,
+  parseId,
+} from "./validation";
+import { compareUrgency, isOverdue } from "./urgency";
 
 type Row = typeof deliverables.$inferSelect;
 
-/** Overdue means the due date has passed and the deliverable is not approved. */
-export function isOverdue(row: Pick<Row, "dueDate" | "status">, today: string) {
-  return row.status !== "approved" && row.dueDate !== null && row.dueDate < today;
+const owner = alias(staffUsers, "owner");
+const pm = alias(staffUsers, "pm");
+
+function selectDeliverables(db: Db) {
+  return db
+    .select({
+      deliverable: deliverables,
+      clientName: clients.name,
+      ownerName: owner.name,
+      pmName: pm.name,
+    })
+    .from(deliverables)
+    .innerJoin(projects, eq(deliverables.projectId, projects.id))
+    .innerJoin(clients, eq(projects.clientId, clients.id))
+    .leftJoin(owner, eq(deliverables.ownerId, owner.id))
+    .leftJoin(pm, eq(projects.pmId, pm.id))
+    .$dynamic();
 }
 
-function toDto(row: Row, now: Date): DeliverableDto {
-  const { id, projectId, type, version, status, waitingOn, dueDate, nextStep } = row;
-  const overdue = isOverdue(row, dateIn(businessTimeZone(), now));
-  return { id, projectId, type, version, status, waitingOn, dueDate, nextStep, overdue };
+function toDto(
+  { deliverable: d, ...names }: Awaited<ReturnType<typeof selectDeliverables>>[number],
+  today: string,
+): StaffDeliverableDto {
+  // Who has the next move: the client, or on the team side the follow-up owner, else the PM.
+  const ownerName = {
+    client: names.clientName,
+    team: names.ownerName ?? names.pmName,
+    nobody: null,
+  }[d.waitingOn];
+  return {
+    id: d.id,
+    projectId: d.projectId,
+    type: d.type,
+    version: d.version,
+    status: d.status,
+    waitingOn: d.waitingOn,
+    ownerName,
+    waitingSince: d.waitingSince,
+    dueDate: d.dueDate,
+    clientNextStep: d.clientNextStep,
+    overdue: isOverdue(d, today),
+    ownerId: d.ownerId,
+    internalNextStep: d.internalNextStep,
+    archived: d.archivedAt !== null,
+  };
+}
+
+/** Copies only the fields a client may hear. New internal fields stay out unless added here. */
+export function clientSafe(d: StaffDeliverableDto): DeliverableDto {
+  return {
+    id: d.id,
+    projectId: d.projectId,
+    type: d.type,
+    version: d.version,
+    status: d.status,
+    waitingOn: d.waitingOn,
+    ownerName: d.ownerName,
+    waitingSince: d.waitingSince,
+    dueDate: d.dueDate,
+    clientNextStep: d.clientNextStep,
+    overdue: d.overdue,
+  };
+}
+
+const todayAt = (now: Date) => dateIn(businessTimeZone(), now);
+
+/** For staff. Archived deliverables are included only when asked for. */
+export async function listDeliverables(
+  db: Db,
+  projectIds: string | string[],
+  { now = new Date(), includeArchived = false } = {},
+) {
+  const ids = [projectIds].flat().map(parseId);
+  if (ids.length === 0) return [];
+  const rows = await selectDeliverables(db)
+    .where(
+      and(
+        inArray(deliverables.projectId, ids),
+        includeArchived ? undefined : isNull(deliverables.archivedAt),
+      ),
+    )
+    .orderBy(asc(deliverables.type), asc(deliverables.version), asc(deliverables.createdAt));
+  const today = todayAt(now);
+  return rows.map((row) => toDto(row, today));
+}
+
+async function getDeliverable(db: Db, id: string) {
+  const [row] = await selectDeliverables(db).where(eq(deliverables.id, id));
+  return toDto(row, todayAt(new Date()));
+}
+
+/** Unapproved deliverables someone is waiting on, most urgent first. */
+export function blockers<T extends StaffDeliverableDto>(list: T[]) {
+  return list
+    .filter((d) => !d.archived && d.status !== "approved" && d.waitingOn !== "nobody")
+    .sort(compareUrgency);
 }
 
 const name = (row: Pick<Row, "type" | "version">) =>
   `${DELIVERABLE_TYPE_LABELS[row.type]} v${row.version}`;
 
-export async function listDeliverables(db: Db, projectId: string, now = new Date()) {
-  const rows = await db
-    .select()
-    .from(deliverables)
-    .where(eq(deliverables.projectId, parseId(projectId)))
-    .orderBy(asc(deliverables.type), asc(deliverables.version), asc(deliverables.createdAt));
-  return rows.map((row) => toDto(row, now));
+function checkSince(waitingSince: string | null | undefined, today: string) {
+  if (waitingSince && waitingSince > today) {
+    throw new AppError(400, "Waiting since cannot be in the future");
+  }
 }
 
 export async function createDeliverable(db: Db, actor: StaffDto, projectId: string, input: unknown) {
   const values = parse(deliverableCreate, input);
+  const today = todayAt(new Date());
+  checkSince(values.waitingSince, today);
   return db.transaction(async (tx) => {
     const [project] = await tx
       .select({ id: projects.id })
       .from(projects)
       .where(eq(projects.id, parseId(projectId)));
     if (!project) throw new AppError(404, "Project not found");
+    if (values.ownerId) await requireActiveStaff(tx, values.ownerId);
 
     const [row] = await tx
       .insert(deliverables)
-      .values({ ...values, projectId: project.id })
+      .values({
+        ...values,
+        projectId: project.id,
+        waitingSince: values.waitingOn === "nobody" ? null : (values.waitingSince ?? today),
+      })
       .returning();
     const due = row.dueDate ? formatDate(row.dueDate) : "not confirmed";
     await recordChange(
@@ -60,69 +161,118 @@ export async function createDeliverable(db: Db, actor: StaffDto, projectId: stri
       project.id,
       `${name(row)} added: ${DELIVERABLE_STATUS_LABELS[row.status]}, waiting on ${WAITING_ON_LABELS[row.waitingOn]}, due ${due}`,
     );
-    return toDto(row, new Date());
+    return getDeliverable(tx, row.id);
   });
 }
 
-const FIELDS = ["type", "version", "status", "waitingOn", "dueDate", "nextStep"] as const;
-
-const FIELD_LABELS: Record<(typeof FIELDS)[number], string> = {
+const FIELD_LABELS = {
   type: "Type",
   version: "Version",
   status: "Status",
   waitingOn: "Waiting on",
+  waitingSince: "Waiting since",
+  ownerId: "Follow-up owner",
   dueDate: "Due date",
-  nextStep: "Next step",
-};
+  clientNextStep: "Client next step",
+  internalNextStep: "Internal next step",
+} as const;
 
-function show(change: RecordChange) {
-  const format = (value: RecordChange["from"]) => {
+async function describe(db: Db, changes: RecordChange[]) {
+  const ownerIds = changes
+    .filter((c) => c.field === "ownerId")
+    .flatMap((c) => [c.from, c.to])
+    .filter((v): v is string => typeof v === "string");
+  const staff = ownerIds.length
+    ? await db.select().from(staffUsers).where(inArray(staffUsers.id, ownerIds))
+    : [];
+  const format = (field: string, value: RecordChange["from"]) => {
     if (value === null) return "none";
-    switch (change.field) {
+    switch (field) {
       case "type":
         return DELIVERABLE_TYPE_LABELS[value as Row["type"]];
       case "status":
         return DELIVERABLE_STATUS_LABELS[value as Row["status"]];
       case "waitingOn":
         return WAITING_ON_LABELS[value as Row["waitingOn"]];
+      case "ownerId":
+        return staff.find((s) => s.id === value)?.name ?? "unknown";
       case "dueDate":
+      case "waitingSince":
         return formatDate(String(value));
-      case "nextStep":
+      case "clientNextStep":
+      case "internalNextStep":
         return `"${value}"`;
       default:
         return String(value);
     }
   };
-  const label = FIELD_LABELS[change.field as (typeof FIELDS)[number]];
-  return `${label} changed from ${format(change.from)} to ${format(change.to)}`;
+  return changes
+    .map((c) => {
+      const label = FIELD_LABELS[c.field as keyof typeof FIELD_LABELS];
+      return `${label} changed from ${format(c.field, c.from)} to ${format(c.field, c.to)}`;
+    })
+    .join("; ");
+}
+
+/** Locked, so two people saving at once cannot record the wrong earlier value. */
+async function lockDeliverable(db: Db, id: string) {
+  const [row] = await db
+    .select()
+    .from(deliverables)
+    .where(eq(deliverables.id, parseId(id)))
+    .for("update");
+  if (!row) throw new AppError(404, "Deliverable not found");
+  return row;
 }
 
 export async function updateDeliverable(db: Db, actor: StaffDto, id: string, input: unknown) {
   const values = parse(deliverableUpdate, input);
+  const today = todayAt(new Date());
+  checkSince(values.waitingSince, today);
   return db.transaction(async (tx) => {
-    // Locked, so two people saving at once cannot record the wrong earlier value.
-    const [current] = await tx
-      .select()
-      .from(deliverables)
-      .where(eq(deliverables.id, parseId(id)))
-      .for("update");
-    if (!current) throw new AppError(404, "Deliverable not found");
+    const current = await lockDeliverable(tx, id);
+    if (current.archivedAt) throw new AppError(409, "Restore this deliverable before editing it");
 
-    const changes = diff("deliverable", current.id, current, values, FIELDS);
-    if (changes.length === 0) return toDto(current, new Date());
+    const waitingOn = values.waitingOn ?? current.waitingOn;
+    if (waitingOn === "nobody") values.waitingSince = null;
+    else if (waitingOn !== current.waitingOn) values.waitingSince ??= today;
 
-    const [row] = await tx
-      .update(deliverables)
-      .set(values)
-      .where(eq(deliverables.id, current.id))
-      .returning();
+    const fields = Object.keys(FIELD_LABELS) as (keyof typeof FIELD_LABELS)[];
+    const changes = diff("deliverable", current.id, current, values, fields);
+    if (changes.length === 0) return getDeliverable(tx, current.id);
+    if (values.ownerId && values.ownerId !== current.ownerId) {
+      await requireActiveStaff(tx, values.ownerId);
+    }
+
+    await tx.update(deliverables).set(values).where(eq(deliverables.id, current.id));
     await recordChange(
       tx,
       actor,
-      row.projectId,
-      `${name(current)}: ${changes.map(show).join("; ")}`,
+      current.projectId,
+      `${name(current)}: ${await describe(tx, changes)}`,
       changes,
     );
-    return toDto(row, new Date());
+    return getDeliverable(tx, current.id);
+  });
+}
+
+/** Takes a deliverable added by mistake out of use, or brings it back. */
+export async function setDeliverableArchived(db: Db, actor: StaffDto, id: string, input: unknown) {
+  const { archived } = parse(deliverableArchive, input);
+  return db.transaction(async (tx) => {
+    const current = await lockDeliverable(tx, id);
+    if ((current.archivedAt !== null) === archived) return getDeliverable(tx, current.id);
+
+    await tx
+      .update(deliverables)
+      .set({ archivedAt: archived ? new Date() : null })
+      .where(eq(deliverables.id, current.id));
+    await recordChange(
+      tx,
+      actor,
+      current.projectId,
+      `${name(current)} ${archived ? "archived" : "restored"}`,
+    );
+    return getDeliverable(tx, current.id);
   });
 }

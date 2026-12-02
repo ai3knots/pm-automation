@@ -1,15 +1,32 @@
 import { requireStaff } from "@/auth/session";
 import { ProjectDetail } from "@/components/projects/project-detail";
 import { getDb } from "@/db";
+import { listDeliverables } from "@/server/deliverables";
 import { orNotFound } from "@/server/or-not-found";
 import { getProjectStatus } from "@/server/status";
+import { listProjectTasks } from "@/server/tasks";
 import { listTimeline } from "@/server/timeline";
 
 export default async function ProjectPage({ params }: PageProps<"/projects/[id]">) {
-  await requireStaff();
+  const staff = await requireStaff();
   const { id } = await params;
-  const status = await orNotFound(getProjectStatus(getDb(), id));
-  const timeline = await listTimeline(getDb(), status.project.id);
+  const db = getDb();
+  const status = await orNotFound(getProjectStatus(db, id));
+  const projectId = status.project.id;
+  const [deliverables, tasks, timeline] = await Promise.all([
+    listDeliverables(db, projectId, { includeArchived: true }),
+    listProjectTasks(db, projectId),
+    listTimeline(db, projectId),
+  ]);
   // Keyed, so form state never carries over from one project to another.
-  return <ProjectDetail key={id} initialStatus={status} initialTimeline={timeline} />;
+  return (
+    <ProjectDetail
+      key={id}
+      selfId={staff.id}
+      initialStatus={status}
+      initialDeliverables={deliverables}
+      initialTasks={tasks}
+      initialTimeline={timeline}
+    />
+  );
 }

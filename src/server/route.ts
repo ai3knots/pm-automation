@@ -12,6 +12,7 @@ type Context = {
   db: Db;
   staff: StaffDto;
   params: Record<string, string>;
+  query: URLSearchParams;
   body: () => Promise<unknown>;
 };
 
@@ -33,6 +34,7 @@ export function route(handler: (context: Context) => Promise<unknown>) {
         db: getDb(),
         staff,
         params: await context.params,
+        query: new URL(request.url).searchParams,
         body: () =>
           request.json().catch(() => {
             throw new AppError(400, "The request body must be JSON");

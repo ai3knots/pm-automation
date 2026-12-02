@@ -14,6 +14,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <div className="mx-auto flex w-full max-w-5xl items-center gap-6 px-6 py-3">
           <span className="font-semibold">PM CRM</span>
           <nav className="flex gap-4 text-sm">
+            <Link className="hover:underline" href="/my-work">
+              My work
+            </Link>
             <Link className="hover:underline" href="/projects">
               Projects
             </Link>
@@ -26,9 +29,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               </Link>
             )}
           </nav>
-          <span className="ml-auto text-sm text-muted-foreground">
+          <Link className="ml-auto text-sm text-muted-foreground hover:underline" href="/account">
             {staff.name} · {ROLE_LABELS[staff.role]}
-          </span>
+          </Link>
           <SignOutButton />
         </div>
       </header>

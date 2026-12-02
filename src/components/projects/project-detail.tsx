@@ -12,17 +12,24 @@ import {
   type ProjectStatusDto,
   STAGE_LABELS,
   STATE_LABELS,
+  type StaffDeliverableDto,
+  type TaskDto,
   type TimelineEntryDto,
   TIMELINE_KIND_LABELS,
 } from "@/lib/domain";
 
 import { DeliverablesSection } from "./deliverables-section";
 import { ProjectForm } from "./project-form";
+import { BottleneckCard, PackageCard } from "./project-summary";
+import { TasksSection } from "./tasks-section";
 import { TimelineSection } from "./timeline-section";
 
 /** The status view: where is this book, and what happens next? */
 export function ProjectDetail(props: {
+  selfId: string;
   initialStatus: ProjectStatusDto;
+  initialDeliverables: StaffDeliverableDto[];
+  initialTasks: TaskDto[];
   initialTimeline: TimelineEntryDto[];
 }) {
   const { id } = props.initialStatus.project;
@@ -31,12 +38,25 @@ export function ProjectDetail(props: {
     queryFn: () => api<ProjectStatusDto>(`/projects/${id}/status`),
     initialData: props.initialStatus,
   });
+  const deliverables = useQuery({
+    queryKey: ["projects", id, "deliverables"],
+    queryFn: () => api<StaffDeliverableDto[]>(`/projects/${id}/deliverables`),
+    initialData: props.initialDeliverables,
+  });
+  const tasks = useQuery({
+    queryKey: ["projects", id, "tasks"],
+    queryFn: () => api<TaskDto[]>(`/projects/${id}/tasks`),
+    initialData: props.initialTasks,
+  });
   const timeline = useQuery({
     queryKey: ["projects", id, "timeline"],
     queryFn: () => api<TimelineEntryDto[]>(`/projects/${id}/timeline`),
     initialData: props.initialTimeline,
   });
-  const { project, deliverables, recentClientSafeEntries, lastUpdatedAt, timeZone } = status.data;
+  const { project, bottleneck, recentClientSafeEntries, lastUpdatedAt, timeZone } = status.data;
+  const waiting = status.data.deliverables.filter(
+    (d) => d.status !== "approved" && d.waitingOn !== "nobody",
+  ).length;
 
   return (
     <div className="grid gap-8">
@@ -54,14 +74,13 @@ export function ProjectDetail(props: {
             {(close) => <ProjectForm project={project} onSaved={close} />}
           </FormDialog>
         </div>
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm sm:grid-cols-4">
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm sm:grid-cols-3">
           {[
             ["Stage", STAGE_LABELS[project.stage]],
             ["State", STATE_LABELS[project.state]],
+            ["Genre", project.genre ?? "—"],
             ["Project Manager", project.pmName ?? "Not assigned"],
             ["Account Manager", project.amName ?? "Not assigned"],
-            ["Genre", project.genre ?? "—"],
-            ["Package", project.package ?? "—"],
             ["Last updated", formatDateTime(lastUpdatedAt, timeZone)],
           ].map(([term, value]) => (
             <div key={term}>
@@ -70,10 +89,23 @@ export function ProjectDetail(props: {
             </div>
           ))}
         </dl>
-        <FormError error={status.error ?? timeline.error} />
+        <FormError error={status.error ?? deliverables.error ?? tasks.error ?? timeline.error} />
       </div>
 
-      <DeliverablesSection projectId={id} deliverables={deliverables} />
+      <div className="grid gap-4 md:grid-cols-2">
+        <BottleneckCard
+          bottleneck={bottleneck}
+          internalNextStep={
+            deliverables.data.find((d) => d.id === bottleneck?.id)?.internalNextStep ?? null
+          }
+          others={Math.max(waiting - 1, 0)}
+        />
+        <PackageCard project={project} />
+      </div>
+
+      <DeliverablesSection projectId={id} deliverables={deliverables.data} />
+
+      <TasksSection projectId={id} selfId={props.selfId} tasks={tasks.data} />
 
       <section aria-labelledby="client-safe-heading" className="grid gap-3">
         <h2 id="client-safe-heading" className="text-lg font-semibold">

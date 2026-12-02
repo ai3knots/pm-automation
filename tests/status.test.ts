@@ -4,9 +4,10 @@ import { describe, expect, it } from "vitest";
 
 import type { Db } from "../src/db/client";
 import type { StaffDto } from "../src/lib/domain";
-import { createDeliverable, isOverdue, updateDeliverable } from "../src/server/deliverables";
+import { createDeliverable, updateDeliverable } from "../src/server/deliverables";
 import { getProjectStatus } from "../src/server/status";
 import { listTimeline, logInteraction } from "../src/server/timeline";
+import { isOverdue } from "../src/server/urgency";
 import { addProject, setupTestDb } from "./helpers";
 
 const rolledBack = setupTestDb();
@@ -56,7 +57,7 @@ describe("the three sample questions", () => {
         type: "editorial_review",
         status: "in_progress",
         dueDate: "2026-11-20",
-        nextStep: "PM confirms a new date",
+        clientNextStep: "PM confirms a new date",
       });
       await log(db, pm, project.id, {
         occurredAt: "2026-11-23T10:00:00Z",
@@ -70,7 +71,7 @@ describe("the three sample questions", () => {
       });
       const status = await getProjectStatus(db, project.id, NOW);
       expect(status.deliverables).toMatchObject([
-        { overdue: true, nextStep: "PM confirms a new date" },
+        { overdue: true, clientNextStep: "PM confirms a new date" },
       ]);
       expect(await clientSafe(db, project.id)).toEqual([
         "Client complained that the review is late.",

@@ -1,9 +1,10 @@
-import { asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, exists, inArray, isNull, ne, or, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import type { Db } from "../db/client";
-import { clients, projects, type RecordChange, staffUsers } from "../db/schema";
+import { clients, deliverables, projects, type RecordChange, staffUsers } from "../db/schema";
 import { type ProjectDto, STAGE_LABELS, STATE_LABELS, type StaffDto } from "../lib/domain";
+import { checkRole } from "./assignees";
 import { AppError } from "./errors";
 import { diff, recordChange } from "./timeline";
 import { parse, parseId, projectCreate, projectUpdate } from "./validation";
@@ -22,17 +23,10 @@ function selectProjects(db: Db) {
 }
 
 function toDto(row: Awaited<ReturnType<typeof selectProjects>>[number]): ProjectDto {
-  const { id, clientId, bookTitle, genre, pmId, amId, stage, state, updatedAt } = row.project;
+  const { createdAt, updatedAt, ...project } = row.project;
+  void createdAt;
   return {
-    id,
-    clientId,
-    bookTitle,
-    genre,
-    package: row.project.package,
-    pmId,
-    amId,
-    stage,
-    state,
+    ...project,
     clientName: row.clientName,
     pmName: row.pmName,
     amName: row.amName,
@@ -40,10 +34,35 @@ function toDto(row: Awaited<ReturnType<typeof selectProjects>>[number]): Project
   };
 }
 
-export async function listProjects(db: Db, filter: { clientId?: string } = {}) {
-  let query = selectProjects(db);
-  if (filter.clientId) query = query.where(eq(projects.clientId, parseId(filter.clientId)));
-  return (await query.orderBy(asc(projects.bookTitle))).map(toDto);
+/** Mine: I am the PM or AM, or the follow-up owner of one of its open deliverables. */
+function isMine(db: Db, staffId: string) {
+  return or(
+    eq(projects.pmId, staffId),
+    eq(projects.amId, staffId),
+    exists(
+      db
+        .select({ id: deliverables.id })
+        .from(deliverables)
+        .where(
+          and(
+            eq(deliverables.projectId, projects.id),
+            eq(deliverables.ownerId, staffId),
+            ne(deliverables.status, "approved"),
+            isNull(deliverables.archivedAt),
+          ),
+        ),
+    ),
+  );
+}
+
+export async function listProjects(db: Db, filter: { clientId?: string; mineFor?: string } = {}) {
+  const conditions: (SQL | undefined)[] = [];
+  if (filter.clientId) conditions.push(eq(projects.clientId, parseId(filter.clientId)));
+  if (filter.mineFor) conditions.push(isMine(db, filter.mineFor));
+  const rows = await selectProjects(db)
+    .where(and(...conditions))
+    .orderBy(asc(projects.bookTitle));
+  return rows.map(toDto);
 }
 
 export async function getProject(db: Db, id: string) {
@@ -52,22 +71,13 @@ export async function getProject(db: Db, id: string) {
   return toDto(row);
 }
 
-/** Checks that a newly assigned PM or AM is an active staff member who can hold that role. */
-async function checkAssignee(db: Db, staffId: string | null | undefined, role: "pm" | "am") {
-  if (!staffId) return;
-  const [staff] = await db.select().from(staffUsers).where(eq(staffUsers.id, staffId));
-  if (!staff?.isActive || (staff.role !== role && staff.role !== "admin")) {
-    throw new AppError(400, `That person cannot be assigned as ${role.toUpperCase()}`);
-  }
-}
-
 export async function createProject(db: Db, actor: StaffDto, input: unknown) {
   const values = parse(projectCreate, input);
   return db.transaction(async (tx) => {
     const [client] = await tx.select().from(clients).where(eq(clients.id, values.clientId));
     if (!client) throw new AppError(400, "Client not found");
-    await checkAssignee(tx, values.pmId, "pm");
-    await checkAssignee(tx, values.amId, "am");
+    await checkRole(tx, values.pmId, "pm");
+    await checkRole(tx, values.amId, "am");
 
     const [project] = await tx.insert(projects).values(values).returning();
     await recordChange(tx, actor, project.id, "Project created");
@@ -79,6 +89,9 @@ const FIELD_LABELS = {
   bookTitle: "Book title",
   genre: "Genre",
   package: "Package",
+  revisionRounds: "Revision rounds",
+  platforms: "Platforms",
+  inclusions: "Also included",
   pmId: "PM",
   amId: "AM",
   stage: "Stage",
@@ -100,7 +113,8 @@ async function describe(db: Db, changes: RecordChange[]) {
   };
   const show = (field: string, value: RecordChange["from"]) => {
     if (value === null) return "none";
-    return ["stage", "state", "pmId", "amId"].includes(field) ? names[value] : `"${value}"`;
+    if (["stage", "state", "pmId", "amId"].includes(field)) return names[value];
+    return typeof value === "number" ? String(value) : `"${value}"`;
   };
   return changes
     .map((c) => {
@@ -125,8 +139,8 @@ export async function updateProject(db: Db, actor: StaffDto, id: string, input: 
     const changes = diff("project", current.id, current, values, fields);
     if (changes.length === 0) return getProject(tx, current.id);
 
-    if (values.pmId !== current.pmId) await checkAssignee(tx, values.pmId, "pm");
-    if (values.amId !== current.amId) await checkAssignee(tx, values.amId, "am");
+    if (values.pmId !== current.pmId) await checkRole(tx, values.pmId, "pm");
+    if (values.amId !== current.amId) await checkRole(tx, values.amId, "am");
 
     await tx.update(projects).set(values).where(eq(projects.id, current.id));
     await recordChange(tx, actor, current.id, await describe(tx, changes), changes);

@@ -22,6 +22,7 @@ import {
   PROJECT_STAGES,
   PROJECT_STATES,
   STAFF_ROLES,
+  TASK_STATUSES,
   TIMELINE_KINDS,
   WAITING_ON,
 } from "../lib/domain";
@@ -42,9 +43,11 @@ export const timelineKind = pgEnum("timeline_kind", TIMELINE_KINDS);
 
 export const recorderType = pgEnum("recorder_type", ["staff", "system"]);
 
+export const taskStatus = pgEnum("task_status", TASK_STATUSES);
+
 /** One changed field, kept so an earlier value (such as a due date) is never lost. */
 export type RecordChange = {
-  entity: "project" | "deliverable";
+  entity: "project" | "deliverable" | "task";
   entityId: string;
   field: string;
   from: string | number | null;
@@ -151,6 +154,10 @@ export const projects = pgTable(
     bookTitle: text("book_title").notNull(),
     genre: text("genre"),
     package: text("package"),
+    // Package inclusions. Null means not confirmed.
+    revisionRounds: integer("revision_rounds"),
+    platforms: text("platforms"),
+    inclusions: text("inclusions"),
     pmId: uuid("pm_id").references(() => staffUsers.id, { onDelete: "restrict" }),
     amId: uuid("am_id").references(() => staffUsers.id, { onDelete: "restrict" }),
     stage: projectStage("stage").notNull().default("onboarding"),
@@ -161,6 +168,7 @@ export const projects = pgTable(
     index("projects_client_idx").on(t.clientId),
     index("projects_pm_idx").on(t.pmId),
     index("projects_am_idx").on(t.amId),
+    check("projects_revision_rounds_valid", sql`${t.revisionRounds} >= 0`),
   ],
 );
 
@@ -178,12 +186,42 @@ export const deliverables = pgTable(
     waitingOn: waitingOn("waiting_on").notNull(),
     // Null means "not confirmed". Overdue is calculated, never stored.
     dueDate: date("due_date", { mode: "string" }),
-    nextStep: text("next_step"),
+    // Two separate fields, so internal notes are never read out to a client.
+    clientNextStep: text("client_next_step"),
+    internalNextStep: text("internal_next_step"),
+    // Who follows up when the team has the next move. Null means the project's PM.
+    ownerId: uuid("owner_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    waitingSince: date("waiting_since", { mode: "string" }),
+    // Mistakes are archived rather than deleted, so the history still makes sense.
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
     ...timestamps,
   },
   (t) => [
     index("deliverables_project_idx").on(t.projectId),
+    index("deliverables_owner_idx").on(t.ownerId),
     check("deliverables_version_positive", sql`${t.version} >= 1`),
+  ],
+);
+
+// Internal work for staff. Never part of project status.
+export const tasks = pgTable(
+  "tasks",
+  {
+    id: id(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "restrict" }),
+    title: text("title").notNull(),
+    assigneeId: uuid("assignee_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "restrict" }),
+    dueDate: date("due_date", { mode: "string" }),
+    status: taskStatus("status").notNull().default("open"),
+    ...timestamps,
+  },
+  (t) => [
+    index("tasks_project_idx").on(t.projectId),
+    index("tasks_assignee_status_idx").on(t.assigneeId, t.status),
   ],
 );
 
