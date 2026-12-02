@@ -1,55 +1,22 @@
 // Business rules and sign-in, against a migrated database in TEST_DATABASE_URL.
 // Every test runs in a transaction that is rolled back.
 import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
 
-import { desc, eq, TransactionRollbackError } from "drizzle-orm";
-import type { Pool } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { desc, eq } from "drizzle-orm";
+import { describe, expect, it } from "vitest";
 
 import { createAuth } from "../src/auth/create-auth";
-import { createDb, createPool, type Db } from "../src/db/client";
+import type { Db } from "../src/db/client";
 import { timelineEntries } from "../src/db/schema";
-import type { StaffRole } from "../src/lib/domain";
 import { createClient, updateClient } from "../src/server/clients";
-import { createProject, updateProject } from "../src/server/projects";
-import { createStaff, insertStaff, updateStaff } from "../src/server/staff";
+import { updateProject } from "../src/server/projects";
+import { createStaff, updateStaff } from "../src/server/staff";
+import { addProject, addStaff, password, setupTestDb } from "./helpers";
 
-if (existsSync(".env.local")) process.loadEnvFile(".env.local");
 process.env.BETTER_AUTH_SECRET = randomBytes(32).toString("hex");
 process.env.BETTER_AUTH_URL = "http://localhost:3000";
 
-let pool: Pool;
-
-beforeAll(() => {
-  if (!process.env.TEST_DATABASE_URL) throw new Error("TEST_DATABASE_URL is not set.");
-  pool = createPool(process.env.TEST_DATABASE_URL);
-});
-
-afterAll(() => pool?.end());
-
-async function rolledBack(test: (db: Db) => Promise<void>) {
-  try {
-    await createDb(pool).transaction(async (tx) => {
-      await test(tx);
-      tx.rollback();
-    });
-  } catch (error) {
-    if (!(error instanceof TransactionRollbackError)) throw error;
-  }
-}
-
-const password = "a-long-test-password";
-
-const addStaff = (db: Db, role: StaffRole) =>
-  insertStaff(db, { name: `Test ${role}`, email: `${randomUUID()}@example.com`, role, password });
-
-async function addProject(db: Db) {
-  const pm = await addStaff(db, "pm");
-  const client = await createClient(db, { name: "Test Client" });
-  const project = await createProject(db, pm, { clientId: client.id, bookTitle: "Test Book" });
-  return { pm, client, project };
-}
+const rolledBack = setupTestDb();
 
 const entries = (db: Db, projectId: string) =>
   db

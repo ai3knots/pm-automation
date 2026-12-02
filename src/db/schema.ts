@@ -16,7 +16,15 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
-import { PROJECT_STAGES, PROJECT_STATES, STAFF_ROLES } from "../lib/domain";
+import {
+  DELIVERABLE_STATUSES,
+  DELIVERABLE_TYPES,
+  PROJECT_STAGES,
+  PROJECT_STATES,
+  STAFF_ROLES,
+  TIMELINE_KINDS,
+  WAITING_ON,
+} from "../lib/domain";
 
 export const staffRole = pgEnum("staff_role", STAFF_ROLES);
 
@@ -24,31 +32,13 @@ export const projectStage = pgEnum("project_stage", PROJECT_STAGES);
 
 export const projectState = pgEnum("project_state", PROJECT_STATES);
 
-export const deliverableType = pgEnum("deliverable_type", [
-  "editorial_review",
-  "cover",
-  "manuscript",
-  "other",
-]);
+export const deliverableType = pgEnum("deliverable_type", DELIVERABLE_TYPES);
 
-export const deliverableStatus = pgEnum("deliverable_status", [
-  "not_started",
-  "in_progress",
-  "internal_review",
-  "with_client",
-  "changes_requested",
-  "approved",
-]);
+export const deliverableStatus = pgEnum("deliverable_status", DELIVERABLE_STATUSES);
 
-export const waitingOn = pgEnum("waiting_on", ["team", "client", "nobody"]);
+export const waitingOn = pgEnum("waiting_on", WAITING_ON);
 
-export const timelineKind = pgEnum("timeline_kind", [
-  "call",
-  "email",
-  "message",
-  "note",
-  "record_change",
-]);
+export const timelineKind = pgEnum("timeline_kind", TIMELINE_KINDS);
 
 export const recorderType = pgEnum("recorder_type", ["staff", "system"]);
 
@@ -223,6 +213,8 @@ export const timelineEntries = pgTable(
   },
   (t) => [
     index("timeline_entries_project_time_idx").on(t.projectId, t.occurredAt),
+    // One correction per entry; to fix a correction, correct the correction.
+    uniqueIndex("timeline_entries_one_correction").on(t.correctsEntryId),
     check(
       "timeline_entries_staff_recorder",
       sql`(${t.recordedByType} = 'staff') = (${t.recordedByStaffId} is not null)`,

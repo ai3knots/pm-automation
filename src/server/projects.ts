@@ -2,9 +2,10 @@ import { asc, eq, inArray } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import type { Db } from "../db/client";
-import { clients, projects, type RecordChange, staffUsers, timelineEntries } from "../db/schema";
+import { clients, projects, type RecordChange, staffUsers } from "../db/schema";
 import { type ProjectDto, STAGE_LABELS, STATE_LABELS, type StaffDto } from "../lib/domain";
 import { AppError } from "./errors";
+import { diff, recordChange } from "./timeline";
 import { parse, parseId, projectCreate, projectUpdate } from "./validation";
 
 const pm = alias(staffUsers, "pm");
@@ -69,14 +70,7 @@ export async function createProject(db: Db, actor: StaffDto, input: unknown) {
     await checkAssignee(tx, values.amId, "am");
 
     const [project] = await tx.insert(projects).values(values).returning();
-    await tx.insert(timelineEntries).values({
-      projectId: project.id,
-      occurredAt: new Date(),
-      recordedByType: "staff",
-      recordedByStaffId: actor.id,
-      kind: "record_change",
-      summary: "Project created",
-    });
+    await recordChange(tx, actor, project.id, "Project created");
     return getProject(tx, project.id);
   });
 }
@@ -127,30 +121,15 @@ export async function updateProject(db: Db, actor: StaffDto, id: string, input: 
       .for("update");
     if (!current) throw new AppError(404, "Project not found");
 
-    const changes: RecordChange[] = (Object.keys(FIELD_LABELS) as (keyof typeof FIELD_LABELS)[])
-      .filter((field) => values[field] !== undefined && values[field] !== current[field])
-      .map((field) => ({
-        entity: "project",
-        entityId: current.id,
-        field,
-        from: current[field],
-        to: values[field] ?? null,
-      }));
+    const fields = Object.keys(FIELD_LABELS) as (keyof typeof FIELD_LABELS)[];
+    const changes = diff("project", current.id, current, values, fields);
     if (changes.length === 0) return getProject(tx, current.id);
 
     if (values.pmId !== current.pmId) await checkAssignee(tx, values.pmId, "pm");
     if (values.amId !== current.amId) await checkAssignee(tx, values.amId, "am");
 
     await tx.update(projects).set(values).where(eq(projects.id, current.id));
-    await tx.insert(timelineEntries).values({
-      projectId: current.id,
-      occurredAt: new Date(),
-      recordedByType: "staff",
-      recordedByStaffId: actor.id,
-      kind: "record_change",
-      summary: await describe(tx, changes),
-      changes,
-    });
+    await recordChange(tx, actor, current.id, await describe(tx, changes), changes);
     return getProject(tx, current.id);
   });
 }

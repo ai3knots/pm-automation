@@ -1,6 +1,15 @@
 import { z } from "zod";
 
-import { MIN_PASSWORD_LENGTH, PROJECT_STAGES, PROJECT_STATES, STAFF_ROLES } from "../lib/domain";
+import {
+  DELIVERABLE_STATUSES,
+  DELIVERABLE_TYPES,
+  LOGGABLE_KINDS,
+  MIN_PASSWORD_LENGTH,
+  PROJECT_STAGES,
+  PROJECT_STATES,
+  STAFF_ROLES,
+  WAITING_ON,
+} from "../lib/domain";
 import { AppError } from "./errors";
 
 const requiredText = (label: string) =>
@@ -43,6 +52,44 @@ export const projectCreate = z.strictObject({ clientId: z.uuid("Choose a client"
 // A project cannot be moved to another client.
 export const projectUpdate = z.strictObject(projectFields).partial();
 
+const deliverableFields = {
+  type: z.enum(DELIVERABLE_TYPES, "Choose a type"),
+  version: z
+    .number("Version must be a number")
+    .int("Version must be a whole number")
+    .min(1, "Version starts at 1")
+    .max(999, "Version is too large"),
+  status: z.enum(DELIVERABLE_STATUSES),
+  // Required: someone has to say who has the next move.
+  waitingOn: z.enum(WAITING_ON, "Choose who we are waiting on"),
+  dueDate: z
+    .union([z.iso.date("Enter a valid date"), z.literal("").transform(() => null), z.null()])
+    .optional(),
+  nextStep: optionalText,
+};
+export const deliverableCreate = z.strictObject({
+  ...deliverableFields,
+  version: deliverableFields.version.optional(),
+  status: deliverableFields.status.optional(),
+});
+export const deliverableUpdate = z.strictObject(deliverableFields).partial();
+
+// Allows for a little difference between the browser's clock and the server's.
+const CLOCK_SKEW_MS = 5 * 60 * 1000;
+
+export const interactionCreate = z.strictObject({
+  kind: z.enum(LOGGABLE_KINDS, "Choose a kind"),
+  occurredAt: z.iso
+    .datetime({ offset: true, error: "Enter a valid date and time" })
+    .transform((value) => new Date(value))
+    .refine((date) => date.getTime() <= Date.now() + CLOCK_SKEW_MS, "That time is in the future")
+    .optional(),
+  summary: z.string().trim().min(1, "Summary is required").max(2000, "Summary is too long"),
+  // Internal unless explicitly marked.
+  clientSafe: z.boolean().default(false),
+  correctsEntryId: z.uuid().optional(),
+});
+
 const password = z
   .string()
   .min(MIN_PASSWORD_LENGTH, `Password must be at least ${MIN_PASSWORD_LENGTH} characters`)
@@ -63,7 +110,7 @@ export const staffUpdate = z
   })
   .partial();
 
-export function parse<T>(schema: z.ZodType<T>, input: unknown): T {
+export function parse<S extends z.ZodType>(schema: S, input: unknown): z.output<S> {
   const result = schema.safeParse(input);
   if (!result.success) throw new AppError(400, result.error.issues[0].message);
   return result.data;

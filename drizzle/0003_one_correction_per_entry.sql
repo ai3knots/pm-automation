@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "timeline_entries_one_correction" ON "timeline_entries" USING btree ("corrects_entry_id");

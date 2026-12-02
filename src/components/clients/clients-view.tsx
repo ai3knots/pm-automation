@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 
-import { CreateDialog } from "@/components/create-dialog";
+import { FormDialog } from "@/components/form-dialog";
 import { FormError } from "@/components/form-fields";
 import {
   Table,
@@ -29,7 +29,7 @@ export function ClientsView({ initialClients }: { initialClients: ClientDto[] })
     <div className="grid gap-4">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-semibold">Clients</h1>
-        <CreateDialog title="New client">{(close) => <ClientForm onSaved={close} />}</CreateDialog>
+        <FormDialog title="New client">{(close) => <ClientForm onSaved={close} />}</FormDialog>
       </div>
       <FormError error={error} />
       {clients.length === 0 ? (

@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { CreateDialog } from "@/components/create-dialog";
+import { FormDialog } from "@/components/form-dialog";
 import { FormError, SelectField, TextField } from "@/components/form-fields";
 import { Button } from "@/components/ui/button";
 import {
@@ -78,9 +78,9 @@ export function StaffView({ initialStaff, selfId }: { initialStaff: StaffDto[]; 
     <div className="grid gap-4">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-semibold">Staff</h1>
-        <CreateDialog title="New staff member">
+        <FormDialog title="New staff member">
           {(close) => <NewStaffForm onSaved={close} />}
-        </CreateDialog>
+        </FormDialog>
       </div>
       <FormError error={error ?? save.error} />
       <Table>
