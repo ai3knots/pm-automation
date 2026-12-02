@@ -2,7 +2,7 @@
 // is still missing. Staff only.
 import { isDeepStrictEqual } from "node:util";
 
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, ne } from "drizzle-orm";
 
 import type { Db } from "../db/client";
 import {
@@ -55,10 +55,11 @@ export async function getHandoff(db: Db, projectId: string): Promise<HandoffDto>
     .leftJoin(staffUsers, eq(handoffs.confirmedById, staffUsers.id))
     .where(eq(handoffs.projectId, id));
   const handoff = found?.handoff ?? null;
+  // A finished plan was still bought. Only a cancelled one was not.
   const purchases = await db
     .select({ name: projectPlans.name })
     .from(projectPlans)
-    .where(and(eq(projectPlans.projectId, id), eq(projectPlans.status, "active")))
+    .where(and(eq(projectPlans.projectId, id), ne(projectPlans.status, "cancelled")))
     .orderBy(asc(projectPlans.createdAt));
   const [coverBrief] = await db
     .select({ status: briefs.status })

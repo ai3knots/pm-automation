@@ -352,6 +352,19 @@ describe("sales handoff", () => {
       );
     }));
 
+  it("counts a plan that is active or completed as purchased, not a cancelled one", () =>
+    rolledBack(async (db) => {
+      const { pm, project } = await addProject(db);
+      const plan = await addPlan(db, pm, project.id, { planCode: "publishing_nationwide" });
+      const purchased = async () =>
+        (await getHandoff(db, project.id)).fields.find((f) => f.key === "packagePurchased")!.value;
+
+      await updatePlan(db, pm, plan.id, { status: "completed" });
+      expect(await purchased()).toBe(plan.name);
+      await updatePlan(db, pm, plan.id, { status: "cancelled" });
+      expect(await purchased()).toBeNull();
+    }));
+
   it("stays out of project status, as do prices and brief answers", () =>
     rolledBack(async (db) => {
       const { pm, project } = await addProject(db);
