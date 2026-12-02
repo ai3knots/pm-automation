@@ -13,10 +13,12 @@
     "db:migrate": "drizzle-kit migrate",
     "db:migrate:test": "tsx scripts/migrate-test.ts",
     "db:seed": "tsx src/db/seed.ts",
-    "db:studio": "drizzle-kit studio"
+    "db:studio": "drizzle-kit studio",
+    "staff:create": "tsx scripts/create-staff.ts"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.108.4",
+    "better-auth": "^1.7.29",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "drizzle-orm": "^0.45.4",

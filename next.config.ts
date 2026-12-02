@@ -1,9 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
-  cacheComponents: true,
-  partialPrefetching: true,
+  // cacheComponents (static shells) is left off: every page is behind sign-in and
+  // shows live data, and TanStack Query handles caching in the browser.
   turbopack: {
     rules: {
       "*.css": {

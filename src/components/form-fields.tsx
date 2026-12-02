@@ -1,0 +1,75 @@
+"use client";
+
+import { useId } from "react";
+
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+
+type TextFieldProps = Omit<React.ComponentProps<typeof Input>, "onChange"> & {
+  label: string;
+  onChange: (value: string) => void;
+};
+
+export function TextField({ label, onChange, ...props }: TextFieldProps) {
+  const id = useId();
+  return (
+    <div className="grid gap-1.5">
+      <Label htmlFor={id}>{label}</Label>
+      <Input id={id} {...props} onChange={(event) => onChange(event.target.value)} />
+    </div>
+  );
+}
+
+// The select component does not allow an empty value, so "no value" needs a stand-in.
+const NONE = "__none__";
+
+type SelectFieldProps = {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  options: { value: string; label: string }[];
+  placeholder?: string;
+  /** Label for choosing no value. Leave out if a value is required. */
+  noneLabel?: string;
+};
+
+export function SelectField(props: SelectFieldProps) {
+  const id = useId();
+  return (
+    <div className="grid gap-1.5">
+      <Label htmlFor={id}>{props.label}</Label>
+      <Select
+        value={props.value || (props.noneLabel ? NONE : "")}
+        onValueChange={(value) => props.onChange(value === NONE ? "" : value)}
+      >
+        <SelectTrigger id={id} className="w-full">
+          <SelectValue placeholder={props.placeholder} />
+        </SelectTrigger>
+        <SelectContent>
+          {props.noneLabel && <SelectItem value={NONE}>{props.noneLabel}</SelectItem>}
+          {props.options.map((option) => (
+            <SelectItem key={option.value} value={option.value}>
+              {option.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
+
+export function FormError({ error }: { error: Error | string | null }) {
+  if (!error) return null;
+  return (
+    <p role="alert" className="text-sm text-destructive">
+      {typeof error === "string" ? error : error.message}
+    </p>
+  );
+}

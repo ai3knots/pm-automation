@@ -2,7 +2,7 @@
 
 Client and project record for project and account managers. The current scope is in [docs/step-1-record.md](docs/step-1-record.md). The files in `draft/` are exploratory, not requirements.
 
-**Stack:** TypeScript, Next.js (App Router), PostgreSQL, Drizzle ORM, TanStack Query, Tailwind CSS, shadcn/ui and Magic UI.
+**Stack:** TypeScript, Next.js (App Router), PostgreSQL, Drizzle ORM, Better Auth, TanStack Query, Tailwind CSS, shadcn/ui and Magic UI.
 
 ## Setup
 
@@ -11,11 +11,12 @@ Needs Node.js 24 and PostgreSQL 16.
 1. `npm install`
 2. Create two empty databases, `pm_automation` and `pm_automation_test`:
    `createdb -U postgres pm_automation` (and the same for the test database)
-3. Copy `.env.example` to `.env.local` and set your PostgreSQL password.
+3. Copy `.env.example` to `.env.local`, set your PostgreSQL password and generate `BETTER_AUTH_SECRET` (the command is in the file).
 4. `npm run db:migrate`
 5. `npm run db:migrate:test`
 6. `npm run db:seed` (optional: three made-up sample projects)
-7. `npm run dev`, then open http://localhost:3000
+7. `npm run staff:create` to make your first admin account
+8. `npm run dev`, then open http://localhost:3000
 
 On Windows, `createdb` is in `C:\Program Files\PostgreSQL\16\bin`. pgAdmin can create the databases too.
 
@@ -27,10 +28,26 @@ On Windows, `createdb` is in `C:\Program Files\PostgreSQL\16\bin`. pgAdmin can c
 | `npm run build` | Production build |
 | `npm run lint` | Lint |
 | `npm run typecheck` | Type check |
-| `npm run test:db` | Check database guarantees (uses the test database) |
+| `npm run test:db` | Test database guarantees, business rules and sign-in (uses the test database) |
+| `npm run staff:create` | Create a staff account, or reset an existing one's password |
 | `npm run db:generate` | Create a migration after editing `src/db/schema.ts` |
 | `npm run db:migrate` | Apply migrations |
 | `npm run db:studio` | Browse the database |
+
+## Access
+
+- There is no public sign-up. Admins add staff on the Staff page.
+- Every signed-in staff member can view and edit all clients and projects. Only admins manage staff.
+- Pages call `requireStaff()` and API routes use `route()`. Every new page or route must do the same.
+
+## Layout
+
+| Folder | Contents |
+|---|---|
+| `src/server` | Business rules. API routes and pages both go through these |
+| `src/app/api` | The API the screens use, and that agents will use later |
+| `src/auth` | Sign-in and sessions |
+| `src/db` | Schema and connection |
 
 ## UI components
 

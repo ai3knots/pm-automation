@@ -16,23 +16,13 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
-export const staffRole = pgEnum("staff_role", ["admin", "pm", "am"]);
+import { PROJECT_STAGES, PROJECT_STATES, STAFF_ROLES } from "../lib/domain";
 
-export const projectStage = pgEnum("project_stage", [
-  "onboarding",
-  "production",
-  "finalization",
-  "assessment",
-  "publishing",
-  "published",
-]);
+export const staffRole = pgEnum("staff_role", STAFF_ROLES);
 
-export const projectState = pgEnum("project_state", [
-  "active",
-  "on_hold",
-  "completed",
-  "cancelled",
-]);
+export const projectStage = pgEnum("project_stage", PROJECT_STAGES);
+
+export const projectState = pgEnum("project_state", PROJECT_STATES);
 
 export const deliverableType = pgEnum("deliverable_type", [
   "editorial_review",
@@ -88,9 +78,67 @@ export const staffUsers = pgTable(
     name: text("name").notNull(),
     email: text("email").notNull(),
     role: staffRole("role").notNull(),
+    // Staff are deactivated, never deleted, so history keeps its author.
+    isActive: boolean("is_active").notNull().default(true),
+    emailVerified: boolean("email_verified").notNull().default(false),
+    image: text("image"),
     ...timestamps,
   },
   (t) => [uniqueIndex("staff_users_email_unique").on(sql`lower(${t.email})`)],
+);
+
+// Sign-in tables, in the shape the auth library (Better Auth) expects.
+export const sessions = pgTable(
+  "sessions",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "cascade" }),
+    token: text("token").notNull().unique(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    ipAddress: text("ip_address"),
+    userAgent: text("user_agent"),
+    ...timestamps,
+  },
+  (t) => [index("sessions_user_idx").on(t.userId)],
+);
+
+export const accounts = pgTable(
+  "accounts",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "cascade" }),
+    accountId: text("account_id").notNull(),
+    providerId: text("provider_id").notNull(),
+    // Password hash for email sign-in. The token columns are for later OAuth providers.
+    password: text("password"),
+    accessToken: text("access_token"),
+    refreshToken: text("refresh_token"),
+    idToken: text("id_token"),
+    accessTokenExpiresAt: timestamp("access_token_expires_at", { withTimezone: true }),
+    refreshTokenExpiresAt: timestamp("refresh_token_expires_at", { withTimezone: true }),
+    scope: text("scope"),
+    ...timestamps,
+  },
+  (t) => [
+    index("accounts_user_idx").on(t.userId),
+    uniqueIndex("accounts_provider_account_unique").on(t.providerId, t.accountId),
+  ],
+);
+
+export const verifications = pgTable(
+  "verifications",
+  {
+    id: id(),
+    identifier: text("identifier").notNull(),
+    value: text("value").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    ...timestamps,
+  },
+  (t) => [index("verifications_identifier_idx").on(t.identifier)],
 );
 
 export const clients = pgTable("clients", {
