@@ -9,16 +9,23 @@ import { briefs } from "../db/schema";
 import { dateIn } from "../lib/dates";
 import type { StaffDto } from "../lib/domain";
 import { BRIEF_STATUS_LABELS, BRIEF_TYPES, BRIEF_TYPE_LABELS, type BriefType } from "../lib/intake";
-import { BRIEF_ANSWERS, REQUIRED_ANSWERS } from "./brief-schemas";
+import type { BriefDto } from "../lib/intake-types";
+import { BRIEF_ANSWERS, requiredAnswers } from "./brief-schemas";
 import { AppError } from "./errors";
 import { briefSave } from "./intake-validation";
 import { businessTimeZone } from "./time-zone";
 import { recordChange, requireProject } from "./timeline";
 import { parse } from "./validation";
 
+function toDto(row: typeof briefs.$inferSelect): BriefDto {
+  const { type, status, sentOn, submittedOn, answers } = row;
+  return { type, status, sentOn, submittedOn, answers };
+}
+
 export async function listBriefs(db: Db, projectId: string) {
   const id = await requireProject(db, projectId);
-  return db.select().from(briefs).where(eq(briefs.projectId, id)).orderBy(asc(briefs.type));
+  const rows = await db.select().from(briefs).where(eq(briefs.projectId, id)).orderBy(asc(briefs.type));
+  return rows.map(toDto);
 }
 
 function parseType(type: string): BriefType {
@@ -61,9 +68,10 @@ export async function saveBrief(
 
     const nextAnswers = keep<Record<string, unknown> | null>(answers, current?.answers ?? null);
     if (status === "accepted") {
-      const missing = REQUIRED_ANSWERS[type].filter((field) => nextAnswers?.[field] === undefined);
+      const missing = requiredAnswers(type).filter((f) => nextAnswers?.[f.key] === undefined);
       if (missing.length > 0) {
-        throw new AppError(400, `Cannot accept yet. Missing: ${missing.join(", ")}`);
+        const names = missing.map((f) => f.label).join("; ");
+        throw new AppError(400, `Cannot accept yet. Missing: ${names}`);
       }
     }
 
@@ -78,7 +86,7 @@ export async function saveBrief(
       if (sentOn !== current.sentOn) changed.push("sent date updated");
       if (submittedOn !== current.submittedOn) changed.push("submitted date updated");
       if (!isDeepStrictEqual(nextAnswers, current.answers)) changed.push("answers updated");
-      if (changed.length === 0) return current;
+      if (changed.length === 0) return toDto(current);
     } else {
       changed.push(`added: ${BRIEF_STATUS_LABELS[status]}`);
     }
@@ -92,6 +100,6 @@ export async function saveBrief(
       })
       .returning();
     await recordChange(tx, actor, id, `${BRIEF_TYPE_LABELS[type]}: ${changed.join("; ")}`);
-    return row;
+    return toDto(row);
   });
 }

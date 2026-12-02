@@ -322,6 +322,9 @@ export const projectPlans = pgTable(
     revisionPolicy: revisionPolicy("revision_policy"),
     revisionRounds: integer("revision_rounds"),
     inclusions: text("inclusions").array().notNull(),
+    // Platforms named in the plan. Some plans give only a count.
+    platforms: publishingPlatform("platforms").array(),
+    platformCount: integer("platform_count"),
     startsOn: date("starts_on", { mode: "string" }),
     endsOn: date("ends_on", { mode: "string" }),
     // Set when this plan came at no charge with another purchase.

@@ -20,7 +20,16 @@ import {
 } from "@/lib/domain";
 import { changedFields } from "@/lib/forms";
 
-export function ProjectForm({ project, onSaved }: { project?: ProjectDto; onSaved?: () => void }) {
+export function ProjectForm({
+  project,
+  hasPlans,
+  onSaved,
+}: {
+  project?: ProjectDto;
+  /** With purchased plans recorded, there is nothing to type about the package. */
+  hasPlans?: boolean;
+  onSaved?: () => void;
+}) {
   const queryClient = useQueryClient();
   const staff = useQuery({ queryKey: ["staff"], queryFn: () => api<StaffDto[]>("/staff") });
   const clients = useQuery({
@@ -110,32 +119,36 @@ export function ProjectForm({ project, onSaved }: { project?: ProjectDto; onSave
       )}
       <TextField label="Book title" required {...field("bookTitle")} />
       <TextField label="Genre" {...field("genre")} />
-      <fieldset className="grid gap-4 rounded-lg border p-3">
-        <legend className="px-1 text-sm font-medium">Package (blank means not confirmed)</legend>
-        <TextField label="Package name" {...field("package")} />
-        <SelectField
-          label="Revision rule"
-          noneLabel="Not confirmed"
-          options={REVISION_POLICIES.map((value) => ({ value, label: REVISION_POLICY_LABELS[value] }))}
-          {...field("revisionPolicy")}
-        />
-        {values.revisionPolicy === "limited" && (
-          <TextField
-            label="Revision rounds included"
-            type="number"
-            min={0}
-            max={99}
-            required
-            {...field("revisionRounds")}
+      {!hasPlans && (
+        <fieldset className="grid gap-4 rounded-lg border p-3">
+          <legend className="px-1 text-sm font-medium">
+            Package by hand (only while no purchased plan is recorded)
+          </legend>
+          <TextField label="Package name" {...field("package")} />
+          <SelectField
+            label="Revision rule"
+            noneLabel="Not confirmed"
+            options={REVISION_POLICIES.map((value) => ({ value, label: REVISION_POLICY_LABELS[value] }))}
+            {...field("revisionPolicy")}
           />
-        )}
-        <TextField label="Platforms included" {...field("platforms")} />
-        <TextAreaField
-          label="Also included (may be told to the client)"
-          maxLength={1000}
-          {...field("inclusions")}
-        />
-      </fieldset>
+          {values.revisionPolicy === "limited" && (
+            <TextField
+              label="Revision rounds included"
+              type="number"
+              min={0}
+              max={99}
+              required
+              {...field("revisionRounds")}
+            />
+          )}
+          <TextField label="Platforms included" {...field("platforms")} />
+          <TextAreaField
+            label="Also included (may be told to the client)"
+            maxLength={1000}
+            {...field("inclusions")}
+          />
+        </fieldset>
+      )}
       <SensitiveWarning />
       {/* Rendered once names are loaded, so an assigned person is never shown as blank. */}
       {staff.data && (

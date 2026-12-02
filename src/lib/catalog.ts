@@ -20,6 +20,12 @@ export type PlanCode = (typeof PLAN_CODES)[number];
 export type PlanCategory = (typeof PLAN_CATEGORIES)[number];
 export type PurchaseStatus = (typeof PURCHASE_STATUSES)[number];
 
+export const PURCHASE_STATUS_LABELS: Record<PurchaseStatus, string> = {
+  active: "Active",
+  completed: "Completed",
+  cancelled: "Cancelled",
+};
+
 export type PlanDefinition = {
   code: PlanCode;
   name: string;

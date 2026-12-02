@@ -1,7 +1,6 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import Link from "next/link";
 
 import { FormDialog } from "@/components/form-dialog";
 import { FormError } from "@/components/form-fields";
@@ -20,6 +19,7 @@ import {
 
 import { DeliverablesSection } from "./deliverables-section";
 import { ProjectForm } from "./project-form";
+import { ProjectHeading } from "./project-heading";
 import { BottleneckCard, PackageCard } from "./project-summary";
 import { TasksSection } from "./tasks-section";
 import { TimelineSection } from "./timeline-section";
@@ -53,7 +53,8 @@ export function ProjectDetail(props: {
     queryFn: () => api<TimelineEntryDto[]>(`/projects/${id}/timeline`),
     initialData: props.initialTimeline,
   });
-  const { project, bottleneck, recentClientSafeEntries, lastUpdatedAt, timeZone } = status.data;
+  const { project, plans, bottleneck, recentClientSafeEntries, lastUpdatedAt, timeZone } =
+    status.data;
   const waiting = status.data.deliverables.filter(
     (d) => d.status !== "approved" && d.waitingOn !== "nobody",
   ).length;
@@ -61,19 +62,16 @@ export function ProjectDetail(props: {
   return (
     <div className="grid gap-8">
       <div className="grid gap-3">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-semibold">{project.bookTitle}</h1>
-            <p className="text-muted-foreground">
-              <Link className="hover:underline" href={`/clients/${project.clientId}`}>
-                {project.clientName}
-              </Link>
-            </p>
-          </div>
-          <FormDialog title="Edit project" variant="outline">
-            {(close) => <ProjectForm project={project} onSaved={close} />}
-          </FormDialog>
-        </div>
+        <ProjectHeading
+          project={project}
+          actions={
+            <FormDialog title="Edit project" variant="outline">
+              {(close) => (
+                <ProjectForm project={project} hasPlans={plans.length > 0} onSaved={close} />
+              )}
+            </FormDialog>
+          }
+        />
         <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm sm:grid-cols-3">
           {[
             ["Stage", STAGE_LABELS[project.stage]],
@@ -100,7 +98,7 @@ export function ProjectDetail(props: {
           }
           others={Math.max(waiting - 1, 0)}
         />
-        <PackageCard project={project} />
+        <PackageCard project={project} plans={plans} />
       </div>
 
       <DeliverablesSection projectId={id} deliverables={deliverables.data} />

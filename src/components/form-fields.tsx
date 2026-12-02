@@ -2,6 +2,7 @@
 
 import { useId } from "react";
 
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -78,6 +79,47 @@ export function SelectField(props: SelectFieldProps) {
         </SelectContent>
       </Select>
     </div>
+  );
+}
+
+/** Several choices from a list. */
+export function CheckboxGroup({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: { value: string; label: string }[];
+  value: string[];
+  onChange: (value: string[]) => void;
+}) {
+  const id = useId();
+  return (
+    <fieldset className="grid gap-2">
+      <legend className="mb-1 text-sm font-medium">{label}</legend>
+      <div className="flex flex-wrap gap-x-4 gap-y-2">
+        {options.map((option) => (
+          <div key={option.value} className="flex items-center gap-2">
+            <Checkbox
+              id={`${id}-${option.value}`}
+              checked={value.includes(option.value)}
+              onCheckedChange={(checked) =>
+                // Kept in the list's own order, so unchanged choices compare as equal.
+                onChange(
+                  options
+                    .map((o) => o.value)
+                    .filter((v) => (v === option.value ? checked === true : value.includes(v))),
+                )
+              }
+            />
+            <Label htmlFor={`${id}-${option.value}`} className="font-normal">
+              {option.label}
+            </Label>
+          </div>
+        ))}
+      </div>
+    </fieldset>
   );
 }
 

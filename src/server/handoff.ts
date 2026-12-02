@@ -18,6 +18,7 @@ import { formatDateTime } from "../lib/dates";
 import type { StaffDto } from "../lib/domain";
 import { HANDOFF_FIELDS, type HandoffFieldKey } from "../lib/handoff";
 import { BRIEF_STATUS_LABELS, MANUSCRIPT_STATUS_LABELS } from "../lib/intake";
+import type { HandoffDto } from "../lib/intake-types";
 import { AppError } from "./errors";
 import { handoffUpdate } from "./intake-validation";
 import { businessTimeZone } from "./time-zone";
@@ -28,7 +29,20 @@ import { parse } from "./validation";
 const listValue = (items: string[] | null | undefined) =>
   items ? items.join("; ") || "None" : null;
 
-export async function getHandoff(db: Db, projectId: string) {
+function toDetails(row: typeof handoffs.$inferSelect): NonNullable<HandoffDto["details"]> {
+  return {
+    manuscriptStatus: row.manuscriptStatus,
+    manuscriptWordCount: row.manuscriptWordCount,
+    manuscriptNotes: row.manuscriptNotes,
+    clientExpectations: row.clientExpectations,
+    promises: row.promises,
+    futureRequirements: row.futureRequirements,
+    welcomeCallAt: row.welcomeCallAt?.toISOString() ?? null,
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export async function getHandoff(db: Db, projectId: string): Promise<HandoffDto> {
   const id = await requireProject(db, projectId);
   const [{ project, client }] = await db
     .select({ project: projects, client: clients })
@@ -77,10 +91,10 @@ export async function getHandoff(db: Db, projectId: string) {
 
   return {
     projectId: id,
-    status: handoff?.status ?? ("draft" as const),
+    status: handoff?.status ?? "draft",
     confirmedBy: found?.confirmedBy ?? null,
     confirmedAt: handoff?.confirmedAt?.toISOString() ?? null,
-    details: handoff,
+    details: handoff && toDetails(handoff),
     fields,
     missing: fields.filter((f) => !f.value).map((f) => f.label),
   };

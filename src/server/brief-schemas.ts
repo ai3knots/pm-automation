@@ -3,6 +3,7 @@
 // account logins, date of birth and home address, which must never be stored here.
 import { z } from "zod";
 
+import { BRIEF_FIELDS } from "../lib/brief-fields";
 import {
   BOOK_CATEGORIES,
   BOOK_FORMATS,
@@ -127,47 +128,8 @@ export const BRIEF_ANSWERS = {
   illustration,
 } satisfies Record<BriefType, z.ZodType>;
 
-export type BriefAnswers = { [T in BriefType]: z.output<(typeof BRIEF_ANSWERS)[T]> };
-
 /**
  * What a brief needs before it can be accepted: the fields each form marks as
  * required, apart from the cover subtitle, which its own label calls optional.
  */
-export const REQUIRED_ANSWERS: { [T in BriefType]: readonly (keyof BriefAnswers[T] & string)[] } = {
-  editing_proofreading: [
-    "authorName",
-    "wordCount",
-    "serviceTypes",
-    "deadline",
-    "previouslyEdited",
-    "focusAreas",
-    "additionalRequirements",
-    "styleGuide",
-    "areasToEdit",
-  ],
-  formatting_publishing: [
-    "title",
-    "authorName",
-    "contactEmail",
-    "contributors",
-    "platforms",
-    "formats",
-    "trimSizes",
-    "category",
-    "keywords",
-    "ebookPrice",
-    "printPrice",
-    "publishingCategories",
-  ],
-  cover_design: [
-    "authorName",
-    "contactEmail",
-    "category",
-    "isbnAnswer",
-    "concept",
-    "aboutBook",
-    "keywords",
-    "styleCategory",
-  ],
-  illustration: ["contactEmail", "title", "authorName", "sizes", "concept", "styleCategory"],
-};
+export const requiredAnswers = (type: BriefType) => BRIEF_FIELDS[type].filter((f) => f.required);

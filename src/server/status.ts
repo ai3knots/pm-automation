@@ -6,6 +6,7 @@ import type { Db } from "../db/client";
 import { deliverables, timelineEntries } from "../db/schema";
 import type { ProjectStatusDto } from "../lib/domain";
 import { blockers, clientSafe, listDeliverables } from "./deliverables";
+import { listPackagePlans } from "./plans";
 import { getProject } from "./projects";
 import { businessTimeZone } from "./time-zone";
 
@@ -61,8 +62,19 @@ export async function getProjectStatus(
   const current = await listDeliverables(db, project.id, { now });
   const [bottleneck] = blockers(current);
 
+  const plans = await listPackagePlans(db, project.id);
+  // One answer about the package: purchases replace anything typed in by hand.
+  const manualCleared = {
+    package: null,
+    revisionPolicy: null,
+    revisionRounds: null,
+    platforms: null,
+    inclusions: null,
+  };
+
   return {
-    project,
+    project: plans.length > 0 ? { ...project, ...manualCleared } : project,
+    plans,
     deliverables: current.map(clientSafe),
     bottleneck: bottleneck ? clientSafe(bottleneck) : null,
     recentClientSafeEntries: recent.map((e) => ({ ...e, occurredAt: e.occurredAt.toISOString() })),

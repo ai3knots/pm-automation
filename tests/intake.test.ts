@@ -2,9 +2,12 @@
 import { describe, expect, it } from "vitest";
 
 import type { Db } from "../src/db/client";
+import { BRIEF_FIELDS } from "../src/lib/brief-fields";
 import { PLAN_CATALOG, PLAN_CODES } from "../src/lib/catalog";
 import { HANDOFF_FIELDS } from "../src/lib/handoff";
+import { BRIEF_TYPES } from "../src/lib/intake";
 import { getBookDetails, saveBookDetails } from "../src/server/book-details";
+import { BRIEF_ANSWERS } from "../src/server/brief-schemas";
 import { listBriefs, saveBrief } from "../src/server/briefs";
 import { updateClient } from "../src/server/clients";
 import { confirmHandoff, getHandoff, saveHandoff } from "../src/server/handoff";
@@ -50,6 +53,14 @@ describe("sensitive data", () => {
   );
 });
 
+describe("brief screens", () => {
+  it.each(BRIEF_TYPES)("ask exactly the questions the %s rules accept", (type) => {
+    expect(BRIEF_FIELDS[type].map((f) => f.key).sort()).toEqual(
+      Object.keys(BRIEF_ANSWERS[type].shape).sort(),
+    );
+  });
+});
+
 describe("briefs", () => {
   it("keeps client answers off the timeline", () =>
     rolledBack(async (db) => {
@@ -72,7 +83,7 @@ describe("briefs", () => {
     rolledBack(async (db) => {
       const { pm, project } = await addProject(db);
       const save = (values: object) => saveBrief(db, pm, project.id, "illustration", values);
-      await expect(save({ status: "accepted" })).rejects.toThrow(/Missing: contactEmail/);
+      await expect(save({ status: "accepted" })).rejects.toThrow(/Missing: Email address/);
       const answers = {
         contactEmail: "a@example.com",
         title: "T",
@@ -217,6 +228,45 @@ describe("purchased plans", () => {
       await expect(cancel(gold.id)).rejects.toThrow(/First cancel/);
       await cancel(included.id);
       await expect(cancel(gold.id)).resolves.toMatchObject({ status: "cancelled" });
+    }));
+});
+
+describe("the package", () => {
+  it("comes from purchases when there are any, and from hand entry otherwise", () =>
+    rolledBack(async (db) => {
+      const { pm, project } = await addProject(db);
+      await updateProject(db, pm, project.id, { package: "Old deal", platforms: "KDP" });
+      const status = () => getProjectStatus(db, project.id);
+      expect(await status()).toMatchObject({ plans: [], project: { package: "Old deal" } });
+
+      const bought = await addPlan(db, pm, project.id, {
+        planCode: "publishing_global",
+        agreedPriceCents: 150000,
+      });
+      const withPlan = await status();
+      expect(withPlan.project).toMatchObject({ package: null, platforms: null });
+      expect(withPlan.plans).toMatchObject([
+        { name: "Global Publishing Plan", revisionPolicy: "unlimited", platformCount: 10 },
+      ]);
+      expect(withPlan.plans[0].platforms).toContain("apple_books");
+      expect(JSON.stringify(withPlan.plans)).not.toMatch(/price|150000|planCode/i);
+
+      await updatePlan(db, pm, bought.id, { status: "cancelled" });
+      expect(await status()).toMatchObject({ plans: [], project: { package: "Old deal" } });
+    }));
+
+  it("cannot reactivate an included plan while the bundle is cancelled", () =>
+    rolledBack(async (db) => {
+      const { pm, project } = await addProject(db);
+      const bundle = await addPlan(db, pm, project.id, { planCode: "marketing_silver_6m" });
+      const included = await addPlan(db, pm, project.id, {
+        planCode: "publishing_kickstarter",
+        includedWithId: bundle.id,
+      });
+      const setStatus = (id: string, status: string) => updatePlan(db, pm, id, { status });
+      await setStatus(included.id, "cancelled");
+      await setStatus(bundle.id, "cancelled");
+      await expect(setStatus(included.id, "active")).rejects.toThrow(/First reactivate/);
     }));
 });
 

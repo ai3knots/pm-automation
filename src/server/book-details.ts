@@ -7,14 +7,21 @@ import { eq } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { bookDetails } from "../db/schema";
 import type { StaffDto } from "../lib/domain";
+import type { BookDetailsDto } from "../lib/intake-types";
 import { bookDetailsUpdate } from "./intake-validation";
 import { recordChange, requireProject } from "./timeline";
 import { parse } from "./validation";
 
+function toDto(row: typeof bookDetails.$inferSelect): BookDetailsDto {
+  const { projectId, createdAt, updatedAt, ...details } = row;
+  void [projectId, createdAt, updatedAt];
+  return details;
+}
+
 export async function getBookDetails(db: Db, projectId: string) {
   const id = await requireProject(db, projectId);
   const [row] = await db.select().from(bookDetails).where(eq(bookDetails.projectId, id));
-  return row ?? null;
+  return row ? toDto(row) : null;
 }
 
 /** "ebookPriceCents" to "ebook price". */
@@ -43,6 +50,6 @@ export async function saveBookDetails(db: Db, actor: StaffDto, projectId: string
       .returning();
     const names = changed.map(([field]) => label(field)).join(", ");
     await recordChange(tx, actor, id, `Book details updated: ${names}`);
-    return row;
+    return toDto(row);
   });
 }

@@ -1,5 +1,7 @@
 // Allowed values shared by the database schema, validation and screens.
 // Keep this file free of server imports so the browser can use it.
+import type { PackagePlanDto } from "./intake-types";
+
 export const STAFF_ROLES = ["admin", "pm", "am"] as const;
 export const PROJECT_STAGES = [
   "onboarding",
@@ -256,6 +258,11 @@ export type TimelineEntryDto = {
 export type ProjectStatusDto = {
   project: ProjectDto;
   deliverables: DeliverableDto[];
+  /**
+   * Current purchases. When there are any, they are the package, and the
+   * hand-entered package fields on `project` are left empty.
+   */
+  plans: PackagePlanDto[];
   /** The most urgent thing someone is waiting on. */
   bottleneck: DeliverableDto | null;
   /** Newest first. Only client-safe entries that have not been corrected. */

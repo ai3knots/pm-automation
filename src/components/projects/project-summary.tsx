@@ -1,9 +1,14 @@
 // The two things clients most often ask about: what is holding the book up, and
 // what their package includes.
+import Link from "next/link";
+
 import { DueDate } from "@/components/due-date";
 import { NextSteps } from "@/components/next-steps";
+import { describePlatforms, describeTerm, Facts, Inclusions } from "@/components/plans/plan-facts";
+import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { WaitingOn } from "@/components/waiting-on";
+import { PURCHASE_STATUS_LABELS } from "@/lib/catalog";
 import {
   type DeliverableDto,
   deliverableTitle,
@@ -11,19 +16,7 @@ import {
   type ProjectDto,
   type StaffDeliverableDto,
 } from "@/lib/domain";
-
-function Facts({ items }: { items: [string, React.ReactNode][] }) {
-  return (
-    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
-      {items.map(([term, value]) => (
-        <div key={term} className="contents">
-          <dt className="text-muted-foreground">{term}</dt>
-          <dd>{value}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
+import type { PackagePlanDto } from "@/lib/intake-types";
 
 export function BottleneckCard({
   bottleneck,
@@ -70,26 +63,70 @@ export function BottleneckCard({
   );
 }
 
-export function PackageCard({ project }: { project: ProjectDto }) {
+/** Purchased plans are the package. Hand-entered details show only while there are none. */
+export function PackageCard({ project, plans }: { project: ProjectDto; plans: PackagePlanDto[] }) {
+  const manage = (
+    <Link className="text-sm underline" href={`/projects/${project.id}/plans`}>
+      {plans.length > 0 ? "Manage plans" : "Add a purchased plan"}
+    </Link>
+  );
+  const manual =
+    project.package ?? project.revisionPolicy ?? project.platforms ?? project.inclusions;
+
   return (
     <Card role="region" aria-label="Package">
       <CardHeader>
         <CardTitle>Package</CardTitle>
       </CardHeader>
-      <CardContent>
-        <Facts
-          items={[
-            ["Package", project.package ?? "Not confirmed"],
-            ["Revision rounds", describeRevisions(project.revisionPolicy, project.revisionRounds)],
-            ["Platforms", project.platforms ?? "Not confirmed"],
-            [
-              "Also included",
-              <span key="i" className="whitespace-pre-wrap">
-                {project.inclusions ?? "Not confirmed"}
-              </span>,
-            ],
-          ]}
-        />
+      <CardContent className="grid gap-4">
+        {plans.map((plan) => {
+          const term = describeTerm(plan);
+          return (
+            <div key={plan.id} className="grid gap-2 border-b pb-3 last-of-type:border-b-0">
+              <p className="flex flex-wrap items-center gap-2 font-medium">
+                {plan.name}
+                {plan.status !== "active" && (
+                  <Badge variant="secondary">{PURCHASE_STATUS_LABELS[plan.status]}</Badge>
+                )}
+              </p>
+              <Facts
+                items={[
+                  ["Revision rounds", describeRevisions(plan.revisionPolicy, plan.revisionRounds)],
+                  ["Platforms", describePlatforms(plan)],
+                  ...(term ? [["Term", term] as [string, string]] : []),
+                ]}
+              />
+              <Inclusions items={plan.inclusions} />
+            </div>
+          );
+        })}
+        {plans.length === 0 &&
+          (manual === null ? (
+            <p className="text-muted-foreground">No plan recorded, so inclusions are not confirmed.</p>
+          ) : (
+            <>
+              <p className="text-sm text-muted-foreground">
+                Entered by hand. No purchased plan is recorded.
+              </p>
+              <Facts
+                items={[
+                  ["Package", project.package ?? "Not confirmed"],
+                  [
+                    "Revision rounds",
+                    describeRevisions(project.revisionPolicy, project.revisionRounds),
+                  ],
+                  ["Platforms", project.platforms ?? "Not confirmed"],
+                  [
+                    "Also included",
+                    <span key="i" className="whitespace-pre-wrap">
+                      {project.inclusions ?? "Not confirmed"}
+                    </span>,
+                  ],
+                ]}
+              />
+            </>
+          ))}
+        <p>{manage}</p>
       </CardContent>
     </Card>
   );

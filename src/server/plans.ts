@@ -1,4 +1,4 @@
-// What a client bought. Staff only: prices are not part of project status.
+// What a client bought. Prices are for staff only, never part of project status.
 import { and, asc, eq, ne } from "drizzle-orm";
 
 import type { Db } from "../db/client";
@@ -6,6 +6,8 @@ import { briefs, projectPlans, type RecordChange } from "../db/schema";
 import { PLAN_CATALOG } from "../lib/catalog";
 import { formatDate } from "../lib/dates";
 import { REVISION_POLICY_LABELS, type StaffDto } from "../lib/domain";
+import type { PackagePlanDto, PlanDto } from "../lib/intake-types";
+import { formatMoney as money } from "../lib/money";
 import { AppError } from "./errors";
 import { planAdd, planUpdate } from "./intake-validation";
 import { revisionRule } from "./revisions";
@@ -14,19 +16,39 @@ import { parse, parseId } from "./validation";
 
 type Row = typeof projectPlans.$inferSelect;
 
+function toDto(row: Row): PlanDto {
+  const { projectId, createdAt, updatedAt, ...plan } = row;
+  void [projectId, createdAt, updatedAt];
+  return plan;
+}
+
 export async function listPlans(db: Db, projectId: string) {
   const id = await requireProject(db, projectId);
-  return db
+  const rows = await db
     .select()
     .from(projectPlans)
     .where(eq(projectPlans.projectId, id))
-    .orderBy(asc(projectPlans.createdAt));
+    .orderBy(asc(projectPlans.createdAt), asc(projectPlans.id));
+  return rows.map(toDto);
 }
 
-const money = (cents: number | null) =>
-  cents === null
-    ? "not confirmed"
-    : `$${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2 })}`;
+/** Current purchases as a client may hear about them: copied field by field, no prices. */
+export async function listPackagePlans(db: Db, projectId: string): Promise<PackagePlanDto[]> {
+  return (await listPlans(db, projectId))
+    .filter((p) => p.status !== "cancelled")
+    .map((p) => ({
+      id: p.id,
+      name: p.name,
+      status: p.status,
+      revisionPolicy: p.revisionPolicy,
+      revisionRounds: p.revisionRounds,
+      inclusions: p.inclusions,
+      platforms: p.platforms,
+      platformCount: p.platformCount,
+      startsOn: p.startsOn,
+      endsOn: p.endsOn,
+    }));
+}
 
 /** The same day some months later, or the month's last day if it is shorter. */
 export function addMonths(date: string, months: number) {
@@ -74,6 +96,8 @@ export async function addPlan(db: Db, actor: StaffDto, projectId: string, input:
         revisionPolicy: plan.revisionPolicy,
         revisionRounds: plan.revisionRounds,
         inclusions: [...plan.inclusions],
+        platforms: plan.platforms && [...plan.platforms],
+        platformCount: plan.platformCount,
         startsOn,
         endsOn: startsOn && plan.durationMonths ? addMonths(startsOn, plan.durationMonths) : null,
         includedWithId: values.includedWithId,
@@ -93,7 +117,7 @@ export async function addPlan(db: Db, actor: StaffDto, projectId: string, input:
       id,
       `Plan added: ${plan.name}; agreed price ${money(agreedPriceCents)}`,
     );
-    return row;
+    return toDto(row);
   });
 }
 
@@ -143,6 +167,14 @@ export async function updatePlan(db: Db, actor: StaffDto, id: string, input: unk
           and(eq(projectPlans.includedWithId, current.id), ne(projectPlans.status, "cancelled")),
         );
       if (included) throw new AppError(409, `First cancel ${included.name}, included with this plan`);
+    } else if (values.status && current.status === "cancelled" && current.includedWithId) {
+      const [parent] = await tx
+        .select({ name: projectPlans.name, status: projectPlans.status })
+        .from(projectPlans)
+        .where(eq(projectPlans.id, current.includedWithId));
+      if (parent.status === "cancelled") {
+        throw new AppError(409, `First reactivate ${parent.name}, which includes this plan`);
+      }
     }
 
     const next: Partial<Row> = { ...values, ...revisionRule(current, values) };
@@ -158,7 +190,7 @@ export async function updatePlan(db: Db, actor: StaffDto, id: string, input: unk
 
     const fields = Object.keys(FIELD_LABELS) as (keyof typeof FIELD_LABELS)[];
     const changes = diff("plan", current.id, current, next, fields);
-    if (changes.length === 0) return current;
+    if (changes.length === 0) return toDto(current);
 
     const [row] = await tx
       .update(projectPlans)
@@ -172,6 +204,6 @@ export async function updatePlan(db: Db, actor: StaffDto, id: string, input: unk
       `${current.name}: ${describe(changes)}`,
       changes,
     );
-    return row;
+    return toDto(row);
   });
 }

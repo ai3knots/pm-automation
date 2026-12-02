@@ -121,6 +121,10 @@ export type BriefStatus = (typeof BRIEF_STATUSES)[number];
 export type ManuscriptStatus = (typeof MANUSCRIPT_STATUSES)[number];
 export type HandoffStatus = (typeof HANDOFF_STATUSES)[number];
 
+/** "5.5x8.5" to "5.5 × 8.5 in". */
+export const trimSizeLabel = (size: TrimSize) =>
+  size === "other" ? "Other" : `${size.replace("x", " × ")} in`;
+
 export const BOOK_CATEGORY_LABELS: Record<BookCategory, string> = {
   fiction: "Fiction",
   non_fiction: "Non-fiction",
