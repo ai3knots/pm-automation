@@ -23,6 +23,7 @@ import type { BookDetailsDto, BriefDto } from "@/lib/intake-types";
 
 import { BookDetailsForm } from "./book-details-form";
 import { BriefAnswersForm } from "./brief-answers-form";
+import { BriefFillPanel } from "./brief-fill-panel";
 import { BriefStatusForm } from "./brief-status-form";
 
 export function BriefsView({
@@ -108,6 +109,16 @@ export function BriefsView({
                           <BriefStatusForm projectId={id} type={type} brief={brief} onSaved={close} />
                         )}
                       </FormDialog>
+                      {answered > 0 && (
+                        <FormDialog
+                          title={`Fill book details from the ${title}`}
+                          trigger="Fill details"
+                          variant="outline"
+                          size="sm"
+                        >
+                          {(close) => <BriefFillPanel projectId={id} type={type} onDone={close} />}
+                        </FormDialog>
+                      )}
                       <FormDialog
                         title={`Answers: ${title}`}
                         trigger="Answers"

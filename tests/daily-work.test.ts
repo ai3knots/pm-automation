@@ -108,7 +108,9 @@ describe("archiving", () => {
       expect(await listDeliverables(db, project.id, { includeArchived: true })).toMatchObject([
         { id, archived: true },
       ]);
-      await expect(updateDeliverable(db, pm, id, { version: 2 })).rejects.toThrow(/Restore/);
+      await expect(updateDeliverable(db, pm, id, { dueDate: "2026-12-20" })).rejects.toThrow(
+        /Restore/,
+      );
       await setDeliverableArchived(db, pm, id, { archived: false });
       expect((await getProjectStatus(db, project.id, NOW)).deliverables).toHaveLength(1);
       const summaries = (await listTimeline(db, project.id)).map((e) => e.summary);

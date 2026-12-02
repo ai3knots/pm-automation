@@ -73,7 +73,7 @@ export const handoffStatus = pgEnum("handoff_status", HANDOFF_STATUSES);
 
 /** One changed field, kept so an earlier value (such as a due date) is never lost. */
 export type RecordChange = {
-  entity: "project" | "deliverable" | "task" | "plan" | "handoff";
+  entity: "project" | "deliverable" | "version" | "task" | "plan" | "handoff";
   entityId: string;
   field: string;
   from: string | number | null;
@@ -233,6 +233,28 @@ export const deliverables = pgTable(
     index("deliverables_project_idx").on(t.projectId),
     index("deliverables_owner_idx").on(t.ownerId),
     check("deliverables_version_positive", sql`${t.version} >= 1`),
+  ],
+);
+
+// One record per version of a deliverable. `deliverables.version` is the current number.
+export const deliverableVersions = pgTable(
+  "deliverable_versions",
+  {
+    id: id(),
+    deliverableId: uuid("deliverable_id")
+      .notNull()
+      .references(() => deliverables.id, { onDelete: "restrict" }),
+    number: integer("number").notNull(),
+    // Staff only.
+    note: text("note"),
+    fileUrl: text("file_url"),
+    // Null for versions that existed before history was kept.
+    createdById: uuid("created_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("deliverable_versions_number_unique").on(t.deliverableId, t.number),
+    check("deliverable_versions_number_positive", sql`${t.number} >= 1`),
   ],
 );
 

@@ -106,7 +106,10 @@ export function DeliverableForm({
           }))}
           {...field("type")}
         />
-        <TextField label="Version" type="number" min={1} required {...field("version")} />
+        {/* After the first, a version is added from the deliverable's own page. */}
+        {!deliverable && (
+          <TextField label="Starting version" type="number" min={1} required {...field("version")} />
+        )}
         <SelectField
           label="Status"
           options={DELIVERABLE_STATUSES.map((value) => ({

@@ -2,7 +2,14 @@ import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import type { Db } from "../db/client";
-import { clients, deliverables, projects, type RecordChange, staffUsers } from "../db/schema";
+import {
+  clients,
+  deliverables,
+  deliverableVersions,
+  projects,
+  type RecordChange,
+  staffUsers,
+} from "../db/schema";
 import { dateIn, formatDate } from "../lib/dates";
 import {
   type DeliverableDto,
@@ -116,8 +123,9 @@ export async function listDeliverables(
   return rows.map((row) => toDto(row, today));
 }
 
-async function getDeliverable(db: Db, id: string) {
-  const [row] = await selectDeliverables(db).where(eq(deliverables.id, id));
+export async function getDeliverable(db: Db, id: string) {
+  const [row] = await selectDeliverables(db).where(eq(deliverables.id, parseId(id)));
+  if (!row) throw new AppError(404, "Deliverable not found");
   return toDto(row, todayAt(new Date()));
 }
 
@@ -159,6 +167,9 @@ export async function createDeliverable(db: Db, actor: StaffDto, projectId: stri
         waitingSince: values.waitingOn === "nobody" ? null : (values.waitingSince ?? today),
       })
       .returning();
+    await tx
+      .insert(deliverableVersions)
+      .values({ deliverableId: row.id, number: row.version, createdById: actor.id });
     const due = row.dueDate ? formatDate(row.dueDate) : "not confirmed";
     await recordChange(
       tx,
@@ -183,7 +194,7 @@ const FIELD_LABELS = {
   internalNextStep: "Internal next step",
 } as const;
 
-async function describe(db: Db, changes: RecordChange[]) {
+export async function describeChanges(db: Db, changes: RecordChange[]) {
   const ownerIds = changes
     .filter((c) => c.field === "ownerId")
     .flatMap((c) => [c.from, c.to])
@@ -222,7 +233,7 @@ async function describe(db: Db, changes: RecordChange[]) {
 }
 
 /** Locked, so two people saving at once cannot record the wrong earlier value. */
-async function lockDeliverable(db: Db, id: string) {
+export async function lockDeliverable(db: Db, id: string) {
   const [row] = await db
     .select()
     .from(deliverables)
@@ -259,7 +270,7 @@ export async function updateDeliverable(db: Db, actor: StaffDto, id: string, inp
       tx,
       actor,
       current.projectId,
-      `${deliverableTitle(current)}: ${await describe(tx, changes)}`,
+      `${deliverableTitle(current)}: ${await describeChanges(tx, changes)}`,
       changes,
     );
     return getDeliverable(tx, current.id);

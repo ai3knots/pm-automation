@@ -67,6 +67,16 @@ export type BookDetailsDto = {
   ownsPublishingRights: boolean | null;
 };
 
+/** What copying a brief into the book details would do, or has done. */
+export type BriefFillDto = {
+  /** Empty book details that the brief can answer. */
+  fill: { field: string; label: string; value: string }[];
+  /** Where the brief disagrees with what is recorded. Never overwritten. */
+  differs: { label: string; recorded: string; brief: string }[];
+  /** Answers that have to be typed by hand, and why. */
+  byHand: { label: string; brief: string; reason: string }[];
+};
+
 export type HandoffDto = {
   projectId: string;
   status: HandoffStatus;

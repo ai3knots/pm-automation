@@ -28,7 +28,14 @@ export async function getBookDetails(db: Db, projectId: string) {
 const label = (field: string) =>
   field.replace(/Cents$/, "").replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`);
 
-export async function saveBookDetails(db: Db, actor: StaffDto, projectId: string, input: unknown) {
+export async function saveBookDetails(
+  db: Db,
+  actor: StaffDto,
+  projectId: string,
+  input: unknown,
+  /** Where the values came from, if not typed by hand. */
+  source?: string,
+) {
   const values = parse(bookDetailsUpdate, input);
   return db.transaction(async (tx) => {
     const current = await getBookDetails(tx, projectId);
@@ -49,7 +56,8 @@ export async function saveBookDetails(db: Db, actor: StaffDto, projectId: string
       })
       .returning();
     const names = changed.map(([field]) => label(field)).join(", ");
-    await recordChange(tx, actor, id, `Book details updated: ${names}`);
+    const from = source ? `, ${source}` : "";
+    await recordChange(tx, actor, id, `Book details updated${from}: ${names}`);
     return toDto(row);
   });
 }

@@ -92,7 +92,25 @@ export const deliverableCreate = z.strictObject({
   version: deliverableFields.version.optional(),
   status: deliverableFields.status.optional(),
 });
-export const deliverableUpdate = z.strictObject(deliverableFields).partial();
+// The version number moves only by starting a new version.
+export const deliverableUpdate = z.strictObject(deliverableFields).omit({ version: true }).partial();
+
+// A web address only, so a stored link can never run script when clicked.
+const fileUrl = z
+  .union([
+    z.url({ protocol: /^https?$/, error: "Enter a web address starting with http or https" }).max(2000),
+    z.literal("").transform(() => null),
+    z.null(),
+  ])
+  .optional();
+export const versionCreate = z.strictObject({
+  note: optionalTextUpTo(2000),
+  fileUrl,
+  dueDate: optionalDate,
+  clientNextStep: optionalText,
+  internalNextStep: optionalTextUpTo(2000),
+});
+export const versionUpdate = z.strictObject({ note: optionalTextUpTo(2000), fileUrl });
 export const deliverableArchive = z.strictObject({ archived: z.boolean() });
 
 const taskFields = {

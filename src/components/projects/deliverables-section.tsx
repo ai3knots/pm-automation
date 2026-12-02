@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 
 import { DueDate } from "@/components/due-date";
 import { FormDialog } from "@/components/form-dialog";
@@ -66,7 +67,11 @@ export function DeliverablesSection({
           <TableBody>
             {current.map((d) => (
               <TableRow key={d.id}>
-                <TableCell className="font-medium">{deliverableTitle(d)}</TableCell>
+                <TableCell className="font-medium">
+                  <Link className="hover:underline" href={`/projects/${projectId}/deliverables/${d.id}`}>
+                    {deliverableTitle(d)}
+                  </Link>
+                </TableCell>
                 <TableCell>{DELIVERABLE_STATUS_LABELS[d.status]}</TableCell>
                 <TableCell>
                   <WaitingOn item={d} />

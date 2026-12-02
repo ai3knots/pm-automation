@@ -198,6 +198,18 @@ export type StaffDeliverableDto = DeliverableDto & {
   archived: boolean;
 };
 
+/** For signed-in staff only. */
+export type VersionDto = {
+  id: string;
+  number: number;
+  note: string | null;
+  fileUrl: string | null;
+  /** Null for a version that existed before history was kept. */
+  createdByName: string | null;
+  createdAt: string;
+  current: boolean;
+};
+
 /** For signed-in staff only: tasks are internal. */
 export type TaskDto = {
   id: string;

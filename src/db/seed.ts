@@ -3,7 +3,15 @@
 import { existsSync } from "node:fs";
 
 import { createDb, createPool } from "./client";
-import { clients, deliverables, projects, staffUsers, tasks, timelineEntries } from "./schema";
+import {
+  clients,
+  deliverables,
+  deliverableVersions,
+  projects,
+  staffUsers,
+  tasks,
+  timelineEntries,
+} from "./schema";
 
 if (existsSync(".env.local")) process.loadEnvFile(".env.local");
 
@@ -103,6 +111,17 @@ async function main() {
             internalNextStep: "Ask editorial for a replacement editor",
           },
         ])
+        .onConflictDoNothing();
+
+      await tx
+        .insert(deliverableVersions)
+        .values(
+          [1, 1, 2, 1].map((number, i) => ({
+            id: uid(7, i + 1),
+            deliverableId: uid(4, i + 1),
+            number,
+          })),
+        )
         .onConflictDoNothing();
 
       await tx

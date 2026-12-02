@@ -96,6 +96,23 @@ export function BookDetailsForm({
   const [initial, setInitial] = useState(() => toValues(details));
   const [values, setValues] = useState(initial);
 
+  // When the saved details change (a brief was copied in, say), show the new
+  // values, but keep anything typed here and not yet saved.
+  const latest = toValues(details);
+  const [seen, setSeen] = useState(() => JSON.stringify(latest));
+  if (JSON.stringify(latest) !== seen) {
+    setSeen(JSON.stringify(latest));
+    setValues(
+      Object.fromEntries(
+        Object.entries(values).map(([key, value]) => {
+          const name = key as keyof Values;
+          return [key, String(value) === String(initial[name]) ? latest[name] : value];
+        }),
+      ) as Values,
+    );
+    setInitial(latest);
+  }
+
   const save = useMutation({
     mutationFn: async () =>
       api(`/projects/${projectId}/book-details`, {
