@@ -50,7 +50,7 @@ export function DeliverablesSection({
         <h2 id="deliverables-heading" className="text-lg font-semibold">
           Deliverables
         </h2>
-        <FormDialog title="Add deliverable" size="sm">
+        <FormDialog title="Add deliverable" size="sm" side>
           {(close) => <DeliverableForm projectId={projectId} onSaved={close} />}
         </FormDialog>
       </div>
@@ -113,6 +113,7 @@ export function DeliverablesSection({
                     trigger="Edit"
                     variant="outline"
                     size="sm"
+                    side
                   >
                     {(close) => (
                       <DeliverableForm projectId={projectId} deliverable={d} onSaved={close} />

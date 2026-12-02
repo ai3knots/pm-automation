@@ -3,17 +3,18 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { FormError, TextAreaField, TextField } from "@/components/form-fields";
+import { FormError, SubmitButton, TextAreaField, TextField } from "@/components/form-fields";
 import { SensitiveWarning } from "@/components/sensitive-warning";
-import { Button } from "@/components/ui/button";
+import { FieldGroup } from "@/components/ui/field";
 import { api } from "@/lib/api";
 import type { VersionDto } from "@/lib/domain";
 import { changedFields } from "@/lib/forms";
 
-function useSave(send: () => Promise<unknown>, onSaved: () => void) {
+function useSave(send: () => Promise<unknown>, success: string, onSaved: () => void) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: send,
+    meta: { success },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["projects"] });
       onSaved();
@@ -46,6 +47,7 @@ export function NewVersionForm({
         method: "POST",
         body: { ...values, dueDate: values.dueDate || null },
       }),
+    `Version ${number} started`,
     onSaved,
   );
   const field = (name: keyof typeof values) => ({
@@ -58,30 +60,29 @@ export function NewVersionForm({
 
   return (
     <form
-      className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault();
         save.mutate();
       }}
     >
-      <p className="text-sm text-muted-foreground">
-        Version {number} starts as in progress with the team. The current due date and next steps
-        are replaced by what you enter here, and stay on the timeline.
-      </p>
-      <TextAreaField label="What is changing (staff only)" maxLength={2000} {...field("note")} />
-      <TextField label="File link (optional)" type="url" {...field("fileUrl")} />
-      <TextField label="Due date (blank if not confirmed)" type="date" {...field("dueDate")} />
-      <TextField label="Client next step (may be told to the client)" {...field("clientNextStep")} />
-      <TextAreaField
-        label="Internal next step (staff only)"
-        maxLength={2000}
-        {...field("internalNextStep")}
-      />
-      <SensitiveWarning />
-      <FormError error={save.error} />
-      <Button type="submit" disabled={save.isPending}>
-        {save.isPending ? "Saving…" : `Start version ${number}`}
-      </Button>
+      <FieldGroup>
+        <SensitiveWarning />
+        <p className="text-sm text-muted-foreground">
+          Version {number} starts as in progress with the team. The current due date and next steps
+          are replaced by what you enter here, and stay on the timeline.
+        </p>
+        <TextAreaField label="What is changing (staff only)" maxLength={2000} {...field("note")} />
+        <TextField label="File link (optional)" type="url" placeholder="https://…" {...field("fileUrl")} />
+        <TextField label="Due date (blank if not confirmed)" type="date" {...field("dueDate")} />
+        <TextField label="Client next step (may be told to the client)" {...field("clientNextStep")} />
+        <TextAreaField
+          label="Internal next step (staff only)"
+          maxLength={2000}
+          {...field("internalNextStep")}
+        />
+        <FormError error={save.error} />
+        <SubmitButton pending={save.isPending}>Start version {number}</SubmitButton>
+      </FieldGroup>
     </form>
   );
 }
@@ -91,6 +92,7 @@ export function EditVersionForm({ version, onSaved }: { version: VersionDto; onS
   const [values, setValues] = useState(initial);
   const save = useSave(
     () => api(`/versions/${version.id}`, { method: "PATCH", body: changedFields(values, initial) }),
+    "Version saved",
     onSaved,
   );
   const field = (name: keyof typeof values) => ({
@@ -103,19 +105,18 @@ export function EditVersionForm({ version, onSaved }: { version: VersionDto; onS
 
   return (
     <form
-      className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault();
         save.mutate();
       }}
     >
-      <TextAreaField label="Version note (staff only)" maxLength={2000} {...field("note")} />
-      <TextField label="File link" type="url" {...field("fileUrl")} />
-      <SensitiveWarning />
-      <FormError error={save.error} />
-      <Button type="submit" disabled={save.isPending}>
-        {save.isPending ? "Saving…" : "Save version"}
-      </Button>
+      <FieldGroup>
+        <SensitiveWarning />
+        <TextAreaField label="Version note (staff only)" maxLength={2000} {...field("note")} />
+        <TextField label="File link" type="url" placeholder="https://…" {...field("fileUrl")} />
+        <FormError error={save.error} />
+        <SubmitButton pending={save.isPending}>Save version</SubmitButton>
+      </FieldGroup>
     </form>
   );
 }

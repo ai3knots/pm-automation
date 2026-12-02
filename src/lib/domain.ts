@@ -110,10 +110,12 @@ export type RoundSummary = {
   over: number;
 };
 
-/** "2 of 3 used", "4 used, unlimited" or "1 used, allowance not confirmed". */
+/** "2 of 3 used", "1 used, none included", "4 used, unlimited" and so on. */
 export function describeRounds({ used, policy, allowed }: RoundSummary) {
   if (policy === "unlimited") return `${used} used, unlimited`;
-  if (policy === "limited" && allowed !== null) return `${used} of ${allowed} used`;
+  if (policy === "limited" && allowed !== null) {
+    return allowed === 0 ? `${used} used, none included` : `${used} of ${allowed} used`;
+  }
   return `${used} used, allowance not confirmed`;
 }
 /** Where the current version stands. Null: not yet submitted. */

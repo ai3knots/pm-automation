@@ -1,8 +1,10 @@
 "use client";
 
-import Link from "next/link";
 import { usePathname } from "next/navigation";
 
+import { GuardedLink } from "@/components/layout/guarded-link";
+import { PageHeader } from "@/components/layout/page-header";
+import { ProjectStateBadge } from "@/components/status";
 import type { ProjectDto } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 
@@ -13,47 +15,58 @@ const TABS = [
   ["Handoff", "/handoff"],
 ] as const;
 
+/** The screens of one project. */
+export function ProjectTabs({ projectId }: { projectId: string }) {
+  const pathname = usePathname();
+  const base = `/projects/${projectId}`;
+  return (
+    <nav aria-label="Project" className="-mx-1 flex gap-1 overflow-x-auto border-b text-sm">
+      {TABS.map(([label, path]) => {
+        const href = `${base}${path}`;
+        const page = pathname === href;
+        // Deliverables belong to the overview, which stays marked while on one.
+        const within = !page && path === "" && pathname.startsWith(`${base}/deliverables/`);
+        return (
+          <GuardedLink
+            key={label}
+            href={href}
+            aria-current={page ? "page" : within ? "true" : undefined}
+            className={cn(
+              "-mb-px border-b-2 px-2 pt-1 pb-2.5 whitespace-nowrap",
+              page || within
+                ? "border-primary font-semibold"
+                : "border-transparent text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {label}
+          </GuardedLink>
+        );
+      })}
+    </nav>
+  );
+}
+
 /** Title, client and the tabs shared by a project's screens. */
 export function ProjectHeading({
   project,
   actions,
 }: {
-  project: Pick<ProjectDto, "id" | "bookTitle" | "clientId" | "clientName">;
+  project: Pick<ProjectDto, "id" | "bookTitle" | "clientId" | "clientName" | "state">;
   actions?: React.ReactNode;
 }) {
-  const pathname = usePathname();
   return (
-    <div className="grid gap-3">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold">{project.bookTitle}</h1>
-          <p className="text-muted-foreground">
-            <Link className="hover:underline" href={`/clients/${project.clientId}`}>
-              {project.clientName}
-            </Link>
-          </p>
-        </div>
-        {actions}
-      </div>
-      <nav aria-label="Project" className="flex gap-4 border-b text-sm">
-        {TABS.map(([label, path]) => {
-          const href = `/projects/${project.id}${path}`;
-          const current = pathname === href;
-          return (
-            <Link
-              key={label}
-              href={href}
-              aria-current={current ? "page" : undefined}
-              className={cn(
-                "-mb-px border-b-2 border-transparent pb-2",
-                current ? "border-foreground font-medium" : "text-muted-foreground",
-              )}
-            >
-              {label}
-            </Link>
-          );
-        })}
-      </nav>
-    </div>
+    <PageHeader
+      crumbs={[{ label: "Projects", href: "/projects" }, { label: project.bookTitle }]}
+      title={project.bookTitle}
+      badges={project.state !== "active" && <ProjectStateBadge state={project.state} />}
+      description={
+        <GuardedLink className="hover:underline" href={`/clients/${project.clientId}`}>
+          {project.clientName}
+        </GuardedLink>
+      }
+      actions={actions}
+    >
+      <ProjectTabs projectId={project.id} />
+    </PageHeader>
   );
 }

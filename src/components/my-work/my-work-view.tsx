@@ -2,46 +2,81 @@
 
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
+import { useState } from "react";
 
 import { DueDate } from "@/components/due-date";
 import { FormError } from "@/components/form-fields";
-import { NextSteps } from "@/components/next-steps";
+import { PageHeader } from "@/components/layout/page-header";
+import { Section } from "@/components/layout/section";
 import { TaskStatusButton } from "@/components/tasks/task-status-button";
-import { Badge } from "@/components/ui/badge";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { WaitingOn } from "@/components/waiting-on";
+import { NumberTicker } from "@/components/ui/number-ticker";
 import { api } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
-import {
-  deliverableTitle,
-  describeRounds,
-  type MyWorkDto,
-  REVIEW_STATE_LABELS,
-  STAGE_LABELS,
-  STATE_LABELS,
-} from "@/lib/domain";
+import type { MyWorkDto, TaskDto } from "@/lib/domain";
+import { needsYou, type QueueItem } from "@/lib/queue";
+import { cn } from "@/lib/utils";
 
-function ProjectLink({ id, title }: { id: string; title: string }) {
+import { MyProjects } from "./my-projects";
+import { NeedsYou } from "./needs-you";
+
+function Count({ label, value, problem }: { label: string; value: number; problem?: boolean }) {
+  // The first number appears as it is; later changes count up or down to the new one.
+  const [first] = useState(value);
   return (
-    <Link className="font-medium hover:underline" href={`/projects/${id}`}>
-      {title}
-    </Link>
+    <div className="flex flex-col-reverse gap-0.5 bg-card px-4 py-3">
+      <dt className="text-sm text-muted-foreground">{label}</dt>
+      <dd
+        className={cn(
+          "font-heading text-2xl font-semibold",
+          value === 0 ? "text-muted-foreground" : problem && "text-destructive",
+        )}
+      >
+        <NumberTicker value={value} startValue={first} />
+      </dd>
+    </div>
   );
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Summary({ items }: { items: QueueItem[] }) {
+  const count = (test: (item: QueueItem) => unknown) => items.filter(test).length;
   return (
-    <section aria-label={title} className="grid gap-3">
-      <h2 className="text-lg font-semibold">{title}</h2>
-      {children}
-    </section>
+    <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-4">
+      <Count label="Overdue" value={count((i) => i.overdue)} problem />
+      <Count label="Due today" value={count((i) => i.dueToday)} />
+      <Count label="Reviews and sends" value={count((i) => i.review)} />
+      <Count label="Over allowance" value={count((i) => i.rounds)} problem />
+    </dl>
+  );
+}
+
+function Tasks({ tasks, today, queued }: { tasks: TaskDto[]; today: string; queued: number }) {
+  return (
+    <Section title="My tasks">
+      {tasks.length === 0 ? (
+        <p className="text-muted-foreground">
+          {queued > 0
+            ? "Your other open tasks are all under Needs you."
+            : "No open tasks. Add them from a project’s page."}
+        </p>
+      ) : (
+        <ul className="divide-y">
+          {tasks.map((task) => (
+            <li key={task.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3 first:pt-0 last:pb-0">
+              <div className="flex min-w-0 grow basis-64 flex-col gap-0.5">
+                <span className="break-words">{task.title}</span>
+                <span className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
+                  <Link href={`/projects/${task.projectId}`} className="hover:underline">
+                    {task.bookTitle}
+                  </Link>
+                  <DueDate date={task.dueDate} overdue={task.overdue} dueToday={task.dueDate === today} />
+                </span>
+              </div>
+              <TaskStatusButton taskId={task.id} taskTitle={task.title} to="done" label="Done" />
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
   );
 }
 
@@ -51,215 +86,21 @@ export function MyWorkView({ initialWork }: { initialWork: MyWorkDto }) {
     queryFn: () => api<MyWorkDto>("/my-work"),
     initialData: initialWork,
   });
-  const { overAllowance, reviews, attention, projects, tasks, today } = data;
-  const overdue = attention.filter((item) => item.overdue).length;
+  const items = needsYou(data);
+  const queuedTasks = new Set(items.filter((i) => i.kind === "task").map((i) => i.id));
 
   return (
-    <div className="grid gap-8">
-      <div>
-        <h1 className="text-2xl font-semibold">My work</h1>
-        <p className="text-muted-foreground">
-          {formatDate(today)} · {overdue} overdue · {attention.length - overdue} due today
-        </p>
-        <FormError error={error} />
-      </div>
-
-      <Section title="Needs attention">
-        {attention.length === 0 ? (
-          <p className="text-muted-foreground">Nothing is overdue or due today.</p>
-        ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>What</TableHead>
-                <TableHead>Project</TableHead>
-                <TableHead>Who has it</TableHead>
-                <TableHead>Due</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {attention.map((item) => (
-                <TableRow key={item.id}>
-                  <TableCell className="whitespace-normal">
-                    <Badge variant="secondary" className="mr-2">
-                      {item.kind === "task" ? "Task" : "Deliverable"}
-                    </Badge>
-                    {item.title}
-                  </TableCell>
-                  <TableCell>
-                    <ProjectLink id={item.projectId} title={item.bookTitle} />
-                  </TableCell>
-                  <TableCell>{item.who ?? "No one assigned"}</TableCell>
-                  <TableCell>
-                    <DueDate
-                      date={item.dueDate}
-                      overdue={item.overdue}
-                      dueToday={item.dueDate === today}
-                    />
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
-      </Section>
-
-      <Section title="Reviews">
-        {reviews.length === 0 ? (
-          <p className="text-muted-foreground">Nothing is waiting for your review.</p>
-        ) : (
-          <ul className="grid divide-y">
-            {reviews.map((item) => (
-              <li key={item.deliverableId} className="flex flex-wrap items-center gap-3 py-2">
-                <Badge variant={item.state === "awaiting_review" ? "default" : "secondary"}>
-                  {REVIEW_STATE_LABELS[item.state]}
-                </Badge>
-                <Link
-                  className="font-medium hover:underline"
-                  href={`/projects/${item.projectId}/deliverables/${item.deliverableId}`}
-                >
-                  {item.title}
-                </Link>
-                <span className="text-sm">
-                  <ProjectLink id={item.projectId} title={item.bookTitle} />
-                </span>
-                <span className="text-sm">
-                  <DueDate
-                    date={item.dueDate}
-                    overdue={item.dueDate !== null && item.dueDate < today}
-                    dueToday={item.dueDate === today}
-                  />
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Section>
-
-      {overAllowance.length > 0 && (
-        <Section title="Over the revision allowance">
-          <ul className="grid divide-y">
-            {overAllowance.map((item) => (
-              <li key={item.deliverableId} className="flex flex-wrap items-center gap-3 py-2">
-                <Badge variant="destructive">{describeRounds(item.rounds)}</Badge>
-                <Link
-                  className="font-medium hover:underline"
-                  href={`/projects/${item.projectId}/deliverables/${item.deliverableId}`}
-                >
-                  {item.title}
-                </Link>
-                <span className="text-sm">
-                  <ProjectLink id={item.projectId} title={item.bookTitle} />
-                </span>
-              </li>
-            ))}
-          </ul>
-        </Section>
-      )}
-
-      <Section title="My tasks">
-        {tasks.length === 0 ? (
-          <p className="text-muted-foreground">
-            No open tasks. Add them from a project&apos;s page.
-          </p>
-        ) : (
-          <ul className="grid divide-y">
-            {tasks.map((task) => (
-              <li key={task.id} className="flex flex-wrap items-center gap-3 py-2">
-                <span>{task.title}</span>
-                <span className="text-sm">
-                  <ProjectLink id={task.projectId} title={task.bookTitle} />
-                </span>
-                <span className="text-sm">
-                  <DueDate
-                    date={task.dueDate}
-                    overdue={task.overdue}
-                    dueToday={task.dueDate === today}
-                  />
-                </span>
-                <span className="ml-auto">
-                  <TaskStatusButton taskId={task.id} taskTitle={task.title} to="done" label="Done" />
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Section>
-
-      <Section title="My projects">
-        {projects.length === 0 ? (
-          <p className="text-muted-foreground">
-            No active projects are assigned to you.{" "}
-            <Link className="underline" href="/projects">
-              See all projects
-            </Link>
-            .
-          </p>
-        ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Project</TableHead>
-                <TableHead>Current bottleneck</TableHead>
-                <TableHead>Waiting on</TableHead>
-                <TableHead>Due</TableHead>
-                <TableHead>Next step</TableHead>
-                <TableHead>Open tasks</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {projects.map(({ project, bottleneck, otherBlockers, openTasks }) => (
-                <TableRow key={project.id}>
-                  <TableCell>
-                    <span className="grid">
-                      <ProjectLink id={project.id} title={project.bookTitle} />
-                      <span className="text-xs text-muted-foreground">
-                        {project.clientName} · {STAGE_LABELS[project.stage]}
-                        {project.state !== "active" && ` · ${STATE_LABELS[project.state]}`}
-                      </span>
-                    </span>
-                  </TableCell>
-                  {bottleneck ? (
-                    <>
-                      <TableCell>
-                        <span className="grid">
-                          <span>{deliverableTitle(bottleneck)}</span>
-                          {otherBlockers > 0 && (
-                            <span className="text-xs text-muted-foreground">
-                              +{otherBlockers} more
-                            </span>
-                          )}
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        <WaitingOn item={bottleneck} />
-                      </TableCell>
-                      <TableCell>
-                        <DueDate
-                          date={bottleneck.dueDate}
-                          overdue={bottleneck.overdue}
-                          dueToday={bottleneck.dueDate === today}
-                        />
-                      </TableCell>
-                      <TableCell className="whitespace-normal">
-                        <NextSteps
-                          client={bottleneck.clientNextStep}
-                          internal={bottleneck.internalNextStep}
-                        />
-                      </TableCell>
-                    </>
-                  ) : (
-                    <TableCell colSpan={4} className="text-muted-foreground">
-                      No deliverable is waiting on anyone
-                    </TableCell>
-                  )}
-                  <TableCell>{openTasks}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
-      </Section>
+    <div className="flex flex-col gap-6">
+      <PageHeader title="My work" description={`Today is ${formatDate(data.today)}.`} />
+      <FormError error={error} />
+      <Summary items={items} />
+      <NeedsYou items={items} />
+      <Tasks
+        tasks={data.tasks.filter((task) => !queuedTasks.has(task.id))}
+        today={data.today}
+        queued={queuedTasks.size}
+      />
+      <MyProjects projects={data.projects} today={data.today} />
     </div>
   );
 }

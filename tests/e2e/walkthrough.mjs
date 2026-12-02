@@ -61,6 +61,18 @@ async function discard(form) {
   await page.getByRole("alertdialog").getByRole("button", { name: "Discard" }).click();
   await form.waitFor({ state: "hidden" });
 }
+/** Picks how the client told us, which is a row of choices rather than a list. */
+const told = (scope, channel) => scope.getByRole("radio", { name: channel, exact: true }).click();
+/** The row of a list that mentions all of these. */
+const rowWith = (scope, ...texts) =>
+  texts.reduce((found, text) => found.filter({ hasText: text }), scope.getByRole("listitem"));
+/** Does something that saves, and waits for the server's answer before going on. */
+async function saving(action) {
+  const answered = page.waitForResponse((r) => r.request().method() === "PATCH");
+  await action();
+  const response = await answered;
+  if (!response.ok()) throw new Error(`Save refused: ${response.status()} ${response.url()}`);
+}
 async function choose(scope, label, option) {
   await scope.getByLabel(label, { exact: true }).click();
   await page.getByRole("option", { name: option, exact: true }).click();
@@ -208,6 +220,7 @@ try {
 
   await coverRow.getByRole("button", { name: "Edit" }).click();
   await page.getByRole("dialog").getByRole("button", { name: /Archive/ }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Archive", exact: true }).click();
   await bottleneck.getByText("No deliverable is waiting on anyone.").waitFor();
   check("archived deliverable leaves the bottleneck", true);
   await deliverables.getByText("Archived (1)").click();
@@ -281,8 +294,8 @@ try {
   check("timeline cannot be deleted through the API", edit.status() === 405, edit.status());
 
   await go("My work");
-  const attention = page.getByRole("region", { name: "Needs attention" });
-  await attention.getByRole("row", { name: /Editorial review v1.*Northbound.*Overdue/ }).waitFor();
+  const attention = page.getByRole("region", { name: "Needs you" });
+  await rowWith(attention, "Editorial review v1", "Northbound", "Overdue").waitFor();
   check("My work updates when I take on a project", true);
 
   await go("Projects");
@@ -543,8 +556,8 @@ try {
   await panel.getByText("Awaiting internal review").waitFor();
   check("a version is submitted for review", true);
   await go("My work");
-  const reviewQueue = page.getByRole("region", { name: "Reviews" });
-  await reviewQueue.getByRole("listitem").filter({ hasText: "End To End Book" }).getByRole("link", { name: "Cover v2" }).click();
+  await rowWith(attention, "End To End Book", "Awaiting internal review")
+    .getByRole("link", { name: "Cover v2", exact: true }).click();
   await page.waitForURL("**/deliverables/**");
   await page.waitForLoadState("networkidle");
   check("My work leads to what is waiting for review", page.url() === deliverableUrl);
@@ -552,6 +565,9 @@ try {
   await panel.getByRole("button", { name: "Approve" }).click();
   dialog = page.getByRole("dialog");
   check("no cover check is ticked in advance", (await dialog.getByRole("checkbox", { checked: true }).count()) === 0);
+  check("the reviewer sees the version's note and file link beside the checks",
+    (await dialog.getByText("Bigger title").count()) === 1 &&
+    (await dialog.getByRole("link", { name: /cover-v2/ }).count()) === 1);
   await dialog.getByRole("button", { name: "Approve" }).click();
   await dialog.getByRole("alert").filter({ hasText: /give a reason/ }).waitFor();
   check("a cover cannot be approved with checks unmet and no reason", true);
@@ -559,6 +575,8 @@ try {
     "Author and title information is accurate", "The design appears professionally publishable"]) {
     await dialog.getByRole("checkbox", { name: label }).click();
   }
+  await dialog.getByText("5 of 6 passed").waitFor();
+  await page.screenshot({ path: `${shots}/review-sheet.png` });
   await dialog.getByLabel(/Reason for approving with 1 not passed/).fill("PRIVATE eBook only");
   await dialog.getByRole("button", { name: "Approve" }).click();
   await dialog.waitFor({ state: "hidden" });
@@ -608,7 +626,7 @@ try {
   await decide("Client asked for changes", async (d) => d.getByLabel(/What they asked for/).fill("PRIVATE bigger title"), "Record change request");
   await dialog.getByRole("alert").filter({ hasText: /how the client told you/ }).waitFor();
   check("a client decision needs to say how they told us", true);
-  await choose(dialog, "How they told you", "Email");
+  await told(dialog, "Email");
   await dialog.getByLabel(/Our due date/).fill(iso(REDO_DUE));
   await dialog.getByRole("button", { name: "Record change request" }).click();
   await dialog.waitFor({ state: "hidden" });
@@ -623,7 +641,7 @@ try {
     (await definition(shown(SENT_DUE)).count()) === 1 &&
     (await definition("Approve the cover or ask for changes").count()) === 1);
 
-  await decide("Client approved", async (d) => choose(d, "How they told you", "Phone call"), "Record approval");
+  await decide("Client approved", async (d) => told(d, "Phone call"), "Record approval");
   await dialog.waitFor({ state: "hidden" });
   await panel.getByText("Approved by the client").waitFor();
   await definition(/^Approved$/).waitFor();
@@ -685,7 +703,7 @@ try {
   await choose(dialog, "Covered by purchase (sets the revision allowance)", silverName);
   await dialog.getByRole("button", { name: "Save changes" }).click();
   await dialog.waitFor({ state: "hidden" });
-  await rounds.getByText(/0 of 0 used/).waitFor();
+  await rounds.getByText(/0 used, none included/).waitFor();
   check("a deliverable can point to a particular purchase", true);
 
   await page.getByRole("button", { name: "Start new version" }).click();
@@ -706,9 +724,11 @@ try {
   dialog = page.getByRole("dialog");
   const notice = await dialog.getByRole("note", { name: "Revision round" }).innerText();
   check("the form warns before a request that goes beyond the allowance",
-    /revision round 1 of 0 included: beyond the allowance/.test(notice), notice);
-  await choose(dialog, "How they told you", "Message");
+    /revision round 1\. None are included, so it is beyond the allowance/.test(notice), notice);
+  await told(dialog, "Message");
   await dialog.getByLabel(/What they asked for/).fill("PRIVATE warmer colours\nPRIVATE bigger name");
+  await dialog.getByText("One revision round with 2 changes to tick off:").waitFor();
+  await page.screenshot({ path: `${shots}/change-request.png` });
   await dialog.getByRole("button", { name: "Record change request" }).click();
   await dialog.waitFor({ state: "hidden" });
   await rounds.getByRole("alert").filter({ hasText: /1 round beyond the allowance/ }).waitFor();
@@ -716,17 +736,19 @@ try {
   check("it is recorded and flagged, with one item per requested change",
     (await roundOne.getByRole("list", { name: "Changes in round 1" }).getByRole("listitem").count()) === 2 &&
     (await roundOne.getByText("Beyond allowance").count()) === 1);
-  await roundOne.getByRole("button", { name: "Done: PRIVATE warmer colours" }).click();
-  await roundOne.getByRole("button", { name: "Reopen: PRIVATE warmer colours" }).waitFor();
+  const warmer = { name: "Done: PRIVATE warmer colours" };
+  await saving(() => roundOne.getByRole("checkbox", warmer).click());
+  await page.reload();
+  await page.waitForLoadState("networkidle");
+  check("a ticked change stays ticked", await roundOne.getByRole("checkbox", warmer).isChecked());
   await roundOne.getByLabel(/Add a change to round 1/).fill("PRIVATE new tagline");
   await roundOne.getByRole("button", { name: "Add", exact: true }).click();
   await roundOne.getByText("PRIVATE new tagline").waitFor();
   check("requested changes can be ticked off and added to, still as one round",
-    (await rounds.getByText(/1 of 0 used/).count()) === 1);
+    (await rounds.getByText(/1 used, none included/).count()) === 1);
 
   await go("My work");
-  const overSection = page.getByRole("region", { name: "Over the revision allowance" });
-  await overSection.getByRole("listitem").filter({ hasText: "End To End Book" }).waitFor();
+  await rowWith(attention, "End To End Book", "Over allowance: 1 used, none included").waitFor();
   check("My work flags the overage", true);
   await page.goto(deliverableUrl);
   await page.waitForLoadState("networkidle");
@@ -765,8 +787,7 @@ try {
   dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "Mark as sent" }).click();
   await dialog.waitFor({ state: "hidden" });
-  await choose(rounds, pathLabel, "Team-assisted revisions");
-  await page.waitForLoadState("networkidle");
+  await saving(() => choose(rounds, pathLabel, "Team-assisted revisions"));
   await page.reload();
   await page.waitForLoadState("networkidle");
   check("the client's revision path is recorded",
@@ -791,8 +812,9 @@ try {
   await signIn(pm);
   await page.waitForURL("**/my-work");
   const myProjects = page.getByRole("region", { name: "My projects" });
-  await myProjects.getByRole("row", { name: new RegExp(`Walkthrough Book.*Cover v1.*Nadia PM.*${shown(LATER)}`) }).waitFor();
-  await attention.getByRole("row", { name: /Chase the designer.*Walkthrough Book.*Due today/ }).waitFor();
+  await rowWith(myProjects, new RegExp(`Walkthrough Book.*Cover v1.*Nadia PM.*${shown(LATER)}`)).waitFor();
+  await rowWith(attention, "Chase the designer", "Walkthrough Book", "Due today").waitFor();
+  check("a task due today is listed once", (await page.getByText("Chase the designer").count()) === 1);
   check("PM's My work shows their project, bottleneck and today's task",
     (await myProjects.getByText("Northbound").count()) === 0);
   await page.screenshot({ path: `${shots}/my-work.png`, fullPage: true });

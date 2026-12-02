@@ -3,9 +3,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { FormError, TextAreaField } from "@/components/form-fields";
+import { FormError, SubmitButton, TextAreaField } from "@/components/form-fields";
 import { SensitiveWarning } from "@/components/sensitive-warning";
-import { Button } from "@/components/ui/button";
+import { FieldGroup } from "@/components/ui/field";
 import { api } from "@/lib/api";
 
 function NoteForm({
@@ -13,18 +13,21 @@ function NoteForm({
   extra,
   label,
   submit,
+  success,
   onDone,
 }: {
   path: string;
   extra?: object;
   label: string;
   submit: string;
+  success: string;
   onDone: () => void;
 }) {
   const queryClient = useQueryClient();
   const [note, setNote] = useState("");
   const save = useMutation({
     mutationFn: () => api(path, { method: "POST", body: { note, ...extra } }),
+    meta: { success },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["projects"] });
       onDone();
@@ -32,19 +35,18 @@ function NoteForm({
   });
   return (
     <form
-      className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault();
         save.mutate();
       }}
     >
-      <TextAreaField label={label} required maxLength={2000} value={note} onChange={setNote} />
-      <p className="text-xs text-muted-foreground">Staff only, and kept for good.</p>
-      <SensitiveWarning />
-      <FormError error={save.error} />
-      <Button type="submit" disabled={save.isPending}>
-        {save.isPending ? "Saving…" : submit}
-      </Button>
+      <FieldGroup>
+        <SensitiveWarning />
+        <TextAreaField label={label} required maxLength={2000} value={note} onChange={setNote} />
+        <p className="text-sm text-muted-foreground">Staff only, and kept for good.</p>
+        <FormError error={save.error} />
+        <SubmitButton pending={save.isPending}>{submit}</SubmitButton>
+      </FieldGroup>
     </form>
   );
 }
@@ -64,6 +66,7 @@ export function ApproveComplimentaryForm({
       extra={{ roundEventId }}
       label="What is being given at no charge, and why"
       submit="Approve as complimentary"
+      success="Complimentary approval recorded"
       onDone={onDone}
     />
   );
@@ -75,6 +78,7 @@ export function WithdrawComplimentaryForm({ id, onDone }: { id: string; onDone: 
       path={`/complimentary/${id}/withdraw`}
       label="Why it is being withdrawn"
       submit="Withdraw approval"
+      success="Complimentary approval withdrawn"
       onDone={onDone}
     />
   );

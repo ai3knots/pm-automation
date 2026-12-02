@@ -41,7 +41,8 @@ export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <QueryClientProvider client={getQueryClient()}>
       <TooltipProvider>{children}</TooltipProvider>
-      <Toaster position="bottom-right" closeButton />
+      {/* At the top, so a notice never covers the save button at the foot of a form. */}
+      <Toaster position="top-center" closeButton />
       <ReactQueryDevtools initialIsOpen={false} />
     </QueryClientProvider>
   );

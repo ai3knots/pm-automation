@@ -1,58 +1,34 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { Pencil } from "lucide-react";
 
 import { DueDate } from "@/components/due-date";
 import { FormDialog } from "@/components/form-dialog";
 import { FormError } from "@/components/form-fields";
+import { GuardedLink } from "@/components/layout/guarded-link";
+import { PageHeader } from "@/components/layout/page-header";
+import { Section } from "@/components/layout/section";
+import { Stepper } from "@/components/layout/stepper";
 import { NextSteps } from "@/components/next-steps";
 import { Facts } from "@/components/plans/plan-facts";
 import { DeliverableForm } from "@/components/projects/deliverable-form";
-import { ProjectHeading } from "@/components/projects/project-heading";
-import { Badge } from "@/components/ui/badge";
+import { ProjectTabs } from "@/components/projects/project-heading";
+import { RevisionsSection } from "@/components/revisions/revisions-section";
+import { DeliverableStatusBadge, ProblemBadge, ToneBadge } from "@/components/status";
 import { WaitingOn } from "@/components/waiting-on";
 import { api } from "@/lib/api";
-import { formatDateTime } from "@/lib/dates";
 import {
-  COVER_CHECKS,
-  DECISION_CHANNEL_LABELS,
-  DELIVERABLE_STATUS_LABELS,
   deliverableTitle,
   type ProjectDto,
-  REVIEW_KIND_LABELS,
-  type ReviewEventDto,
   type RevisionsDto,
   type StaffDeliverableDto,
   type VersionDto,
 } from "@/lib/domain";
 
-import { RevisionsSection } from "@/components/revisions/revisions-section";
-
-import { ReviewPanel } from "./review-panel";
-import { EditVersionForm, NewVersionForm } from "./version-forms";
-
-function ReviewEvent({ event, timeZone }: { event: ReviewEventDto; timeZone: string }) {
-  const failed = event.checks ? COVER_CHECKS.filter((c) => !event.checks![c.key]) : [];
-  return (
-    <li className="grid gap-0.5 border-l-2 pl-3 text-sm">
-      <span>
-        <span className="font-medium">{REVIEW_KIND_LABELS[event.kind]}</span>
-        {event.channel
-          ? `, ${DECISION_CHANNEL_LABELS[event.channel].toLowerCase()} on ${formatDateTime(event.saidAt!, timeZone)}. Recorded`
-          : ""}{" "}
-        by {event.actorName}
-        {event.ownWork && " (their own version)"}, {formatDateTime(event.createdAt, timeZone)}
-      </span>
-      {event.checks && failed.length === 0 && <span>All six cover checks passed.</span>}
-      {failed.length > 0 && (
-        <span className="text-destructive">
-          Approved without: {failed.map((c) => c.label).join("; ")}. Reason: {event.overrideReason}
-        </span>
-      )}
-      {event.comment && <span className="whitespace-pre-wrap">{event.comment}</span>}
-    </li>
-  );
-}
+import { NextPanel, StartVersionButton, startsNewVersionHere } from "./next-panel";
+import { versionPath } from "./progress";
+import { VersionHistory } from "./version-history";
 
 export function DeliverableView(props: {
   timeZone: string;
@@ -62,6 +38,7 @@ export function DeliverableView(props: {
   initialDeliverable: StaffDeliverableDto;
   initialVersions: VersionDto[];
 }) {
+  const { project } = props;
   const { id, projectId } = props.initialDeliverable;
   const deliverable = useQuery({
     queryKey: ["projects", projectId, "deliverable", id],
@@ -74,112 +51,89 @@ export function DeliverableView(props: {
     initialData: props.initialVersions,
   });
   const d = deliverable.data;
+  const title = deliverableTitle(d);
+  const path = versionPath(d);
 
   return (
-    <div className="grid gap-6">
-      <ProjectHeading project={props.project} />
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="flex items-center gap-2 text-lg font-semibold">
-          {deliverableTitle(d)}
-          {d.archived && <Badge variant="secondary">Archived</Badge>}
-        </h2>
-        {!d.archived && (
-          <span className="flex gap-2">
-            <FormDialog title="Edit deliverable" trigger="Edit" variant="outline">
-              {(close) => (
-                <DeliverableForm projectId={projectId} deliverable={d} onSaved={close} />
-              )}
-            </FormDialog>
-            <FormDialog title="Start new version">
-              {(close) => (
-                <NewVersionForm
-                  deliverableId={id}
-                  number={d.version + 1}
-                  keep={d.review === "returned" ? d : undefined}
-                  onSaved={close}
-                />
-              )}
-            </FormDialog>
-          </span>
-        )}
-      </div>
-      <FormError error={deliverable.error ?? versions.error} />
-      <Facts
-        items={[
-          ["Status", DELIVERABLE_STATUS_LABELS[d.status]],
-          ["Waiting on", <WaitingOn key="w" item={d} />],
-          ["Due", <DueDate key="d" date={d.dueDate} overdue={d.overdue} />],
-          ["Next step", <NextSteps key="n" client={d.clientNextStep} internal={d.internalNextStep} />],
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        crumbs={[
+          { label: "Projects", href: "/projects" },
+          { label: project.bookTitle, href: `/projects/${projectId}` },
+          { label: title },
         ]}
+        title={title}
+        badges={
+          <>
+            <DeliverableStatusBadge status={d.status} />
+            {d.overdue && <ProblemBadge>Overdue</ProblemBadge>}
+            {d.archived && <ToneBadge tone="idle">Archived</ToneBadge>}
+          </>
+        }
+        description={
+          <>
+            For{" "}
+            <GuardedLink className="hover:underline" href={`/projects/${projectId}`}>
+              {project.bookTitle}
+            </GuardedLink>
+          </>
+        }
+        actions={
+          !d.archived && (
+            <>
+              <FormDialog
+                title="Edit deliverable"
+                trigger="Edit"
+                variant="outline"
+                icon={<Pencil data-icon="inline-start" aria-hidden="true" />}
+                side
+              >
+                {(close) => <DeliverableForm projectId={projectId} deliverable={d} onSaved={close} />}
+              </FormDialog>
+              {/* Where it is the next step, the panel below offers it instead. */}
+              {!startsNewVersionHere(d.review) && <StartVersionButton deliverable={d} />}
+            </>
+          )
+        }
+      >
+        <ProjectTabs projectId={projectId} />
+      </PageHeader>
+      <FormError error={deliverable.error ?? versions.error} />
+
+      {!d.archived && <Stepper label={`Progress of version ${d.version}`} {...path} />}
+
+      <NextPanel
+        deliverable={d}
+        project={project}
+        version={versions.data.find((v) => v.current)}
+        canReview={props.canReview}
       />
 
-      {!d.archived && <ReviewPanel deliverable={d} canReview={props.canReview} />}
-
-      {!d.archived && (
-        <RevisionsSection
-          deliverable={d}
-          initialRevisions={props.initialRevisions}
-          timeZone={props.timeZone}
-        />
-      )}
-
-      <section aria-labelledby="versions-heading" className="grid gap-3">
-        <div>
-          <h3 id="versions-heading" className="font-semibold">
-            Version history
-          </h3>
-          <p className="text-sm text-muted-foreground">
-            Staff only. Times are shown in {props.timeZone}.
-          </p>
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_19rem]">
+        <Section title="Where it stands" className="lg:col-start-2 lg:row-start-1">
+          <Facts
+            items={[
+              ["Status", <DeliverableStatusBadge key="s" status={d.status} />],
+              ["Waiting on", <WaitingOn key="w" item={d} />],
+              ["Due", <DueDate key="d" date={d.dueDate} overdue={d.overdue} />],
+              [
+                "Next step",
+                <NextSteps key="n" client={d.clientNextStep} internal={d.internalNextStep} />,
+              ],
+            ]}
+          />
+        </Section>
+        <div className="flex min-w-0 flex-col gap-6 lg:col-start-1 lg:row-start-1">
+          {!d.archived && (
+            <RevisionsSection
+              deliverable={d}
+              initialRevisions={props.initialRevisions}
+              timeZone={props.timeZone}
+            />
+          )}
+          <VersionHistory versions={versions.data} archived={d.archived} timeZone={props.timeZone} />
         </div>
-        <ol className="grid divide-y">
-          {versions.data.map((version) => (
-            <li key={version.id} aria-label={`Version ${version.number}`} className="grid gap-1 py-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-medium">Version {version.number}</span>
-                {version.current && <Badge>Current</Badge>}
-                <span className="text-sm text-muted-foreground">
-                  {version.createdByName
-                    ? `Started by ${version.createdByName}, ${formatDateTime(version.createdAt, props.timeZone)}`
-                    : "Recorded before version history was kept"}
-                </span>
-                {!d.archived && !version.fixed && (
-                  <span className="ml-auto">
-                    <FormDialog
-                      title={`Version ${version.number}`}
-                      trigger="Edit note and link"
-                      variant="ghost"
-                      size="sm"
-                    >
-                      {(close) => <EditVersionForm version={version} onSaved={close} />}
-                    </FormDialog>
-                  </span>
-                )}
-              </div>
-              <p className="whitespace-pre-wrap">
-                {version.note ?? <span className="text-muted-foreground">No note.</span>}
-              </p>
-              {version.fileUrl && (
-                <a
-                  className="text-sm break-all underline"
-                  href={version.fileUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  {version.fileUrl}
-                </a>
-              )}
-              {version.events.length > 0 && (
-                <ul aria-label={`Review of version ${version.number}`} className="mt-1 grid gap-2">
-                  {version.events.map((event) => (
-                    <ReviewEvent key={event.id} event={event} timeZone={props.timeZone} />
-                  ))}
-                </ul>
-              )}
-            </li>
-          ))}
-        </ol>
-      </section>
+      </div>
     </div>
   );
 }
