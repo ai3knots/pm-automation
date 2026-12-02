@@ -7,7 +7,7 @@ import type { StaffDto, TimelineEntryDto } from "../lib/domain";
 import { AppError } from "./errors";
 import { interactionCreate, parse, parseId } from "./validation";
 
-async function requireProject(db: Db, projectId: string) {
+export async function requireProject(db: Db, projectId: string) {
   const [project] = await db
     .select({ id: projects.id })
     .from(projects)

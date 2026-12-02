@@ -8,6 +8,7 @@ import {
   type DeliverableDto,
   DELIVERABLE_STATUS_LABELS,
   DELIVERABLE_TYPE_LABELS,
+  deliverableTitle,
   type StaffDeliverableDto,
   type StaffDto,
   WAITING_ON_LABELS,
@@ -60,6 +61,7 @@ function toDto(
     id: d.id,
     projectId: d.projectId,
     type: d.type,
+    name: d.name,
     version: d.version,
     status: d.status,
     waitingOn: d.waitingOn,
@@ -80,6 +82,7 @@ export function clientSafe(d: StaffDeliverableDto): DeliverableDto {
     id: d.id,
     projectId: d.projectId,
     type: d.type,
+    name: d.name,
     version: d.version,
     status: d.status,
     waitingOn: d.waitingOn,
@@ -125,8 +128,9 @@ export function blockers<T extends StaffDeliverableDto>(list: T[]) {
     .sort(compareUrgency);
 }
 
-const name = (row: Pick<Row, "type" | "version">) =>
-  `${DELIVERABLE_TYPE_LABELS[row.type]} v${row.version}`;
+function checkName(type: Row["type"], name: string | null | undefined) {
+  if (type === "other" && !name) throw new AppError(400, "Give this deliverable a name");
+}
 
 function checkSince(waitingSince: string | null | undefined, today: string) {
   if (waitingSince && waitingSince > today) {
@@ -138,6 +142,7 @@ export async function createDeliverable(db: Db, actor: StaffDto, projectId: stri
   const values = parse(deliverableCreate, input);
   const today = todayAt(new Date());
   checkSince(values.waitingSince, today);
+  checkName(values.type, values.name);
   return db.transaction(async (tx) => {
     const [project] = await tx
       .select({ id: projects.id })
@@ -159,7 +164,7 @@ export async function createDeliverable(db: Db, actor: StaffDto, projectId: stri
       tx,
       actor,
       project.id,
-      `${name(row)} added: ${DELIVERABLE_STATUS_LABELS[row.status]}, waiting on ${WAITING_ON_LABELS[row.waitingOn]}, due ${due}`,
+      `${deliverableTitle(row)} added: ${DELIVERABLE_STATUS_LABELS[row.status]}, waiting on ${WAITING_ON_LABELS[row.waitingOn]}, due ${due}`,
     );
     return getDeliverable(tx, row.id);
   });
@@ -167,6 +172,7 @@ export async function createDeliverable(db: Db, actor: StaffDto, projectId: stri
 
 const FIELD_LABELS = {
   type: "Type",
+  name: "Name",
   version: "Version",
   status: "Status",
   waitingOn: "Waiting on",
@@ -199,6 +205,7 @@ async function describe(db: Db, changes: RecordChange[]) {
       case "dueDate":
       case "waitingSince":
         return formatDate(String(value));
+      case "name":
       case "clientNextStep":
       case "internalNextStep":
         return `"${value}"`;
@@ -240,6 +247,9 @@ export async function updateDeliverable(db: Db, actor: StaffDto, id: string, inp
     const fields = Object.keys(FIELD_LABELS) as (keyof typeof FIELD_LABELS)[];
     const changes = diff("deliverable", current.id, current, values, fields);
     if (changes.length === 0) return getDeliverable(tx, current.id);
+    if (values.type !== undefined || values.name !== undefined) {
+      checkName(values.type ?? current.type, values.name !== undefined ? values.name : current.name);
+    }
     if (values.ownerId && values.ownerId !== current.ownerId) {
       await requireActiveStaff(tx, values.ownerId);
     }
@@ -249,7 +259,7 @@ export async function updateDeliverable(db: Db, actor: StaffDto, id: string, inp
       tx,
       actor,
       current.projectId,
-      `${name(current)}: ${await describe(tx, changes)}`,
+      `${deliverableTitle(current)}: ${await describe(tx, changes)}`,
       changes,
     );
     return getDeliverable(tx, current.id);
@@ -271,7 +281,7 @@ export async function setDeliverableArchived(db: Db, actor: StaffDto, id: string
       tx,
       actor,
       current.projectId,
-      `${name(current)} ${archived ? "archived" : "restored"}`,
+      `${deliverableTitle(current)} ${archived ? "archived" : "restored"}`,
     );
     return getDeliverable(tx, current.id);
   });

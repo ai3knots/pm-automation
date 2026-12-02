@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 
 import { FormError, SelectField, TextField } from "@/components/form-fields";
+import { SensitiveWarning } from "@/components/sensitive-warning";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
@@ -96,6 +97,7 @@ export function InteractionForm({
           onChange={(event) => set("summary", event.target.value)}
         />
       </div>
+      <SensitiveWarning />
       <div className="flex items-center gap-2">
         <Checkbox
           id={clientSafeId}

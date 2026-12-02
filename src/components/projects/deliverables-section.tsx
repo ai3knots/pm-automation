@@ -17,16 +17,9 @@ import {
 } from "@/components/ui/table";
 import { WaitingOn } from "@/components/waiting-on";
 import { api } from "@/lib/api";
-import {
-  DELIVERABLE_STATUS_LABELS,
-  DELIVERABLE_TYPE_LABELS,
-  type StaffDeliverableDto,
-} from "@/lib/domain";
+import { DELIVERABLE_STATUS_LABELS, deliverableTitle, type StaffDeliverableDto } from "@/lib/domain";
 
 import { DeliverableForm } from "./deliverable-form";
-
-export const deliverableTitle = (d: Pick<StaffDeliverableDto, "type" | "version">) =>
-  `${DELIVERABLE_TYPE_LABELS[d.type]} v${d.version}`;
 
 export function DeliverablesSection({
   projectId,

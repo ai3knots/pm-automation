@@ -3,7 +3,7 @@ import type { Db } from "../db/client";
 import { dateIn } from "../lib/dates";
 import {
   type AttentionItem,
-  DELIVERABLE_TYPE_LABELS,
+  deliverableTitle,
   type MyWorkDto,
   type StaffDto,
   type WorkProjectDto,
@@ -50,7 +50,7 @@ export async function getMyWork(db: Db, staff: StaffDto, now = new Date()): Prom
                 id: d.id,
                 projectId: project.id,
                 bookTitle: project.bookTitle,
-                title: `${DELIVERABLE_TYPE_LABELS[d.type]} v${d.version}`,
+                title: deliverableTitle(d),
                 who: d.ownerName,
                 dueDate: d.dueDate,
                 overdue: d.overdue,

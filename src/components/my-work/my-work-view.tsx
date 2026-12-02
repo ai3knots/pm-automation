@@ -19,12 +19,7 @@ import {
 import { WaitingOn } from "@/components/waiting-on";
 import { api } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
-import {
-  DELIVERABLE_TYPE_LABELS,
-  type MyWorkDto,
-  STAGE_LABELS,
-  STATE_LABELS,
-} from "@/lib/domain";
+import { deliverableTitle, type MyWorkDto, STAGE_LABELS, STATE_LABELS } from "@/lib/domain";
 
 function ProjectLink({ id, title }: { id: string; title: string }) {
   return (
@@ -168,9 +163,7 @@ export function MyWorkView({ initialWork }: { initialWork: MyWorkDto }) {
                     <>
                       <TableCell>
                         <span className="grid">
-                          <span>
-                            {DELIVERABLE_TYPE_LABELS[bottleneck.type]} v{bottleneck.version}
-                          </span>
+                          <span>{deliverableTitle(bottleneck)}</span>
                           {otherBlockers > 0 && (
                             <span className="text-xs text-muted-foreground">
                               +{otherBlockers} more

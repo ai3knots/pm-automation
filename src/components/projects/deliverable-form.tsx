@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { FormError, SelectField, TextAreaField, TextField } from "@/components/form-fields";
+import { SensitiveWarning } from "@/components/sensitive-warning";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import {
@@ -32,6 +33,7 @@ export function DeliverableForm({
   // Kept from when the form opened, to tell which fields this person changed.
   const [initial] = useState({
     type: deliverable?.type ?? "",
+    name: deliverable?.name ?? "",
     version: String(deliverable?.version ?? 1),
     status: deliverable?.status ?? "not_started",
     waitingOn: deliverable?.waitingOn ?? "",
@@ -122,6 +124,14 @@ export function DeliverableForm({
         <TextField label="Due date" type="date" {...field("dueDate")} />
         <TextField label="Waiting since" type="date" {...field("waitingSince")} />
       </div>
+      <TextField
+        label={`Name (may be told to the client)${values.type === "other" ? ", required" : ", optional"}`}
+        placeholder="Chapter illustrations"
+        maxLength={200}
+        required={values.type === "other"}
+        {...field("name")}
+      />
+      <SensitiveWarning />
       <p className="text-xs text-muted-foreground">
         A blank due date means not confirmed. “Waiting since” is set to today when “Waiting on”
         changes, unless you enter another date.

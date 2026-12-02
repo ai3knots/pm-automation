@@ -1,0 +1,97 @@
+// Which briefs were sent, what came back, and the answers. Answers are never copied
+// to the timeline, so client-supplied content can still be removed later.
+import { isDeepStrictEqual } from "node:util";
+
+import { and, asc, eq } from "drizzle-orm";
+
+import type { Db } from "../db/client";
+import { briefs } from "../db/schema";
+import { dateIn } from "../lib/dates";
+import type { StaffDto } from "../lib/domain";
+import { BRIEF_STATUS_LABELS, BRIEF_TYPES, BRIEF_TYPE_LABELS, type BriefType } from "../lib/intake";
+import { BRIEF_ANSWERS, REQUIRED_ANSWERS } from "./brief-schemas";
+import { AppError } from "./errors";
+import { briefSave } from "./intake-validation";
+import { businessTimeZone } from "./time-zone";
+import { recordChange, requireProject } from "./timeline";
+import { parse } from "./validation";
+
+export async function listBriefs(db: Db, projectId: string) {
+  const id = await requireProject(db, projectId);
+  return db.select().from(briefs).where(eq(briefs.projectId, id)).orderBy(asc(briefs.type));
+}
+
+function parseType(type: string): BriefType {
+  if (!(BRIEF_TYPES as readonly string[]).includes(type)) throw new AppError(404, "Unknown brief");
+  return type as BriefType;
+}
+
+/** Creates the project's brief of this type, or updates it. */
+export async function saveBrief(
+  db: Db,
+  actor: StaffDto,
+  projectId: string,
+  briefName: string,
+  input: unknown,
+) {
+  const type = parseType(briefName);
+  const values = parse(briefSave, input);
+  const answers =
+    values.answers === undefined ? undefined : parse(BRIEF_ANSWERS[type], values.answers);
+  const today = dateIn(businessTimeZone(), new Date());
+  if ([values.sentOn, values.submittedOn].some((date) => date && date > today)) {
+    throw new AppError(400, "A brief date cannot be in the future");
+  }
+
+  return db.transaction(async (tx) => {
+    const id = await requireProject(tx, projectId);
+    const [current] = await tx
+      .select()
+      .from(briefs)
+      .where(and(eq(briefs.projectId, id), eq(briefs.type, type)))
+      .for("update");
+
+    const status = values.status ?? current?.status ?? "not_sent";
+    const keep = <T>(given: T | undefined, existing: T) => (given !== undefined ? given : existing);
+    let sentOn = keep(values.sentOn, current?.sentOn ?? null);
+    let submittedOn = keep(values.submittedOn, current?.submittedOn ?? null);
+    // Dated only at the moment of the step itself, never guessed afterwards.
+    if (status !== current?.status && status === "sent") sentOn ??= today;
+    if (status !== current?.status && status === "submitted") submittedOn ??= today;
+
+    const nextAnswers = keep<Record<string, unknown> | null>(answers, current?.answers ?? null);
+    if (status === "accepted") {
+      const missing = REQUIRED_ANSWERS[type].filter((field) => nextAnswers?.[field] === undefined);
+      if (missing.length > 0) {
+        throw new AppError(400, `Cannot accept yet. Missing: ${missing.join(", ")}`);
+      }
+    }
+
+    const next = { status, sentOn, submittedOn, answers: nextAnswers };
+    const changed: string[] = [];
+    if (current) {
+      if (status !== current.status) {
+        changed.push(
+          `status changed from ${BRIEF_STATUS_LABELS[current.status]} to ${BRIEF_STATUS_LABELS[status]}`,
+        );
+      }
+      if (sentOn !== current.sentOn) changed.push("sent date updated");
+      if (submittedOn !== current.submittedOn) changed.push("submitted date updated");
+      if (!isDeepStrictEqual(nextAnswers, current.answers)) changed.push("answers updated");
+      if (changed.length === 0) return current;
+    } else {
+      changed.push(`added: ${BRIEF_STATUS_LABELS[status]}`);
+    }
+
+    const [row] = await tx
+      .insert(briefs)
+      .values({ ...next, projectId: id, type })
+      .onConflictDoUpdate({
+        target: [briefs.projectId, briefs.type],
+        set: { ...next, updatedAt: new Date() },
+      })
+      .returning();
+    await recordChange(tx, actor, id, `${BRIEF_TYPE_LABELS[type]}: ${changed.join("; ")}`);
+    return row;
+  });
+}

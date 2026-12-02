@@ -11,7 +11,17 @@ export const PROJECT_STAGES = [
 ] as const;
 export const PROJECT_STATES = ["active", "on_hold", "completed", "cancelled"] as const;
 
-export const DELIVERABLE_TYPES = ["editorial_review", "cover", "manuscript", "other"] as const;
+export const DELIVERABLE_TYPES = [
+  "editorial_review",
+  "proofreading",
+  "cover",
+  "illustrations",
+  "formatting",
+  "manuscript",
+  "other",
+] as const;
+/** How revisions are limited. No value means not confirmed. */
+export const REVISION_POLICIES = ["unlimited", "limited"] as const;
 export const DELIVERABLE_STATUSES = [
   "not_started",
   "in_progress",
@@ -30,6 +40,19 @@ export type StaffRole = (typeof STAFF_ROLES)[number];
 export type ProjectStage = (typeof PROJECT_STAGES)[number];
 export type ProjectState = (typeof PROJECT_STATES)[number];
 export type DeliverableType = (typeof DELIVERABLE_TYPES)[number];
+export type RevisionPolicy = (typeof REVISION_POLICIES)[number];
+
+export const REVISION_POLICY_LABELS: Record<RevisionPolicy, string> = {
+  unlimited: "Unlimited",
+  limited: "A set number",
+};
+
+/** "Not confirmed", "Unlimited", "None included" or the number of rounds. */
+export function describeRevisions(policy: RevisionPolicy | null, rounds: number | null) {
+  if (policy === "unlimited") return "Unlimited";
+  if (policy === null || rounds === null) return "Not confirmed";
+  return rounds === 0 ? "None included" : String(rounds);
+}
 export type DeliverableStatus = (typeof DELIVERABLE_STATUSES)[number];
 export type WaitingOn = (typeof WAITING_ON)[number];
 export type TimelineKind = (typeof TIMELINE_KINDS)[number];
@@ -43,10 +66,20 @@ export const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
 
 export const DELIVERABLE_TYPE_LABELS: Record<DeliverableType, string> = {
   editorial_review: "Editorial review",
+  proofreading: "Proofreading",
   cover: "Cover",
+  illustrations: "Illustrations",
+  formatting: "Formatting",
   manuscript: "Manuscript",
   other: "Other",
 };
+
+/** "Cover v2", "Illustrations: Chapter art v1", or for "other" just its name. */
+export function deliverableTitle(d: { type: DeliverableType; name: string | null; version: number }) {
+  const type = DELIVERABLE_TYPE_LABELS[d.type];
+  const title = !d.name ? type : d.type === "other" ? d.name : `${type}: ${d.name}`;
+  return `${title} v${d.version}`;
+}
 
 export const DELIVERABLE_STATUS_LABELS: Record<DeliverableStatus, string> = {
   not_started: "Not started",
@@ -121,6 +154,8 @@ export type ProjectDto = {
   genre: string | null;
   package: string | null;
   /** Package inclusions. Null means not confirmed; zero rounds means none. */
+  revisionPolicy: RevisionPolicy | null;
+  /** Set only when the policy is "limited". */
   revisionRounds: number | null;
   platforms: string | null;
   inclusions: string | null;
@@ -138,6 +173,8 @@ export type DeliverableDto = {
   id: string;
   projectId: string;
   type: DeliverableType;
+  /** Tells apart deliverables of one type. Required for "other". */
+  name: string | null;
   version: number;
   status: DeliverableStatus;
   waitingOn: WaitingOn;

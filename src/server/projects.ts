@@ -3,9 +3,16 @@ import { alias } from "drizzle-orm/pg-core";
 
 import type { Db } from "../db/client";
 import { clients, deliverables, projects, type RecordChange, staffUsers } from "../db/schema";
-import { type ProjectDto, STAGE_LABELS, STATE_LABELS, type StaffDto } from "../lib/domain";
+import {
+  type ProjectDto,
+  REVISION_POLICY_LABELS,
+  STAGE_LABELS,
+  STATE_LABELS,
+  type StaffDto,
+} from "../lib/domain";
 import { checkRole } from "./assignees";
 import { AppError } from "./errors";
+import { revisionRule } from "./revisions";
 import { diff, recordChange } from "./timeline";
 import { parse, parseId, projectCreate, projectUpdate } from "./validation";
 
@@ -79,7 +86,10 @@ export async function createProject(db: Db, actor: StaffDto, input: unknown) {
     await checkRole(tx, values.pmId, "pm");
     await checkRole(tx, values.amId, "am");
 
-    const [project] = await tx.insert(projects).values(values).returning();
+    const [project] = await tx
+      .insert(projects)
+      .values({ ...values, ...revisionRule({ revisionPolicy: null, revisionRounds: null }, values) })
+      .returning();
     await recordChange(tx, actor, project.id, "Project created");
     return getProject(tx, project.id);
   });
@@ -89,6 +99,7 @@ const FIELD_LABELS = {
   bookTitle: "Book title",
   genre: "Genre",
   package: "Package",
+  revisionPolicy: "Revision rule",
   revisionRounds: "Revision rounds",
   platforms: "Platforms",
   inclusions: "Also included",
@@ -109,11 +120,12 @@ async function describe(db: Db, changes: RecordChange[]) {
   const names: Record<string, string> = {
     ...STAGE_LABELS,
     ...STATE_LABELS,
+    ...REVISION_POLICY_LABELS,
     ...Object.fromEntries(staff.map((s) => [s.id, s.name])),
   };
   const show = (field: string, value: RecordChange["from"]) => {
     if (value === null) return "none";
-    if (["stage", "state", "pmId", "amId"].includes(field)) return names[value];
+    if (["stage", "state", "revisionPolicy", "pmId", "amId"].includes(field)) return names[value];
     return typeof value === "number" ? String(value) : `"${value}"`;
   };
   return changes
@@ -135,14 +147,15 @@ export async function updateProject(db: Db, actor: StaffDto, id: string, input: 
       .for("update");
     if (!current) throw new AppError(404, "Project not found");
 
+    const next = { ...values, ...revisionRule(current, values) };
     const fields = Object.keys(FIELD_LABELS) as (keyof typeof FIELD_LABELS)[];
-    const changes = diff("project", current.id, current, values, fields);
+    const changes = diff("project", current.id, current, next, fields);
     if (changes.length === 0) return getProject(tx, current.id);
 
     if (values.pmId !== current.pmId) await checkRole(tx, values.pmId, "pm");
     if (values.amId !== current.amId) await checkRole(tx, values.amId, "am");
 
-    await tx.update(projects).set(values).where(eq(projects.id, current.id));
+    await tx.update(projects).set(next).where(eq(projects.id, current.id));
     await recordChange(tx, actor, current.id, await describe(tx, changes), changes);
     return getProject(tx, current.id);
   });

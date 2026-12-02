@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { FormError, SelectField, TextAreaField, TextField } from "@/components/form-fields";
+import { SensitiveWarning } from "@/components/sensitive-warning";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import {
@@ -11,6 +12,8 @@ import {
   PROJECT_STAGES,
   PROJECT_STATES,
   type ProjectDto,
+  REVISION_POLICIES,
+  REVISION_POLICY_LABELS,
   STAGE_LABELS,
   STATE_LABELS,
   type StaffDto,
@@ -31,6 +34,7 @@ export function ProjectForm({ project, onSaved }: { project?: ProjectDto; onSave
     bookTitle: project?.bookTitle ?? "",
     genre: project?.genre ?? "",
     package: project?.package ?? "",
+    revisionPolicy: project?.revisionPolicy ?? "",
     revisionRounds: String(project?.revisionRounds ?? ""),
     platforms: project?.platforms ?? "",
     inclusions: project?.inclusions ?? "",
@@ -43,20 +47,25 @@ export function ProjectForm({ project, onSaved }: { project?: ProjectDto; onSave
 
   const save = useMutation({
     mutationFn: () => {
-      const { clientId, pmId, amId, revisionRounds, ...rest } = project
+      const { clientId, pmId, amId, revisionPolicy, revisionRounds, ...rest } = project
         ? changedFields(values, initial)
         : values;
+      // The rule and its number are sent together, so they cannot disagree.
+      const limited = values.revisionPolicy === "limited";
+      const revisions =
+        revisionPolicy === undefined && revisionRounds === undefined
+          ? {}
+          : {
+              revisionPolicy: values.revisionPolicy || null,
+              revisionRounds:
+                limited && values.revisionRounds !== "" ? Number(values.revisionRounds) : null,
+            };
       // Fields left out of an edit stay undefined, and so are not sent.
       const body = {
         ...rest,
+        ...revisions,
         pmId: pmId === undefined ? undefined : pmId || null,
         amId: amId === undefined ? undefined : amId || null,
-        revisionRounds:
-          revisionRounds === undefined
-            ? undefined
-            : revisionRounds === ""
-              ? null
-              : Number(revisionRounds),
       };
       return api<ProjectDto>(project ? `/projects/${project.id}` : "/projects", {
         method: project ? "PATCH" : "POST",
@@ -104,13 +113,22 @@ export function ProjectForm({ project, onSaved }: { project?: ProjectDto; onSave
       <fieldset className="grid gap-4 rounded-lg border p-3">
         <legend className="px-1 text-sm font-medium">Package (blank means not confirmed)</legend>
         <TextField label="Package name" {...field("package")} />
-        <TextField
-          label="Revision rounds included"
-          type="number"
-          min={0}
-          max={99}
-          {...field("revisionRounds")}
+        <SelectField
+          label="Revision rule"
+          noneLabel="Not confirmed"
+          options={REVISION_POLICIES.map((value) => ({ value, label: REVISION_POLICY_LABELS[value] }))}
+          {...field("revisionPolicy")}
         />
+        {values.revisionPolicy === "limited" && (
+          <TextField
+            label="Revision rounds included"
+            type="number"
+            min={0}
+            max={99}
+            required
+            {...field("revisionRounds")}
+          />
+        )}
         <TextField label="Platforms included" {...field("platforms")} />
         <TextAreaField
           label="Also included (may be told to the client)"
@@ -118,6 +136,7 @@ export function ProjectForm({ project, onSaved }: { project?: ProjectDto; onSave
           {...field("inclusions")}
         />
       </fieldset>
+      <SensitiveWarning />
       {/* Rendered once names are loaded, so an assigned person is never shown as blank. */}
       {staff.data && (
         <>

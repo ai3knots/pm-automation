@@ -7,6 +7,7 @@ import {
   MIN_PASSWORD_LENGTH,
   PROJECT_STAGES,
   PROJECT_STATES,
+  REVISION_POLICIES,
   STAFF_ROLES,
   TASK_STATUSES,
   WAITING_ON,
@@ -17,7 +18,7 @@ const requiredText = (label: string) =>
   z.string().trim().min(1, `${label} is required`).max(200, `${label} is too long`);
 
 // Left out means "do not change". Empty or null means "no value".
-const optionalTextUpTo = (length: number) =>
+export const optionalTextUpTo = (length: number) =>
   z
     .string()
     .trim()
@@ -29,7 +30,7 @@ const optionalText = optionalTextUpTo(200);
 
 const optionalId = z.uuid().nullable().optional();
 
-const optionalDate = z
+export const optionalDate = z
   .union([z.iso.date("Enter a valid date"), z.literal("").transform(() => null), z.null()])
   .optional();
 
@@ -50,6 +51,7 @@ const projectFields = {
   bookTitle: requiredText("Book title"),
   genre: optionalText,
   package: optionalText,
+  revisionPolicy: z.enum(REVISION_POLICIES).nullable().optional(),
   revisionRounds: z
     .number("Revision rounds must be a number")
     .int("Revision rounds must be a whole number")
@@ -70,6 +72,7 @@ export const projectUpdate = z.strictObject(projectFields).partial();
 
 const deliverableFields = {
   type: z.enum(DELIVERABLE_TYPES, "Choose a type"),
+  name: optionalText,
   version: z
     .number("Version must be a number")
     .int("Version must be a whole number")

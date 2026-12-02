@@ -14,10 +14,10 @@ const pm = uid(1, 1);
 const am = uid(1, 2);
 
 const samples = [
-  { n: 1, client: "Sample Client A", title: "The Salt Road", revisionRounds: 2 },
-  { n: 2, client: "Sample Client B", title: "Quiet Orchard", revisionRounds: 3 },
+  { n: 1, client: "Sample Client A", title: "The Salt Road", revisionPolicy: "unlimited" as const },
+  { n: 2, client: "Sample Client B", title: "Quiet Orchard", revisionPolicy: "unlimited" as const },
   // Left unconfirmed, to show how a missing answer looks.
-  { n: 3, client: "Sample Client C", title: "Northbound", revisionRounds: null },
+  { n: 3, client: "Sample Client C", title: "Northbound", revisionPolicy: null },
 ];
 
 async function main() {
@@ -53,8 +53,8 @@ async function main() {
             pmId: pm,
             amId: am,
             stage: "production" as const,
-            revisionRounds: s.revisionRounds,
-            platforms: s.revisionRounds === null ? null : "Amazon KDP, Apple Books",
+            revisionPolicy: s.revisionPolicy,
+            platforms: s.revisionPolicy === null ? null : "Amazon KDP, Apple Books",
           })),
         )
         .onConflictDoNothing();

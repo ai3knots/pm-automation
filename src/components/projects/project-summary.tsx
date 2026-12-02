@@ -4,9 +4,13 @@ import { DueDate } from "@/components/due-date";
 import { NextSteps } from "@/components/next-steps";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { WaitingOn } from "@/components/waiting-on";
-import type { DeliverableDto, ProjectDto, StaffDeliverableDto } from "@/lib/domain";
-
-import { deliverableTitle } from "./deliverables-section";
+import {
+  type DeliverableDto,
+  deliverableTitle,
+  describeRevisions,
+  type ProjectDto,
+  type StaffDeliverableDto,
+} from "@/lib/domain";
 
 function Facts({ items }: { items: [string, React.ReactNode][] }) {
   return (
@@ -67,7 +71,6 @@ export function BottleneckCard({
 }
 
 export function PackageCard({ project }: { project: ProjectDto }) {
-  const rounds = project.revisionRounds;
   return (
     <Card role="region" aria-label="Package">
       <CardHeader>
@@ -77,7 +80,7 @@ export function PackageCard({ project }: { project: ProjectDto }) {
         <Facts
           items={[
             ["Package", project.package ?? "Not confirmed"],
-            ["Revision rounds", rounds === null ? "Not confirmed" : rounds || "None included"],
+            ["Revision rounds", describeRevisions(project.revisionPolicy, project.revisionRounds)],
             ["Platforms", project.platforms ?? "Not confirmed"],
             [
               "Also included",

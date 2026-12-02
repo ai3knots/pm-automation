@@ -16,11 +16,23 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
+import { PLAN_CATEGORIES, PLAN_CODES, PURCHASE_STATUSES } from "../lib/catalog";
+import {
+  BOOK_CATEGORIES,
+  BOOK_FORMATS,
+  BRIEF_STATUSES,
+  BRIEF_TYPES,
+  HANDOFF_STATUSES,
+  MANUSCRIPT_STATUSES,
+  PUBLISHING_PLATFORMS,
+  TRIM_SIZES,
+} from "../lib/intake";
 import {
   DELIVERABLE_STATUSES,
   DELIVERABLE_TYPES,
   PROJECT_STAGES,
   PROJECT_STATES,
+  REVISION_POLICIES,
   STAFF_ROLES,
   TASK_STATUSES,
   TIMELINE_KINDS,
@@ -45,9 +57,23 @@ export const recorderType = pgEnum("recorder_type", ["staff", "system"]);
 
 export const taskStatus = pgEnum("task_status", TASK_STATUSES);
 
+export const revisionPolicy = pgEnum("revision_policy", REVISION_POLICIES);
+
+export const bookCategory = pgEnum("book_category", BOOK_CATEGORIES);
+export const bookFormat = pgEnum("book_format", BOOK_FORMATS);
+export const trimSize = pgEnum("trim_size", TRIM_SIZES);
+export const publishingPlatform = pgEnum("publishing_platform", PUBLISHING_PLATFORMS);
+export const briefType = pgEnum("brief_type", BRIEF_TYPES);
+export const briefStatus = pgEnum("brief_status", BRIEF_STATUSES);
+export const planCode = pgEnum("plan_code", PLAN_CODES);
+export const planCategory = pgEnum("plan_category", PLAN_CATEGORIES);
+export const purchaseStatus = pgEnum("purchase_status", PURCHASE_STATUSES);
+export const manuscriptStatus = pgEnum("manuscript_status", MANUSCRIPT_STATUSES);
+export const handoffStatus = pgEnum("handoff_status", HANDOFF_STATUSES);
+
 /** One changed field, kept so an earlier value (such as a due date) is never lost. */
 export type RecordChange = {
-  entity: "project" | "deliverable" | "task";
+  entity: "project" | "deliverable" | "task" | "plan" | "handoff";
   entityId: string;
   field: string;
   from: string | number | null;
@@ -155,6 +181,7 @@ export const projects = pgTable(
     genre: text("genre"),
     package: text("package"),
     // Package inclusions. Null means not confirmed.
+    revisionPolicy: revisionPolicy("revision_policy"),
     revisionRounds: integer("revision_rounds"),
     platforms: text("platforms"),
     inclusions: text("inclusions"),
@@ -169,6 +196,11 @@ export const projects = pgTable(
     index("projects_pm_idx").on(t.pmId),
     index("projects_am_idx").on(t.amId),
     check("projects_revision_rounds_valid", sql`${t.revisionRounds} >= 0`),
+    // A number of rounds goes with "limited", and only with it.
+    check(
+      "projects_revision_rounds_match_policy",
+      sql`(${t.revisionPolicy} is not distinct from 'limited') = (${t.revisionRounds} is not null)`,
+    ),
   ],
 );
 
@@ -180,6 +212,7 @@ export const deliverables = pgTable(
       .notNull()
       .references(() => projects.id, { onDelete: "restrict" }),
     type: deliverableType("type").notNull(),
+    name: text("name"),
     version: integer("version").notNull().default(1),
     status: deliverableStatus("status").notNull().default("not_started"),
     // No default: someone has to say who has the next move.
@@ -224,6 +257,106 @@ export const tasks = pgTable(
     index("tasks_assignee_status_idx").on(t.assigneeId, t.status),
   ],
 );
+
+const projectRef = () =>
+  uuid("project_id")
+    .notNull()
+    .references(() => projects.id, { onDelete: "restrict" });
+
+// The confirmed facts about the book: one place, even though several briefs ask.
+// Title and genre stay on the project. No account logins or personal identity data.
+export const bookDetails = pgTable("book_details", {
+  projectId: projectRef().primaryKey(),
+  subtitle: text("subtitle"),
+  authorName: text("author_name"),
+  contributors: text("contributors"),
+  category: bookCategory("category"),
+  description: text("description"),
+  keywords: text("keywords").array(),
+  publishingCategories: text("publishing_categories").array(),
+  formats: bookFormat("formats").array(),
+  platforms: publishingPlatform("platforms").array(),
+  trimSizes: trimSize("trim_sizes").array(),
+  trimSizeOther: text("trim_size_other"),
+  isbnEbook: text("isbn_ebook"),
+  isbnPaperback: text("isbn_paperback"),
+  isbnHardcover: text("isbn_hardcover"),
+  imprintName: text("imprint_name"),
+  ebookPriceCents: integer("ebook_price_cents"),
+  paperbackPriceCents: integer("paperback_price_cents"),
+  hardcoverPriceCents: integer("hardcover_price_cents"),
+  ownsPublishingRights: boolean("owns_publishing_rights"),
+  ...timestamps,
+});
+
+// One of each brief per project: whether it was sent, and what came back.
+export const briefs = pgTable(
+  "briefs",
+  {
+    id: id(),
+    projectId: projectRef(),
+    type: briefType("type").notNull(),
+    status: briefStatus("status").notNull().default("not_sent"),
+    sentOn: date("sent_on", { mode: "string" }),
+    submittedOn: date("submitted_on", { mode: "string" }),
+    // Shape depends on the type. See src/server/brief-schemas.ts.
+    answers: jsonb("answers").$type<Record<string, unknown>>(),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex("briefs_project_type_unique").on(t.projectId, t.type)],
+);
+
+// What a client bought. Terms are copied from the catalog at the time of sale.
+export const projectPlans = pgTable(
+  "project_plans",
+  {
+    id: id(),
+    projectId: projectRef(),
+    planCode: planCode("plan_code").notNull(),
+    name: text("name").notNull(),
+    category: planCategory("category").notNull(),
+    listPriceMinCents: integer("list_price_min_cents").notNull(),
+    listPriceMaxCents: integer("list_price_max_cents").notNull(),
+    // What this client actually agreed to pay. Null means not confirmed.
+    agreedPriceCents: integer("agreed_price_cents"),
+    revisionPolicy: revisionPolicy("revision_policy"),
+    revisionRounds: integer("revision_rounds"),
+    inclusions: text("inclusions").array().notNull(),
+    startsOn: date("starts_on", { mode: "string" }),
+    endsOn: date("ends_on", { mode: "string" }),
+    // Set when this plan came at no charge with another purchase.
+    includedWithId: uuid("included_with_id").references((): AnyPgColumn => projectPlans.id, {
+      onDelete: "restrict",
+    }),
+    status: purchaseStatus("status").notNull().default("active"),
+    ...timestamps,
+  },
+  (t) => [
+    index("project_plans_project_idx").on(t.projectId),
+    check("project_plans_price_valid", sql`${t.agreedPriceCents} >= 0`),
+    check(
+      "project_plans_revision_rounds_match_policy",
+      sql`(${t.revisionPolicy} is not distinct from 'limited') = (${t.revisionRounds} is not null)`,
+    ),
+  ],
+);
+
+// The SOP's handoff fields that have no other home. See src/lib/handoff.ts for all eleven.
+// For the lists, null means "not asked" and an empty list means "none".
+export const handoffs = pgTable("handoffs", {
+  projectId: projectRef().primaryKey(),
+  manuscriptStatus: manuscriptStatus("manuscript_status"),
+  manuscriptWordCount: integer("manuscript_word_count"),
+  manuscriptNotes: text("manuscript_notes"),
+  clientExpectations: text("client_expectations"),
+  promises: text("promises").array(),
+  futureRequirements: text("future_requirements").array(),
+  welcomeCallAt: timestamp("welcome_call_at", { withTimezone: true }),
+  status: handoffStatus("status").notNull().default("draft"),
+  confirmedById: uuid("confirmed_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+  confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+  ...timestamps,
+});
 
 // Append-only: a database trigger (see drizzle/ migrations) rejects update, delete and truncate.
 export const timelineEntries = pgTable(

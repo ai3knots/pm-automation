@@ -123,11 +123,53 @@ describe("package inclusions", () => {
       expect(project.revisionRounds).toBeNull();
       await updateProject(db, pm, project.id, { revisionRounds: 0, platforms: "KDP" });
       const status = await getProjectStatus(db, project.id, NOW);
-      expect(status.project).toMatchObject({ revisionRounds: 0, platforms: "KDP" });
+      expect(status.project).toMatchObject({
+        revisionPolicy: "limited",
+        revisionRounds: 0,
+        platforms: "KDP",
+      });
       const summaries = (await listTimeline(db, project.id)).map((e) => e.summary);
       expect(summaries).toContain(
-        'Revision rounds changed from none to 0; Platforms changed from none to "KDP"',
+        'Revision rule changed from none to A set number; Revision rounds changed from none to 0; Platforms changed from none to "KDP"',
       );
+    }));
+
+  it("records unlimited revisions, which carry no number", () =>
+    rolledBack(async (db) => {
+      const { pm, project } = await managedProject(db);
+      const edit = (values: object) => updateProject(db, pm, project.id, values);
+      await edit({ revisionRounds: 2 });
+      expect(await edit({ revisionPolicy: "unlimited" })).toMatchObject({
+        revisionPolicy: "unlimited",
+        revisionRounds: null,
+      });
+      await expect(edit({ revisionPolicy: "unlimited", revisionRounds: 2 })).rejects.toThrow(
+        /Only a set number/,
+      );
+      await expect(edit({ revisionPolicy: "limited" })).rejects.toThrow(/how many/);
+    }));
+});
+
+describe("deliverable names and types", () => {
+  it("tells deliverables of one type apart", () =>
+    rolledBack(async (db) => {
+      const { pm, project } = await managedProject(db);
+      for (const type of ["proofreading", "formatting", "illustrations"]) {
+        await add(db, pm, project.id, { type });
+      }
+      await add(db, pm, project.id, { type: "other", name: "Copyright registration" });
+      await add(db, pm, project.id, { type: "illustrations", name: "Chapter art" });
+      const summaries = (await listTimeline(db, project.id)).map((e) => e.summary).join("\n");
+      expect(summaries).toContain("Copyright registration v1 added");
+      expect(summaries).toContain("Illustrations: Chapter art v1 added");
+    }));
+
+  it("requires a name for other", () =>
+    rolledBack(async (db) => {
+      const { pm, project } = await managedProject(db);
+      await expect(add(db, pm, project.id, { type: "other" })).rejects.toThrow(/name/);
+      const { id } = await add(db, pm, project.id, { type: "other", name: "ISBN" });
+      await expect(updateDeliverable(db, pm, id, { name: "" })).rejects.toThrow(/name/);
     }));
 });
 

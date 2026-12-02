@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { FormError, SelectField, TextField } from "@/components/form-fields";
+import { SensitiveWarning } from "@/components/sensitive-warning";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import type { StaffDto, TaskDto } from "@/lib/domain";
@@ -73,6 +74,7 @@ export function TaskForm({
         )}
         <TextField label="Task due date" type="date" {...field("dueDate")} />
       </div>
+      <SensitiveWarning />
       <FormError error={save.error ?? staff.error} />
       <Button type="submit" className="justify-self-start" disabled={save.isPending}>
         {save.isPending ? "Saving…" : task ? "Save changes" : "Add task"}

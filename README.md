@@ -1,6 +1,8 @@
 # PM CRM
 
-Client and project record for project and account managers. Scope is defined in [docs/step-1-record.md](docs/step-1-record.md) (the core record) and [docs/step-2-daily-work.md](docs/step-2-daily-work.md) (daily work). The files in `draft/` are exploratory, not requirements.
+Client and project record for project and account managers.
+
+The `docs/` and `draft/` folders hold confidential source material and scope notes. They are kept locally and **never committed**.
 
 **Stack:** TypeScript, Next.js (App Router), PostgreSQL, Drizzle ORM, Better Auth, TanStack Query, Tailwind CSS, shadcn/ui and Magic UI.
 
@@ -40,6 +42,12 @@ On Windows, `createdb` is in `C:\Program Files\PostgreSQL\16\bin`. pgAdmin can c
 - Project status (`/api/projects/[id]/status`) must stay safe to read to a client: no internal next steps, tasks or internal timeline entries.
 - Every signed-in staff member can view and edit all clients and projects. Only admins manage staff.
 - Pages call `requireStaff()` and API routes use `route()`. Every new page or route must do the same.
+
+## Sensitive data
+
+- Never add columns or brief fields for account passwords, dates of birth, home addresses or ID or payment details.
+- The timeline cannot be edited or deleted. Put client-supplied content on it only if it must be kept for good.
+- Plan terms and list prices are in `src/lib/catalog.ts`. A purchase copies them, so later edits do not change past sales.
 
 ## Layout
 

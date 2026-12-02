@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { FormError, TextField } from "@/components/form-fields";
+import { SensitiveWarning } from "@/components/sensitive-warning";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import type { ClientDto } from "@/lib/domain";
@@ -55,6 +56,7 @@ export function ClientForm({ client, onSaved }: { client?: ClientDto; onSaved?: 
       <TextField label="Phone" type="tel" {...field("phone")} />
       <TextField label="Preferred channel" {...field("preferredChannel")} />
       <TextField label="Time zone" placeholder="America/Chicago" {...field("timeZone")} />
+      <SensitiveWarning />
       <FormError error={save.error} />
       <div className="flex items-center gap-3">
         <Button type="submit" disabled={save.isPending}>
