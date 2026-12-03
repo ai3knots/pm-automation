@@ -16,6 +16,7 @@ import {
   TASK_STATUSES,
   WAITING_ON,
 } from "../lib/domain";
+import { CHECKPOINTS, CONCERN_SEVERITIES, CONCERN_STATUSES, HEALTH_RATINGS } from "../lib/health";
 import { AppError } from "./errors";
 
 const requiredText = (label: string) =>
@@ -261,3 +262,25 @@ export function parseId(id: string) {
   if (!z.uuid().safeParse(id).success) throw new AppError(404, "Not found");
   return id;
 }
+
+export const concernCreate = z.strictObject({
+  summary: reason("Say what the concern is"),
+  severity: z.enum(CONCERN_SEVERITIES, "Say how serious it is"),
+  // Left out means the project's PM.
+  ownerId: optionalId,
+});
+// Either edit an open concern, resolve it, or reopen it.
+export const concernUpdate = z
+  .strictObject({
+    summary: reason("Say what the concern is"),
+    severity: z.enum(CONCERN_SEVERITIES, "Say how serious it is"),
+    ownerId: z.uuid().nullable(),
+    status: z.enum(CONCERN_STATUSES),
+    resolution: reason("Say how it was resolved"),
+  })
+  .partial();
+export const healthRecord = z.strictObject({
+  rating: z.enum(HEALTH_RATINGS, "Choose a rating"),
+  reason: reason("Say what the rating is based on"),
+  checkpoint: z.enum(CHECKPOINTS).nullable().optional(),
+});

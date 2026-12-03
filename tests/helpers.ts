@@ -10,7 +10,7 @@ import { createDb, createPool, type Db } from "../src/db/client";
 import { COVER_CHECKS, type StaffRole } from "../src/lib/domain";
 import { createClient } from "../src/server/clients";
 import { getDeliverable } from "../src/server/deliverables";
-import { createProject } from "../src/server/projects";
+import { createProject, updateProject } from "../src/server/projects";
 import { reviewDeliverable } from "../src/server/reviews";
 import { insertStaff } from "../src/server/staff";
 
@@ -70,4 +70,11 @@ export async function addProject(db: Db, bookTitle = "Test Book") {
   const client = await createClient(db, { name: "Test Client" });
   const project = await createProject(db, pm, { clientId: client.id, bookTitle });
   return { pm, client, project };
+}
+
+/** A project whose PM is the person who created it. */
+export async function addManagedProject(db: Db, bookTitle = "Test Book") {
+  const added = await addProject(db, bookTitle);
+  const project = await updateProject(db, added.pm, added.project.id, { pmId: added.pm.id });
+  return { ...added, project };
 }

@@ -5,7 +5,7 @@ import type { MyWorkDto, ReviewQueueItem, RoundSummary } from "./domain";
 
 export type QueueItem = {
   key: string;
-  kind: "deliverable" | "task";
+  kind: "deliverable" | "task" | "concern";
   id: string;
   projectId: string;
   bookTitle: string;
@@ -21,8 +21,9 @@ export type QueueItem = {
   who: string | null;
 };
 
-/** Smaller comes first: late, then today, then reviews, then allowances. */
+/** Smaller comes first: concerns, late work, today, reviews, then allowances. */
 function rank(item: QueueItem) {
+  if (item.kind === "concern") return -1;
   if (item.overdue) return 0;
   if (item.dueToday) return 1;
   if (item.review === "awaiting_review") return 2;
@@ -30,7 +31,13 @@ function rank(item: QueueItem) {
   return 4;
 }
 
-export function needsYou({ attention, reviews, overAllowance, today }: MyWorkDto): QueueItem[] {
+export function needsYou({
+  concerns,
+  attention,
+  reviews,
+  overAllowance,
+  today,
+}: MyWorkDto): QueueItem[] {
   const items = new Map<string, QueueItem>();
   type Basics = Pick<QueueItem, "kind" | "id" | "projectId" | "bookTitle" | "title">;
   const entry = (basics: Basics) => {
@@ -55,6 +62,9 @@ export function needsYou({ attention, reviews, overAllowance, today }: MyWorkDto
     item.dueToday = dueDate === today;
   };
 
+  for (const { id, projectId, bookTitle, summary, ownerName } of concerns) {
+    entry({ kind: "concern", id, projectId, bookTitle, title: summary }).who = ownerName;
+  }
   for (const { kind, id, projectId, bookTitle, title, dueDate, who } of attention) {
     const item = entry({ kind, id, projectId, bookTitle, title });
     dated(item, dueDate);

@@ -3,7 +3,15 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { FormError, SelectField, SubmitButton, TextField } from "@/components/form-fields";
+import {
+  FormError,
+  SelectField,
+  SubmitButton,
+  TextAreaField,
+  TextField,
+} from "@/components/form-fields";
+import { PitchReasons, useHealth } from "@/components/health/pitch-banner";
+import { SensitiveWarning } from "@/components/sensitive-warning";
 import { FieldGroup } from "@/components/ui/field";
 import { api } from "@/lib/api";
 import { PLAN_CATALOG, PLAN_CODES, type PlanCode } from "@/lib/catalog";
@@ -23,11 +31,14 @@ export function AddPlanForm({
   onSaved: () => void;
 }) {
   const queryClient = useQueryClient();
+  const blocks = useHealth(projectId).data?.pitchBlocks ?? [];
+  const onHold = blocks.length > 0;
   const [values, setValues] = useState({
     planCode: "",
     includedWithId: "",
     price: "",
     startsOn: "",
+    blockedReason: "",
   });
   const plan = values.planCode ? PLAN_CATALOG[values.planCode as PlanCode] : null;
   // Active purchases that may include the chosen plan at no charge.
@@ -45,9 +56,12 @@ export function AddPlanForm({
           includedWithId: values.includedWithId || undefined,
           agreedPriceCents: values.includedWithId ? undefined : parseDollars(values.price),
           startsOn: values.startsOn || null,
+          blockedReason: onHold ? values.blockedReason : undefined,
         },
       }),
     meta: { success: "Plan added" },
+    // The refusal may be a hold put on since this form opened.
+    onError: () => queryClient.invalidateQueries({ queryKey: ["projects", projectId, "health"] }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["projects"] });
       onSaved();
@@ -122,6 +136,22 @@ export function AddPlanForm({
           />
         )}
         <TextField label="Start date" type="date" value={values.startsOn} onChange={set("startsOn")} />
+        {onHold && (
+          <>
+            <div className="flex flex-col gap-1 rounded-lg border border-destructive/30 bg-alert-surface p-3 text-sm text-destructive">
+              <p className="font-semibold">Offering this client extra services is on hold</p>
+              <PitchReasons blocks={blocks} />
+            </div>
+            <SensitiveWarning />
+            <TextAreaField
+              label="Why record this purchase now?"
+              required
+              maxLength={1000}
+              value={values.blockedReason}
+              onChange={set("blockedReason")}
+            />
+          </>
+        )}
         <FormError error={save.error} />
         <SubmitButton pending={save.isPending} disabled={!plan}>
           Add to project

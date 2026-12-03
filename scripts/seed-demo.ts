@@ -2,8 +2,9 @@
 //
 //   npm run db:seed:demo -- [--dry-run] [--owner you@example.com]
 //
-// It only adds, all or nothing, and does nothing the second time. The timeline
-// cannot be deleted, so to remove the demo data you restore or rebuild the database.
+// It only adds, all or nothing, and does nothing the second time, except to give
+// older demo data the examples added since. The timeline cannot be deleted, so to
+// remove the demo data you restore or rebuild the database.
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { parseArgs } from "node:util";
@@ -16,7 +17,7 @@ import { needsYou } from "../src/lib/queue";
 import { listBoardDeliverables, listBoardProjects } from "../src/server/boards";
 import { getMyWork } from "../src/server/my-work";
 import { findStaffByEmail, listStaff } from "../src/server/staff";
-import { DEMO_STAFF, requireLocalDatabase, seedDemo } from "./demo-data";
+import { DEMO_STAFF, requireLocalDatabase, seedDemo, seedDemoHealth } from "./demo-data";
 
 if (existsSync(".env.local")) process.loadEnvFile(".env.local");
 
@@ -64,10 +65,12 @@ async function main() {
     const db = createDb(pool);
     const owner = await findOwner(db, values.owner);
     let added = false;
+    let toppedUp = false;
     let report = "";
     try {
       await db.transaction(async (tx) => {
         added = await seedDemo(tx, owner, password);
+        toppedUp = !added && (await seedDemoHealth(tx, owner));
         report = await summary(tx, owner);
         if (values["dry-run"]) tx.rollback();
       });
@@ -75,13 +78,17 @@ async function main() {
       if (!(error instanceof TransactionRollbackError)) throw error;
     }
 
-    if (!added) {
+    if (!added && !toppedUp) {
       console.log(`The demo data is already in ${target}. Nothing was changed.`);
       return;
     }
     console.log(report);
     if (values["dry-run"]) {
       console.log(`\nDry run: nothing was saved to ${target}.`);
+      return;
+    }
+    if (toppedUp) {
+      console.log(`\nHealth ratings, concerns and cleared promises added to the demo books in ${target}.`);
       return;
     }
     console.log(`\nDemo data added to ${target}.`);

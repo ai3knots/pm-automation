@@ -22,6 +22,7 @@ import type { HandoffFieldKey } from "@/lib/handoff";
 import type { HandoffDto, PlanDto } from "@/lib/intake-types";
 
 import { HandoffForm, salesId } from "./handoff-form";
+import { SpokenPromises } from "./spoken-promises";
 
 const subscribe = () => () => {};
 /** False while rendering on the server, true in the browser. */
@@ -41,6 +42,8 @@ function jumpTo(key: HandoffFieldKey) {
 
 export function HandoffView(props: {
   timeZone: string;
+  /** Whether this person may clear promises for a voice agent. */
+  canClear: boolean;
   initialProject: ProjectDto;
   initialClient: ClientDto;
   initialPlans: PlanDto[];
@@ -194,6 +197,8 @@ export function HandoffView(props: {
         {/* Rendered in the browser only, because the call time is shown in its time zone. */}
         {inBrowser ? <HandoffForm handoff={handoff.data} /> : <Skeleton className="h-96" />}
       </Section>
+
+      <SpokenPromises handoff={handoff.data} canClear={props.canClear} />
     </div>
   );
 }

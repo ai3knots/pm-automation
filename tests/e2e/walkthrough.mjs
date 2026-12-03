@@ -607,6 +607,77 @@ try {
   await line(/^Promises Made.*Cover concept within 7 days/).waitFor();
   check("changing a confirmed handoff reopens it", await confirmButton.isEnabled());
 
+  // ---- Client health, the hold on offering services, and the voice agent's view ----
+  const cleared = page.getByRole("region", { name: "Promises a voice agent may repeat" });
+  const promise = cleared.getByRole("checkbox", { name: "Cover concept within 7 days" });
+  await promise.click();
+  await saving(() => cleared.getByRole("button", { name: "Save cleared promises" }).click());
+  await page.reload();
+  await page.waitForLoadState("networkidle");
+  check("a sale promise is cleared for a voice agent, and stays cleared", await promise.isChecked());
+
+  await tabs.getByRole("link", { name: "Overview" }).click();
+  const health = page.getByRole("region", { name: "Client health" });
+  await health.getByText("Health: not rated").waitFor();
+  check("a book nobody has rated is not shown as healthy", true);
+  await health.getByRole("button", { name: "Raise a concern" }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.getByLabel("What is the concern?").fill("Unhappy about the dates");
+  await told(dialog, "Major");
+  await choose(dialog, "Who deals with it", "Test Admin");
+  await dialog.getByRole("button", { name: "Raise concern" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await health.getByText("Health: red").waitFor();
+  const onHold = page.getByRole("note").filter({ hasText: "Do not offer Walkthrough Client extra services" });
+  await onHold.waitFor();
+  check("a major concern turns the book red and puts offering services on hold", true);
+  await page.screenshot({ path: `${shots}/health.png`, fullPage: true });
+
+  await page.getByRole("region", { name: "Voice agent" }).getByRole("button", { name: "Preview" }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.getByText("Cover concept within 7 days").waitFor();
+  const heard = await dialog.innerText();
+  check("the voice agent preview asks for a person, and has no concern or price in it",
+    heard.includes("hand the call to a person") && !heard.includes("Unhappy about the dates") && !heard.includes("$"));
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+
+  await tabs.getByRole("link", { name: "Plans" }).click();
+  await page.waitForURL("**/plans");
+  await onHold.waitFor();
+  await addPlan("Kickstarter Publishing Plan", async () => {});
+  await dialog.getByLabel("Why record this purchase now?").waitFor();
+  const unexplained = await context.request.post(`${base}/api/projects/${endId}/plans`, {
+    headers: { origin: base }, data: { planCode: "publishing_kickstarter" },
+  });
+  check("a purchase during the hold needs a written reason", unexplained.status() === 409, unexplained.status());
+  await discard(dialog);
+
+  await go("My work");
+  await rowWith(page.getByRole("region", { name: "Needs you" }), "Unhappy about the dates", "Major concern").waitFor();
+  check("a major concern is waiting for whoever deals with it", true);
+  await go("Projects");
+  await rowWith(page.getByRole("main"), "End To End Book", "Health: red").waitFor();
+  check("the project list shows health", true);
+
+  await page.goto(`${base}/projects/${endId}`);
+  await page.waitForLoadState("networkidle");
+  await health.getByRole("button", { name: "Resolve", exact: true }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.getByLabel("How was it resolved?").fill("New dates agreed");
+  await dialog.getByRole("button", { name: "Mark resolved" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await onHold.waitFor({ state: "detached" });
+  await health.getByRole("button", { name: "Rate", exact: true }).click();
+  dialog = page.getByRole("dialog");
+  await told(dialog, "Green");
+  await dialog.getByLabel("What is it based on?").fill("Happy again");
+  await choose(dialog, "Checkpoint", "After the welcome call");
+  await dialog.getByRole("button", { name: "Record rating" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await health.getByText("Health: green").waitFor();
+  check("resolving the concern lifts the hold, and the book can be rated", true);
+
   // ---- Version history ----
   await tabs.getByRole("link", { name: "Overview" }).click();
   await page.getByRole("button", { name: "Add deliverable" }).click();

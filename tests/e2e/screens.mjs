@@ -120,10 +120,16 @@ try {
     );
     await post(`/deliverables/${withClient.id}/review`, { action, version: 1, ...(action === "approve" ? { checks } : {}) });
   }
+  // A book in trouble: the hold banner, a long concern and a cleared promise.
+  await post(`/projects/${book.id}/health`, { rating: "yellow", reason: long });
+  await post(`/projects/${book.id}/concerns`, { summary: long, severity: "major" });
   const at = (d) => `/projects/${book.id}/deliverables/${d.id}`;
   await capture(["long-text-deliverable", at(toReview)]);
   await capture(["long-text-overview", `/projects/${book.id}`]);
   await capture(["long-text-my-work", "/my-work"]);
+  await capture(["on-hold-plans", `/projects/${book.id}/plans`]);
+  await capture(["on-hold-handoff", `/projects/${book.id}/handoff`]);
+  await capture(["health-on-list", "/projects"]);
 
   const project = `/projects/${book.id}`;
   await opened("new-project", "/projects", () => press("New project"));
@@ -142,6 +148,10 @@ try {
   await opened("brief-status", `${project}/briefs`, () => press("Status"));
   await opened("brief-fill", `${project}/briefs`, () => press("Copy from cover brief"));
   await opened("handoff-edit-client", `${project}/handoff`, () => press("Edit"));
+  await opened("raise-concern", project, () => press("Raise a concern"));
+  await opened("resolve-concern", project, () => press("Resolve"));
+  await opened("rate-health", project, () => press("Rate"));
+  await opened("agent-preview", project, () => press("Preview"));
   await opened("new-client", "/clients", () => press("New client"));
   await opened("discard", "/clients", async () => {
     await press("New client");

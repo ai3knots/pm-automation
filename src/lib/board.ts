@@ -8,6 +8,7 @@ import {
   type ProjectDto,
   type StaffDeliverableDto,
 } from "./domain";
+import type { ProjectHealthSummary } from "./health";
 
 export type BoardProjectDto = {
   project: ProjectDto;
@@ -16,6 +17,7 @@ export type BoardProjectDto = {
   /** How many deliverables someone is waiting on. */
   waiting: number;
   overdue: number;
+  health: ProjectHealthSummary;
 };
 
 export type BoardDeliverableDto = {

@@ -1,7 +1,10 @@
 // Made-up data for trying out every screen. Everything goes through the same
 // services as the app, so histories, rounds and timelines obey the same rules.
 // All people, books and addresses here are invented.
+import { inArray } from "drizzle-orm";
+
 import type { Db } from "../src/db/client";
+import { concerns, healthEvents } from "../src/db/schema";
 import { dateIn } from "../src/lib/dates";
 import { COVER_CHECKS, type CoverChecks, type StaffDto } from "../src/lib/domain";
 import { saveBookDetails } from "../src/server/book-details";
@@ -14,9 +17,10 @@ import {
   setDeliverableArchived,
   updateDeliverable,
 } from "../src/server/deliverables";
-import { confirmHandoff, saveHandoff } from "../src/server/handoff";
+import { approveSpokenPromises, confirmHandoff, getHandoff, saveHandoff } from "../src/server/handoff";
+import { raiseConcern, recordHealth, updateConcern } from "../src/server/health";
 import { addPlan, updatePlan } from "../src/server/plans";
-import { createProject, updateProject } from "../src/server/projects";
+import { createProject, listProjects, updateProject } from "../src/server/projects";
 import { reviewDeliverable } from "../src/server/reviews";
 import {
   addRevisionItem,
@@ -822,7 +826,86 @@ async function build(db: Db, you: StaffDto, password: string) {
   await updatePlan(db, marcus, boatsPlan.id, { status: "cancelled" });
   await updateProject(db, you, boats.id, { state: "cancelled" });
 
+  await seedDemoHealth(db, you);
   await updateStaff(db, you, sam.id, { isActive: false });
+}
+
+/**
+ * Health ratings, concerns and cleared promises on the demo books. Separate, so
+ * that demo data added before these existed can be given them. Returns false,
+ * having done nothing, if there are no demo books or they already have some.
+ */
+export async function seedDemoHealth(db: Db, you: StaffDto) {
+  return db.transaction(async (tx) => {
+    const dana = await findStaffByEmail(tx, DEMO_STAFF.dana.email);
+    const marcus = await findStaffByEmail(tx, DEMO_STAFF.marcus.email);
+    if (!dana?.isActive || !marcus?.isActive) return false;
+
+    const projects = await listProjects(tx);
+    const book = (title: string) => projects.find((p) => p.bookTitle === title);
+    const mornings = book("A Field Guide to Quiet Mornings");
+    const harbor = book("The Clockwork Harbor");
+    const banyan = book("Beneath the Banyan");
+    const cookbook = book("Northern Table: A Winter Cookbook");
+    const ids = [mornings, harbor, banyan, cookbook].flatMap((p) => p?.id ?? []);
+    if (ids.length === 0) return false;
+    const rated = await tx
+      .select({ id: healthEvents.id })
+      .from(healthEvents)
+      .where(inArray(healthEvents.projectId, ids));
+    const raised = await tx
+      .select({ id: concerns.id })
+      .from(concerns)
+      .where(inArray(concerns.projectId, ids));
+    if (rated.length + raised.length > 0) return false;
+
+    // A complaint: this book turns Red, and nothing more is offered to the client.
+    if (mornings) {
+      await recordHealth(tx, dana, mornings.id, {
+        rating: "yellow",
+        checkpoint: "cover_approval",
+        reason: "A third cover direction was asked for, and replies have slowed.",
+      });
+      await raiseConcern(tx, you, mornings.id, {
+        summary: "Unhappy that a third cover direction may be charged for.",
+        severity: "major",
+        ownerId: dana.id,
+      });
+    }
+    if (harbor) {
+      await raiseConcern(tx, you, harbor.id, {
+        summary: "Worried the illustrator’s hours will push the map back.",
+        severity: "minor",
+      });
+    }
+    if (banyan) {
+      await recordHealth(tx, marcus, banyan.id, {
+        rating: "green",
+        checkpoint: "welcome_call",
+        reason: "Warm welcome call, and clear about the order of work.",
+      });
+      const { details } = await getHandoff(tx, banyan.id);
+      if (details?.promises?.length) {
+        await approveSpokenPromises(tx, you, banyan.id, { promises: details.promises });
+      }
+    }
+    if (cookbook) {
+      const health = await raiseConcern(tx, marcus, cookbook.id, {
+        summary: "Asked twice when the trailer script would arrive.",
+        severity: "minor",
+      });
+      await updateConcern(tx, marcus, health.concerns[0].id, {
+        status: "resolved",
+        resolution: "Sent the script, with a date for the next draft.",
+      });
+      await recordHealth(tx, marcus, cookbook.id, {
+        rating: "green",
+        checkpoint: "before_publishing",
+        reason: "Pleased with the cover and interior.",
+      });
+    }
+    return true;
+  });
 }
 
 /** The demo data is for a developer's own machine, and cannot be taken out again. */

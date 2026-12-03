@@ -16,9 +16,9 @@ import type { QueueItem } from "@/lib/queue";
 
 /** The page where this can be dealt with. */
 const placeOf = (item: QueueItem) =>
-  item.kind === "task"
-    ? `/projects/${item.projectId}`
-    : `/projects/${item.projectId}/deliverables/${item.id}`;
+  item.kind === "deliverable"
+    ? `/projects/${item.projectId}/deliverables/${item.id}`
+    : `/projects/${item.projectId}`;
 
 const actionOf = (item: QueueItem) =>
   item.review === "awaiting_review" ? "Review" : item.review ? "Open to send" : "Open";
@@ -30,6 +30,7 @@ function Row({ item }: { item: QueueItem }) {
       <div className="flex min-w-0 grow basis-72 flex-col gap-1.5">
         <div className="flex flex-wrap items-center gap-2">
           {item.kind === "task" && <Badge variant="secondary">Task</Badge>}
+          {item.kind === "concern" && <ProblemBadge>Major concern</ProblemBadge>}
           {item.review && <ReviewStateBadge state={item.review} />}
           {item.rounds && (
             <ProblemBadge>Over allowance: {describeRounds(item.rounds)}</ProblemBadge>
@@ -67,7 +68,10 @@ function Row({ item }: { item: QueueItem }) {
 
 export function NeedsYou({ items }: { items: QueueItem[] }) {
   return (
-    <Section title="Needs you" description="Late work first, then today, reviews and allowances.">
+    <Section
+      title="Needs you"
+      description="Major concerns first, then late work, today, reviews and allowances."
+    >
       {items.length === 0 ? (
         <EmptyState
           icon={PartyPopper}

@@ -12,15 +12,10 @@ import { businessTimeZone } from "./time-zone";
 
 const RECENT_ENTRIES = 5;
 
-export async function getProjectStatus(
-  db: Db,
-  projectId: string,
-  now = new Date(),
-): Promise<ProjectStatusDto> {
-  const project = await getProject(db, projectId);
+/** The newest entries marked safe to repeat to the client, leaving out corrected ones. */
+export async function listClientSafeEntries(db: Db, projectId: string) {
   const correction = alias(timelineEntries, "correction");
-
-  const recent = await db
+  const entries = await db
     .select({
       id: timelineEntries.id,
       occurredAt: timelineEntries.occurredAt,
@@ -30,7 +25,7 @@ export async function getProjectStatus(
     .from(timelineEntries)
     .where(
       and(
-        eq(timelineEntries.projectId, project.id),
+        eq(timelineEntries.projectId, projectId),
         eq(timelineEntries.clientSafe, true),
         // A corrected entry is out of date, even if the correction is internal.
         notExists(
@@ -43,6 +38,16 @@ export async function getProjectStatus(
     )
     .orderBy(desc(timelineEntries.occurredAt), desc(timelineEntries.recordedAt))
     .limit(RECENT_ENTRIES);
+  return entries.map((e) => ({ ...e, occurredAt: e.occurredAt.toISOString() }));
+}
+
+export async function getProjectStatus(
+  db: Db,
+  projectId: string,
+  now = new Date(),
+): Promise<ProjectStatusDto> {
+  const project = await getProject(db, projectId);
+  const recent = await listClientSafeEntries(db, project.id);
 
   // The latest of any change to the project, its deliverables or its timeline.
   const {
@@ -77,7 +82,7 @@ export async function getProjectStatus(
     plans,
     deliverables: current.map(clientSafe),
     bottleneck: bottleneck ? clientSafe(bottleneck) : null,
-    recentClientSafeEntries: recent.map((e) => ({ ...e, occurredAt: e.occurredAt.toISOString() })),
+    recentClientSafeEntries: recent,
     lastUpdatedAt: lastUpdatedAt.toISOString(),
     timeZone: businessTimeZone(),
   };

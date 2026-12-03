@@ -18,6 +18,13 @@ import {
 
 import { PLAN_CATEGORIES, PLAN_CODES, PURCHASE_STATUSES } from "../lib/catalog";
 import {
+  CHECKPOINTS,
+  CONCERN_SEVERITIES,
+  CONCERN_SOURCES,
+  CONCERN_STATUSES,
+  HEALTH_RATINGS,
+} from "../lib/health";
+import {
   BOOK_CATEGORIES,
   BOOK_FORMATS,
   BRIEF_STATUSES,
@@ -87,10 +94,23 @@ export const planCategory = pgEnum("plan_category", PLAN_CATEGORIES);
 export const purchaseStatus = pgEnum("purchase_status", PURCHASE_STATUSES);
 export const manuscriptStatus = pgEnum("manuscript_status", MANUSCRIPT_STATUSES);
 export const handoffStatus = pgEnum("handoff_status", HANDOFF_STATUSES);
+export const healthRating = pgEnum("health_rating", HEALTH_RATINGS);
+export const healthCheckpoint = pgEnum("health_checkpoint", CHECKPOINTS);
+export const concernSeverity = pgEnum("concern_severity", CONCERN_SEVERITIES);
+export const concernStatus = pgEnum("concern_status", CONCERN_STATUSES);
+export const concernSource = pgEnum("concern_source", CONCERN_SOURCES);
 
 /** One changed field, kept so an earlier value (such as a due date) is never lost. */
 export type RecordChange = {
-  entity: "project" | "deliverable" | "version" | "revision" | "task" | "plan" | "handoff";
+  entity:
+    | "project"
+    | "deliverable"
+    | "version"
+    | "revision"
+    | "task"
+    | "plan"
+    | "handoff"
+    | "concern";
   entityId: string;
   field: string;
   from: string | number | null;
@@ -476,11 +496,67 @@ export const handoffs = pgTable("handoffs", {
   promises: text("promises").array(),
   futureRequirements: text("future_requirements").array(),
   welcomeCallAt: timestamp("welcome_call_at", { withTimezone: true }),
+  // The promises a PM has cleared a voice agent to repeat, worded as above.
+  // Any change to the handoff clears them.
+  spokenPromises: text("spoken_promises").array(),
   status: handoffStatus("status").notNull().default("draft"),
   confirmedById: uuid("confirmed_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
   confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
   ...timestamps,
 });
+
+// Something the client is unhappy or worried about. Staff only.
+export const concerns = pgTable(
+  "concerns",
+  {
+    id: id(),
+    projectId: projectRef(),
+    summary: text("summary").notNull(),
+    severity: concernSeverity("severity").notNull(),
+    status: concernStatus("status").notNull().default("open"),
+    source: concernSource("source").notNull().default("staff"),
+    // Null when a voice agent raised it.
+    raisedById: uuid("raised_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    // Who is dealing with it.
+    ownerId: uuid("owner_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    resolution: text("resolution"),
+    resolvedById: uuid("resolved_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [
+    index("concerns_project_status_idx").on(t.projectId, t.status),
+    check("concerns_summary_present", sql`length(trim(${t.summary})) > 0`),
+    check("concerns_staff_raiser", sql`(${t.source} = 'staff') = (${t.raisedById} is not null)`),
+    // Resolved means someone said how, and who.
+    check(
+      "concerns_resolution_matches_status",
+      sql`(${t.status} = 'resolved') = (${t.resolvedAt} is not null and ${t.resolvedById} is not null and ${t.resolution} is not null)`,
+    ),
+  ],
+);
+
+// How satisfied the client was, as someone judged it. Append-only: a database
+// trigger rejects update, delete and truncate. A change of mind is a new entry.
+export const healthEvents = pgTable(
+  "health_events",
+  {
+    id: id(),
+    sequence: integer("sequence").generatedAlwaysAsIdentity(),
+    projectId: projectRef(),
+    rating: healthRating("rating").notNull(),
+    reason: text("reason").notNull(),
+    checkpoint: healthCheckpoint("checkpoint"),
+    recordedById: uuid("recorded_by_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("health_events_project_idx").on(t.projectId, t.sequence),
+    check("health_events_reason_present", sql`length(trim(${t.reason})) > 0`),
+  ],
+);
 
 // Append-only: a database trigger (see drizzle/ migrations) rejects update, delete and truncate.
 export const timelineEntries = pgTable(

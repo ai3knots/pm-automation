@@ -7,7 +7,7 @@ import { toast } from "sonner";
 
 import { DueDate } from "@/components/due-date";
 import { CheckField, FormError } from "@/components/form-fields";
-import { ProjectStateBadge } from "@/components/status";
+import { HealthBadge, ProjectStateBadge } from "@/components/status";
 import { WaitingOn } from "@/components/waiting-on";
 import { api } from "@/lib/api";
 import type { BoardProjectDto } from "@/lib/board";
@@ -25,7 +25,7 @@ const COLUMNS: Column<ProjectStage>[] = PROJECT_STAGES.map((stage) => ({
 type Change = { id: string; title: string; from: ProjectStage; to: ProjectStage; undo?: boolean };
 
 function Card({ card }: { card: BoardProjectDto }) {
-  const { project, bottleneck, waiting } = card;
+  const { project, bottleneck, waiting, health } = card;
   return (
     <>
       <div className="flex flex-col gap-0.5">
@@ -38,6 +38,7 @@ function Card({ card }: { card: BoardProjectDto }) {
         <span className="text-xs wrap-anywhere text-muted-foreground">{project.clientName}</span>
       </div>
       {project.state !== "active" && <ProjectStateBadge state={project.state} />}
+      {health.rating && <HealthBadge rating={health.rating} />}
       {bottleneck ? (
         <div className="flex flex-col gap-1.5 border-t pt-2">
           <Link

@@ -7,6 +7,7 @@ const today = "2026-12-02";
 const book = { projectId: "p", bookTitle: "Book" };
 const rounds: RoundSummary = { used: 1, policy: "limited", allowed: 0, source: "Plan", over: 1 };
 const empty: MyWorkDto = {
+  concerns: [],
   attention: [],
   reviews: [],
   overAllowance: [],
@@ -45,6 +46,18 @@ describe("what needs this person now", () => {
       overAllowance: [{ ...book, deliverableId: "over", title: "Over", rounds }],
     });
     expect(list.map((item) => item.id)).toEqual(["late", "today", "review", "send", "over"]);
+  });
+
+  it("puts a major concern ahead of everything else", () => {
+    const list = needsYou({
+      ...empty,
+      attention: [
+        { ...book, kind: "deliverable", id: "late", title: "Late", who: null, dueDate: "2026-11-20", overdue: true },
+      ],
+      concerns: [{ ...book, id: "c", summary: "Unhappy about the dates", ownerName: "Ana" }],
+    });
+    expect(list.map((item) => item.id)).toEqual(["c", "late"]);
+    expect(list[0]).toMatchObject({ kind: "concern", title: "Unhappy about the dates", who: "Ana" });
   });
 
   it("marks a review as late from its own date", () => {

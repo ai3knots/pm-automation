@@ -2,7 +2,7 @@
 // states it is there to show.
 import { describe, expect, it } from "vitest";
 
-import { requireLocalDatabase, seedDemo } from "../scripts/demo-data";
+import { requireLocalDatabase, seedDemo, seedDemoHealth } from "../scripts/demo-data";
 import type { Db } from "../src/db/client";
 import { briefs } from "../src/db/schema";
 import { DELIVERABLE_STATUSES, PROJECT_STAGES, PROJECT_STATES } from "../src/lib/domain";
@@ -62,6 +62,10 @@ describe("demo data", () => {
         expect(queue.some((i) => i.review === "awaiting_review")).toBe(true);
         expect(queue.some((i) => i.review === "ready_to_send")).toBe(true);
         expect(queue.some((i) => i.rounds)).toBe(true);
+        expect(queue.some((i) => i.kind === "concern")).toBe(true);
+
+        const ratings = (await listBoardProjects(db, owner)).map((p) => p.health.rating);
+        for (const rating of ["green", "yellow", "red", null]) expect(ratings).toContain(rating);
 
         const mine = await listProjects(db, { mineFor: owner.id });
         expect(mine.length).toBeGreaterThan(0);
@@ -111,6 +115,7 @@ describe("demo data", () => {
         const owner = await seeded(db);
         const before = await listProjects(db);
         expect(await seedDemo(db, owner, password)).toBe(false);
+        expect(await seedDemoHealth(db, owner)).toBe(false);
         expect(await listProjects(db)).toHaveLength(before.length);
       }),
     slow,

@@ -2,13 +2,14 @@
 import { and, asc, eq, ne } from "drizzle-orm";
 
 import type { Db } from "../db/client";
-import { briefs, projectPlans, type RecordChange } from "../db/schema";
+import { briefs, projectPlans, projects, type RecordChange } from "../db/schema";
 import { PLAN_CATALOG } from "../lib/catalog";
 import { formatDate } from "../lib/dates";
 import { REVISION_POLICY_LABELS, type StaffDto } from "../lib/domain";
 import type { PackagePlanDto, PlanDto } from "../lib/intake-types";
 import { formatMoney as money } from "../lib/money";
 import { AppError } from "./errors";
+import { pitchBlocks } from "./health";
 import { planAdd, planUpdate } from "./intake-validation";
 import { revisionRule } from "./revisions";
 import { diff, recordChange, requireProject } from "./timeline";
@@ -66,6 +67,19 @@ export async function addPlan(db: Db, actor: StaffDto, projectId: string, input:
     const id = await requireProject(tx, projectId);
     let agreedPriceCents = values.agreedPriceCents ?? null;
 
+    // Not a hard stop: a purchase that has happened still has to be recorded.
+    const [{ clientId }] = await tx
+      .select({ clientId: projects.clientId })
+      .from(projects)
+      .where(eq(projects.id, id));
+    const onHold = (await pitchBlocks(tx, clientId)).length > 0;
+    if (onHold && !values.blockedReason) {
+      throw new AppError(
+        409,
+        "Do not offer this client extra services while their relationship needs attention. To record a purchase anyway, say why",
+      );
+    }
+
     if (values.includedWithId) {
       const [parent] = await tx
         .select()
@@ -115,7 +129,8 @@ export async function addPlan(db: Db, actor: StaffDto, projectId: string, input:
       tx,
       actor,
       id,
-      `Plan added: ${plan.name}; agreed price ${money(agreedPriceCents)}`,
+      `Plan added: ${plan.name}; agreed price ${money(agreedPriceCents)}` +
+        (onHold ? `. Recorded while offering services was on hold: ${values.blockedReason}` : ""),
     );
     return toDto(row);
   });

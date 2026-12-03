@@ -2,11 +2,13 @@
 // blue: ours, amber: the client's, green: finished) and the icon and words say
 // which step. Red is kept for problems.
 import {
+  CircleAlert,
   CircleCheck,
   CircleDashed,
   CircleSlash,
   Eye,
   type LucideIcon,
+  OctagonAlert,
   PauseCircle,
   PencilLine,
   RotateCcw,
@@ -24,6 +26,7 @@ import {
   type ReviewState,
   STATE_LABELS,
 } from "@/lib/domain";
+import { HEALTH_LABELS, type HealthRating } from "@/lib/health";
 import { BRIEF_STATUS_LABELS, type BriefStatus } from "@/lib/intake";
 
 export type Tone = "idle" | "ours" | "theirs" | "done" | "alert";
@@ -111,6 +114,19 @@ export const BriefStatusBadge = ({ status }: { status: BriefStatus }) =>
 
 export const PurchaseStatusBadge = ({ status }: { status: PurchaseStatus }) =>
   badge(PURCHASE_LOOK[status], PURCHASE_STATUS_LABELS[status]);
+
+// Health uses the same colours; the icon and the word carry it without them.
+const HEALTH_LOOK: Record<HealthRating, Look> = {
+  green: ["done", CircleCheck],
+  yellow: ["theirs", CircleAlert],
+  red: ["alert", OctagonAlert],
+};
+
+/** How the relationship stands. No rating is never shown as a good one. */
+export const HealthBadge = ({ rating }: { rating: HealthRating | null }) =>
+  rating
+    ? badge(HEALTH_LOOK[rating], `Health: ${HEALTH_LABELS[rating].toLowerCase()}`)
+    : badge(["idle", CircleDashed], "Health: not rated");
 
 export const ProblemBadge = ({ children }: { children: React.ReactNode }) => (
   <ToneBadge tone="alert" icon={TriangleAlert}>

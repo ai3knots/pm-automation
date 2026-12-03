@@ -42,7 +42,7 @@ On Windows, `createdb` is in `C:\Program Files\PostgreSQL\16\bin`. pgAdmin can c
 
 `npm run db:seed:demo` adds invented clients, projects and history covering the states the screens can show. Run it after creating your admin account; with several admins, name yourself with `-- --owner you@example.com`. It also creates demo PM and account manager sign-ins and prints their password once (or uses `DEMO_PASSWORD`).
 
-It only runs against a database on this machine, only adds, saves all or nothing, and does nothing the second time. `-- --dry-run` shows the counts without saving. The timeline cannot be deleted, so removing demo data means restoring or recreating the database. Due dates are set around the day you run it. The data is in `scripts/demo-data.ts`.
+It only runs against a database on this machine, only adds, saves all or nothing, and does nothing the second time, except that demo data added before client health existed is given its example ratings, concerns and cleared promises. `-- --dry-run` shows the counts without saving. The timeline cannot be deleted, so removing demo data means restoring or recreating the database. Due dates are set around the day you run it. The data is in `scripts/demo-data.ts`.
 
 ## Browser checks
 
@@ -64,6 +64,14 @@ The folder is on the same disk as the project, so copy it to another drive or ma
 - Project status (`/api/projects/[id]/status`) must stay safe to read to a client: no internal next steps, tasks or internal timeline entries.
 - Every signed-in staff member can view and edit all clients and projects. Only admins manage staff.
 - Pages call `requireStaff()` and API routes use `route()`. Every new page or route must do the same.
+
+## Client health and what a voice agent may know
+
+- Health is rated per book. An open major concern, or a Red rating, on any of a client’s books puts offering them extra services on hold; recording a purchase then needs a written reason. The rules are in `src/lib/health.ts` and `src/server/health.ts`. Ratings are append-only.
+- `src/server/agent/context.ts` builds the only view of a project a voice agent may have, field by field. Never build it from project status, and add a field only after deciding a client may hear it. Staff can read it from **Preview** on a project.
+- A plan’s inclusions are spoken only once listed in its `spokenInclusions` in `src/lib/catalog.ts`, copied exactly, after the business approves the wording. Sale promises are spoken only once the project’s PM or an admin clears them on the handoff.
+- `src/lib/screen.ts` holds back free text that reads like a password, ID or payment detail, date of birth, address, claim or price. It recognises common shapes only, so it is a backstop, not permission to type such things.
+- Revision round counts are left out unless `AGENT_SHARE_ROUND_COUNTS=true`.
 
 ## Sensitive data
 

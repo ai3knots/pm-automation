@@ -46,6 +46,11 @@ export type PlanDefinition = {
   complimentaryPlans: readonly PlanCode[];
   /** Staff-only cautions. Never shown or read to a client. */
   internalNotes: readonly string[];
+  /**
+   * The inclusion lines a voice agent may read out, each copied exactly from
+   * `inclusions`. Add a line only once the business has approved saying it.
+   */
+  spokenInclusions: readonly string[];
 };
 
 const dollars = (min: number, max = min) => ({ minCents: min * 100, maxCents: max * 100 });
@@ -123,6 +128,7 @@ export const PLAN_CATALOG: Record<PlanCode, PlanDefinition> = {
     suggestedBriefs: PUBLISHING_BRIEFS,
     complimentaryPlans: [],
     internalNotes: [],
+    spokenInclusions: [],
   },
   publishing_nationwide: {
     code: "publishing_nationwide",
@@ -140,6 +146,7 @@ export const PLAN_CATALOG: Record<PlanCode, PlanDefinition> = {
     suggestedBriefs: PUBLISHING_BRIEFS,
     complimentaryPlans: [],
     internalNotes: ["The proposal text differs from Kickstarter only in the premium ISBN."],
+    spokenInclusions: [],
   },
   publishing_kickstarter: {
     code: "publishing_kickstarter",
@@ -157,6 +164,7 @@ export const PLAN_CATALOG: Record<PlanCode, PlanDefinition> = {
     suggestedBriefs: PUBLISHING_BRIEFS,
     complimentaryPlans: [],
     internalNotes: [],
+    spokenInclusions: [],
   },
   ghostwriting_amazon: {
     code: "ghostwriting_amazon",
@@ -190,6 +198,7 @@ export const PLAN_CATALOG: Record<PlanCode, PlanDefinition> = {
     suggestedBriefs: ["cover_design", "formatting_publishing"],
     complimentaryPlans: [],
     internalNotes: ["The proposal promises an outline in 2 business days and chapters in 3-4."],
+    spokenInclusions: [],
   },
   marketing_gold_12m: {
     code: "marketing_gold_12m",
@@ -217,6 +226,7 @@ export const PLAN_CATALOG: Record<PlanCode, PlanDefinition> = {
       "The proposal cites press coverage on named news outlets. Do not repeat it unless evidenced.",
       "The proposal also offers a “Basic” publishing plan, which no publishing proposal defines.",
     ],
+    spokenInclusions: [],
   },
   marketing_silver_6m: {
     code: "marketing_silver_6m",
@@ -234,6 +244,7 @@ export const PLAN_CATALOG: Record<PlanCode, PlanDefinition> = {
     suggestedBriefs: [],
     complimentaryPlans: ["publishing_global", "publishing_nationwide", "publishing_kickstarter"],
     internalNotes: ["The proposal includes publishing at no charge without naming which plan."],
+    spokenInclusions: [],
   },
   marketing_starter: {
     code: "marketing_starter",
@@ -261,5 +272,6 @@ export const PLAN_CATALOG: Record<PlanCode, PlanDefinition> = {
     suggestedBriefs: PUBLISHING_BRIEFS,
     complimentaryPlans: [],
     internalNotes: [],
+    spokenInclusions: [],
   },
 };

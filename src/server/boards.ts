@@ -4,6 +4,7 @@ import type { Db } from "../db/client";
 import type { BoardDeliverableDto, BoardProjectDto } from "../lib/board";
 import type { StaffDto } from "../lib/domain";
 import { blockers, listDeliverables } from "./deliverables";
+import { healthSummaries } from "./health";
 import { getProject, listProjects } from "./projects";
 import { currentVersionEvents } from "./review-state";
 import { canReview } from "./reviews";
@@ -19,6 +20,10 @@ export async function listBoardProjects(
     db,
     projects.map((p) => p.id),
   );
+  const health = await healthSummaries(
+    db,
+    projects.map((p) => p.id),
+  );
   return projects
     .map((project) => {
       const own = deliverables.filter((d) => d.projectId === project.id);
@@ -28,6 +33,7 @@ export async function listBoardProjects(
         bottleneck: blocking[0] ?? null,
         waiting: blocking.length,
         overdue: own.filter((d) => d.overdue).length,
+        health: health.get(project.id)!,
       };
     })
     .sort(

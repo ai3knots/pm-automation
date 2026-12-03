@@ -1,0 +1,75 @@
+// A last check on free text before a voice agent may see it. It recognises common
+// shapes only, so it is a backstop: the real protection is that the agent's view
+// is built from a short list of fields (see src/server/agent/context.ts).
+
+export const SCREEN_REASONS = [
+  "credential",
+  "id_or_payment",
+  "birth_date",
+  "address",
+  "claim",
+  "price",
+] as const;
+export type ScreenReason = (typeof SCREEN_REASONS)[number];
+
+export const SCREEN_REASON_LABELS: Record<ScreenReason, string> = {
+  credential: "a password or login",
+  id_or_payment: "an ID or payment detail",
+  birth_date: "a date of birth",
+  address: "a home address",
+  claim: "a guarantee, sales or ranking claim",
+  price: "a price",
+};
+
+const PATTERNS: Record<ScreenReason, RegExp[]> = {
+  credential: [
+    /\b(pass ?words?|passwd|pwd|pass ?codes?|pass ?phrase|logins?|credentials|user ?names?)\b/i,
+    /\blog[ -]in (details|info|information)\b/i,
+    /\b(security (code|question|answer)|api[ -]?key|secret key|one[- ]time (code|password)|otp)\b/i,
+    /\bpin\b\s*(code|number)?\s*(is\b|:|=|\d)/i,
+  ],
+  id_or_payment: [
+    /\b(social security|ssn|passport|driver['’]?s licen[cs]e|national id|tax id)\b/i,
+    /\b(routing number|account number|bank account|iban|sort code|(credit|debit) card|card number|cvv|cvc)\b/i,
+    /\b\d{3}-\d{2}-\d{4}\b/,
+  ],
+  birth_date: [/\b(d\.?o\.?b\b|date of birth|birth ?date|birthday|born on)/i],
+  address: [
+    /\bhome address\b/i,
+    /\b\d{1,5}\s+(?:[A-Z][a-z]+\s+){1,3}(?:Street|Road|Avenue|Lane|Drive|Boulevard|Court|St|Rd|Ave|Blvd)\b/,
+  ],
+  claim: [
+    /\bguarantee(d|s|ing)?\b/i,
+    /\bbest[\s-]?sell(er|ers|ing)\b/i,
+    /(#\s?1\b|\bnumber one\b)[^.]{0,30}\b(rank|chart|list|spot)/i,
+    /\b(will|going to|certain to|sure to)\s+(definitely\s+)?(sell|rank|top the|chart|go viral)/i,
+    /\b(fox news|ny ?times|new york times|forbes|usa today)\b/i,
+  ],
+  price: [
+    /[$£€₨]\s?\d/,
+    /\b\d[\d,.]*\s?(usd|gbp|eur|pkr|dollars?|pounds|euros?|rupees)\b/i,
+    /\brs\.?\s?\d/i,
+  ],
+};
+
+/** A 13 to 19 digit number that passes the check used on payment cards. ISBNs are left alone. */
+function hasCardNumber(text: string) {
+  return (text.match(/\d(?:[ -]?\d){12,18}/g) ?? []).some((found) => {
+    const digits = found.replace(/\D/g, "");
+    if (digits.length === 13 && /^97[89]/.test(digits)) return false;
+    const sum = [...digits].reverse().reduce((total, digit, index) => {
+      const value = Number(digit) * (index % 2 ? 2 : 1);
+      return total + (value > 9 ? value - 9 : value);
+    }, 0);
+    return sum % 10 === 0;
+  });
+}
+
+/** Why this text should not reach a voice agent. Empty means nothing was recognised. */
+export function screenText(text: string): ScreenReason[] {
+  return SCREEN_REASONS.filter(
+    (reason) =>
+      PATTERNS[reason].some((pattern) => pattern.test(text)) ||
+      (reason === "id_or_payment" && hasCardNumber(text)),
+  );
+}

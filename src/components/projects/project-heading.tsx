@@ -2,6 +2,7 @@
 
 import { usePathname } from "next/navigation";
 
+import { PitchBanner } from "@/components/health/pitch-banner";
 import { GuardedLink } from "@/components/layout/guarded-link";
 import { PageHeader } from "@/components/layout/page-header";
 import { ProjectStateBadge } from "@/components/status";
@@ -56,18 +57,21 @@ export function ProjectHeading({
   actions?: React.ReactNode;
 }) {
   return (
-    <PageHeader
-      crumbs={[{ label: "Projects", href: "/projects" }, { label: project.bookTitle }]}
-      title={project.bookTitle}
-      badges={project.state !== "active" && <ProjectStateBadge state={project.state} />}
-      description={
-        <GuardedLink className="hover:underline" href={`/clients/${project.clientId}`}>
-          {project.clientName}
-        </GuardedLink>
-      }
-      actions={actions}
-    >
-      <ProjectTabs projectId={project.id} />
-    </PageHeader>
+    <>
+      <PageHeader
+        crumbs={[{ label: "Projects", href: "/projects" }, { label: project.bookTitle }]}
+        title={project.bookTitle}
+        badges={project.state !== "active" && <ProjectStateBadge state={project.state} />}
+        description={
+          <GuardedLink className="hover:underline" href={`/clients/${project.clientId}`}>
+            {project.clientName}
+          </GuardedLink>
+        }
+        actions={actions}
+      >
+        <ProjectTabs projectId={project.id} />
+      </PageHeader>
+      <PitchBanner projectId={project.id} clientName={project.clientName} />
+    </>
   );
 }

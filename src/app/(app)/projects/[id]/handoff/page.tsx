@@ -8,6 +8,7 @@ import { getHandoff } from "@/server/handoff";
 import { orNotFound } from "@/server/or-not-found";
 import { loadProject } from "@/server/page-data";
 import { listPlans } from "@/server/plans";
+import { canReview } from "@/server/reviews";
 import { businessTimeZone } from "@/server/time-zone";
 
 export async function generateMetadata({ params }: PageProps<"/projects/[id]/handoff">): Promise<Metadata> {
@@ -16,7 +17,7 @@ export async function generateMetadata({ params }: PageProps<"/projects/[id]/han
 
 export default async function HandoffPage({ params }: PageProps<"/projects/[id]/handoff">) {
   const { id } = await params;
-  await requireStaff();
+  const staff = await requireStaff();
   const db = getDb();
   const loading = loadProject(id);
   const [project, client, plans, handoff] = await Promise.all([
@@ -30,6 +31,7 @@ export default async function HandoffPage({ params }: PageProps<"/projects/[id]/
     <HandoffView
       key={id}
       timeZone={businessTimeZone()}
+      canClear={canReview(staff, project.pmId)}
       initialProject={project}
       initialClient={client}
       initialPlans={plans}

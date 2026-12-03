@@ -4,6 +4,7 @@ import { requireStaff } from "@/auth/session";
 import { ProjectDetail } from "@/components/projects/project-detail";
 import { getDb } from "@/db";
 import { listDeliverables } from "@/server/deliverables";
+import { getProjectHealth } from "@/server/health";
 import { orNotFound } from "@/server/or-not-found";
 import { loadProject } from "@/server/page-data";
 import { getProjectStatus } from "@/server/status";
@@ -20,10 +21,11 @@ export default async function ProjectPage({ params }: PageProps<"/projects/[id]"
   const db = getDb();
   const status = await orNotFound(getProjectStatus(db, id));
   const projectId = status.project.id;
-  const [deliverables, tasks, timeline] = await Promise.all([
+  const [deliverables, tasks, timeline, health] = await Promise.all([
     listDeliverables(db, projectId, { includeArchived: true }),
     listProjectTasks(db, projectId),
     listTimeline(db, projectId),
+    getProjectHealth(db, projectId),
   ]);
   // Keyed, so form state never carries over from one project to another.
   return (
@@ -34,6 +36,7 @@ export default async function ProjectPage({ params }: PageProps<"/projects/[id]"
       initialDeliverables={deliverables}
       initialTasks={tasks}
       initialTimeline={timeline}
+      initialHealth={health}
     />
   );
 }

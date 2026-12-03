@@ -61,6 +61,8 @@ export const planAdd = z.strictObject({
   agreedPriceCents: cents,
   startsOn: optionalDate,
   includedWithId: z.uuid().optional(),
+  /** Why a purchase is being recorded while offering services is on hold for this client. */
+  blockedReason: optionalTextUpTo(1000),
 });
 
 export const planUpdate = z
@@ -78,6 +80,11 @@ const list = z
   .array(z.string().trim().min(1).max(1000, "An item is too long"))
   .max(50, "Too many items")
   .nullable();
+
+/** The whole set of cleared promises: anything left out is no longer cleared. */
+export const spokenPromisesApproval = z.strictObject({
+  promises: z.array(z.string().trim().min(1).max(1000)).max(50),
+});
 
 export const handoffUpdate = z
   .strictObject({

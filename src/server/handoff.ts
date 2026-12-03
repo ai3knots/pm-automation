@@ -19,8 +19,10 @@ import type { StaffDto } from "../lib/domain";
 import { HANDOFF_FIELDS, type HandoffFieldKey } from "../lib/handoff";
 import { BRIEF_STATUS_LABELS, MANUSCRIPT_STATUS_LABELS } from "../lib/intake";
 import type { HandoffDto } from "../lib/intake-types";
+import { SCREEN_REASON_LABELS, screenText } from "../lib/screen";
 import { AppError } from "./errors";
-import { handoffUpdate } from "./intake-validation";
+import { handoffUpdate, spokenPromisesApproval } from "./intake-validation";
+import { canReview } from "./reviews";
 import { businessTimeZone } from "./time-zone";
 import { recordChange, requireProject } from "./timeline";
 import { parse } from "./validation";
@@ -96,6 +98,7 @@ export async function getHandoff(db: Db, projectId: string): Promise<HandoffDto>
     confirmedBy: found?.confirmedBy ?? null,
     confirmedAt: handoff?.confirmedAt?.toISOString() ?? null,
     details: handoff && toDetails(handoff),
+    spokenPromises: (handoff?.promises ?? []).filter((p) => handoff?.spokenPromises?.includes(p)),
     fields,
     missing: fields.filter((f) => !f.value).map((f) => f.label),
   };
@@ -145,7 +148,13 @@ export async function saveHandoff(db: Db, actor: StaffDto, projectId: string, in
 
     // A changed handoff has to be confirmed again.
     const reopened = current?.status === "confirmed";
-    const reset = { status: "draft" as const, confirmedById: null, confirmedAt: null };
+    // Promises cleared for a voice agent have to be cleared again too.
+    const reset = {
+      status: "draft" as const,
+      confirmedById: null,
+      confirmedAt: null,
+      spokenPromises: null,
+    };
     await tx
       .insert(handoffs)
       .values({ ...values, projectId: id })
@@ -191,5 +200,58 @@ export async function confirmHandoff(db: Db, actor: StaffDto, projectId: string)
       });
     await recordChange(tx, actor, handoff.projectId, "Handoff confirmed");
     return getHandoff(tx, handoff.projectId);
+  });
+}
+
+/** Which sale promises a voice agent may repeat. Only the project's PM or an admin decides. */
+export async function approveSpokenPromises(
+  db: Db,
+  actor: StaffDto,
+  projectId: string,
+  input: unknown,
+) {
+  const { promises } = parse(spokenPromisesApproval, input);
+  return db.transaction(async (tx) => {
+    const id = await requireProject(tx, projectId);
+    const [{ pmId }] = await tx
+      .select({ pmId: projects.pmId })
+      .from(projects)
+      .where(eq(projects.id, id));
+    if (!canReview(actor, pmId)) {
+      throw new AppError(403, "Only the project's PM or an admin can clear promises");
+    }
+    const [current] = await tx
+      .select()
+      .from(handoffs)
+      .where(eq(handoffs.projectId, id))
+      .for("update");
+    const recorded = current?.promises ?? [];
+    for (const promise of promises) {
+      if (!recorded.includes(promise)) {
+        throw new AppError(409, "The promises have changed. Reload and check them again");
+      }
+      const reasons = screenText(promise);
+      if (reasons.length > 0) {
+        const found = reasons.map((r) => SCREEN_REASON_LABELS[r]).join(" and ");
+        throw new AppError(400, `"${promise}" cannot be cleared: it reads like ${found}`);
+      }
+    }
+    const next = recorded.filter((p) => promises.includes(p));
+    const before = recorded.filter((p) => current?.spokenPromises?.includes(p));
+    if (isDeepStrictEqual(next, before)) return getHandoff(tx, id);
+
+    await tx
+      .update(handoffs)
+      .set({ spokenPromises: next.length > 0 ? next : null })
+      .where(eq(handoffs.projectId, id));
+    await recordChange(
+      tx,
+      actor,
+      id,
+      next.length > 0
+        ? `Promises a voice agent may repeat: ${next.join("; ")}`
+        : "No promises may be repeated by a voice agent",
+    );
+    return getHandoff(tx, id);
   });
 }

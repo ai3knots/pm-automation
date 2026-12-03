@@ -5,6 +5,9 @@ import { Pencil } from "lucide-react";
 
 import { FormDialog } from "@/components/form-dialog";
 import { FormError } from "@/components/form-fields";
+import { AgentPreviewSection } from "@/components/health/agent-preview";
+import { HealthSection } from "@/components/health/health-section";
+import { useHealth } from "@/components/health/pitch-banner";
 import { Section } from "@/components/layout/section";
 import { Stepper } from "@/components/layout/stepper";
 import type { Tone } from "@/components/status";
@@ -21,6 +24,7 @@ import {
   type TimelineEntryDto,
   TIMELINE_KIND_LABELS,
 } from "@/lib/domain";
+import type { HealthDto } from "@/lib/health";
 
 import { DeliverablesSection } from "./deliverables-section";
 import { ProjectForm } from "./project-form";
@@ -44,6 +48,7 @@ export function ProjectDetail(props: {
   initialDeliverables: StaffDeliverableDto[];
   initialTasks: TaskDto[];
   initialTimeline: TimelineEntryDto[];
+  initialHealth: HealthDto;
 }) {
   const { id } = props.initialStatus.project;
   const status = useQuery({
@@ -66,6 +71,7 @@ export function ProjectDetail(props: {
     queryFn: () => api<TimelineEntryDto[]>(`/projects/${id}/timeline`),
     initialData: props.initialTimeline,
   });
+  const health = useHealth(id, props.initialHealth);
   const { project, plans, bottleneck, recentClientSafeEntries, lastUpdatedAt, timeZone } =
     status.data;
   const waiting = status.data.deliverables.filter(
@@ -89,7 +95,9 @@ export function ProjectDetail(props: {
           </FormDialog>
         }
       />
-      <FormError error={status.error ?? deliverables.error ?? tasks.error ?? timeline.error} />
+      <FormError
+        error={status.error ?? deliverables.error ?? tasks.error ?? timeline.error ?? health.error}
+      />
 
       <div className="flex flex-col gap-4">
         <Stepper
@@ -136,6 +144,7 @@ export function ProjectDetail(props: {
           <DeliverablesSection projectId={id} deliverables={deliverables.data} />
         </div>
         <div className="flex min-w-0 flex-col gap-6 lg:col-start-2 lg:row-span-3 lg:row-start-1">
+          <HealthSection projectId={id} health={health.data!} timeZone={timeZone} />
           <PackageSummary project={project} plans={plans} />
           <TasksSection projectId={id} selfId={props.selfId} tasks={tasks.data} />
           <Section title="Safe to tell the client">
@@ -155,6 +164,7 @@ export function ProjectDetail(props: {
               </ul>
             )}
           </Section>
+          <AgentPreviewSection projectId={id} />
         </div>
         <TimelineSection
           projectId={id}
