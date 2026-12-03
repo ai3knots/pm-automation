@@ -4,13 +4,17 @@
 import { inArray } from "drizzle-orm";
 
 import type { Db } from "../src/db/client";
-import { concerns, healthEvents } from "../src/db/schema";
+import { agentSessions, concerns, healthEvents } from "../src/db/schema";
 import { dateIn } from "../src/lib/dates";
 import { COVER_CHECKS, type CoverChecks, type StaffDto } from "../src/lib/domain";
+import type { AgentToolName, TranscriptLine } from "../src/lib/agent";
+import { performTool } from "../src/server/agent/dispatch";
+import { createSession, saveTranscript } from "../src/server/agent/sessions";
 import { saveBookDetails } from "../src/server/book-details";
 import { fillFromBrief } from "../src/server/brief-fill";
 import { saveBrief } from "../src/server/briefs";
 import { createClient } from "../src/server/clients";
+import { recordConsent } from "../src/server/consent";
 import {
   createDeliverable,
   getDeliverable,
@@ -827,6 +831,7 @@ async function build(db: Db, you: StaffDto, password: string) {
   await updateProject(db, you, boats.id, { state: "cancelled" });
 
   await seedDemoHealth(db, you);
+  await seedDemoAgent(db, you);
   await updateStaff(db, you, sam.id, { isActive: false });
 }
 
@@ -904,6 +909,95 @@ export async function seedDemoHealth(db: Db, you: StaffDto) {
         reason: "Pleased with the cover and interior.",
       });
     }
+    return true;
+  });
+}
+
+/**
+ * Two finished voice agent calls on the demo books, with suggestions waiting for
+ * approval. No switch is turned on. Returns false, having done nothing, if there
+ * are no demo books or there have already been calls about them.
+ */
+export async function seedDemoAgent(db: Db, you: StaffDto) {
+  return db.transaction(async (tx) => {
+    const projects = await listProjects(tx);
+    const book = (title: string) => projects.find((p) => p.bookTitle === title);
+    const banyan = book("Beneath the Banyan");
+    const mornings = book("A Field Guide to Quiet Mornings");
+    if (!banyan || !mornings || !(await findStaffByEmail(tx, DEMO_STAFF.dana.email))) return false;
+    const called = await tx
+      .select({ id: agentSessions.id })
+      .from(agentSessions)
+      .where(inArray(agentSessions.projectId, [banyan.id, mornings.id]));
+    if (called.length > 0) return false;
+
+    /** One call, run through the same tools an agent would use. */
+    async function call(
+      projectId: string,
+      flow: "brief_gathering" | "status_update",
+      steps: [AgentToolName, object][],
+      transcript: TranscriptLine[],
+    ) {
+      const { session } = await createSession(tx, {
+        projectId,
+        flow,
+        mode: "simulated",
+        verification: "verified",
+        startedById: you.id,
+      });
+      await performTool(tx, session, "record_consent", {
+        aiAccepted: true,
+        recordingAccepted: true,
+      });
+      for (const [tool, input] of steps) await performTool(tx, session, tool, input);
+      await saveTranscript(tx, session.id, transcript);
+    }
+
+    await call(
+      banyan.id,
+      "brief_gathering",
+      [
+        ["get_status", {}],
+        [
+          "propose_answer",
+          {
+            briefType: "formatting_publishing",
+            field: "spacingPreferences",
+            value: "Generous margins, with a little more space between lines than usual.",
+          },
+        ],
+        ["propose_correction", { target: "project", field: "genre", value: "Literary family saga" }],
+        ["schedule_callback", { about: "how the interior samples will arrive" }],
+        ["log_call_note", { summary: "Answered the spacing question and corrected the genre." }],
+        ["end_call", {}],
+      ],
+      [
+        { speaker: "agent", text: "I am an AI assistant, and this call is recorded. Is that all right?" },
+        { speaker: "caller", text: "Yes, that is fine." },
+        { speaker: "agent", text: "How would you like the spacing inside the book?" },
+        { speaker: "caller", text: "Generous margins, and a bit more space between the lines." },
+      ],
+    );
+    await call(
+      mornings.id,
+      "status_update",
+      [
+        ["get_status", {}],
+        ["log_open_question", { question: "Will the third cover direction be charged for?" }],
+        ["transfer_to_human", { reason: "upset" }],
+      ],
+      [
+        { speaker: "agent", text: "I am an AI assistant, and this call is recorded. Is that all right?" },
+        { speaker: "caller", text: "Fine. But will I be charged for another cover?" },
+        { speaker: "agent", text: "I cannot answer that. I will ask your project manager to take this over." },
+      ],
+    );
+    await recordConsent(tx, you, mornings.clientId, {
+      kind: "outbound_ai_calls",
+      granted: false,
+      method: "spoken_to_staff",
+      evidence: "Said they would rather call us than be called.",
+    });
     return true;
   });
 }

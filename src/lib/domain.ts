@@ -1,5 +1,6 @@
 // Allowed values shared by the database schema, validation and screens.
 // Keep this file free of server imports so the browser can use it.
+import type { ProposalAlert } from "./agent";
 import type { ConcernAlert } from "./health";
 import type { PackagePlanDto } from "./intake-types";
 
@@ -416,6 +417,8 @@ export type AttentionItem = {
 export type MyWorkDto = {
   /** Open major concerns on my books, or given to me. */
   concerns: ConcernAlert[];
+  /** My books with voice agent suggestions to check. */
+  proposals: ProposalAlert[];
   /** Deliverables past their revision allowance, for the PM, AM or an admin. */
   overAllowance: OverAllowanceItem[];
   /** Versions I can approve, and approved ones not yet sent. */

@@ -99,6 +99,7 @@ try {
     ["projects-board", "/projects?view=board"],
     ["deliverables-board", "/deliverables"],
     ["brief-answers", `/projects/${book.id}/briefs/cover_design`],
+    ["agent-inbox", "/agent-inbox"],
   ];
   for (const screen of signedIn) await capture(screen);
 
@@ -123,6 +124,28 @@ try {
   // A book in trouble: the hold banner, a long concern and a cleared promise.
   await post(`/projects/${book.id}/health`, { rating: "yellow", reason: long });
   await post(`/projects/${book.id}/concerns`, { summary: long, severity: "major" });
+  // A voice agent call with long suggestions waiting and something refused.
+  await context.request.patch(`${base}/api/agent-flows/brief_gathering`, { headers: { origin: base }, data: { enabled: true } });
+  const call = await post("/agent-sessions", { projectId: book.id, flow: "brief_gathering" });
+  const platform = await browser.newContext();
+  for (const [tool, data] of [
+    ["record_consent", { aiAccepted: true, recordingAccepted: true }],
+    ["propose_client_update", { summary: `${long} guaranteed bestseller` }],
+    ["propose_correction", { target: "project", field: "genre", value: long }],
+    ["propose_correction", { target: "project", field: "bookTitle", value: long }],
+    ["propose_client_update", { summary: long }],
+  ]) {
+    await platform.request.post(`${base}/api/agent/tools/${tool}`, {
+      headers: { "x-agent-secret": process.env.AGENT_PLATFORM_SECRET, "x-agent-session": call.token },
+      data,
+    });
+  }
+  await platform.close();
+  await capture(["long-text-agent-inbox", "/agent-inbox"]);
+  await opened("call-details", "/agent-inbox", () => press("Details"));
+  await opened("approve-update", "/agent-inbox", () => page.getByRole("button", { name: /^Approve: An update/ }).first().click());
+  await opened("turn-on-calls", "/agent-inbox", () => page.getByRole("button", { name: /^Turn on / }).first().click());
+  await opened("record-consent", `/clients/${book.clientId}`, () => press("Record an answer"));
   const at = (d) => `/projects/${book.id}/deliverables/${d.id}`;
   await capture(["long-text-deliverable", at(toReview)]);
   await capture(["long-text-overview", `/projects/${book.id}`]);

@@ -39,6 +39,9 @@ const env = {
   BETTER_AUTH_URL: base,
   // Matches the browser, so "today" means the same day in both.
   BUSINESS_TIME_ZONE: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  // So the walk-through can play the voice platform.
+  AGENTS_ENABLED: "true",
+  AGENT_PLATFORM_SECRET: randomBytes(32).toString("base64url"),
 };
 const admin = {
   STAFF_EMAIL: "admin@example.com",

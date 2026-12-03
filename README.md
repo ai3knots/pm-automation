@@ -42,7 +42,7 @@ On Windows, `createdb` is in `C:\Program Files\PostgreSQL\16\bin`. pgAdmin can c
 
 `npm run db:seed:demo` adds invented clients, projects and history covering the states the screens can show. Run it after creating your admin account; with several admins, name yourself with `-- --owner you@example.com`. It also creates demo PM and account manager sign-ins and prints their password once (or uses `DEMO_PASSWORD`).
 
-It only runs against a database on this machine, only adds, saves all or nothing, and does nothing the second time, except that demo data added before client health existed is given its example ratings, concerns and cleared promises. `-- --dry-run` shows the counts without saving. The timeline cannot be deleted, so removing demo data means restoring or recreating the database. Due dates are set around the day you run it. The data is in `scripts/demo-data.ts`.
+It only runs against a database on this machine, only adds, saves all or nothing, and does nothing the second time, except that older demo data is given the examples added since: health ratings, concerns, cleared promises and two voice agent calls. `-- --dry-run` shows the counts without saving. The timeline cannot be deleted, so removing demo data means restoring or recreating the database. Due dates are set around the day you run it. The data is in `scripts/demo-data.ts`.
 
 ## Browser checks
 
@@ -72,6 +72,19 @@ The folder is on the same disk as the project, so copy it to another drive or ma
 - A plan’s inclusions are spoken only once listed in its `spokenInclusions` in `src/lib/catalog.ts`, copied exactly, after the business approves the wording. Sale promises are spoken only once the project’s PM or an admin clears them on the handoff.
 - `src/lib/screen.ts` holds back free text that reads like a password, ID or payment detail, date of birth, address, claim or price. It recognises common shapes only, so it is a backstop, not permission to type such things.
 - Revision round counts are left out unless `AGENT_SHARE_ROUND_COUNTS=true`.
+
+## Voice agent access
+
+No voice platform is connected yet. This is the layer one will call.
+
+- Two switches, both off to begin with: `AGENTS_ENABLED=true` on the server, and each kind of call turned on by an admin on the **Agent inbox** screen.
+- A platform calls `POST /api/agent/tools/<tool>` with the header `x-agent-secret` (`AGENT_PLATFORM_SECRET`) and `x-agent-session` (the conversation's token). Staff sign-in does not work there, and these headers work nowhere else.
+- A session is bound to one project and lasts 30 minutes. No tool accepts a project. Each kind of call has a fixed list of tools (`FLOW_TOOLS` in `src/lib/agent.ts`).
+- Every call starts with `record_consent`. If the client declines, a callback task is made and the call ends. A client recorded as saying no to AI calls cannot have one.
+- An agent may read the safe view, raise a concern, create follow-up tasks and write internal notes. Brief answers, corrections, health ratings and anything safe to tell the client are suggestions that the project's PM or AM, or an admin, approves. It cannot record client decisions, change stages or plans, or price anything.
+- Every attempt is kept in `agent_events`, which cannot be edited; agent timeline entries name the kind of call. Text that reads like a password, ID or payment detail, date of birth or address is refused. Transcripts are redacted, can be deleted, and are removed after 30 days. Audio is not stored.
+- An admin can start a simulated session with `POST /api/agent-sessions` (`{ "projectId", "flow" }`), which returns the token once.
+- A new tool goes in `src/server/agent/tools.ts`, and takes strict input. Ask whether it should be a suggestion instead.
 
 ## Sensitive data
 

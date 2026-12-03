@@ -120,6 +120,20 @@
       "when": 1796318363718,
       "tag": "0016_health_events_append_only",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796319614582,
+      "tag": "0017_agent_layer",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796319618168,
+      "tag": "0018_agent_history_append_only",
+      "breakpoints": true
     }
   ]
 }

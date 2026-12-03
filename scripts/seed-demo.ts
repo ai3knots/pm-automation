@@ -17,7 +17,13 @@ import { needsYou } from "../src/lib/queue";
 import { listBoardDeliverables, listBoardProjects } from "../src/server/boards";
 import { getMyWork } from "../src/server/my-work";
 import { findStaffByEmail, listStaff } from "../src/server/staff";
-import { DEMO_STAFF, requireLocalDatabase, seedDemo, seedDemoHealth } from "./demo-data";
+import {
+  DEMO_STAFF,
+  requireLocalDatabase,
+  seedDemo,
+  seedDemoAgent,
+  seedDemoHealth,
+} from "./demo-data";
 
 if (existsSync(".env.local")) process.loadEnvFile(".env.local");
 
@@ -70,7 +76,11 @@ async function main() {
     try {
       await db.transaction(async (tx) => {
         added = await seedDemo(tx, owner, password);
-        toppedUp = !added && (await seedDemoHealth(tx, owner));
+        if (!added) {
+          const health = await seedDemoHealth(tx, owner);
+          const calls = await seedDemoAgent(tx, owner);
+          toppedUp = health || calls;
+        }
         report = await summary(tx, owner);
         if (values["dry-run"]) tx.rollback();
       });
@@ -88,7 +98,7 @@ async function main() {
       return;
     }
     if (toppedUp) {
-      console.log(`\nHealth ratings, concerns and cleared promises added to the demo books in ${target}.`);
+      console.log(`\nNewer examples (health, concerns, voice agent calls) added to the demo books in ${target}.`);
       return;
     }
     console.log(`\nDemo data added to ${target}.`);

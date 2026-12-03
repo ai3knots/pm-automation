@@ -1,6 +1,6 @@
 "use client";
 
-import { BookOpen, Inbox, Layers, type LucideIcon, ShieldCheck, Users } from "lucide-react";
+import { Bot, BookOpen, Inbox, Layers, type LucideIcon, ShieldCheck, Users } from "lucide-react";
 import { usePathname } from "next/navigation";
 
 import { GuardedLink } from "@/components/layout/guarded-link";
@@ -29,6 +29,7 @@ const ITEMS: Item[] = [
   { label: "Deliverables", href: "/deliverables", icon: Layers },
   { label: "Projects", href: "/projects", icon: BookOpen },
   { label: "Clients", href: "/clients", icon: Users },
+  { label: "Agent inbox", href: "/agent-inbox", icon: Bot },
   { label: "Staff", href: "/staff", icon: ShieldCheck, adminOnly: true },
 ];
 

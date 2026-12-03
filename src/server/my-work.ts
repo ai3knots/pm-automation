@@ -8,6 +8,7 @@ import {
   type StaffDto,
   type WorkProjectDto,
 } from "../lib/domain";
+import { listProposalAlerts } from "./agent/proposals";
 import { blockers, listDeliverables } from "./deliverables";
 import { listConcernAlerts } from "./health";
 import { listProjects } from "./projects";
@@ -81,6 +82,7 @@ export async function getMyWork(db: Db, staff: StaffDto, now = new Date()): Prom
 
   return {
     concerns: await listConcernAlerts(db, staff),
+    proposals: await listProposalAlerts(db, staff),
     overAllowance: await listOverAllowance(db, staff),
     reviews: await listReviewQueue(db, staff),
     attention: [...dueDeliverables, ...dueTasks].sort(compareUrgency),

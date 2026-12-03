@@ -1,0 +1,82 @@
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import { CircleCheck, PhoneOff } from "lucide-react";
+
+import { FormError } from "@/components/form-fields";
+import { EmptyState } from "@/components/layout/empty-state";
+import { PageHeader } from "@/components/layout/page-header";
+import { Section } from "@/components/layout/section";
+import type { AgentInboxDto } from "@/lib/agent";
+import { api } from "@/lib/api";
+
+import { CallList, EventList } from "./call-list";
+import { FlowSwitches } from "./flow-switches";
+import { ProposalCard } from "./proposal-card";
+
+export function AgentInbox({
+  initialInbox,
+  isAdmin,
+}: {
+  initialInbox: AgentInboxDto;
+  isAdmin: boolean;
+}) {
+  const inbox = useQuery({
+    queryKey: ["agent", "inbox"],
+    queryFn: () => api<AgentInboxDto>("/agent-inbox"),
+    initialData: initialInbox,
+    // Calls happen elsewhere, so look again now and then.
+    refetchInterval: 20_000,
+  });
+  const { serverEnabled, flows, proposals, sessions, other, timeZone } = inbox.data;
+
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title="Agent inbox"
+        description="What voice agents have done, and what they are waiting for a person to decide."
+      />
+      <FormError error={inbox.error} />
+      <Section title="Waiting for approval" plain={proposals.length === 0}>
+        {proposals.length === 0 ? (
+          <EmptyState icon={CircleCheck} title="Nothing is waiting for you.">
+            <p className="text-sm text-muted-foreground">
+              When an agent suggests a change on a call, it waits here until someone decides.
+            </p>
+          </EmptyState>
+        ) : (
+          <ul className="divide-y">
+            {proposals.map((proposal) => (
+              <ProposalCard key={proposal.id} proposal={proposal} timeZone={timeZone} />
+            ))}
+          </ul>
+        )}
+      </Section>
+      <Section title="Recent calls" plain={sessions.length === 0}>
+        {sessions.length === 0 ? (
+          <EmptyState icon={PhoneOff} title="No calls yet." />
+        ) : (
+          <CallList sessions={sessions} timeZone={timeZone} />
+        )}
+      </Section>
+      <Section title="Switches">
+        <FlowSwitches
+          serverEnabled={serverEnabled}
+          flows={flows}
+          isAdmin={isAdmin}
+          timeZone={timeZone}
+        />
+        {other.length > 0 && (
+          <details className="text-sm">
+            <summary className="cursor-pointer text-muted-foreground">
+              Switch changes and refused callers ({other.length})
+            </summary>
+            <div className="mt-2">
+              <EventList events={other} timeZone={timeZone} />
+            </div>
+          </details>
+        )}
+      </Section>
+    </div>
+  );
+}

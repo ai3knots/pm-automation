@@ -10,15 +10,19 @@ import { PageHeader } from "@/components/layout/page-header";
 import { Section } from "@/components/layout/section";
 import { ProjectForm } from "@/components/projects/project-form";
 import { ProjectRows } from "@/components/projects/project-rows";
+import type { ClientConsentDto } from "@/lib/agent";
 import { api } from "@/lib/api";
 import type { BoardProjectDto } from "@/lib/board";
 import type { ClientDto } from "@/lib/domain";
 
 import { ClientForm } from "./client-form";
+import { ConsentSection } from "./consent-section";
 
 export function ClientDetail(props: {
   initialClient: ClientDto;
   initialProjects: BoardProjectDto[];
+  initialConsent: ClientConsentDto;
+  timeZone: string;
 }) {
   const { id } = props.initialClient;
   const client = useQuery({
@@ -97,6 +101,7 @@ export function ClientDetail(props: {
           <ProjectRows projects={projects.data} />
         )}
       </Section>
+      <ConsentSection clientId={id} initialConsent={props.initialConsent} timeZone={props.timeZone} />
     </div>
   );
 }

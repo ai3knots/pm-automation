@@ -1,0 +1,96 @@
+// The one way a tool is called. Checks who is asking and what they may do, runs
+// it, and leaves a record whether it was allowed or refused.
+import { count, eq } from "drizzle-orm";
+
+import type { Db } from "../../db/client";
+import { agentEvents, agentSessions } from "../../db/schema";
+import { AGENT_TOOLS, type AgentToolName, FLOW_TOOLS } from "../../lib/agent";
+import { hasRefused } from "../consent";
+import { AppError } from "../errors";
+import { hashToken, type SessionRow } from "./sessions";
+import { type AgentEnv, requireFlowOn } from "./settings";
+import { TOOLS } from "./tools";
+
+export const MAX_CALLS = 100;
+
+/** Getting out of a call is always possible. */
+const WAYS_OUT: readonly AgentToolName[] = ["transfer_to_human", "end_call"];
+
+const isTool = (name: string): name is AgentToolName =>
+  (AGENT_TOOLS as readonly string[]).includes(name);
+
+/** Runs a tool and records that it ran. Callers must have made the checks. */
+export async function performTool(
+  db: Db,
+  session: SessionRow,
+  name: AgentToolName,
+  input: unknown,
+  now = new Date(),
+) {
+  const result = await TOOLS[name]({ db, session, now }, input);
+  await db.insert(agentEvents).values({ sessionId: session.id, tool: name, outcome: "allowed" });
+  return result;
+}
+
+async function permit(db: Db, session: SessionRow, name: string, env: AgentEnv | undefined, now: Date) {
+  if (session.expiresAt <= now) throw new AppError(401, "That session has run out of time");
+  if (session.endedAt) throw new AppError(401, "That call has ended");
+  await requireFlowOn(db, session.flow, env);
+  if (!isTool(name)) throw new AppError(404, "There is no such tool");
+  if (!FLOW_TOOLS[session.flow].includes(name)) {
+    throw new AppError(403, "This kind of call does not have that tool");
+  }
+  const [{ made }] = await db
+    .select({ made: count() })
+    .from(agentEvents)
+    .where(eq(agentEvents.sessionId, session.id));
+  if (made >= MAX_CALLS) throw new AppError(409, "This call has used all its tool calls");
+  if (WAYS_OUT.includes(name)) return name;
+  // Includes asking again: only a person can record that a client has changed their mind.
+  if (await hasRefused(db, session.clientId, "ai_calls")) {
+    throw new AppError(403, "This client has said no to AI calls");
+  }
+  if (name === "record_consent") return name;
+  if (session.verification !== "verified") {
+    throw new AppError(403, "The caller has not been verified");
+  }
+  if (session.consent !== "granted") {
+    throw new AppError(403, "The caller has not yet agreed to carry on");
+  }
+  return name;
+}
+
+export async function callTool(
+  db: Db,
+  { token, tool, input }: { token: string | null; tool: string; input: unknown },
+  { env, now = new Date() }: { env?: AgentEnv; now?: Date } = {},
+) {
+  const [found] = token
+    ? await db
+        .select({ id: agentSessions.id })
+        .from(agentSessions)
+        .where(eq(agentSessions.tokenHash, hashToken(token)))
+    : [];
+  try {
+    return await db.transaction(async (tx) => {
+      if (!found) throw new AppError(401, "That session token is not valid");
+      // Locked, so calls on one session cannot overtake one another.
+      const [session] = await tx
+        .select()
+        .from(agentSessions)
+        .where(eq(agentSessions.id, found.id))
+        .for("update");
+      const name = await permit(tx, session, tool, env, now);
+      return performTool(tx, session, name, input, now);
+    });
+  } catch (error) {
+    // Written after the rollback, so a refusal is kept though nothing else is.
+    await db.insert(agentEvents).values({
+      sessionId: found?.id ?? null,
+      tool: isTool(tool) ? tool : "unknown",
+      outcome: "refused",
+      detail: error instanceof AppError ? error.message : "Something went wrong",
+    });
+    throw error;
+  }
+}

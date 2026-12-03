@@ -16,6 +16,7 @@ import {
   TASK_STATUSES,
   WAITING_ON,
 } from "../lib/domain";
+import { AGENT_FLOWS, CONSENT_KINDS, CONSENT_METHODS } from "../lib/agent";
 import { CHECKPOINTS, CONCERN_SEVERITIES, CONCERN_STATUSES, HEALTH_RATINGS } from "../lib/health";
 import { AppError } from "./errors";
 
@@ -283,4 +284,24 @@ export const healthRecord = z.strictObject({
   rating: z.enum(HEALTH_RATINGS, "Choose a rating"),
   reason: reason("Say what the rating is based on"),
   checkpoint: z.enum(CHECKPOINTS).nullable().optional(),
+});
+
+export const flowSwitch = z.strictObject({ enabled: z.boolean() });
+export const sessionStart = z.strictObject({
+  projectId: z.uuid("Choose a project"),
+  flow: z.enum(AGENT_FLOWS, "Choose a kind of call"),
+});
+export const sessionChange = z.strictObject({
+  action: z.enum(["stop", "delete_transcript"]),
+});
+export const proposalDecision = z.strictObject({ decision: z.enum(["approve", "reject"]) });
+export const consentRecord = z.strictObject({
+  kind: z.enum(CONSENT_KINDS, "Choose what it is about"),
+  granted: z.boolean("Say whether they agreed"),
+  // What was said on a call is recorded by the call itself.
+  method: z.enum(
+    CONSENT_METHODS.filter((m) => m !== "on_call"),
+    "Say how they told you",
+  ),
+  evidence: reason("Say where this can be checked"),
 });

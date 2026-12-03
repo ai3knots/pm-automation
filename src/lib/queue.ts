@@ -5,7 +5,7 @@ import type { MyWorkDto, ReviewQueueItem, RoundSummary } from "./domain";
 
 export type QueueItem = {
   key: string;
-  kind: "deliverable" | "task" | "concern";
+  kind: "deliverable" | "task" | "concern" | "proposals";
   id: string;
   projectId: string;
   bookTitle: string;
@@ -26,13 +26,14 @@ function rank(item: QueueItem) {
   if (item.kind === "concern") return -1;
   if (item.overdue) return 0;
   if (item.dueToday) return 1;
-  if (item.review === "awaiting_review") return 2;
+  if (item.review === "awaiting_review" || item.kind === "proposals") return 2;
   if (item.review === "ready_to_send") return 3;
   return 4;
 }
 
 export function needsYou({
   concerns,
+  proposals,
   attention,
   reviews,
   overAllowance,
@@ -64,6 +65,10 @@ export function needsYou({
 
   for (const { id, projectId, bookTitle, summary, ownerName } of concerns) {
     entry({ kind: "concern", id, projectId, bookTitle, title: summary }).who = ownerName;
+  }
+  for (const { projectId, bookTitle, count } of proposals) {
+    const title = `${count} voice agent ${count === 1 ? "suggestion" : "suggestions"} to check`;
+    entry({ kind: "proposals", id: projectId, projectId, bookTitle, title });
   }
   for (const { kind, id, projectId, bookTitle, title, dueDate, who } of attention) {
     const item = entry({ kind, id, projectId, bookTitle, title });

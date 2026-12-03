@@ -16,6 +16,19 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
+import {
+  AGENT_CONSENTS,
+  AGENT_END_REASONS,
+  AGENT_FLOWS,
+  AGENT_MODES,
+  AGENT_OUTCOMES,
+  AGENT_VERIFICATIONS,
+  CONSENT_KINDS,
+  CONSENT_METHODS,
+  PROPOSAL_STATUSES,
+  type ProposalPayload,
+  type TranscriptLine,
+} from "../lib/agent";
 import { PLAN_CATEGORIES, PLAN_CODES, PURCHASE_STATUSES } from "../lib/catalog";
 import {
   CHECKPOINTS,
@@ -65,7 +78,7 @@ export const waitingOn = pgEnum("waiting_on", WAITING_ON);
 
 export const timelineKind = pgEnum("timeline_kind", TIMELINE_KINDS);
 
-export const recorderType = pgEnum("recorder_type", ["staff", "system"]);
+export const recorderType = pgEnum("recorder_type", ["staff", "system", "agent"]);
 
 export const taskStatus = pgEnum("task_status", TASK_STATUSES);
 
@@ -99,6 +112,15 @@ export const healthCheckpoint = pgEnum("health_checkpoint", CHECKPOINTS);
 export const concernSeverity = pgEnum("concern_severity", CONCERN_SEVERITIES);
 export const concernStatus = pgEnum("concern_status", CONCERN_STATUSES);
 export const concernSource = pgEnum("concern_source", CONCERN_SOURCES);
+export const agentFlow = pgEnum("agent_flow", AGENT_FLOWS);
+export const agentMode = pgEnum("agent_mode", AGENT_MODES);
+export const agentVerification = pgEnum("agent_verification", AGENT_VERIFICATIONS);
+export const agentConsent = pgEnum("agent_consent", AGENT_CONSENTS);
+export const agentEndReason = pgEnum("agent_end_reason", AGENT_END_REASONS);
+export const agentOutcome = pgEnum("agent_outcome", AGENT_OUTCOMES);
+export const consentKind = pgEnum("consent_kind", CONSENT_KINDS);
+export const consentMethod = pgEnum("consent_method", CONSENT_METHODS);
+export const proposalStatus = pgEnum("proposal_status", PROPOSAL_STATUSES);
 
 /** One changed field, kept so an earlier value (such as a due date) is never lost. */
 export type RecordChange = {
@@ -558,6 +580,125 @@ export const healthEvents = pgTable(
   ],
 );
 
+// One conversation with a voice agent, bound to one project when it starts. The
+// token it works with is stored only as a hash. Sessions are never deleted,
+// because the timeline points at them; their transcripts can be.
+export const agentSessions = pgTable(
+  "agent_sessions",
+  {
+    id: id(),
+    flow: agentFlow("flow").notNull(),
+    mode: agentMode("mode").notNull(),
+    projectId: projectRef(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "restrict" }),
+    tokenHash: text("token_hash").notNull(),
+    // The voice platform's own name for the conversation.
+    platformConversationId: text("platform_conversation_id"),
+    // The staff member who started a simulated call. Null for a phone call.
+    startedById: uuid("started_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    verification: agentVerification("verification").notNull().default("pending"),
+    consent: agentConsent("consent").notNull().default("not_asked"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+    endReason: agentEndReason("end_reason"),
+    // Redacted before it is stored, and removed after 30 days.
+    transcript: jsonb("transcript").$type<TranscriptLine[]>(),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("agent_sessions_token_unique").on(t.tokenHash),
+    uniqueIndex("agent_sessions_platform_unique").on(t.platformConversationId),
+    index("agent_sessions_project_idx").on(t.projectId),
+    index("agent_sessions_created_idx").on(t.createdAt),
+    check("agent_sessions_end_complete", sql`(${t.endedAt} is null) = (${t.endReason} is null)`),
+  ],
+);
+
+// The off switch for each kind of call. No row means off.
+export const agentFlows = pgTable("agent_flows", {
+  flow: agentFlow("flow").primaryKey(),
+  enabled: boolean("enabled").notNull().default(false),
+  updatedById: uuid("updated_by_id")
+    .notNull()
+    .references(() => staffUsers.id, { onDelete: "restrict" }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// Every tool call an agent made, allowed or refused, and every change of a switch.
+// Never holds what was said. Append-only (database trigger).
+export const agentEvents = pgTable(
+  "agent_events",
+  {
+    id: id(),
+    sequence: integer("sequence").generatedAlwaysAsIdentity(),
+    // Null when no session matched, or for a switch.
+    sessionId: uuid("session_id").references(() => agentSessions.id, { onDelete: "restrict" }),
+    tool: text("tool").notNull(),
+    outcome: agentOutcome("outcome").notNull(),
+    // Our own words: why it was refused, or what changed.
+    detail: text("detail"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("agent_events_session_idx").on(t.sessionId, t.sequence)],
+);
+
+// What a client has agreed to about AI calls, as they said it. Append-only
+// (database trigger): taking it back is a new entry.
+export const consentEvents = pgTable(
+  "consent_events",
+  {
+    id: id(),
+    sequence: integer("sequence").generatedAlwaysAsIdentity(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "restrict" }),
+    kind: consentKind("kind").notNull(),
+    granted: boolean("granted").notNull(),
+    method: consentMethod("method").notNull(),
+    evidence: text("evidence").notNull(),
+    // Exactly one of these: who wrote it down, or the call on which it was said.
+    recordedById: uuid("recorded_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    sessionId: uuid("session_id").references(() => agentSessions.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("consent_events_client_idx").on(t.clientId, t.sequence),
+    check("consent_events_evidence_present", sql`length(trim(${t.evidence})) > 0`),
+    check(
+      "consent_events_one_recorder",
+      sql`(${t.recordedById} is null) <> (${t.sessionId} is null)`,
+    ),
+  ],
+);
+
+// Something an agent heard that changes the record. Nothing happens until a
+// person approves it, and then it goes through the same service as their own edit.
+export const agentProposals = pgTable(
+  "agent_proposals",
+  {
+    id: id(),
+    sessionId: uuid("session_id")
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: "restrict" }),
+    projectId: projectRef(),
+    payload: jsonb("payload").$type<ProposalPayload>().notNull(),
+    status: proposalStatus("status").notNull().default("pending"),
+    decidedById: uuid("decided_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [
+    index("agent_proposals_status_idx").on(t.status, t.createdAt),
+    index("agent_proposals_session_idx").on(t.sessionId),
+    check(
+      "agent_proposals_decision_complete",
+      sql`(${t.status} <> 'pending') = (${t.decidedById} is not null and ${t.decidedAt} is not null)`,
+    ),
+  ],
+);
+
 // Append-only: a database trigger (see drizzle/ migrations) rejects update, delete and truncate.
 export const timelineEntries = pgTable(
   "timeline_entries",
@@ -570,6 +711,10 @@ export const timelineEntries = pgTable(
     recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull().defaultNow(),
     recordedByType: recorderType("recorded_by_type").notNull(),
     recordedByStaffId: uuid("recorded_by_staff_id").references(() => staffUsers.id, {
+      onDelete: "restrict",
+    }),
+    // The call on which a voice agent wrote this.
+    agentSessionId: uuid("agent_session_id").references(() => agentSessions.id, {
       onDelete: "restrict",
     }),
     kind: timelineKind("kind").notNull(),
@@ -589,6 +734,11 @@ export const timelineEntries = pgTable(
     check(
       "timeline_entries_staff_recorder",
       sql`(${t.recordedByType} = 'staff') = (${t.recordedByStaffId} is not null)`,
+    ),
+    // Compared as text: a value added to the type cannot be named in the same migration.
+    check(
+      "timeline_entries_agent_session",
+      sql`(${t.recordedByType}::text = 'agent') = (${t.agentSessionId} is not null)`,
     ),
     check("timeline_entries_summary_present", sql`length(trim(${t.summary})) > 0`),
   ],

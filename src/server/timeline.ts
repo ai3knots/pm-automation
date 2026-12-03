@@ -2,7 +2,8 @@
 import { desc, eq } from "drizzle-orm";
 
 import type { Db } from "../db/client";
-import { projects, type RecordChange, staffUsers, timelineEntries } from "../db/schema";
+import { agentSessions, projects, type RecordChange, staffUsers, timelineEntries } from "../db/schema";
+import { FLOW_LABELS } from "../lib/agent";
 import type { StaffDto, TimelineEntryDto } from "../lib/domain";
 import { AppError } from "./errors";
 import { interactionCreate, parse, parseId } from "./validation";
@@ -19,9 +20,10 @@ export async function requireProject(db: Db, projectId: string) {
 /** Newest first. Includes internal entries, so this is for staff only. */
 export async function listTimeline(db: Db, projectId: string): Promise<TimelineEntryDto[]> {
   const rows = await db
-    .select({ entry: timelineEntries, staffName: staffUsers.name })
+    .select({ entry: timelineEntries, staffName: staffUsers.name, flow: agentSessions.flow })
     .from(timelineEntries)
     .leftJoin(staffUsers, eq(timelineEntries.recordedByStaffId, staffUsers.id))
+    .leftJoin(agentSessions, eq(timelineEntries.agentSessionId, agentSessions.id))
     .where(eq(timelineEntries.projectId, await requireProject(db, projectId)))
     .orderBy(desc(timelineEntries.occurredAt), desc(timelineEntries.recordedAt));
 
@@ -31,11 +33,11 @@ export async function listTimeline(db: Db, projectId: string): Promise<TimelineE
     ),
   );
 
-  return rows.map(({ entry, staffName }) => ({
+  return rows.map(({ entry, staffName, flow }) => ({
     id: entry.id,
     occurredAt: entry.occurredAt.toISOString(),
     recordedAt: entry.recordedAt.toISOString(),
-    recordedBy: staffName ?? "System",
+    recordedBy: flow ? `Voice agent, ${FLOW_LABELS[flow].toLowerCase()}` : (staffName ?? "System"),
     kind: entry.kind,
     summary: entry.summary,
     clientSafe: entry.clientSafe,

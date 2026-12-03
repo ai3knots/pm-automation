@@ -2,12 +2,18 @@
 // states it is there to show.
 import { describe, expect, it } from "vitest";
 
-import { requireLocalDatabase, seedDemo, seedDemoHealth } from "../scripts/demo-data";
+import {
+  requireLocalDatabase,
+  seedDemo,
+  seedDemoAgent,
+  seedDemoHealth,
+} from "../scripts/demo-data";
 import type { Db } from "../src/db/client";
 import { briefs } from "../src/db/schema";
 import { DELIVERABLE_STATUSES, PROJECT_STAGES, PROJECT_STATES } from "../src/lib/domain";
 import { BRIEF_STATUSES } from "../src/lib/intake";
 import { needsYou } from "../src/lib/queue";
+import { getInbox } from "../src/server/agent/inbox";
 import { listBoardDeliverables, listBoardProjects } from "../src/server/boards";
 import { getHandoff } from "../src/server/handoff";
 import { getMyWork } from "../src/server/my-work";
@@ -63,6 +69,12 @@ describe("demo data", () => {
         expect(queue.some((i) => i.review === "ready_to_send")).toBe(true);
         expect(queue.some((i) => i.rounds)).toBe(true);
         expect(queue.some((i) => i.kind === "concern")).toBe(true);
+        expect(queue.some((i) => i.kind === "proposals")).toBe(true);
+
+        const inbox = await getInbox(db, owner);
+        expect(inbox.sessions.map((s) => s.endReason).sort()).toEqual(["completed", "handed_over"]);
+        expect(inbox.proposals).toHaveLength(2);
+        expect(inbox.flows.some((f) => f.enabled)).toBe(false);
 
         const ratings = (await listBoardProjects(db, owner)).map((p) => p.health.rating);
         for (const rating of ["green", "yellow", "red", null]) expect(ratings).toContain(rating);
@@ -116,6 +128,7 @@ describe("demo data", () => {
         const before = await listProjects(db);
         expect(await seedDemo(db, owner, password)).toBe(false);
         expect(await seedDemoHealth(db, owner)).toBe(false);
+        expect(await seedDemoAgent(db, owner)).toBe(false);
         expect(await listProjects(db)).toHaveLength(before.length);
       }),
     slow,

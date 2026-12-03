@@ -15,10 +15,12 @@ import { describeRounds } from "@/lib/domain";
 import type { QueueItem } from "@/lib/queue";
 
 /** The page where this can be dealt with. */
-const placeOf = (item: QueueItem) =>
-  item.kind === "deliverable"
+const placeOf = (item: QueueItem) => {
+  if (item.kind === "proposals") return "/agent-inbox";
+  return item.kind === "deliverable"
     ? `/projects/${item.projectId}/deliverables/${item.id}`
     : `/projects/${item.projectId}`;
+};
 
 const actionOf = (item: QueueItem) =>
   item.review === "awaiting_review" ? "Review" : item.review ? "Open to send" : "Open";
@@ -31,6 +33,7 @@ function Row({ item }: { item: QueueItem }) {
         <div className="flex flex-wrap items-center gap-2">
           {item.kind === "task" && <Badge variant="secondary">Task</Badge>}
           {item.kind === "concern" && <ProblemBadge>Major concern</ProblemBadge>}
+          {item.kind === "proposals" && <Badge variant="secondary">Voice agent</Badge>}
           {item.review && <ReviewStateBadge state={item.review} />}
           {item.rounds && (
             <ProblemBadge>Over allowance: {describeRounds(item.rounds)}</ProblemBadge>

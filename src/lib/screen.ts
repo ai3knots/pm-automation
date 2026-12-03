@@ -65,6 +65,39 @@ function hasCardNumber(text: string) {
   });
 }
 
+/** Things that must never be stored, whoever says them. */
+const NEVER_STORED: readonly ScreenReason[] = [
+  "credential",
+  "id_or_payment",
+  "birth_date",
+  "address",
+];
+
+/** Why this text must not be saved at all. Empty means nothing was recognised. */
+export const sensitiveIn = (text: string) =>
+  screenText(text).filter((reason) => NEVER_STORED.includes(reason));
+
+/**
+ * Removes lines of a call that carry something never to be stored, and the
+ * caller's next line, which is often the answer to the question just asked.
+ */
+export function redactTranscript<T extends { speaker: string; text: string }>(lines: T[]): T[] {
+  let answerNext = false;
+  return lines.map((line) => {
+    const reasons = sensitiveIn(line.text);
+    if (reasons.length > 0) {
+      answerNext = true;
+      const found = reasons.map((r) => SCREEN_REASON_LABELS[r]).join(" and ");
+      return { ...line, text: `[Removed: reads like ${found}]` };
+    }
+    if (answerNext && line.speaker === "caller") {
+      answerNext = false;
+      return { ...line, text: "[Removed: followed something sensitive]" };
+    }
+    return line;
+  });
+}
+
 /** Why this text should not reach a voice agent. Empty means nothing was recognised. */
 export function screenText(text: string): ScreenReason[] {
   return SCREEN_REASONS.filter(

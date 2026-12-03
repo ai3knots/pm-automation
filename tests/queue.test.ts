@@ -8,6 +8,7 @@ const book = { projectId: "p", bookTitle: "Book" };
 const rounds: RoundSummary = { used: 1, policy: "limited", allowed: 0, source: "Plan", over: 1 };
 const empty: MyWorkDto = {
   concerns: [],
+  proposals: [],
   attention: [],
   reviews: [],
   overAllowance: [],
