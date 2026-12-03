@@ -50,6 +50,14 @@ It only runs against a database on this machine, only adds, saves all or nothing
 
 It builds the app, runs the walk-through in `tests/e2e/walkthrough.mjs`, then photographs each screen and main form at desktop and phone widths and checks them for sideways scrolling and serious accessibility faults. Screenshots go to `tests/e2e/output/`. Add `-- --strict` to fail on screen problems, and `-- --skip-build` to reuse the last build.
 
+## Backing up
+
+The `backup` remote is a bare repository on the Desktop, in `PM Automation Backup`. After committing, run `git push backup --all`.
+
+That copies committed code only. `docs/`, `draft/` and the database are not in git: copy the two folders into `PM Automation Backup/confidential`, and put a fresh `pg_dump -Fc` of the database in `PM Automation Backup/database`. `.env.local` holds secrets and is not backed up.
+
+The folder is on the same disk as the project, so copy it to another drive or machine as well.
+
 ## Access
 
 - There is no public sign-up. Admins add staff on the Staff page, and staff change their own password on the Account page.
