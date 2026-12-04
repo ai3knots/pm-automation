@@ -1,6 +1,6 @@
 # PM CRM
 
-Client and project record for project and account managers.
+Leads, clients and book projects for a publishing house: deliverables with approvals, a task board per project, and a guarded layer for voice agents.
 
 The `docs/` and `draft/` folders hold confidential source material and scope notes. They are kept locally and **never committed**.
 
@@ -41,9 +41,9 @@ On Windows, `createdb` is in `C:\Program Files\PostgreSQL\16\bin`. pgAdmin can c
 
 ## Demo data
 
-`npm run db:seed:demo` adds invented clients, projects and history covering the states the screens can show. Run it after creating your admin account; with several admins, name yourself with `-- --owner you@example.com`. It also creates demo sign-ins covering every role and prints their password once (or uses `DEMO_PASSWORD`).
+`npm run db:seed:demo` adds invented leads, clients, projects and history covering the states the screens can show. Run it after creating your admin account; with several admins, name yourself with `-- --owner you@example.com`. It also creates demo sign-ins covering every role and prints their password once (or uses `DEMO_PASSWORD`).
 
-It only runs against a database on this machine, only adds, saves all or nothing, and does nothing the second time, except that older demo data is given the examples added since: health ratings, concerns, cleared promises, the department staff with a few tasks, project tags, dates, budgets and extra account managers, task boards on the books with the departments' cards, voice agent calls with suggestions waiting, approved and turned down, and a few comments and made-up files on cards. `-- --dry-run` shows the counts without saving. The timeline cannot be deleted, so removing demo data means restoring or recreating the database. Due dates are set around the day you run it. The data is in `scripts/demo-data.ts`.
+It only runs against a database on this machine, only adds, saves all or nothing, and does nothing the second time, except that older demo data is given the examples added since: health ratings, concerns, cleared promises, the department staff with a few tasks, project tags, dates, budgets and extra account managers, task boards on the books with the departments' cards, voice agent calls with suggestions waiting, approved and turned down, comments and made-up files on cards, open and paid leads (one handed on and given a book, one reopened), and descriptions and cards that give every role something to open. `-- --dry-run` shows the counts without saving. The timeline cannot be deleted, so removing demo data means restoring or recreating the database. Due dates are set around the day you run it. The data is in `scripts/demo-data.ts`.
 
 ## Browser checks
 
@@ -87,6 +87,10 @@ The folder is on the same disk as the project, so copy it to another drive or ma
 - Being given a card or a deliverable puts someone on that project. There is no screen yet for taking someone off one.
 - Cards are cancelled, never deleted. Adding one and every change to it are entries on the project timeline linked to the card. A description’s text is not copied there, so a mistake in it can be removed.
 - A card a voice agent makes may quote the client, so outside account management only its owner and members see it.
+
+- Comments are staff-only. They are stored as a restricted document, checked in `src/lib/comment-doc.ts` and drawn by our own renderer, never as HTML. Only people who can see a card can be mentioned in it.
+- Attachments are kept in `storage/attachments/` (or `ATTACHMENTS_DIR`), up to 20 MB, of the types listed in `src/lib/attachments.ts`, and are downloaded only through a signed-in route that checks the card. They are not scanned for viruses.
+- The author of a comment or the uploader of a file may delete it, as may account management. Neither comments nor files reach the timeline or a voice agent.
 
 ## Client health and what a voice agent may know
 

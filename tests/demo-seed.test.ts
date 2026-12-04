@@ -9,6 +9,7 @@ import {
   seedDemoBoards,
   seedDemoComments,
   seedDemoFiles,
+  seedDemoFinishing,
   seedDemoHealth,
   seedDemoLeads,
   seedDemoProjectDetails,
@@ -26,6 +27,7 @@ import { getInbox } from "../src/server/agent/inbox";
 import { listBoardDeliverables, listBoardProjects } from "../src/server/boards";
 import { getHandoff } from "../src/server/handoff";
 import { getProjectHealth } from "../src/server/health";
+import { listLeadHistory, listLeads } from "../src/server/leads";
 import { getMyWork } from "../src/server/my-work";
 import { listProjects } from "../src/server/projects";
 import { listStaff } from "../src/server/staff";
@@ -181,6 +183,7 @@ describe("demo data", () => {
         expect(await seedDemoComments(db, owner)).toBe(false);
         expect(await seedDemoFiles(db)).toBe(false);
         expect(await seedDemoLeads(db)).toBe(false);
+        expect(await seedDemoFinishing(db, owner)).toBe(false);
         expect(await listProjects(db)).toHaveLength(before.length);
       }),
     slow,
@@ -286,6 +289,42 @@ describe("demo data", () => {
         ]);
         expect(await callCards(owner, "Beneath the Banyan")).toHaveLength(1);
         expect(await callCards(ivy, "Beneath the Banyan")).toEqual([]);
+      }),
+    slow,
+  );
+
+  it(
+    "gives every sign-in a card, and shows a lead’s whole way to a project",
+    () =>
+      rolledBack(async (db) => {
+        const owner = await seeded(db);
+        const projects = await listProjects(db);
+        const onACard = new Set<string>();
+        for (const project of projects) {
+          for (const card of await listProjectTasks(db, owner, project.id)) {
+            for (const id of [card.ownerId, ...card.members.map((m) => m.id)]) onACard.add(id);
+          }
+        }
+        const idle = (await listStaff(db)).filter((s) => s.isActive && !onACard.has(s.id));
+        expect(idle.map((s) => s.name)).toEqual([]);
+        expect(projects.filter((p) => !p.description).map((p) => p.bookTitle)).toEqual([
+          "The Long Way Round",
+        ]);
+
+        const leads = await listLeads(db, owner);
+        const history = async (email: string) => {
+          const { id } = leads.find((l) => l.email === email)!;
+          return (await listLeadHistory(db, owner, id)).map((e) => e.summary).reverse();
+        };
+        expect(await history("samuel@example.com")).toEqual([
+          "Lead added",
+          "Given to Bianca Rossi",
+          "Changed notes",
+          "Marked closed (paid)",
+        ]);
+        expect(await history("greta@example.com")).toContain("Reopened");
+        expect(projects.map((p) => p.bookTitle)).toContain("Thirty Years in the Galley");
+        expect(leads.some((l) => l.status === "open" && l.ownerId === null)).toBe(true);
       }),
     slow,
   );

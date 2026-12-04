@@ -6,7 +6,9 @@
 // older demo data the examples added since. The timeline cannot be deleted, so to
 // remove the demo data you restore or rebuild the database.
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 
 import { TransactionRollbackError } from "drizzle-orm";
@@ -27,6 +29,7 @@ import {
   seedDemoBoards,
   seedDemoComments,
   seedDemoFiles,
+  seedDemoFinishing,
   seedDemoHealth,
   seedDemoLeads,
   seedDemoProjectDetails,
@@ -75,6 +78,9 @@ async function main() {
   });
   const target = requireLocalDatabase(process.env.DATABASE_URL, process.env.NODE_ENV);
   const password = process.env.DEMO_PASSWORD || randomBytes(12).toString("base64url");
+  // Rolling back does not unwrite a file, so a dry run puts its files somewhere to be thrown away.
+  const scratch = values["dry-run"] ? mkdtempSync(join(tmpdir(), "pm-demo-dry-run-")) : null;
+  if (scratch) process.env.ATTACHMENTS_DIR = scratch;
   const pool = createPool();
   try {
     const db = createDb(pool);
@@ -97,8 +103,9 @@ async function main() {
           const talk = await seedDemoComments(tx, owner);
           const files = await seedDemoFiles(tx);
           const leads = await seedDemoLeads(tx);
+          const rest = await seedDemoFinishing(tx, owner);
           toppedUp =
-            health || calls || newTeam || details || cards || boards || talk || files || leads;
+            health || calls || newTeam || details || cards || boards || talk || files || leads || rest;
         }
         report = await summary(tx, owner);
         if (values["dry-run"]) tx.rollback();
@@ -133,6 +140,7 @@ async function main() {
     );
   } finally {
     await pool.end();
+    if (scratch) rmSync(scratch, { recursive: true, force: true });
   }
 }
 

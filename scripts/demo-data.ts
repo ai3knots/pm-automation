@@ -36,7 +36,7 @@ import {
 } from "../src/server/deliverables";
 import { approveSpokenPromises, confirmHandoff, getHandoff, saveHandoff } from "../src/server/handoff";
 import { raiseConcern, recordHealth, updateConcern } from "../src/server/health";
-import { closeLead, createLead, listLeads } from "../src/server/leads";
+import { closeLead, createLead, listLeads, reopenLead, updateLead } from "../src/server/leads";
 import { addPlan, updatePlan } from "../src/server/plans";
 import { createProject, listProjects, updateProject } from "../src/server/projects";
 import { reviewDeliverable } from "../src/server/reviews";
@@ -961,6 +961,7 @@ async function build(db: Db, you: StaffDto, password: string) {
   await seedDemoComments(db, you);
   await seedDemoFiles(db);
   await seedDemoLeads(db);
+  await seedDemoFinishing(db, you);
   // Closed last, so that their history ends with the closing.
   await updatePlan(db, marcus, orbitPlan.id, { status: "completed" });
   await updateProject(db, you, orbit.id, { state: "completed" });
@@ -1336,39 +1337,44 @@ const COMMENTS: [book: string, card: string, by: Who | "you", ...paragraphs: Sai
  */
 export async function seedDemoComments(db: Db, you: StaffDto) {
   return db.transaction(async (tx) => {
-    const staff = await listStaff(tx);
-    const find = (who: Who | "you") => {
-      if (who === "you") return you;
-      const email = who in DEMO_TEAM
-        ? DEMO_TEAM[who as keyof typeof DEMO_TEAM].email
-        : DEMO_STAFF[who as keyof typeof DEMO_STAFF].email;
-      return staff.find((s) => s.email === email && s.isActive);
-    };
     if ((await tx.select({ id: comments.id }).from(comments).limit(1)).length > 0) return false;
-    const projects = await listProjects(tx);
-
-    let added = false;
-    for (const [book, title, by, ...paragraphs] of COMMENTS) {
-      const project = projects.find((p) => p.bookTitle === book);
-      const author = find(by);
-      if (!project || !author) continue;
-      const found = (await listProjectTasks(tx, you, project.id)).find((t) => t.title === title);
-      if (!found) continue;
-      const body = textComment(
-        ...paragraphs.map((parts) =>
-          parts.map((part): InlineNode => {
-            if (typeof part === "string") return { type: "text", text: part };
-            if ("bold" in part) return { type: "text", text: part.bold, marks: [{ type: "bold" }] };
-            const person = find(part.mention)!;
-            return { type: "mention", attrs: { id: person.id, label: person.name } };
-          }),
-        ),
-      );
-      await addComment(tx, author, found.id, { body });
-      added = true;
-    }
-    return added;
+    return postComments(tx, you, COMMENTS);
   });
+}
+
+const demoEmail = (who: Who) =>
+  who in DEMO_TEAM
+    ? DEMO_TEAM[who as keyof typeof DEMO_TEAM].email
+    : DEMO_STAFF[who as keyof typeof DEMO_STAFF].email;
+
+/** Writes the listed comments, passing over any whose card or author is not there. */
+async function postComments(db: Db, you: StaffDto, list: typeof COMMENTS) {
+  const staff = await listStaff(db);
+  const find = (who: Who | "you") =>
+    who === "you" ? you : staff.find((s) => s.email === demoEmail(who) && s.isActive);
+  const projects = await listProjects(db);
+
+  let added = false;
+  for (const [book, title, by, ...paragraphs] of list) {
+    const project = projects.find((p) => p.bookTitle === book);
+    const author = find(by);
+    if (!project || !author) continue;
+    const found = (await listProjectTasks(db, you, project.id)).find((t) => t.title === title);
+    if (!found) continue;
+    const body = textComment(
+      ...paragraphs.map((parts) =>
+        parts.map((part): InlineNode => {
+          if (typeof part === "string") return { type: "text", text: part };
+          if ("bold" in part) return { type: "text", text: part.bold, marks: [{ type: "bold" }] };
+          const person = find(part.mention)!;
+          return { type: "mention", attrs: { id: person.id, label: person.name } };
+        }),
+      ),
+    );
+    await addComment(db, author, found.id, { body });
+    added = true;
+  }
+  return added;
 }
 
 /** A one-page PDF saying one line, small enough to make up on the spot. */
@@ -1410,35 +1416,195 @@ const FILES: [book: string, card: string, by: Who, name: string, line: string, o
 export async function seedDemoFiles(db: Db) {
   return db.transaction(async (tx) => {
     if ((await tx.select({ id: attachments.id }).from(attachments).limit(1)).length > 0) return false;
-    const staff = await listStaff(tx);
-    const projects = await listProjects(tx);
+    return addFiles(tx, FILES);
+  });
+}
 
-    let added = false;
-    for (const [book, title, by, name, line, onComment] of FILES) {
-      const email = by in DEMO_TEAM
-        ? DEMO_TEAM[by as keyof typeof DEMO_TEAM].email
-        : DEMO_STAFF[by as keyof typeof DEMO_STAFF].email;
-      const person = staff.find((s) => s.email === email && s.isActive);
-      const project = projects.find((p) => p.bookTitle === book);
-      if (!person || !project) continue;
-      // A department's person may not be on a book that an older demo left them off.
-      if (!(await isProjectMember(tx, project.id, person.id))) continue;
-      const found = (await listProjectTasks(tx, person, project.id)).find((t) => t.title === title);
-      if (!found) continue;
-      const comment = onComment
-        ? (await tx.select().from(comments).where(eq(comments.taskId, found.id))).find(
-            (c) => c.authorId === person.id,
-          )
-        : undefined;
-      const content = name.endsWith(".pdf") ? samplePdf(line) : `${line}\n`;
-      await addAttachment(tx, person, found.id, {
-        name,
-        bytes: new TextEncoder().encode(content),
-        commentId: comment?.id,
-      });
-      added = true;
+/** Adds the listed files, passing over any whose card or uploader is not there. */
+async function addFiles(db: Db, list: typeof FILES) {
+  const staff = await listStaff(db);
+  const projects = await listProjects(db);
+
+  let added = false;
+  for (const [book, title, by, name, line, onComment] of list) {
+    const person = staff.find((s) => s.email === demoEmail(by) && s.isActive);
+    const project = projects.find((p) => p.bookTitle === book);
+    if (!person || !project) continue;
+    // A department's person may not be on a book that an older demo left them off.
+    if (!(await isProjectMember(db, project.id, person.id))) continue;
+    const found = (await listProjectTasks(db, person, project.id)).find((t) => t.title === title);
+    if (!found) continue;
+    const comment = onComment
+      ? (await db.select().from(comments).where(eq(comments.taskId, found.id))).find(
+          (c) => c.authorId === person.id,
+        )
+      : undefined;
+    const content = name.endsWith(".pdf") ? samplePdf(line) : `${line}\n`;
+    await addAttachment(db, person, found.id, {
+      name,
+      bytes: new TextEncoder().encode(content),
+      commentId: comment?.id,
+    });
+    added = true;
+  }
+  return added;
+}
+
+// What the last round adds, so that every sign-in and most books have something to show.
+
+/** For the books that had no description. */
+const MORE_DESCRIPTIONS: Record<string, string> = {
+  "The Cartographer’s Apprentice": "A ghostwritten historical adventure, drafted a few chapters at a time and approved by the author.",
+  "A Field Guide to Quiet Mornings": "Short essays on slow mornings. The interior and cover are being finished.",
+  "Small Hours": "A first poetry collection. The order of the sections matters to the author.",
+  "Letters to Marigold": "A romance told in letters, which keeps its 1952 spellings.",
+  "Where the River Remembers": "A published novel, now in its marketing campaign.",
+  "Orbit of Small Things": "A short science fiction novel, published and closed.",
+  "Paper Boats at Dusk": "A picture book the author postponed, and then cancelled.",
+};
+
+type Extra = {
+  book: string;
+  title: string;
+  owner: Who;
+  stage: TaskStage;
+  priority: TaskPriority;
+  hours: number;
+  due: number;
+};
+
+/** Cards for the roles that had none. */
+const EXTRA_CARDS: Extra[] = [
+  { book: "Northern Table: A Winter Cookbook", title: "Confirm a second proofreader for launch week", owner: "samira", stage: "todo", priority: "medium", hours: 1, due: 4 },
+  { book: "Where the River Remembers", title: "Fix the sign-up form on the author website", owner: "tomas", stage: "in_progress", priority: "high", hours: 2, due: 2 },
+  { book: "Where the River Remembers", title: "Prepare notes for the quarterly account review", owner: "grace", stage: "todo", priority: "medium", hours: 1, due: 9 },
+  { book: "The Winter Ledger", title: "Agree how long to hold the book for permissions", owner: "helena", stage: "waiting", priority: "medium", hours: 0.5, due: 6 },
+];
+
+const MORE_COMMENTS: typeof COMMENTS = [
+  ["Salt and Cedar", "Choose the website template", "arjun", ["Two templates are shortlisted. ", { mention: "mina" }, " could you set up both with the sample chapter?"]],
+  ["Salt and Cedar", "Edit the first three chapters", "nora", [{ mention: "leo" }, " my notes are on chapter one. Please check the ", { bold: "dialogue punctuation" }, " in the other two."]],
+  ["The Cartographer’s Apprentice", "Draft chapters 13 to 15", "nora", [{ mention: "you" }, " chapter 13 is drafted. The next two follow this week."]],
+  ["A Field Guide to Quiet Mornings", "Move page numbers to the outer edge", "chloe", [{ mention: "noah" }, " please carry the change through the front matter too."]],
+  ["The Lighthouse Keeper’s Daughter", "Pass on the sales call notes", "bianca", [{ mention: "marcus" }, " notes passed on. The author would rather be called in the morning."]],
+  ["Where the River Remembers", "Research the campaign audience", "daniel", [{ mention: "dana" }, " the audience summary is ready for you to read."]],
+  ["Where the River Remembers", "Fix the sign-up form on the author website", "dana", [{ mention: "tomas" }, " the form shows an error when the name has an accent."]],
+  ["Northern Table: A Winter Cookbook", "Confirm a second proofreader for launch week", "priya", [{ mention: "samira" }, " who could be free that week?"]],
+];
+
+const MORE_FILES: typeof FILES = [
+  ["Salt and Cedar", "Choose the website template", "arjun", "template-shortlist.txt", "Two templates: one with a journal page, one without.", false],
+  ["Salt and Cedar", "Edit the first three chapters", "nora", "editing-notes.txt", "Chapter one: tighten the opening. Chapters two and three: dialogue punctuation.", false],
+  ["The Cartographer’s Apprentice", "Draft chapters 13 to 15", "nora", "chapter-13-outline.txt", "The harbour, the argument, the missing chart.", false],
+  ["A Field Guide to Quiet Mornings", "Fix the widow on page 41", "noah", "page-41-proof.pdf", "Page 41, after the fix", false],
+  ["Where the River Remembers", "Research the campaign audience", "daniel", "audience-summary.pdf", "Campaign audience, summary", true],
+];
+
+// A lead handed on, paid and now a book; and one closed too early and reopened.
+const PAID_BOOK = { name: "Samuel Adeyemi", email: "samuel@example.com", book: "Thirty Years in the Galley" };
+const REOPENED = { name: "Greta Holm", email: "greta@example.com" };
+
+/**
+ * The last round: descriptions, cards for every role, more talk and files, and
+ * leads that show the whole way to a project. Separate, so that older demo data
+ * can be given them. Returns false, having done nothing, if the people or books
+ * are not there or this has been added already.
+ */
+export async function seedDemoFinishing(db: Db, you: StaffDto) {
+  return db.transaction(async (tx) => {
+    const staff = await listStaff(tx);
+    const find = (who: Who) => staff.find((s) => s.email === demoEmail(who) && s.isActive);
+    const needed: Who[] = [
+      "priya", "marcus", "dana", "omar", "bianca", "grace", "helena", "tomas", "samira",
+      "nora", "arjun", "mina", "leo", "chloe", "noah", "daniel",
+    ];
+    if (!needed.every(find)) return false;
+    const [priya, marcus, omar, bianca] = (["priya", "marcus", "omar", "bianca"] as const).map(
+      (who) => find(who)!,
+    );
+    const leads = await listLeads(tx, priya);
+    const projects = await listProjects(tx);
+    if (leads.some((lead) => lead.email === PAID_BOOK.email) || projects.length === 0) return false;
+    const { day, task } = tools(tx);
+
+    for (const project of projects) {
+      const description = MORE_DESCRIPTIONS[project.bookTitle];
+      if (description && !project.description) await updateProject(tx, you, project.id, { description });
     }
-    return added;
+
+    for (const card of EXTRA_CARDS) {
+      const project = projects.find((p) => p.bookTitle === card.book);
+      if (!project) continue;
+      await task(priya, project, card.title, find(card.owner)!, day(card.due), card.stage, {
+        priority: card.priority,
+        estimatedHours: card.hours,
+      });
+    }
+
+    const sold = await createLead(tx, omar, {
+      name: PAID_BOOK.name,
+      email: PAID_BOOK.email,
+      phone: "+1 202 555 0137",
+      preferredChannel: "Phone call",
+      timeZone: "America/New_York",
+    });
+    await updateLead(tx, omar, sold.id, { ownerId: bianca.id });
+    await updateLead(tx, bianca, sold.id, {
+      notes: "Memoir about thirty years as a ship’s cook. Evenings are best for calls.",
+    });
+    await closeLead(tx, bianca, sold.id);
+    const book = await createProject(tx, priya, {
+      clientId: sold.id,
+      bookTitle: PAID_BOOK.book,
+      genre: "Memoir",
+      pmId: priya.id,
+      amId: marcus.id,
+      icon: "compass",
+      color: "brown",
+      tags: ["Memoir", "Debut"],
+      startDate: day(-1),
+      endDate: day(180),
+      estimatedHours: 70,
+      budgetCents: 180_000,
+      description: "A ship’s cook looks back on thirty years at sea, with a few recipes.",
+    });
+    await addPlan(tx, marcus, book.id, {
+      planCode: "publishing_kickstarter",
+      agreedPriceCents: 64_900,
+      startsOn: day(-1),
+    });
+    await saveHandoff(tx, marcus, book.id, {
+      manuscriptStatus: "complete_unedited",
+      manuscriptWordCount: 52_000,
+      clientExpectations: "A paperback to give to former crewmates.",
+    });
+    await task(priya, book, "Introduce the author to the project manager", bianca, day(-1), "completed", {
+      priority: "medium",
+      estimatedHours: 0.5,
+    });
+    await task(priya, book, "Book the welcome call", priya, day(2), "todo", {
+      priority: "high",
+      estimatedHours: 0.5,
+    });
+
+    const early = await createLead(tx, bianca, {
+      name: REOPENED.name,
+      email: REOPENED.email,
+      phone: "+1 202 555 0138",
+      preferredChannel: "Email",
+      timeZone: "America/Denver",
+    });
+    await closeLead(tx, bianca, early.id);
+    await reopenLead(tx, you, early.id);
+    await updateLead(tx, bianca, early.id, {
+      notes: "Closed too early: they had not paid yet. Follow up next week.",
+    });
+    const unowned = leads.find((l) => l.email === "mateus@example.com" && l.status === "open" && !l.ownerId);
+    if (unowned) await updateLead(tx, priya, unowned.id, { ownerId: marcus.id });
+
+    await postComments(tx, you, MORE_COMMENTS);
+    await addFiles(tx, MORE_FILES);
+    return true;
   });
 }
 
