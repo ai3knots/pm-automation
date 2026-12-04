@@ -23,6 +23,7 @@ import { AppError } from "../errors";
 import { clientUpdate, projectUpdate } from "../validation";
 import { buildAgentContext } from "./context";
 import { addProposal } from "./proposals";
+import { asAnswer, missingQuestions } from "./questions";
 import { agentEntry, followUp, whoHandles } from "./records";
 import { endSession, type SessionRow } from "./sessions";
 
@@ -169,18 +170,26 @@ export const TOOLS: Record<AgentToolName, (call: Call, input: unknown) => Promis
     return { ended: true };
   }),
 
+  get_missing_questions: tool(nothing, async ({ db, session, now }) => {
+    const { context } = await buildAgentContext(db, session.projectId, { now });
+    if (context.rules.handOverToHuman) return { handOverToHuman: true, questions: [] };
+    return { handOverToHuman: false, ...(await missingQuestions(db, session.projectId)) };
+  }),
+
   propose_answer: tool(
     z.strictObject({ briefType: z.enum(BRIEF_TYPES), field: words(60), value: answer }),
     async ({ db, session, now }, { briefType, field, value }) => {
-      if (!BRIEF_FIELDS[briefType].some((f) => f.key === field)) {
-        throw new AppError(400, "That brief has no such question");
+      const asked = BRIEF_FIELDS[briefType].find((f) => f.key === field);
+      if (!asked) throw new AppError(400, "That brief has no such question");
+      if (asked.writtenOnly) {
+        throw new AppError(403, "That question is collected in writing, not on a call");
       }
       const [brief] = await db
         .select({ id: briefs.id })
         .from(briefs)
         .where(and(eq(briefs.projectId, session.projectId), eq(briefs.type, briefType)));
       if (!brief) throw new AppError(409, "That brief is not tracked on this project");
-      const kept = accepted(BRIEF_ANSWERS[briefType], field, value) as typeof value;
+      const kept = accepted(BRIEF_ANSWERS[briefType], field, asAnswer(asked, value)) as typeof value;
       await addProposal(db, session, { kind: "brief_answer", briefType, field, value: kept }, now);
       return { waitingForApproval: true };
     },

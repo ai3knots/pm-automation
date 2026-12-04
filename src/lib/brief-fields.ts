@@ -31,6 +31,8 @@ export type BriefField = {
   options?: Option[];
   /** Needed before the brief can be accepted. */
   required?: boolean;
+  /** Collected in writing only. A voice agent never asks it. */
+  writtenOnly?: boolean;
 };
 
 export const optionsFrom = <T extends string>(
@@ -50,6 +52,10 @@ const field = (
 ): BriefField => ({ key, label, kind, ...extra });
 
 const need = { required: true };
+// Spelled-out details, identifiers, prices, accounts and rights are too easy to mishear or
+// too delicate to take on a call.
+const written = { writtenOnly: true };
+const needWritten = { ...need, ...written };
 const categories = optionsFrom(BOOK_CATEGORIES, BOOK_CATEGORY_LABELS);
 
 /** How each brief's questions are grouped on screen. Every question is in one group. */
@@ -136,7 +142,7 @@ export const BRIEF_SECTIONS: Record<BriefType, { title: string; keys: string[] }
 export const BRIEF_FIELDS: Record<BriefType, BriefField[]> = {
   editing_proofreading: [
     field("authorName", "Name of the author", "text", need),
-    field("contactEmail", "Email address", "email"),
+    field("contactEmail", "Email address", "email", written),
     field("bookDescription", "Brief description of the book", "long"),
     field("wordCount", "Word count", "number", need),
     field("serviceTypes", "Editing services wanted", "choices", {
@@ -159,7 +165,7 @@ export const BRIEF_FIELDS: Record<BriefType, BriefField[]> = {
     field("title", "Title", "text", need),
     field("subtitle", "Subtitle"),
     field("authorName", "Name of the author", "text", need),
-    field("contactEmail", "Email address", "email", need),
+    field("contactEmail", "Email address", "email", needWritten),
     field("contributors", "Other contributors", "long", need),
     field("platforms", "Where to publish", "choices", {
       ...need,
@@ -175,23 +181,24 @@ export const BRIEF_FIELDS: Record<BriefType, BriefField[]> = {
     }),
     field("trimSizeOther", "Other trim size"),
     field("formattingInstructions", "Additional formatting instructions", "long"),
-    field("hasPublishingAccount", "Already has a publishing account?", "yesno"),
+    field("hasPublishingAccount", "Already has a publishing account?", "yesno", written),
     field("existingAccountPlatforms", "Platforms with an account (never the login)", "choices", {
+      ...written,
       options: optionsFrom(PUBLISHING_PLATFORMS, PUBLISHING_PLATFORM_LABELS),
     }),
     field("bookDescription", "Book description to publish", "long"),
-    field("ownsPublishingRights", "Owns copyright and publishing rights?", "yesno"),
+    field("ownsPublishingRights", "Owns copyright and publishing rights?", "yesno", written),
     field("category", "Fiction, non-fiction or children’s", "choice", {
       ...need,
       options: categories,
     }),
     field("keywords", "Keywords (7 or more, one per line)", "lines", need),
-    field("isbnEbook", "ISBN: eBook"),
-    field("isbnPaperback", "ISBN: paperback"),
-    field("isbnHardcover", "ISBN: hardcover"),
+    field("isbnEbook", "ISBN: eBook", "text", written),
+    field("isbnPaperback", "ISBN: paperback", "text", written),
+    field("isbnHardcover", "ISBN: hardcover", "text", written),
     field("imprintName", "Imprint name"),
-    field("ebookPrice", "eBook selling price", "text", need),
-    field("printPrice", "Print selling prices", "text", need),
+    field("ebookPrice", "eBook selling price", "text", needWritten),
+    field("printPrice", "Print selling prices", "text", needWritten),
     field("publishingCategories", "Publishing categories (up to 3, one per line)", "lines", need),
     field("specialElements", "Special elements such as tables or graphs", "long"),
     field("spacingPreferences", "Margins and spacing", "long"),
@@ -207,12 +214,12 @@ export const BRIEF_FIELDS: Record<BriefType, BriefField[]> = {
     field("title", "Title"),
     field("subtitle", "Subtitle or tagline"),
     field("authorName", "Name of the author", "text", need),
-    field("contactEmail", "Email address", "email", need),
+    field("contactEmail", "Email address", "email", needWritten),
     field("category", "Fiction or non-fiction", "choice", {
       ...need,
       options: categories.filter((c) => c.value !== "childrens"),
     }),
-    field("isbnAnswer", "Has an ISBN, or needs one?", "text", need),
+    field("isbnAnswer", "Has an ISBN, or needs one?", "text", needWritten),
     field("trimSizes", "Trim size", "choices", {
       options: optionsFrom(COVER_TRIM_SIZES, trimSizeLabel),
     }),
@@ -227,7 +234,7 @@ export const BRIEF_FIELDS: Record<BriefType, BriefField[]> = {
     field("styleOther", "Other style"),
   ],
   illustration: [
-    field("contactEmail", "Email address", "email", need),
+    field("contactEmail", "Email address", "email", needWritten),
     field("title", "Title of the book", "text", need),
     field("authorName", "Name of the author", "text", need),
     field("sizes", "Illustration size", "choices", {

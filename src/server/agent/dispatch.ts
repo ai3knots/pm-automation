@@ -60,9 +60,27 @@ async function permit(db: Db, session: SessionRow, name: string, env: AgentEnv |
   return name;
 }
 
+/**
+ * Ties the session to the first conversation that uses it, so that a token cannot
+ * carry on into another one. Platforms that send no conversation ID are not tied.
+ */
+async function tie(db: Db, session: SessionRow, conversation: string | null | undefined) {
+  if (!conversation || !/^[A-Za-z0-9_-]{4,100}$/.test(conversation)) return;
+  if (session.platformConversationId === conversation) return;
+  if (session.platformConversationId) {
+    throw new AppError(409, "That session belongs to an earlier conversation");
+  }
+  await db
+    .update(agentSessions)
+    .set({ platformConversationId: conversation })
+    .where(eq(agentSessions.id, session.id));
+}
+
+type Request = { token: string | null; tool: string; input: unknown; conversation?: string | null };
+
 export async function callTool(
   db: Db,
-  { token, tool, input }: { token: string | null; tool: string; input: unknown },
+  { token, tool, input, conversation }: Request,
   { env, now = new Date() }: { env?: AgentEnv; now?: Date } = {},
 ) {
   const [found] = token
@@ -81,6 +99,7 @@ export async function callTool(
         .where(eq(agentSessions.id, found.id))
         .for("update");
       const name = await permit(tx, session, tool, env, now);
+      await tie(tx, session, conversation);
       return performTool(tx, session, name, input, now);
     });
   } catch (error) {

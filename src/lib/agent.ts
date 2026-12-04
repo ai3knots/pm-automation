@@ -44,6 +44,7 @@ export const AGENT_TOOLS = [
   "transfer_to_human",
   "log_call_note",
   "end_call",
+  "get_missing_questions",
   "propose_answer",
   "propose_correction",
   "propose_checkpoint",
@@ -78,8 +79,14 @@ const EVERY_CALL: AgentToolName[] = [
 /** The tools each kind of call has. Anything else is refused. */
 export const FLOW_TOOLS: Record<AgentFlow, readonly AgentToolName[]> = {
   status_update: EVERY_CALL,
-  brief_gathering: [...EVERY_CALL, "propose_answer"],
-  welcome_call: [...EVERY_CALL, "propose_answer", "propose_correction", "propose_checkpoint"],
+  brief_gathering: [...EVERY_CALL, "get_missing_questions", "propose_answer"],
+  welcome_call: [
+    ...EVERY_CALL,
+    "get_missing_questions",
+    "propose_answer",
+    "propose_correction",
+    "propose_checkpoint",
+  ],
 };
 
 export const FLOW_LABELS: Record<AgentFlow, string> = {
@@ -94,7 +101,7 @@ export const FLOW_CALLS: Record<AgentFlow, string> = {
   welcome_call: "Welcome calls",
 };
 export const MODE_LABELS: Record<AgentMode, string> = {
-  simulated: "Simulated",
+  simulated: "Test call",
   phone: "Phone",
 };
 export const CONSENT_LABELS: Record<AgentConsent, string> = {
@@ -142,6 +149,7 @@ const TOOL_LABELS: Record<AgentToolName, string> = {
   transfer_to_human: "Handed the call to a person",
   log_call_note: "Wrote a call note",
   end_call: "Ended the call",
+  get_missing_questions: "Looked up the unanswered brief questions",
   propose_answer: "Suggested a brief answer",
   propose_correction: "Suggested a correction",
   propose_checkpoint: "Suggested a health rating",
@@ -213,6 +221,17 @@ export const CORRECTABLE_LABELS: Record<ClientField | ProjectField, string> = {
   timeZone: "client time zone",
   bookTitle: "book title",
   genre: "genre",
+};
+
+/** A brief question still to be answered, as an agent is given it. */
+export type MissingQuestion = {
+  briefType: BriefType;
+  brief: string;
+  field: string;
+  question: string;
+  answer: "text" | "number" | "yes or no" | "one of the options" | "any of the options" | "list";
+  options?: string[];
+  required: boolean;
 };
 
 export type AnswerValue = string | number | boolean | string[];

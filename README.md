@@ -37,6 +37,7 @@ On Windows, `createdb` is in `C:\Program Files\PostgreSQL\16\bin`. pgAdmin can c
 | `npm run db:generate` | Create a migration after editing `src/db/schema.ts` |
 | `npm run db:migrate` | Apply migrations |
 | `npm run db:studio` | Browse the database |
+| `npm run voice -- push` | Create or update the ElevenLabs agents; also `pull`, `books` and `test` ([voice/README.md](voice/README.md)) |
 
 ## Demo data
 
@@ -75,7 +76,7 @@ The folder is on the same disk as the project, so copy it to another drive or ma
 
 ## Voice agent access
 
-No voice platform is connected yet. This is the layer one will call.
+Three ElevenLabs agents can be set up and test-called from the dashboard: see [voice/README.md](voice/README.md). No phone number is connected. This is the layer they call.
 
 - Two switches, both off to begin with: `AGENTS_ENABLED=true` on the server, and each kind of call turned on by an admin on the **Agent inbox** screen.
 - A platform calls `POST /api/agent/tools/<tool>` with the header `x-agent-secret` (`AGENT_PLATFORM_SECRET`) and `x-agent-session` (the conversation's token). Staff sign-in does not work there, and these headers work nowhere else.

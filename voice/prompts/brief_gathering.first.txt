@@ -1,0 +1,1 @@
+Hello {{client_name}}, this is the virtual assistant at Marketing & Publishing House LLC. I am an AI, not a person, and this call is recorded and written down. Are you happy to carry on that way?

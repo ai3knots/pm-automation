@@ -1,0 +1,300 @@
+// The ElevenLabs set-up has to agree with what the CRM accepts, and the rules
+// every agent is told must not drift apart.
+import type { AddressInfo } from "node:net";
+import { createServer, type Server } from "node:http";
+
+import { describe, expect, it } from "vitest";
+
+import { AGENT_FLOWS, type AgentFlow, type AgentToolName, FLOW_TOOLS } from "../src/lib/agent";
+import { BRIEF_FIELDS } from "../src/lib/brief-fields";
+import { callTool } from "../src/server/agent/dispatch";
+import { handleAgentRequest } from "../src/server/agent/http";
+import { missingQuestions } from "../src/server/agent/questions";
+import { startSimulatedSession } from "../src/server/agent/sessions";
+import { setFlowSwitch } from "../src/server/agent/settings";
+import { saveBrief } from "../src/server/briefs";
+import { raiseConcern } from "../src/server/health";
+import { COMPANY, PLACEHOLDERS, TOKEN_VARIABLE, VOICE_AGENTS } from "../voice/agents";
+import { agentConfig, localAgent, readOpening, readPrompt } from "../voice/config";
+import { createGate } from "../voice/gate";
+import { toolConfig, VOICE_TOOLS } from "../voice/tools";
+import { addManagedProject, addStaff, setupTestDb } from "./helpers";
+
+const rolledBack = setupTestDb();
+const env = { AGENTS_ENABLED: "true", AGENT_PLATFORM_SECRET: "s".repeat(40) };
+const wiring = { baseUrl: "https://example.trycloudflare.com/", secretId: "secret-id" };
+
+/** The shared part of a prompt, which every agent must carry word for word. */
+const rules = (flow: AgentFlow) =>
+  readPrompt(flow).split("# Rules that never bend")[1].split("# This call, step by step")[0];
+
+describe("what every agent is told", () => {
+  it("is the same set of rules", () => {
+    expect(rules("brief_gathering")).toBe(rules("status_update"));
+    expect(rules("welcome_call")).toBe(rules("status_update"));
+  });
+
+  it("covers consent, private details, selling, trouble and claims", () => {
+    for (const must of [
+      "Consent first",
+      "mph_record_consent",
+      "dates of birth, home addresses",
+      "Never sell",
+      "handOverToHuman",
+      "Never guarantee sales, rankings, bestseller status",
+      "press or media coverage",
+    ]) {
+      expect(rules("status_update")).toContain(must);
+    }
+  });
+
+  it("opens by naming the company, saying it is an AI and asking to carry on", () => {
+    for (const flow of AGENT_FLOWS) {
+      const opening = readOpening(flow);
+      expect(opening).toContain(COMPANY);
+      expect(opening).toContain("an AI");
+      expect(opening).toContain("recorded");
+      expect(opening).toMatch(/\?$/);
+      expect(readPrompt(flow)).toContain(COMPANY);
+    }
+  });
+
+  it("introduces both roles on a welcome call", () => {
+    const prompt = readPrompt("welcome_call");
+    expect(prompt).toContain("Introduce both roles, always");
+    expect(prompt).toContain("team.projectManager");
+    expect(prompt).toContain("team.accountManager");
+  });
+
+  it("names only tools and variables that the agent has", () => {
+    for (const flow of AGENT_FLOWS) {
+      const text = `${readPrompt(flow)} ${readOpening(flow)}`;
+      const own = VOICE_AGENTS[flow].tools.map((tool) => VOICE_TOOLS[tool].name);
+      for (const name of text.match(/mph_[a-z_]+/g) ?? []) expect(own).toContain(name);
+      for (const [, variable] of text.matchAll(/\{\{(\w+)\}\}/g)) {
+        expect(Object.keys(PLACEHOLDERS)).toContain(variable);
+        expect(variable).not.toBe(TOKEN_VARIABLE);
+      }
+    }
+  });
+});
+
+describe("the ElevenLabs configuration", () => {
+  it("gives each agent only tools the CRM allows on that kind of call", () => {
+    for (const flow of AGENT_FLOWS) {
+      for (const tool of VOICE_AGENTS[flow].tools) expect(FLOW_TOOLS[flow]).toContain(tool);
+    }
+  });
+
+  it("carries no secret and no project, only references", () => {
+    for (const tool of Object.keys(VOICE_TOOLS) as AgentToolName[]) {
+      const config = toolConfig(tool, wiring);
+      expect(config.api_schema.url).toBe(
+        `https://example.trycloudflare.com/api/agent/tools/${tool}`,
+      );
+      expect(config.api_schema.request_headers).toMatchObject({
+        "x-agent-secret": { secret_id: "secret-id" },
+        "x-agent-session": { variable_name: TOKEN_VARIABLE },
+      });
+      expect(JSON.stringify(config)).not.toMatch(/projectId|clientId/);
+    }
+  });
+
+  it("makes agents that need sign-in and keep no audio", () => {
+    const made = agentConfig("welcome_call", localAgent("welcome_call", ["a"]));
+    expect(made.platform_settings.auth.enable_auth).toBe(true);
+    expect(made.platform_settings.privacy).toMatchObject({ record_voice: false, retention_days: 30 });
+  });
+});
+
+describe("what the agents send", () => {
+  /** One call of every tool, with exactly the fields ElevenLabs is told to send. */
+  const samples: Record<AgentToolName, Record<string, unknown>> = {
+    record_consent: { aiAccepted: true, recordingAccepted: true },
+    get_status: {},
+    get_missing_questions: {},
+    log_concern: { summary: "Worried about timing", severity: "minor" },
+    log_open_question: { question: "When is the draft due?" },
+    schedule_callback: { about: "the draft", preferredTime: "Friday" },
+    log_call_note: { summary: "A friendly call" },
+    propose_answer: { briefType: "cover_design", field: "styleCategory", value: "Picture based" },
+    propose_correction: { target: "client", field: "preferredChannel", value: "Email" },
+    propose_checkpoint: { rating: "green", reason: "Pleased" },
+    propose_client_update: { summary: "We went over the next step" },
+    transfer_to_human: { reason: "asked_for_person" },
+    end_call: {},
+  };
+
+  it("matches the fields each tool is described with", () => {
+    for (const [tool, input] of Object.entries(samples)) {
+      expect(Object.keys(input)).toEqual(Object.keys(VOICE_TOOLS[tool as AgentToolName].params));
+    }
+  });
+
+  it("is accepted by the CRM", () =>
+    rolledBack(async (db) => {
+      const { pm, project } = await addManagedProject(db);
+      const admin = await addStaff(db, "admin");
+      await saveBrief(db, pm, project.id, "cover_design", {});
+      await setFlowSwitch(db, admin, "welcome_call", { enabled: true });
+      const start = () =>
+        startSimulatedSession(db, admin, { projectId: project.id, flow: "welcome_call" }, { env });
+      const { token } = await start();
+      // The two that end a call come last, each on a call of its own.
+      const { transfer_to_human, end_call, ...rest } = samples;
+      for (const [tool, input] of Object.entries(rest)) {
+        await expect(callTool(db, { token, tool, input }, { env }), tool).resolves.toBeDefined();
+      }
+      await callTool(db, { token, tool: "transfer_to_human", input: transfer_to_human }, { env });
+      const second = await start();
+      const call = (tool: string, input: unknown) =>
+        callTool(db, { token: second.token, tool, input }, { env });
+      await call("record_consent", samples.record_consent);
+      await expect(call("end_call", end_call)).resolves.toEqual({ ended: true });
+    }));
+
+  it("can be spoken answers sent as text", () =>
+    rolledBack(async (db) => {
+      const { pm, project } = await addManagedProject(db);
+      const admin = await addStaff(db, "admin");
+      await saveBrief(db, pm, project.id, "cover_design", {});
+      await saveBrief(db, pm, project.id, "editing_proofreading", {});
+      await setFlowSwitch(db, admin, "brief_gathering", { enabled: true });
+      const { token } = await startSimulatedSession(
+        db,
+        admin,
+        { projectId: project.id, flow: "brief_gathering" },
+        { env },
+      );
+      const call = (tool: string, input: unknown) => callTool(db, { token, tool, input }, { env });
+      await call("record_consent", { aiAccepted: true, recordingAccepted: true });
+      const answer = (briefType: string, field: string, value: string) =>
+        call("propose_answer", { briefType, field, value });
+      await answer("editing_proofreading", "wordCount", "62,000");
+      await answer("cover_design", "keywords", "sea; salt; harbour; family; storm; light; home");
+      await answer("cover_design", "styleCategory", "text based");
+      await expect(answer("cover_design", "styleCategory", "whatever")).rejects.toMatchObject({
+        status: 400,
+      });
+      // Contact details, identifiers and prices are collected in writing.
+      await expect(answer("cover_design", "contactEmail", "a@example.com")).rejects.toMatchObject({
+        status: 403,
+      });
+    }));
+
+  it("is tied to the first conversation that uses it", () =>
+    rolledBack(async (db) => {
+      const { project } = await addManagedProject(db);
+      const admin = await addStaff(db, "admin");
+      await setFlowSwitch(db, admin, "status_update", { enabled: true });
+      const { token } = await startSimulatedSession(
+        db,
+        admin,
+        { projectId: project.id, flow: "status_update" },
+        { env },
+      );
+      const call = (tool: string, input: unknown, conversation: string) =>
+        callTool(db, { token, tool, input, conversation }, { env });
+      await call("record_consent", { aiAccepted: true, recordingAccepted: true }, "conv_first");
+      await call("get_status", {}, "conv_first");
+      await expect(call("get_status", {}, "conv_second")).rejects.toMatchObject({ status: 409 });
+    }));
+});
+
+describe("the missing questions", () => {
+  it("leave out what is answered, waiting, or collected in writing", () =>
+    rolledBack(async (db) => {
+      const { pm, project } = await addManagedProject(db);
+      await saveBrief(db, pm, project.id, "cover_design", { answers: { authorName: "A. Writer" } });
+      const { questions, remaining } = await missingQuestions(db, project.id);
+      const asked = questions.map((q) => q.field);
+      expect(asked).not.toContain("authorName");
+      expect(asked).toContain("concept");
+      for (const field of BRIEF_FIELDS.cover_design.filter((f) => f.writtenOnly)) {
+        expect(asked).not.toContain(field.key);
+      }
+      expect(remaining).toBeGreaterThan(0);
+      expect(JSON.stringify(questions)).not.toContain("A. Writer");
+    }));
+
+  it("are withheld when the account needs a person", () =>
+    rolledBack(async (db) => {
+      const { pm, project } = await addManagedProject(db);
+      const admin = await addStaff(db, "admin");
+      await saveBrief(db, pm, project.id, "cover_design", {});
+      await raiseConcern(db, pm, project.id, { summary: "Unhappy", severity: "major" });
+      await setFlowSwitch(db, admin, "brief_gathering", { enabled: true });
+      const { token } = await startSimulatedSession(
+        db,
+        admin,
+        { projectId: project.id, flow: "brief_gathering" },
+        { env },
+      );
+      const call = (tool: string, input: unknown) => callTool(db, { token, tool, input }, { env });
+      await call("record_consent", { aiAccepted: true, recordingAccepted: true });
+      await expect(call("get_missing_questions", {})).resolves.toEqual({
+        handOverToHuman: true,
+        questions: [],
+      });
+    }));
+});
+
+describe("the gate the tunnel points at", () => {
+  const listen = (server: Server) =>
+    new Promise<string>((done) =>
+      server.listen(0, "127.0.0.1", () =>
+        done(`http://127.0.0.1:${(server.address() as AddressInfo).port}`),
+      ),
+    );
+
+  it("passes agent tool calls and nothing else", async () => {
+    const reached: string[] = [];
+    const crm = createServer((request, response) => {
+      reached.push(`${request.method} ${request.url} ${request.headers.cookie ?? "no-cookie"}`);
+      response.end('{"result":true}');
+    });
+    const gate = createGate(await listen(crm));
+    const base = await listen(gate);
+    try {
+      for (const [method, path] of [
+        ["GET", "/login"],
+        ["GET", "/api/agent/tools/get_status"],
+        ["POST", "/api/auth/sign-in/email"],
+        ["POST", "/api/agent-sessions"],
+        ["POST", "/api/agent/tools/../../clients"],
+        ["POST", "/api/agent/tools/get_status?x=1"],
+      ]) {
+        expect((await fetch(base + path, { method })).status, path).toBe(404);
+      }
+      expect(reached).toEqual([]);
+      const good = await fetch(`${base}/api/agent/tools/get_status`, {
+        method: "POST",
+        headers: { cookie: "session=stolen" },
+        body: "{}",
+      });
+      expect(good.status).toBe(200);
+      expect(reached).toEqual(["POST /api/agent/tools/get_status no-cookie"]);
+    } finally {
+      gate.close();
+      crm.close();
+    }
+  });
+
+  it("answers a ping only with the platform secret", () =>
+    rolledBack(async (db) => {
+      const ping = (secret: string) =>
+        handleAgentRequest(
+          () => db,
+          new Request("http://crm.test/api/agent/tools/ping", {
+            method: "POST",
+            headers: { "x-agent-secret": secret },
+          }),
+          "ping",
+          { env },
+        );
+      expect((await ping("wrong")).status).toBe(401);
+      expect(await (await ping(env.AGENT_PLATFORM_SECRET)).json()).toEqual({
+        result: { agentsEnabled: true },
+      });
+    }));
+});
