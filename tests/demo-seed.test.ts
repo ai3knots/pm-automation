@@ -90,7 +90,7 @@ describe("demo data", () => {
           "completed",
           "completed",
           "completed",
-          "consent_declined",
+          "handed_over",
           "handed_over",
         ]);
         expect(inbox.proposals).toHaveLength(3);
@@ -158,7 +158,7 @@ describe("demo data", () => {
         for (const method of ["on_call", "spoken_to_staff", "email"]) {
           expect(consent.map((c) => c.method)).toContain(method);
         }
-        expect(consent.some((c) => c.kind === "recording" && !c.granted)).toBe(true);
+        expect(consent.some((c) => c.kind === "ai_calls" && !c.granted)).toBe(true);
         expect(consent.some((c) => c.kind === "outbound_ai_calls" && c.granted)).toBe(true);
         // Approving the welcome call's rating is what put it on the book.
         const almanac = (await listProjects(db)).find((p) => p.bookTitle === "The Orchard Almanac")!;

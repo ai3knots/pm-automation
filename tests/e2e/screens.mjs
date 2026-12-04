@@ -129,7 +129,6 @@ try {
   const call = await post("/agent-sessions", { projectId: book.id, flow: "brief_gathering" });
   const platform = await browser.newContext();
   for (const [tool, data] of [
-    ["record_consent", { aiAccepted: true, recordingAccepted: true }],
     ["propose_client_update", { summary: `${long} guaranteed bestseller` }],
     ["propose_correction", { target: "project", field: "genre", value: long }],
     ["propose_correction", { target: "project", field: "bookTitle", value: long }],

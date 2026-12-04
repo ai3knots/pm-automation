@@ -10,7 +10,6 @@ import {
   type AgentEventDto,
   type AgentSessionDetailDto,
   type AgentSessionDto,
-  CONSENT_LABELS,
   END_REASON_LABELS,
   EVENT_LABELS,
   FLOW_LABELS,
@@ -124,10 +123,7 @@ function CallDetail({ id, timeZone }: { id: string; timeZone: string }) {
 }
 
 function summary(session: AgentSessionDto) {
-  const parts = [
-    `Consent: ${CONSENT_LABELS[session.consent].toLowerCase()}`,
-    `${session.calls} tool ${session.calls === 1 ? "call" : "calls"}`,
-  ];
+  const parts = [`${session.calls} tool ${session.calls === 1 ? "call" : "calls"}`];
   if (session.refused > 0) parts.push(`${session.refused} refused`);
   if (session.pending > 0) parts.push(`${session.pending} waiting for approval`);
   return `${parts.join(". ")}.`;

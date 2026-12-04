@@ -11,7 +11,7 @@ import { BRIEF_TYPES } from "../src/lib/intake";
 import { TOKEN_VARIABLE } from "./agents";
 
 type Param = {
-  type: "string" | "boolean";
+  type: "string";
   description: string;
   enum?: string[];
   optional?: boolean;
@@ -31,22 +31,12 @@ const text = (description: string, extra: Partial<Param> = {}): Param => ({
 });
 const choice = (description: string, values: readonly string[]) =>
   text(description, { enum: [...values] });
-const yesNo = (description: string): Param => ({ type: "boolean", description });
 
 export const VOICE_TOOLS: Record<AgentToolName, VoiceTool> = {
-  record_consent: {
-    name: "mph_record_consent",
-    description:
-      "Call immediately after the caller answers the opening question, before anything else. If the result says continue is false, say goodbye and hang up.",
-    params: {
-      aiAccepted: yesNo("True only if they clearly agreed to talk with an AI."),
-      recordingAccepted: yesNo("True only if they clearly agreed to be recorded and written down."),
-    },
-  },
   get_status: {
     name: "mph_get_status",
     description:
-      "Get what may be told to the client about their project: book, team names, stage, work in progress, dates, next steps. Call after consent. If rules.handOverToHuman is true, hand over.",
+      "Get what may be told to the client about their project: book, team names, stage, work in progress, dates, next steps. Call once the caller has confirmed who they are. If rules.handOverToHuman is true, hand over.",
     params: {},
   },
   log_concern: {
@@ -80,7 +70,12 @@ export const VOICE_TOOLS: Record<AgentToolName, VoiceTool> = {
     name: "mph_transfer_to_human",
     description:
       "Hand the matter to a person and close the call record. Nothing else can be recorded afterwards, so log concerns first.",
-    params: { reason: choice("Why a person is needed.", HANDOVER_REASONS) },
+    params: {
+      reason: choice(
+        "Why a person is needed. no_ai: they do not want to talk with an AI or be recorded.",
+        HANDOVER_REASONS,
+      ),
+    },
   },
   log_call_note: {
     name: "mph_log_call_note",

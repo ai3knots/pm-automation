@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 
 import type { AgentFlow } from "../src/lib/agent";
-import { LLM, PLACEHOLDERS, VOICE_AGENTS } from "./agents";
+import { LLM, PLACEHOLDERS, VOICE_AGENTS, VOICE_ID } from "./agents";
 
 const promptFile = (flow: AgentFlow) => new URL(`./prompts/${flow}.md`, import.meta.url);
 const openingFile = (flow: AgentFlow) => new URL(`./prompts/${flow}.first.txt`, import.meta.url);
@@ -38,11 +38,10 @@ export function agentConfig(flow: AgentFlow, managed: Managed) {
     name: agent.name,
     tags: ["mph-crm"],
     conversation_config: {
+      tts: { voice_id: VOICE_ID },
       agent: {
         ...agentText(managed).agent,
         language: "en",
-        // The consent question has to be heard in full.
-        disable_first_message_interruptions: true,
         dynamic_variables: { dynamic_variable_placeholders: PLACEHOLDERS },
         prompt: {
           ...agentText(managed).agent.prompt,

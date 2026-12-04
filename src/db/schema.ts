@@ -19,7 +19,6 @@ import {
 } from "drizzle-orm/pg-core";
 
 import {
-  AGENT_CONSENTS,
   AGENT_END_REASONS,
   AGENT_FLOWS,
   AGENT_MODES,
@@ -129,7 +128,6 @@ export const concernSource = pgEnum("concern_source", CONCERN_SOURCES);
 export const agentFlow = pgEnum("agent_flow", AGENT_FLOWS);
 export const agentMode = pgEnum("agent_mode", AGENT_MODES);
 export const agentVerification = pgEnum("agent_verification", AGENT_VERIFICATIONS);
-export const agentConsent = pgEnum("agent_consent", AGENT_CONSENTS);
 export const agentEndReason = pgEnum("agent_end_reason", AGENT_END_REASONS);
 export const agentOutcome = pgEnum("agent_outcome", AGENT_OUTCOMES);
 export const consentKind = pgEnum("consent_kind", CONSENT_KINDS);
@@ -823,7 +821,6 @@ export const agentSessions = pgTable(
     // The staff member who started a simulated call. Null for a phone call.
     startedById: uuid("started_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
     verification: agentVerification("verification").notNull().default("pending"),
-    consent: agentConsent("consent").notNull().default("not_asked"),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     endedAt: timestamp("ended_at", { withTimezone: true }),
     endReason: agentEndReason("end_reason"),

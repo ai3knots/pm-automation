@@ -5,7 +5,7 @@ import { count, eq } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { agentEvents, agentSessions } from "../../db/schema";
 import { AGENT_TOOLS, type AgentToolName, FLOW_TOOLS } from "../../lib/agent";
-import { hasRefused } from "../consent";
+import { hasOptedOut } from "../consent";
 import { AppError } from "../errors";
 import { hashToken, type SessionRow } from "./sessions";
 import { type AgentEnv, requireFlowOn } from "./settings";
@@ -46,16 +46,12 @@ async function permit(db: Db, session: SessionRow, name: string, env: AgentEnv |
     .where(eq(agentEvents.sessionId, session.id));
   if (made >= MAX_CALLS) throw new AppError(409, "This call has used all its tool calls");
   if (WAYS_OUT.includes(name)) return name;
-  // Includes asking again: only a person can record that a client has changed their mind.
-  if (await hasRefused(db, session.clientId, "ai_calls")) {
+  // Only a person can record that a client has changed their mind.
+  if (await hasOptedOut(db, session.clientId)) {
     throw new AppError(403, "This client has said no to AI calls");
   }
-  if (name === "record_consent") return name;
   if (session.verification !== "verified") {
     throw new AppError(403, "The caller has not been verified");
-  }
-  if (session.consent !== "granted") {
-    throw new AppError(403, "The caller has not yet agreed to carry on");
   }
   return name;
 }

@@ -1829,7 +1829,6 @@ export async function seedDemoAgent(db: Db, you: StaffDto) {
       flow: AgentFlow,
       steps: [AgentToolName, object][],
       transcript: TranscriptLine[],
-      recordingAccepted = true,
     ) {
       const { session } = await createSession(tx, {
         projectId,
@@ -1838,7 +1837,6 @@ export async function seedDemoAgent(db: Db, you: StaffDto) {
         verification: "verified",
         startedById: you.id,
       });
-      await performTool(tx, session, "record_consent", { aiAccepted: true, recordingAccepted });
       for (const [tool, input] of steps) await performTool(tx, session, tool, input);
       await saveTranscript(tx, session.id, transcript);
       return session;
@@ -1863,7 +1861,7 @@ export async function seedDemoAgent(db: Db, you: StaffDto) {
         ["end_call", {}],
       ],
       [
-        { speaker: "agent", text: "I am an AI assistant, and this call is recorded. Is that all right?" },
+        { speaker: "agent", text: "Hey, it's June from your book team. Got a minute for a couple of questions?" },
         { speaker: "caller", text: "Yes, that is fine." },
         { speaker: "agent", text: "How would you like the spacing inside the book?" },
         { speaker: "caller", text: "Generous margins, and a bit more space between the lines." },
@@ -1878,7 +1876,7 @@ export async function seedDemoAgent(db: Db, you: StaffDto) {
         ["transfer_to_human", { reason: "upset" }],
       ],
       [
-        { speaker: "agent", text: "I am an AI assistant, and this call is recorded. Is that all right?" },
+        { speaker: "agent", text: "Hey, it's June from your book team with a quick update. Is now okay?" },
         { speaker: "caller", text: "Fine. But will I be charged for another cover?" },
         { speaker: "agent", text: "I cannot answer that. I will ask your project manager to take this over." },
       ],
@@ -1919,7 +1917,7 @@ export async function seedDemoAgent(db: Db, you: StaffDto) {
           ["end_call", {}],
         ],
         [
-          { speaker: "agent", text: "I am an AI assistant, and this call is recorded. Is that all right?" },
+          { speaker: "agent", text: "Hey, it's June, your assistant and coordinator. Welcome aboard! Got a few minutes?" },
           { speaker: "caller", text: "Yes, go ahead." },
           { speaker: "agent", text: "Priya Raman is your project manager and looks after the schedule. Marcus Bell is your account manager and looks after your plan." },
           { speaker: "caller", text: "Good. Please write to me from now on, email is easier. And I would like a warm serif." },
@@ -1947,7 +1945,7 @@ export async function seedDemoAgent(db: Db, you: StaffDto) {
           ["end_call", {}],
         ],
         [
-          { speaker: "agent", text: "I am an AI assistant, and this call is recorded. Is that all right?" },
+          { speaker: "agent", text: "Hey, it's June with a quick update on your book. Is now okay?" },
           { speaker: "caller", text: "Yes. When can I look at the map? And could someone call me about printing?" },
           { speaker: "agent", text: "I will pass both to your project manager." },
         ],
@@ -1964,18 +1962,17 @@ export async function seedDemoAgent(db: Db, you: StaffDto) {
       }
     }
 
-    // A caller who would not be recorded: the call ends there.
+    // A caller who would rather not talk to an AI: a person takes over.
     if (cartographer) {
       await call(
         cartographer.id,
         "status_update",
-        [],
+        [["transfer_to_human", { reason: "no_ai" }]],
         [
-          { speaker: "agent", text: "I am an AI assistant, and this call is recorded. Is that all right?" },
-          { speaker: "caller", text: "I am happy to talk, but not to be recorded." },
-          { speaker: "agent", text: "Understood. I will end the call here, and a person will ring you back." },
+          { speaker: "agent", text: "Hey, it's June with a quick update on your book. Is now okay?" },
+          { speaker: "caller", text: "Is this an AI? I would rather talk to a person." },
+          { speaker: "agent", text: "Yes, I'm an AI assistant. Of course, someone from the team will be in touch." },
         ],
-        false,
       );
     }
     if (cedar) {

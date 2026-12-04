@@ -171,6 +171,22 @@ async function push(force: boolean) {
     console.log(`      sign-in required: ${settings?.auth?.enable_auth === true}`);
     console.log(`      post-call webhook setting: ${JSON.stringify(settings?.workspace_overrides?.webhooks ?? null)}`);
   }
+  // After the agents, which no longer name them.
+  await dropRetiredTools(made);
+}
+
+/** Deletes tools of ours that no agent uses any more. Only ones this repository made. */
+async function dropRetiredTools(made: Made) {
+  const used: string[] = usedTools();
+  for (const [tool, entry] of Object.entries(made.tools)) {
+    if (used.includes(tool)) continue;
+    const { tool_config } = await getTool(entry.id);
+    if (!tool_config.name?.startsWith("mph_")) continue;
+    await eleven("DELETE", `/v1/convai/tools/${entry.id}`);
+    delete (made.tools as Record<string, unknown>)[tool];
+    saveMade(made);
+    console.log(`tool  ${tool}: removed`);
+  }
 }
 
 async function pull() {
@@ -340,6 +356,7 @@ async function test(db: Db, flow: AgentFlow, options: { book?: string; url?: str
       await setVariables(agent!.id, {
         ...PLACEHOLDERS,
         client_name: book.clientName.split(" ")[0],
+        book_title: book.bookTitle,
         [TOKEN_VARIABLE]: session.token,
       });
       console.log(`\nReady: ${VOICE_AGENTS[flow].name}, about "${book.bookTitle}". Good for 30 minutes.`);

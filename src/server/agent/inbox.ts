@@ -77,7 +77,6 @@ async function listSessions(db: Db, where: SQL | undefined, now: Date): Promise<
       endedAt: session.endedAt?.toISOString() ?? null,
       endReason: session.endReason,
       live: !session.endedAt && session.expiresAt > now,
-      consent: session.consent,
       verification: session.verification,
       calls: own.reduce((total, c) => total + c.made, 0),
       refused: own.find((c) => c.outcome === "refused")?.made ?? 0,

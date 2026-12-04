@@ -134,7 +134,7 @@ export function ConsentSection({
   return (
     <Section
       title="AI call consent"
-      description="Every call also asks again. If they have said no to AI calls, no agent can work on their books."
+      description="Clients are told about AI and recorded calls at the sales call, so agents do not ask. If they say no to either, no agent can work on their books."
       actions={
         <FormDialog title="Record an answer" variant="outline" size="sm">
           {(close) => <ConsentForm clientId={clientId} onSaved={close} />}

@@ -1206,9 +1206,6 @@ try {
   check("a staff sign-in does not open the platform's door", asStaff.status() === 401, asStaff.status());
   const wrong = await tool("get_status", {}, { "x-agent-session": "not-the-token" });
   check("a wrong session token is refused", wrong.status() === 401, wrong.status());
-  const unasked = await tool("get_status");
-  check("nothing is shared before consent", unasked.status() === 403, unasked.status());
-  await tool("record_consent", { aiAccepted: true, recordingAccepted: true });
   const briefing = await (await tool("get_status")).text();
   check("the call hears about its own book only",
     briefing.includes("Board Book") && !briefing.includes("Walkthrough Book"));

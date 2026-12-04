@@ -8,7 +8,6 @@ import {
   type ClientConsentDto,
   CONSENT_KINDS,
   type ConsentEventDto,
-  type ConsentKind,
   FLOW_LABELS,
 } from "../lib/agent";
 import type { StaffDto } from "../lib/domain";
@@ -42,10 +41,12 @@ export async function getClientConsent(db: Db, clientId: string): Promise<Client
   };
 }
 
-/** Whether the client's latest answer of this kind was no. */
-export async function hasRefused(db: Db, clientId: string, kind: ConsentKind) {
+/** Agent calls are made by an AI and written down, so a latest no to either rules them out. */
+export async function hasOptedOut(db: Db, clientId: string) {
   const { current } = await getClientConsent(db, clientId);
-  return current.find((c) => c.kind === kind)?.latest?.granted === false;
+  return current.some(
+    (c) => (c.kind === "ai_calls" || c.kind === "recording") && c.latest?.granted === false,
+  );
 }
 
 export async function recordConsent(db: Db, actor: StaffDto, clientId: string, input: unknown) {

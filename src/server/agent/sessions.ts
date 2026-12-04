@@ -16,7 +16,7 @@ import type {
 import type { StaffDto } from "../../lib/domain";
 import { isAdmin } from "../../lib/roles";
 import { redactTranscript } from "../../lib/screen";
-import { hasRefused } from "../consent";
+import { hasOptedOut } from "../consent";
 import { AppError } from "../errors";
 import { parse, parseId, sessionChange, sessionStart } from "../validation";
 import { type AgentEnv, requireFlowOn } from "./settings";
@@ -85,7 +85,7 @@ export async function startSimulatedSession(
       startedById: actor.id,
       now,
     });
-    if (await hasRefused(tx, session.clientId, "ai_calls")) {
+    if (await hasOptedOut(tx, session.clientId)) {
       throw new AppError(409, "This client has said no to AI calls");
     }
     await tx.insert(agentEvents).values({

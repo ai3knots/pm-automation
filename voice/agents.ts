@@ -4,18 +4,21 @@ import type { AgentFlow, AgentToolName } from "../src/lib/agent";
 
 export const COMPANY = "Marketing & Publishing House LLC";
 
+/** June's voice. Set when an agent is made, then left to ElevenLabs. */
+export const VOICE_ID = "eXpIbVcVbLo8ZJQDlDnl";
+
 /** Starting choice. Change it in ElevenLabs if replies feel slow; it is never overwritten. */
 export const LLM = "claude-sonnet-5-5";
 
 /** Filled in for each test call. The token's name keeps it out of the model's sight. */
 export const TOKEN_VARIABLE = "secret__session_token";
 export const PLACEHOLDERS: Record<string, string> = {
-  client_name: "there",
+  client_name: "the author",
+  book_title: "your book",
   [TOKEN_VARIABLE]: "not-set",
 };
 
 const EVERY_AGENT: AgentToolName[] = [
-  "record_consent",
   "get_status",
   "log_concern",
   "log_open_question",

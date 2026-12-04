@@ -5,7 +5,7 @@ import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 
 import type { Db } from "../../db/client";
-import { agentSessions, briefs, concerns, consentEvents } from "../../db/schema";
+import { briefs, concerns, consentEvents } from "../../db/schema";
 import {
   type AgentToolName,
   CLIENT_FIELDS,
@@ -69,39 +69,6 @@ function accepted<S extends z.ZodType>(schema: S, field: string, value: unknown)
 }
 
 export const TOOLS: Record<AgentToolName, (call: Call, input: unknown) => Promise<object>> = {
-  // Every call opens by saying it is an AI and asking about recording.
-  record_consent: tool(
-    z.strictObject({ aiAccepted: z.boolean(), recordingAccepted: z.boolean() }),
-    async ({ db, session, now }, { aiAccepted, recordingAccepted }) => {
-      if (session.consent !== "not_asked") {
-        throw new AppError(409, "Consent has already been answered on this call");
-      }
-      const evidence = `Answered when asked at the start of the call (${FLOW_LABELS[session.flow].toLowerCase()})`;
-      const said = {
-        clientId: session.clientId,
-        method: "on_call",
-        sessionId: session.id,
-        evidence,
-      } as const;
-      await db.insert(consentEvents).values([
-        { ...said, kind: "ai_calls", granted: aiAccepted },
-        { ...said, kind: "recording", granted: recordingAccepted },
-      ]);
-      const agreed = aiAccepted && recordingAccepted;
-      await db
-        .update(agentSessions)
-        .set({ consent: agreed ? "granted" : "declined" })
-        .where(eq(agentSessions.id, session.id));
-      if (agreed) {
-        await agentEntry(db, session, "Said it is an AI; the caller agreed to carry on, recorded", now);
-      } else {
-        await followUp(db, session, "Call back: the client did not agree to a recorded AI call", now);
-        await endSession(db, session.id, "consent_declined", now);
-      }
-      return { continue: agreed };
-    },
-  ),
-
   get_status: tool(nothing, async ({ db, session, now }) => {
     const { context } = await buildAgentContext(db, session.projectId, { now });
     if (!context.rules.handOverToHuman) return context;
@@ -152,6 +119,17 @@ export const TOOLS: Record<AgentToolName, (call: Call, input: unknown) => Promis
     z.strictObject({ reason: z.enum(HANDOVER_REASONS) }),
     async ({ db, session, now }, { reason }) => {
       await followUp(db, session, `Take over from the voice agent: ${HANDOVER_LABELS[reason]}`, now);
+      // An objection is remembered, so that no further agent call is made.
+      if (reason === "no_ai") {
+        await db.insert(consentEvents).values({
+          clientId: session.clientId,
+          sessionId: session.id,
+          kind: "ai_calls",
+          granted: false,
+          method: "on_call",
+          evidence: `Objected during the call (${FLOW_LABELS[session.flow].toLowerCase()})`,
+        });
+      }
       await endSession(db, session.id, "handed_over", now);
       return { handedOver: true };
     },

@@ -41,7 +41,6 @@ const rolledBack = setupTestDb();
 
 const secret = "s".repeat(40);
 const env = { AGENTS_ENABLED: "true", AGENT_PLATFORM_SECRET: secret };
-const agreed = { aiAccepted: true, recordingAccepted: true };
 
 async function setUp(db: Db, flow: AgentFlow = "welcome_call", bookTitle = "Test Book") {
   const { pm, client, project } = await addManagedProject(db, bookTitle);
@@ -56,13 +55,6 @@ async function setUp(db: Db, flow: AgentFlow = "welcome_call", bookTitle = "Test
   const call = (tool: string, input: unknown = {}) =>
     callTool(db, { token, tool, input }, { env });
   return { pm, admin, client, project, sessionId, token, call };
-}
-
-/** A call on which the client has agreed to carry on. */
-async function openCall(db: Db, flow?: AgentFlow, bookTitle?: string) {
-  const made = await setUp(db, flow, bookTitle);
-  await made.call("record_consent", agreed);
-  return made;
 }
 
 const events = (db: Db, sessionId: string) =>
@@ -80,7 +72,7 @@ const pending = async (db: Db, staff: StaffDto) => (await getInbox(db, staff, { 
 describe("which project a call can reach", () => {
   it("is the one it was started for, whatever the agent sends", () =>
     rolledBack(async (db) => {
-      const one = await openCall(db, "status_update", "The first book");
+      const one = await setUp(db, "status_update", "The first book");
       const two = await addManagedProject(db, "Somebody else's secret book");
       const status = await one.call("get_status");
       expect(JSON.stringify(status)).toContain("The first book");
@@ -97,7 +89,7 @@ describe("which project a call can reach", () => {
 
   it("needs the right token", () =>
     rolledBack(async (db) => {
-      await openCall(db);
+      await setUp(db);
       for (const token of [null, "", "not-a-token"]) {
         await expect(
           callTool(db, { token, tool: "get_status", input: {} }, { env }),
@@ -118,7 +110,7 @@ describe("which project a call can reach", () => {
 
   it("stops working when the session runs out or ends", () =>
     rolledBack(async (db) => {
-      const { token, call } = await openCall(db);
+      const { token, call } = await setUp(db);
       const later = new Date(Date.now() + 31 * 60_000);
       await expect(
         callTool(db, { token, tool: "get_status", input: {} }, { env, now: later }),
@@ -129,7 +121,7 @@ describe("which project a call can reach", () => {
 
   it("is stopped at once by a staff member", () =>
     rolledBack(async (db) => {
-      const { pm, sessionId, call } = await openCall(db);
+      const { pm, sessionId, call } = await setUp(db);
       await changeSession(db, pm, sessionId, { action: "stop" });
       await expect(call("get_status")).rejects.toMatchObject({ status: 401 });
     }));
@@ -152,7 +144,7 @@ describe("the switches", () => {
 
   it("stop a call already running, and nothing is done", () =>
     rolledBack(async (db) => {
-      const { admin, project, call, token } = await openCall(db);
+      const { admin, project, call, token } = await setUp(db);
       const ask = { question: "When is the next draft?" };
       await setFlowSwitch(db, admin, "welcome_call", { enabled: false });
       await expect(call("log_open_question", ask)).rejects.toMatchObject({ status: 403 });
@@ -167,7 +159,7 @@ describe("the switches", () => {
 
   it("limit each kind of call to its own tools", () =>
     rolledBack(async (db) => {
-      const { call } = await openCall(db, "status_update");
+      const { call } = await setUp(db, "status_update");
       await expect(
         call("propose_checkpoint", { rating: "green", reason: "Warm" }),
       ).rejects.toMatchObject({ status: 403 });
@@ -183,37 +175,50 @@ describe("the switches", () => {
     }));
 });
 
-describe("consent", () => {
-  it("comes before anything about the project", () =>
+describe("a client who says no", () => {
+  it("is not asked first: a call starts straight on the project", () =>
     rolledBack(async (db) => {
       const { call } = await setUp(db);
-      await expect(call("get_status")).rejects.toMatchObject({ status: 403 });
-      await call("record_consent", agreed);
       await expect(call("get_status")).resolves.toHaveProperty("book");
-      await expect(call("record_consent", agreed)).rejects.toMatchObject({ status: 409 });
+      await expect(call("record_consent", {})).rejects.toMatchObject({ status: 404 });
     }));
 
-  it("ends the call and asks for a person when declined", () =>
+  it("is remembered when they object on a call, and a person is asked", () =>
     rolledBack(async (db) => {
-      const { client, project, pm, call, sessionId } = await setUp(db);
-      await expect(
-        call("record_consent", { aiAccepted: true, recordingAccepted: false }),
-      ).resolves.toEqual({ continue: false });
+      const { admin, client, project, pm, call, sessionId } = await setUp(db);
+      await call("transfer_to_human", { reason: "no_ai" });
       await expect(call("get_status")).rejects.toMatchObject({ status: 401 });
       expect(await tasksOf(db, project.id)).toMatchObject([{ assigneeId: pm.id }]);
       const { session } = await getSessionDetail(db, pm, sessionId);
-      expect(session).toMatchObject({ consent: "declined", endReason: "consent_declined" });
+      expect(session.endReason).toBe("handed_over");
       const { current } = await getClientConsent(db, client.id);
-      expect(current.find((c) => c.kind === "recording")?.latest).toMatchObject({
+      expect(current.find((c) => c.kind === "ai_calls")?.latest).toMatchObject({
         granted: false,
         method: "on_call",
         recordedBy: "Voice agent, welcome call",
       });
+      await expect(
+        startSimulatedSession(db, admin, { projectId: project.id, flow: "status_update" }, { env }),
+      ).rejects.toMatchObject({ status: 409 });
     }));
 
-  it("can be withdrawn, even during a call", () =>
+  it("to being recorded gets no agent call either", () =>
     rolledBack(async (db) => {
-      const { admin, pm, client, project, call } = await openCall(db);
+      const { admin, pm, client, project } = await setUp(db);
+      await recordConsent(db, pm, client.id, {
+        kind: "recording",
+        granted: false,
+        method: "email",
+        evidence: "Asked not to be recorded",
+      });
+      await expect(
+        startSimulatedSession(db, admin, { projectId: project.id, flow: "status_update" }, { env }),
+      ).rejects.toMatchObject({ status: 409 });
+    }));
+
+  it("can say so even during a call", () =>
+    rolledBack(async (db) => {
+      const { admin, pm, client, project, call } = await setUp(db);
       await recordConsent(db, pm, client.id, {
         kind: "ai_calls",
         granted: false,
@@ -230,22 +235,7 @@ describe("consent", () => {
       });
     }));
 
-  it("cannot be turned back on by the agent once the client has said no", () =>
-    rolledBack(async (db) => {
-      const { pm, client, call } = await setUp(db);
-      await recordConsent(db, pm, client.id, {
-        kind: "ai_calls",
-        granted: false,
-        method: "spoken_to_staff",
-        evidence: "Said no on the phone",
-      });
-      await expect(call("record_consent", agreed)).rejects.toMatchObject({ status: 403 });
-      const { current } = await getClientConsent(db, client.id);
-      expect(current.find((c) => c.kind === "ai_calls")?.latest?.granted).toBe(false);
-      await expect(call("end_call")).resolves.toEqual({ ended: true });
-    }));
-
-  it("is not given for a caller who has not been verified", () =>
+  it("is not the only bar: an unverified caller hears nothing", () =>
     rolledBack(async (db) => {
       const { project } = await setUp(db);
       const { token } = await createSession(db, {
@@ -254,17 +244,16 @@ describe("consent", () => {
         mode: "phone",
         verification: "pending",
       });
-      const call = (tool: string, input: unknown) =>
-        callTool(db, { token, tool, input }, { env });
-      await call("record_consent", agreed);
-      await expect(call("get_status", {})).rejects.toMatchObject({ status: 403 });
+      await expect(
+        callTool(db, { token, tool: "get_status", input: {} }, { env }),
+      ).rejects.toMatchObject({ status: 403 });
     }));
 });
 
 describe("what an agent may do itself", () => {
   it("raises a concern, which only ever lowers health, and says to hand over", () =>
     rolledBack(async (db) => {
-      const { pm, project, call } = await openCall(db);
+      const { pm, project, call } = await setUp(db);
       await expect(
         call("log_concern", { summary: "Says nobody replies", severity: "major" }),
       ).resolves.toEqual({ handOverToHuman: true });
@@ -279,7 +268,7 @@ describe("what an agent may do itself", () => {
 
   it("leaves tasks for the PM and internal notes in its own name", () =>
     rolledBack(async (db) => {
-      const { pm, project, call, sessionId } = await openCall(db, "status_update");
+      const { pm, project, call, sessionId } = await setUp(db, "status_update");
       await call("log_open_question", { question: "Can the cover be blue?" });
       await call("schedule_callback", { about: "the interior", preferredTime: "Friday morning" });
       await call("log_call_note", { summary: "Cheerful, asked about timing" });
@@ -293,7 +282,7 @@ describe("what an agent may do itself", () => {
         .select()
         .from(timelineEntries)
         .where(eq(timelineEntries.agentSessionId, sessionId));
-      expect(entries.length).toBeGreaterThanOrEqual(4);
+      expect(entries.length).toBeGreaterThanOrEqual(3);
       expect(entries.every((e) => e.recordedByType === "agent" && !e.clientSafe)).toBe(true);
       const shown = await listTimeline(db, project.id);
       expect(shown.map((e) => e.recordedBy)).toContain("Voice agent, status update");
@@ -302,7 +291,7 @@ describe("what an agent may do itself", () => {
 
   it("never stores a password or a date of birth", () =>
     rolledBack(async (db) => {
-      const { project, call, sessionId } = await openCall(db);
+      const { project, call, sessionId } = await setUp(db);
       for (const [tool, input] of [
         ["log_call_note", { summary: "Their password is hunter2" }],
         ["log_open_question", { question: "My date of birth is 4 May, is that needed?" }],
@@ -326,7 +315,7 @@ describe("what an agent may do itself", () => {
 describe("suggestions", () => {
   it("change nothing until a person approves", () =>
     rolledBack(async (db) => {
-      const { pm, client, project, call } = await openCall(db);
+      const { pm, client, project, call } = await setUp(db);
       await saveBrief(db, pm, project.id, "formatting_publishing", {
         answers: { citationNeeds: "None" },
       });
@@ -374,7 +363,7 @@ describe("suggestions", () => {
 
   it("can be rejected, and are decided only once", () =>
     rolledBack(async (db) => {
-      const { pm, project, call } = await openCall(db);
+      const { pm, project, call } = await setUp(db);
       await call("propose_correction", { target: "project", field: "bookTitle", value: "Other" });
       const [proposal] = await pending(db, pm);
       expect(proposal).toMatchObject({ current: "Test Book", proposed: "Other" });
@@ -387,7 +376,7 @@ describe("suggestions", () => {
 
   it("are decided by the project's PM or AM, or an admin", () =>
     rolledBack(async (db) => {
-      const { admin, project, pm, call } = await openCall(db);
+      const { admin, project, pm, call } = await setUp(db);
       await call("propose_correction", { target: "project", field: "genre", value: "Poetry" });
       const other = await addStaff(db, "pm");
       const [seen] = await pending(db, other);
@@ -404,7 +393,7 @@ describe("suggestions", () => {
 
   it("can also be decided by an additional account manager", () =>
     rolledBack(async (db) => {
-      const { project, pm, call } = await openCall(db);
+      const { project, pm, call } = await setUp(db);
       await call("propose_correction", { target: "project", field: "genre", value: "Poetry" });
       const primary = await addStaff(db, "am");
       const second = await addStaff(db, "am");
@@ -418,7 +407,7 @@ describe("suggestions", () => {
 
   it("must be something the screens would accept", () =>
     rolledBack(async (db) => {
-      const { pm, project, call } = await openCall(db);
+      const { pm, project, call } = await setUp(db);
       const answer = (field: string, value: unknown) =>
         call("propose_answer", { briefType: "formatting_publishing", field, value });
       await expect(answer("spacingPreferences", "Wide")).rejects.toMatchObject({ status: 409 });
@@ -436,7 +425,7 @@ describe("suggestions", () => {
 
   it("warn the approver about a claim in an update", () =>
     rolledBack(async (db) => {
-      const { pm, call } = await openCall(db);
+      const { pm, call } = await setUp(db);
       await call("propose_client_update", { summary: "It is guaranteed to be a bestseller" });
       expect((await pending(db, pm))[0].caution).toContain("guarantee");
     }));
@@ -446,14 +435,12 @@ describe("the record of a call", () => {
   it("holds every attempt, allowed or refused, and why", () =>
     rolledBack(async (db) => {
       const { sessionId, call } = await setUp(db, "status_update");
-      await call("get_status").catch(() => {});
-      await call("record_consent", agreed);
+      await call("propose_checkpoint", { rating: "green", reason: "Warm" }).catch(() => {});
       await call("get_status");
       await call("make_a_discount").catch(() => {});
       expect((await events(db, sessionId)).map((e) => [e.tool, e.outcome, e.detail])).toEqual([
         ["start_session", "allowed", expect.stringContaining("Started by")],
-        ["get_status", "refused", "The caller has not yet agreed to carry on"],
-        ["record_consent", "allowed", null],
+        ["propose_checkpoint", "refused", "This kind of call does not have that tool"],
         ["get_status", "allowed", null],
         ["unknown", "refused", "There is no such tool"],
       ]);
@@ -461,7 +448,8 @@ describe("the record of a call", () => {
 
   it("cannot be rewritten, and neither can consent", () =>
     rolledBack(async (db) => {
-      await openCall(db);
+      const { call } = await setUp(db);
+      await call("transfer_to_human", { reason: "no_ai" });
       for (const change of [
         () => db.update(agentEvents).set({ outcome: "allowed" }),
         () => db.delete(agentEvents),
@@ -476,7 +464,7 @@ describe("the record of a call", () => {
 
   it("keeps a transcript without secrets, and only for a while", () =>
     rolledBack(async (db) => {
-      const { pm, sessionId } = await openCall(db);
+      const { pm, sessionId } = await setUp(db);
       await saveTranscript(db, sessionId, [
         { speaker: "agent", text: "How can I help?" },
         { speaker: "caller", text: "My password is hunter2" },
@@ -504,7 +492,8 @@ describe("the record of a call", () => {
 
   it("shows on the timeline who acted", () =>
     rolledBack(async (db) => {
-      const { pm, project } = await openCall(db);
+      const { pm, project, call } = await setUp(db);
+      await call("log_call_note", { summary: "A short chat" });
       await raiseConcern(db, pm, project.id, { summary: "Slow", severity: "minor" });
       const who = (await listTimeline(db, project.id)).map((e) => e.recordedBy);
       expect(who).toContain("Voice agent, welcome call");
@@ -514,20 +503,20 @@ describe("the record of a call", () => {
 
 describe("the door for voice platforms", () => {
   const ask = (token: string | null, given: string | null, body?: string) =>
-    new Request("http://crm.test/api/agent/tools/record_consent", {
+    new Request("http://crm.test/api/agent/tools/get_status", {
       method: "POST",
       headers: {
         ...(given ? { "x-agent-secret": given } : {}),
         ...(token ? { "x-agent-session": token } : {}),
       },
-      body: body ?? JSON.stringify(agreed),
+      body: body ?? "{}",
     });
 
   it("opens only with the platform secret and a session token", () =>
     rolledBack(async (db) => {
       const { token } = await setUp(db);
       const send = (request: Request, using = env) =>
-        handleAgentRequest(() => db, request, "record_consent", { env: using });
+        handleAgentRequest(() => db, request, "get_status", { env: using });
       expect((await send(ask(token, null))).status).toBe(401);
       expect((await send(ask(token, "x".repeat(40)))).status).toBe(401);
       // A short or missing secret on the server lets nobody in.
@@ -539,6 +528,6 @@ describe("the door for voice platforms", () => {
       expect((await send(ask(token, secret, "{not json"))).status).toBe(400);
       const good = await send(ask(token, secret));
       expect(good.status).toBe(200);
-      expect(await good.json()).toEqual({ result: { continue: true } });
+      expect(await good.json()).toHaveProperty("result.book");
     }));
 });

@@ -8,13 +8,7 @@ import type { ScreenReason } from "./screen";
 export const AGENT_FLOWS = ["status_update", "brief_gathering", "welcome_call"] as const;
 export const AGENT_MODES = ["simulated", "phone"] as const;
 export const AGENT_VERIFICATIONS = ["pending", "verified", "failed"] as const;
-export const AGENT_CONSENTS = ["not_asked", "granted", "declined"] as const;
-export const AGENT_END_REASONS = [
-  "completed",
-  "handed_over",
-  "consent_declined",
-  "stopped",
-] as const;
+export const AGENT_END_REASONS = ["completed", "handed_over", "stopped"] as const;
 export const AGENT_OUTCOMES = ["allowed", "refused"] as const;
 export const CONSENT_KINDS = ["ai_calls", "recording", "outbound_ai_calls"] as const;
 export const CONSENT_METHODS = ["on_call", "spoken_to_staff", "email", "written"] as const;
@@ -33,10 +27,10 @@ export const HANDOVER_REASONS = [
   "legal",
   "price",
   "relationship",
+  "no_ai",
   "other",
 ] as const;
 export const AGENT_TOOLS = [
-  "record_consent",
   "get_status",
   "log_concern",
   "log_open_question",
@@ -54,7 +48,6 @@ export const AGENT_TOOLS = [
 export type AgentFlow = (typeof AGENT_FLOWS)[number];
 export type AgentMode = (typeof AGENT_MODES)[number];
 export type AgentVerification = (typeof AGENT_VERIFICATIONS)[number];
-export type AgentConsent = (typeof AGENT_CONSENTS)[number];
 export type AgentEndReason = (typeof AGENT_END_REASONS)[number];
 export type AgentOutcome = (typeof AGENT_OUTCOMES)[number];
 export type ConsentKind = (typeof CONSENT_KINDS)[number];
@@ -65,7 +58,6 @@ export type HandoverReason = (typeof HANDOVER_REASONS)[number];
 export type AgentToolName = (typeof AGENT_TOOLS)[number];
 
 const EVERY_CALL: AgentToolName[] = [
-  "record_consent",
   "get_status",
   "log_concern",
   "log_open_question",
@@ -104,15 +96,9 @@ export const MODE_LABELS: Record<AgentMode, string> = {
   simulated: "Test call",
   phone: "Phone",
 };
-export const CONSENT_LABELS: Record<AgentConsent, string> = {
-  not_asked: "Not asked",
-  granted: "Agreed",
-  declined: "Declined",
-};
 export const END_REASON_LABELS: Record<AgentEndReason, string> = {
   completed: "Finished",
   handed_over: "Handed to a person",
-  consent_declined: "Consent declined",
   stopped: "Stopped by staff",
 };
 export const CONSENT_KIND_LABELS: Record<ConsentKind, string> = {
@@ -133,6 +119,7 @@ export const HANDOVER_LABELS: Record<HandoverReason, string> = {
   legal: "a legal matter came up",
   price: "a price question",
   relationship: "the relationship needs a person",
+  no_ai: "they do not want AI or recorded calls",
   other: "other",
 };
 export const PROPOSAL_STATUS_LABELS: Record<ProposalStatus, string> = {
@@ -141,7 +128,6 @@ export const PROPOSAL_STATUS_LABELS: Record<ProposalStatus, string> = {
   rejected: "Rejected",
 };
 const TOOL_LABELS: Record<AgentToolName, string> = {
-  record_consent: "Recorded the caller’s consent",
   get_status: "Read the project status",
   log_concern: "Raised a concern",
   log_open_question: "Logged an open question",
@@ -158,6 +144,8 @@ const TOOL_LABELS: Record<AgentToolName, string> = {
 /** Everything that can appear in the record of calls, including what staff did. */
 export const EVENT_LABELS: Record<string, string> = {
   ...TOOL_LABELS,
+  // No longer a tool. Kept so that older calls still read properly.
+  record_consent: "Recorded the caller’s consent",
   start_session: "Call started",
   stop_session: "Call stopped",
   delete_transcript: "Transcript deleted",
@@ -281,7 +269,6 @@ export type AgentSessionDto = {
   endReason: AgentEndReason | null;
   /** Neither ended nor out of time. */
   live: boolean;
-  consent: AgentConsent;
   verification: AgentVerification;
   calls: number;
   refused: number;

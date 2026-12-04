@@ -34,10 +34,12 @@ describe("what every agent is told", () => {
     expect(rules("welcome_call")).toBe(rules("status_update"));
   });
 
-  it("covers consent, private details, selling, trouble and claims", () => {
+  it("covers identity, honesty, objections, private details, selling, trouble and claims", () => {
     for (const must of [
-      "Consent first",
-      "mph_record_consent",
+      "Check who you have",
+      "tell them the truth straight away",
+      "Never say or suggest that you are human",
+      "no_ai",
       "dates of birth, home addresses",
       "Never sell",
       "handOverToHuman",
@@ -48,13 +50,10 @@ describe("what every agent is told", () => {
     }
   });
 
-  it("opens by naming the company, saying it is an AI and asking to carry on", () => {
+  it("opens as June, only asking who has answered", () => {
     for (const flow of AGENT_FLOWS) {
-      const opening = readOpening(flow);
-      expect(opening).toContain(COMPANY);
-      expect(opening).toContain("an AI");
-      expect(opening).toContain("recorded");
-      expect(opening).toMatch(/\?$/);
+      expect(readOpening(flow)).toBe("Hi, is this {{client_name}}?");
+      expect(readPrompt(flow)).toContain("You are June");
       expect(readPrompt(flow)).toContain(COMPANY);
     }
   });
@@ -110,7 +109,6 @@ describe("the ElevenLabs configuration", () => {
 describe("what the agents send", () => {
   /** One call of every tool, with exactly the fields ElevenLabs is told to send. */
   const samples: Record<AgentToolName, Record<string, unknown>> = {
-    record_consent: { aiAccepted: true, recordingAccepted: true },
     get_status: {},
     get_missing_questions: {},
     log_concern: { summary: "Worried about timing", severity: "minor" },
@@ -149,7 +147,6 @@ describe("what the agents send", () => {
       const second = await start();
       const call = (tool: string, input: unknown) =>
         callTool(db, { token: second.token, tool, input }, { env });
-      await call("record_consent", samples.record_consent);
       await expect(call("end_call", end_call)).resolves.toEqual({ ended: true });
     }));
 
@@ -167,7 +164,6 @@ describe("what the agents send", () => {
         { env },
       );
       const call = (tool: string, input: unknown) => callTool(db, { token, tool, input }, { env });
-      await call("record_consent", { aiAccepted: true, recordingAccepted: true });
       const answer = (briefType: string, field: string, value: string) =>
         call("propose_answer", { briefType, field, value });
       await answer("editing_proofreading", "wordCount", "62,000");
@@ -195,7 +191,6 @@ describe("what the agents send", () => {
       );
       const call = (tool: string, input: unknown, conversation: string) =>
         callTool(db, { token, tool, input, conversation }, { env });
-      await call("record_consent", { aiAccepted: true, recordingAccepted: true }, "conv_first");
       await call("get_status", {}, "conv_first");
       await expect(call("get_status", {}, "conv_second")).rejects.toMatchObject({ status: 409 });
     }));
@@ -231,7 +226,6 @@ describe("the missing questions", () => {
         { env },
       );
       const call = (tool: string, input: unknown) => callTool(db, { token, tool, input }, { env });
-      await call("record_consent", { aiAccepted: true, recordingAccepted: true });
       await expect(call("get_missing_questions", {})).resolves.toEqual({
         handOverToHuman: true,
         questions: [],

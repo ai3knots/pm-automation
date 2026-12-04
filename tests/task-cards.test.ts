@@ -285,11 +285,6 @@ describe("a card a voice agent makes", () => {
       );
       await callTool(
         db,
-        { token, tool: "record_consent", input: { aiAccepted: true, recordingAccepted: true } },
-        { env },
-      );
-      await callTool(
-        db,
         { token, tool: "log_open_question", input: { question: "Can the cover be blue?" } },
         { env },
       );
