@@ -35,8 +35,8 @@ async function main() {
       await tx
         .insert(staffUsers)
         .values([
-          { id: pm, name: "Sample PM", email: "pm@example.com", role: "pm" },
-          { id: am, name: "Sample AM", email: "am@example.com", role: "am" },
+          { id: pm, name: "Sample PM", email: "pm@example.com", role: "project_manager_sales" },
+          { id: am, name: "Sample AM", email: "am@example.com", role: "upseller" },
         ])
         .onConflictDoNothing();
 

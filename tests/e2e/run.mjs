@@ -46,7 +46,7 @@ const env = {
 const admin = {
   STAFF_EMAIL: "admin@example.com",
   STAFF_NAME: "Test Admin",
-  STAFF_ROLE: "admin",
+  STAFF_ROLE: "ceo",
   STAFF_PASSWORD: "temporary-admin-pass",
 };
 

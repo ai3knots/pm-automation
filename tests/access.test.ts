@@ -1,0 +1,55 @@
+// Pages and API routes are closed to task-only roles unless they say otherwise.
+// This lists every one that says otherwise, so that opening another is a
+// decision someone makes here and not something that slips in.
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+const files = (root: string, name: string) =>
+  (readdirSync(root, { recursive: true }) as string[])
+    .map((path) => path.replaceAll("\\", "/"))
+    .filter((path) => path.endsWith(`/${name}`) || path === name)
+    .sort()
+    .map((path) => ({ path, source: readFileSync(join(root, path), "utf8") }));
+
+// These check callers their own way: sign-in itself, and the voice agents' secret and token.
+const OWN_GUARD = ["agent/tools/[tool]/route.ts", "auth/[...all]/route.ts"];
+
+describe("API routes", () => {
+  const routes = files("src/app/api", "route.ts");
+
+  it("all go through the staff wrapper, apart from the two with their own checks", () => {
+    const without = routes
+      .filter(({ source }) => !source.includes('from "@/server/route"'))
+      .map(({ path }) => path);
+    expect(without).toEqual(OWN_GUARD);
+    for (const { path, source } of routes.filter((r) => !OWN_GUARD.includes(r.path))) {
+      const handlers = source.match(/export const (GET|POST|PUT|PATCH|DELETE)\b/g) ?? [];
+      expect(handlers.length, path).toBeGreaterThan(0);
+      expect(source.match(/=\s*route\(/g) ?? [], path).toHaveLength(handlers.length);
+    }
+  });
+
+  it("open only these beyond account management", () => {
+    const opened = routes.filter(({ source }) => /\baccess:/.test(source)).map(({ path }) => path);
+    expect(opened).toEqual(["my-work/route.ts"]);
+  });
+});
+
+describe("signed-in pages", () => {
+  const pages = files("src/app/(app)", "page.tsx");
+
+  it("each check who is asking", () => {
+    for (const { path, source } of pages) {
+      expect(source, path).toMatch(/requireStaff\(|load(Project|Client|Deliverable)\(/);
+    }
+  });
+
+  it("open only these beyond account management", () => {
+    const asking = (what: string) =>
+      pages.filter(({ source }) => source.includes(`requireStaff("${what}")`)).map((p) => p.path);
+    expect(asking("anyone")).toEqual(["account/page.tsx", "my-work/page.tsx"]);
+    expect(asking("admin")).toEqual(["staff/page.tsx"]);
+  });
+});

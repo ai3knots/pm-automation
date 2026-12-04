@@ -6,6 +6,7 @@ import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 
 import type { StaffDto, StaffRole } from "@/lib/domain";
+import { type Access, hasAccess } from "@/lib/roles";
 
 import { getAuth } from ".";
 
@@ -16,10 +17,13 @@ export const getStaff = cache(async (): Promise<StaffDto | null> => {
   return { id, name, email, role: role as StaffRole, isActive: true };
 });
 
-/** For pages: sends signed-out visitors to sign-in, and hides pages from other roles. */
-export async function requireStaff(...roles: StaffRole[]) {
+/**
+ * For pages: sends signed-out visitors to sign-in, and hides pages from roles
+ * without access. As for routes, a page is closed to task-only roles unless it says.
+ */
+export async function requireStaff(access: Access = "accounts") {
   const staff = await getStaff();
   if (!staff) redirect("/login");
-  if (roles.length > 0 && !roles.includes(staff.role)) notFound();
+  if (!hasAccess(staff.role, access)) notFound();
   return staff;
 }

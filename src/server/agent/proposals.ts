@@ -23,6 +23,7 @@ import { BRIEF_FIELDS } from "../../lib/brief-fields";
 import type { StaffDto } from "../../lib/domain";
 import { HEALTH_LABELS } from "../../lib/health";
 import { BRIEF_TYPE_LABELS } from "../../lib/intake";
+import { isAdmin, managesAccounts } from "../../lib/roles";
 import { SCREEN_REASON_LABELS, screenText } from "../../lib/screen";
 import { saveBrief } from "../briefs";
 import { getClient, updateClient } from "../clients";
@@ -72,7 +73,8 @@ export async function addProposal(
 
 /** The project's PM or AM, or an admin. */
 const canDecide = (actor: StaffDto, project: { pmId: string | null; amId: string | null }) =>
-  actor.role === "admin" || actor.id === project.pmId || actor.id === project.amId;
+  isAdmin(actor.role) ||
+  (managesAccounts(actor.role) && (actor.id === project.pmId || actor.id === project.amId));
 
 /** An answer as the brief screens would show it. */
 function shownAnswer(payload: Extract<ProposalPayload, { kind: "brief_answer" }>, value: unknown) {

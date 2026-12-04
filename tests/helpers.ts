@@ -8,6 +8,7 @@ import { afterAll, beforeAll } from "vitest";
 
 import { createDb, createPool, type Db } from "../src/db/client";
 import { COVER_CHECKS, type StaffRole } from "../src/lib/domain";
+import { needsDepartment } from "../src/lib/roles";
 import { createClient } from "../src/server/clients";
 import { getDeliverable } from "../src/server/deliverables";
 import { createProject, updateProject } from "../src/server/projects";
@@ -39,8 +40,20 @@ export function setupTestDb() {
   };
 }
 
-export const addStaff = (db: Db, role: StaffRole) =>
-  insertStaff(db, { name: `Test ${role}`, email: `${randomUUID()}@example.com`, role, password });
+// Short names for the roles most tests only need one of.
+const SHORT = { admin: "ceo", pm: "project_manager_sales", am: "upseller" } as const;
+
+export function addStaff(db: Db, as: StaffRole | keyof typeof SHORT, extra: object = {}) {
+  const role: StaffRole = as in SHORT ? SHORT[as as keyof typeof SHORT] : (as as StaffRole);
+  return insertStaff(db, {
+    name: `Test ${as}`,
+    email: `${randomUUID()}@example.com`,
+    role,
+    password,
+    ...(needsDepartment(role) ? { department: "writing" } : {}),
+    ...extra,
+  });
+}
 
 /** Takes a deliverable's current version through internal review and marks it sent. */
 export async function sendToClient(db: Db, deliverableId: string, sent: object = {}) {

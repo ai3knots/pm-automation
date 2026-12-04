@@ -23,6 +23,7 @@ import {
   FLOW_CALLS,
 } from "../src/lib/agent";
 import type { StaffDto } from "../src/lib/domain";
+import { isAdmin } from "../src/lib/roles";
 import { buildAgentContext } from "../src/server/agent/context";
 import { missingQuestions } from "../src/server/agent/questions";
 import { changeSession, startSimulatedSession } from "../src/server/agent/sessions";
@@ -231,10 +232,10 @@ async function books(db: Db) {
 async function findAdmin(db: Db, email: string | undefined): Promise<StaffDto> {
   if (email) {
     const found = await findStaffByEmail(db, email);
-    if (found?.role === "admin" && found.isActive) return found;
+    if (found && isAdmin(found.role) && found.isActive) return found;
     throw new Error(`${email} is not an active admin.`);
   }
-  const admins = (await listStaff(db)).filter((s) => s.role === "admin" && s.isActive);
+  const admins = (await listStaff(db)).filter((s) => isAdmin(s.role) && s.isActive);
   if (admins.length !== 1) throw new Error("Say which admin you are: --owner you@example.com");
   return admins[0];
 }

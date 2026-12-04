@@ -30,6 +30,7 @@ import {
   type StaffDto,
 } from "@/lib/domain";
 import { changedFields } from "@/lib/forms";
+import { canBeAm, canBePm } from "@/lib/roles";
 
 function Part({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -124,9 +125,9 @@ export function ProjectForm({
   });
 
   // Active people who can hold the role, plus whoever is already assigned.
-  const assignees = (role: "pm" | "am", assignedId: string | null | undefined) =>
+  const assignees = (as: "pm" | "am", assignedId: string | null | undefined) =>
     (staff.data ?? [])
-      .filter((s) => s.id === assignedId || (s.isActive && (s.role === role || s.role === "admin")))
+      .filter((s) => s.id === assignedId || (s.isActive && (as === "pm" ? canBePm : canBeAm)(s.role)))
       .map((s) => ({ value: s.id, label: s.isActive ? s.name : `${s.name} (inactive)` }));
 
   return (

@@ -14,15 +14,18 @@ import { TransactionRollbackError } from "drizzle-orm";
 import { createDb, createPool, type Db } from "../src/db/client";
 import { DELIVERABLE_STATUS_LABELS, STAGE_LABELS, type StaffDto } from "../src/lib/domain";
 import { needsYou } from "../src/lib/queue";
+import { isAdmin, ROLE_LABELS } from "../src/lib/roles";
 import { listBoardDeliverables, listBoardProjects } from "../src/server/boards";
 import { getMyWork } from "../src/server/my-work";
 import { findStaffByEmail, listStaff } from "../src/server/staff";
 import {
   DEMO_STAFF,
+  DEMO_TEAM,
   requireLocalDatabase,
   seedDemo,
   seedDemoAgent,
   seedDemoHealth,
+  seedDemoTeam,
 } from "./demo-data";
 
 if (existsSync(".env.local")) process.loadEnvFile(".env.local");
@@ -33,7 +36,7 @@ async function findOwner(db: Db, email: string | undefined): Promise<StaffDto> {
     if (!found) throw new Error(`There is no staff account for ${email}.`);
     return found;
   }
-  const admins = (await listStaff(db)).filter((s) => s.role === "admin" && s.isActive);
+  const admins = (await listStaff(db)).filter((s) => isAdmin(s.role) && s.isActive);
   if (admins.length === 1) return admins[0];
   throw new Error(
     admins.length === 0
@@ -72,6 +75,7 @@ async function main() {
     const owner = await findOwner(db, values.owner);
     let added = false;
     let toppedUp = false;
+    let newTeam = false;
     let report = "";
     try {
       await db.transaction(async (tx) => {
@@ -79,7 +83,8 @@ async function main() {
         if (!added) {
           const health = await seedDemoHealth(tx, owner);
           const calls = await seedDemoAgent(tx, owner);
-          toppedUp = health || calls;
+          newTeam = await seedDemoTeam(tx, owner, password);
+          toppedUp = health || calls || newTeam;
         }
         report = await summary(tx, owner);
         if (values["dry-run"]) tx.rollback();
@@ -97,15 +102,16 @@ async function main() {
       console.log(`\nDry run: nothing was saved to ${target}.`);
       return;
     }
-    if (toppedUp) {
-      console.log(`\nNewer examples (health, concerns, voice agent calls) added to the demo books in ${target}.`);
-      return;
-    }
-    console.log(`\nDemo data added to ${target}.`);
-    console.log("Sign in as yourself, or as one of these to see the other roles:");
-    for (const person of Object.values(DEMO_STAFF).filter((p) => p !== DEMO_STAFF.sam)) {
-      console.log(`  ${person.email}  (${person.role})`);
-    }
+    console.log(
+      added ? `\nDemo data added to ${target}.` : `\nNewer examples added to the demo data in ${target}.`,
+    );
+    const accounts = [
+      ...(added ? Object.values(DEMO_STAFF).filter((p) => p !== DEMO_STAFF.sam) : []),
+      ...(added || newTeam ? Object.values(DEMO_TEAM) : []),
+    ];
+    if (accounts.length === 0) return;
+    console.log("Sign in as yourself, or as one of these new accounts to see the other roles:");
+    for (const person of accounts) console.log(`  ${person.email}  (${ROLE_LABELS[person.role]})`);
     console.log(
       process.env.DEMO_PASSWORD
         ? "Their password is the one in DEMO_PASSWORD."

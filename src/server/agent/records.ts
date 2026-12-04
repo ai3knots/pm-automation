@@ -5,6 +5,7 @@ import { and, asc, eq, inArray } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { projects, staffUsers, tasks, timelineEntries } from "../../db/schema";
 import { dateIn, formatDate } from "../../lib/dates";
+import { ADMIN_ROLES } from "../../lib/roles";
 import { AppError } from "../errors";
 import { businessTimeZone } from "../time-zone";
 import type { SessionRow } from "./sessions";
@@ -44,7 +45,7 @@ export async function whoHandles(db: Db, projectId: string) {
   const [admin] = await db
     .select()
     .from(staffUsers)
-    .where(and(eq(staffUsers.role, "admin"), eq(staffUsers.isActive, true)))
+    .where(and(inArray(staffUsers.role, [...ADMIN_ROLES]), eq(staffUsers.isActive, true)))
     .orderBy(asc(staffUsers.createdAt))
     .limit(1);
   if (!admin) throw new AppError(409, "There is nobody to hand this to");

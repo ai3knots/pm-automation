@@ -14,6 +14,7 @@ import type {
   TranscriptLine,
 } from "../../lib/agent";
 import type { StaffDto } from "../../lib/domain";
+import { isAdmin } from "../../lib/roles";
 import { redactTranscript } from "../../lib/screen";
 import { hasRefused } from "../consent";
 import { AppError } from "../errors";
@@ -71,7 +72,7 @@ export async function startSimulatedSession(
   input: unknown,
   { env, now }: { env?: AgentEnv; now?: Date } = {},
 ) {
-  if (actor.role !== "admin") throw new AppError(403, "Only an admin can start a simulated call");
+  if (!isAdmin(actor.role)) throw new AppError(403, "Only an admin can start a simulated call");
   const { projectId, flow } = parse(sessionStart, input);
   await requireFlowOn(db, flow, env);
   await purgeTranscripts(db, now);

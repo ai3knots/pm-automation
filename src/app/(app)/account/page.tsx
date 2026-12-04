@@ -9,7 +9,7 @@ import { ROLE_LABELS } from "@/lib/domain";
 export const metadata: Metadata = { title: "Account" };
 
 export default async function AccountPage() {
-  const staff = await requireStaff();
+  const staff = await requireStaff("anyone");
   return (
     <div className="flex max-w-xl flex-col gap-6">
       <PageHeader title="Account" />

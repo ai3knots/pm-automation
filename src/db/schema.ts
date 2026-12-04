@@ -63,8 +63,10 @@ import {
   TIMELINE_KINDS,
   WAITING_ON,
 } from "../lib/domain";
+import { DEPARTMENTS } from "../lib/roles";
 
 export const staffRole = pgEnum("staff_role", STAFF_ROLES);
+export const staffDepartment = pgEnum("department", DEPARTMENTS);
 
 export const projectStage = pgEnum("project_stage", PROJECT_STAGES);
 
@@ -156,13 +158,25 @@ export const staffUsers = pgTable(
     name: text("name").notNull(),
     email: text("email").notNull(),
     role: staffRole("role").notNull(),
+    // Employees and production members only. A head's departments follow from the role.
+    department: staffDepartment("department"),
+    reportsToId: uuid("reports_to_id").references((): AnyPgColumn => staffUsers.id, {
+      onDelete: "restrict",
+    }),
     // Staff are deactivated, never deleted, so history keeps its author.
     isActive: boolean("is_active").notNull().default(true),
     emailVerified: boolean("email_verified").notNull().default(false),
     image: text("image"),
     ...timestamps,
   },
-  (t) => [uniqueIndex("staff_users_email_unique").on(sql`lower(${t.email})`)],
+  (t) => [
+    uniqueIndex("staff_users_email_unique").on(sql`lower(${t.email})`),
+    check(
+      "staff_users_department_matches_role",
+      sql`(${t.department} is not null) = (${t.role} in ('employee', 'production_member'))`,
+    ),
+    check("staff_users_not_own_head", sql`${t.reportsToId} <> ${t.id}`),
+  ],
 );
 
 // Sign-in tables, in the shape the auth library (Better Auth) expects.

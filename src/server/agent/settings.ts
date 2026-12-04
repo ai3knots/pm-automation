@@ -6,6 +6,7 @@ import type { Db } from "../../db/client";
 import { agentEvents, agentFlows, staffUsers } from "../../db/schema";
 import { AGENT_FLOWS, type AgentFlow, FLOW_CALLS, type FlowSwitchDto } from "../../lib/agent";
 import type { StaffDto } from "../../lib/domain";
+import { isAdmin } from "../../lib/roles";
 import { AppError } from "../errors";
 import { flowSwitch, parse } from "../validation";
 
@@ -50,7 +51,7 @@ export function parseFlow(flow: string): AgentFlow {
 }
 
 export async function setFlowSwitch(db: Db, actor: StaffDto, name: string, input: unknown) {
-  if (actor.role !== "admin") throw new AppError(403, "Only an admin can switch calls on or off");
+  if (!isAdmin(actor.role)) throw new AppError(403, "Only an admin can switch calls on or off");
   const flow = parseFlow(name);
   const { enabled } = parse(flowSwitch, input);
   return db.transaction(async (tx) => {

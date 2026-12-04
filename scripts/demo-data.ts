@@ -8,6 +8,7 @@ import { agentSessions, concerns, healthEvents } from "../src/db/schema";
 import { dateIn } from "../src/lib/dates";
 import { COVER_CHECKS, type CoverChecks, type StaffDto } from "../src/lib/domain";
 import type { AgentToolName, TranscriptLine } from "../src/lib/agent";
+import { type Department, isAdmin, type StaffRole } from "../src/lib/roles";
 import { performTool } from "../src/server/agent/dispatch";
 import { createSession, saveTranscript } from "../src/server/agent/sessions";
 import { saveBookDetails } from "../src/server/book-details";
@@ -40,12 +41,49 @@ import { logInteraction } from "../src/server/timeline";
 import { createVersion, listVersions, updateVersion } from "../src/server/versions";
 
 export const DEMO_STAFF = {
-  priya: { name: "Priya Raman", email: "priya.demo@example.com", role: "pm" },
-  dana: { name: "Dana Okafor", email: "dana.demo@example.com", role: "pm" },
-  marcus: { name: "Marcus Bell", email: "marcus.demo@example.com", role: "am" },
+  priya: { name: "Priya Raman", email: "priya.demo@example.com", role: "project_manager_sales" },
+  dana: { name: "Dana Okafor", email: "dana.demo@example.com", role: "project_manager_sales" },
+  marcus: { name: "Marcus Bell", email: "marcus.demo@example.com", role: "upseller" },
   // Deactivated at the end, to show how someone who has left looks.
-  sam: { name: "Sam Whitlock", email: "sam.demo@example.com", role: "am" },
+  sam: { name: "Sam Whitlock", email: "sam.demo@example.com", role: "upseller" },
 } as const;
+
+type TeamMember = {
+  name: string;
+  email: string;
+  role: StaffRole;
+  department?: Department;
+  /** The key of their head, who must come earlier in this list. */
+  head?: string;
+};
+
+const person = (name: string, role: StaffRole, extra: Partial<TeamMember> = {}): TeamMember => ({
+  name,
+  email: `${name.split(" ")[0].toLowerCase()}.demo@example.com`,
+  role,
+  ...extra,
+});
+
+/** One person or more in every other role. With the people above and the owner, all are covered. */
+export const DEMO_TEAM = {
+  helena: person("Helena Voss", "vp"),
+  tomas: person("Tomas Reyes", "it"),
+  grace: person("Grace Lin", "upsale_head"),
+  omar: person("Omar Haddad", "front_sale_head"),
+  bianca: person("Bianca Rossi", "front_seller", { head: "omar" }),
+  samira: person("Samira Aziz", "hr_manager"),
+  nora: person("Nora Kingsley", "writing_head"),
+  felix: person("Felix Brandt", "design_head"),
+  arjun: person("Arjun Mehta", "development_head"),
+  chloe: person("Chloe Martin", "publishing_smm_head"),
+  daniel: person("Daniel Osei", "marketing_head"),
+  yuki: person("Yuki Tanaka", "animation_head"),
+  leo: person("Leo Park", "employee", { department: "editing", head: "nora" }),
+  mina: person("Mina Farouk", "employee", { department: "websites", head: "arjun" }),
+  ivy: person("Ivy Chen", "production_member", { department: "cover_design", head: "felix" }),
+  noah: person("Noah Berg", "production_member", { department: "publishing", head: "chloe" }),
+  ada: person("Ada Nwosu", "production_member", { department: "animation", head: "yuki" }),
+};
 
 const allPassed = Object.fromEntries(COVER_CHECKS.map((c) => [c.key, true])) as CoverChecks;
 
@@ -832,7 +870,46 @@ async function build(db: Db, you: StaffDto, password: string) {
 
   await seedDemoHealth(db, you);
   await seedDemoAgent(db, you);
+  await seedDemoTeam(db, you, password);
   await updateStaff(db, you, sam.id, { isActive: false });
+}
+
+/**
+ * The departments: heads, their people and a few tasks in their hands. Separate,
+ * so that older demo data can be given them. Returns false, having done nothing,
+ * if there is no demo data or the team is already there.
+ */
+export async function seedDemoTeam(db: Db, you: StaffDto, password: string) {
+  return db.transaction(async (tx) => {
+    const priya = await findStaffByEmail(tx, DEMO_STAFF.priya.email);
+    const marcus = await findStaffByEmail(tx, DEMO_STAFF.marcus.email);
+    if (!priya || !marcus || (await findStaffByEmail(tx, DEMO_TEAM.helena.email))) return false;
+
+    const team: Record<string, StaffDto> = {};
+    for (const [key, { head, ...member }] of Object.entries(DEMO_TEAM)) {
+      team[key] = await insertStaff(tx, {
+        ...member,
+        password,
+        ...(head ? { reportsToId: team[head].id } : {}),
+      });
+    }
+    await updateStaff(tx, you, marcus.id, { reportsToId: team.grace.id });
+
+    const { day, task } = tools(tx);
+    const projects = await listProjects(tx);
+    const book = (title: string) => projects.find((p) => p.bookTitle === title);
+    const work = [
+      ["Beneath the Banyan", "Copyedit chapters four to six", team.leo, 3],
+      ["Beneath the Banyan", "Check the spine lettering on the cover", team.ivy, 0],
+      ["Salt and Cedar", "Draft the author website outline", team.mina, 6],
+      ["Northern Table: A Winter Cookbook", "Plan the interior layout", team.noah, -1],
+    ] as const;
+    for (const [title, what, who, due] of work) {
+      const project = book(title);
+      if (project) await task(priya, project, what, who, day(due));
+    }
+    return true;
+  });
 }
 
 /**
@@ -1018,7 +1095,7 @@ export function requireLocalDatabase(url: string | undefined, nodeEnv?: string) 
  * `owner` is the admin whose My work should be busy.
  */
 export async function seedDemo(db: Db, owner: StaffDto, password: string) {
-  if (owner.role !== "admin" || !owner.isActive) {
+  if (!isAdmin(owner.role) || !owner.isActive) {
     throw new Error("The demo data needs an active admin to own it.");
   }
   return db.transaction(async (tx) => {

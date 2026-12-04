@@ -18,6 +18,7 @@ import {
 } from "../lib/domain";
 import { AGENT_FLOWS, CONSENT_KINDS, CONSENT_METHODS } from "../lib/agent";
 import { CHECKPOINTS, CONCERN_SEVERITIES, CONCERN_STATUSES, HEALTH_RATINGS } from "../lib/health";
+import { DEPARTMENTS } from "../lib/roles";
 import { AppError } from "./errors";
 
 const requiredText = (label: string) =>
@@ -238,18 +239,25 @@ const password = z
   .min(MIN_PASSWORD_LENGTH, `Password must be at least ${MIN_PASSWORD_LENGTH} characters`)
   .max(128, "Password is too long");
 
+const staffRoleField = z.enum(STAFF_ROLES, "Choose a role");
+const team = {
+  department: z.enum(DEPARTMENTS, "Choose a department").nullable().optional(),
+  reportsToId: optionalId,
+};
 export const staffCreate = z.strictObject({
   name: requiredText("Name"),
   email,
-  role: z.enum(STAFF_ROLES),
+  role: staffRoleField,
   password,
+  ...team,
 });
 export const staffUpdate = z
   .strictObject({
     name: requiredText("Name"),
-    role: z.enum(STAFF_ROLES),
+    role: staffRoleField,
     isActive: z.boolean(),
     password,
+    ...team,
   })
   .partial();
 

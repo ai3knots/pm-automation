@@ -7,17 +7,20 @@ import {
   seedDemo,
   seedDemoAgent,
   seedDemoHealth,
+  seedDemoTeam,
 } from "../scripts/demo-data";
 import type { Db } from "../src/db/client";
 import { briefs } from "../src/db/schema";
 import { DELIVERABLE_STATUSES, PROJECT_STAGES, PROJECT_STATES } from "../src/lib/domain";
 import { BRIEF_STATUSES } from "../src/lib/intake";
 import { needsYou } from "../src/lib/queue";
+import { STAFF_ROLES } from "../src/lib/roles";
 import { getInbox } from "../src/server/agent/inbox";
 import { listBoardDeliverables, listBoardProjects } from "../src/server/boards";
 import { getHandoff } from "../src/server/handoff";
 import { getMyWork } from "../src/server/my-work";
 import { listProjects } from "../src/server/projects";
+import { listStaff } from "../src/server/staff";
 import { getProjectStatus } from "../src/server/status";
 import { listTimeline } from "../src/server/timeline";
 import { addStaff, password, setupTestDb } from "./helpers";
@@ -129,7 +132,23 @@ describe("demo data", () => {
         expect(await seedDemo(db, owner, password)).toBe(false);
         expect(await seedDemoHealth(db, owner)).toBe(false);
         expect(await seedDemoAgent(db, owner)).toBe(false);
+        expect(await seedDemoTeam(db, owner, password)).toBe(false);
         expect(await listProjects(db)).toHaveLength(before.length);
+      }),
+    slow,
+  );
+
+  it(
+    "has someone in every role, with tasks in some of the departments’ hands",
+    () =>
+      rolledBack(async (db) => {
+        const owner = await seeded(db);
+        const staff = await listStaff(db);
+        for (const role of STAFF_ROLES) expect(staff.map((s) => s.role)).toContain(role);
+        const ivy = staff.find((s) => s.name === "Ivy Chen")!;
+        expect(staff.find((s) => s.id === ivy.reportsToId)?.role).toBe("design_head");
+        expect((await getMyWork(db, ivy)).tasks).toHaveLength(1);
+        expect(owner.role).toBe("ceo");
       }),
     slow,
   );

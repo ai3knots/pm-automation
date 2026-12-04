@@ -5,6 +5,7 @@ import { getStaff } from "@/auth/session";
 import { getDb } from "@/db";
 import type { Db } from "@/db/client";
 import type { StaffDto } from "@/lib/domain";
+import { type Access, hasAccess } from "@/lib/roles";
 
 import { AppError } from "./errors";
 
@@ -21,7 +22,14 @@ function isSameOrigin(request: Request) {
   return origin !== null && URL.parse(origin)?.host === request.headers.get("host");
 }
 
-export function route(handler: (context: Context) => Promise<unknown>) {
+/**
+ * Open to account management and admins unless a route says otherwise, so a new
+ * route is never open to everyone by oversight. Services still apply their own rules.
+ */
+export function route(
+  handler: (context: Context) => Promise<unknown>,
+  { access = "accounts" }: { access?: Access } = {},
+) {
   return async (request: Request, context: { params: Promise<Record<string, string>> }) => {
     try {
       // Stops other websites from making changes with a signed-in user's cookie.
@@ -30,6 +38,9 @@ export function route(handler: (context: Context) => Promise<unknown>) {
       }
       const staff = await getStaff();
       if (!staff) throw new AppError(401, "Sign in to continue");
+      if (!hasAccess(staff.role, access)) {
+        throw new AppError(403, "Your role does not have access to this");
+      }
       const result = await handler({
         db: getDb(),
         staff,

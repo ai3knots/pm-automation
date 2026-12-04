@@ -6,6 +6,7 @@ const base = process.argv[2];
 const shots = process.argv[3];
 const admin = { email: "admin@example.com", password: "temporary-admin-pass" };
 const pm = { email: "newpm@example.com", password: "temporary-pm-password" };
+const worker = { email: "editor@example.com", password: "temporary-editor-pass" };
 let failures = 0;
 
 // Dates are worked out from today, so the walk-through does not expire.
@@ -102,6 +103,7 @@ try {
   let dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name").fill("Nadia PM");
   await dialog.getByLabel("Email").fill(pm.email);
+  await choose(dialog, "Role", "Project Manager - (Sales)");
   await dialog.getByLabel(/Temporary password/).fill(pm.password);
   await dialog.getByRole("button", { name: "Add staff member" }).click();
   await dialog.waitFor({ state: "hidden" });
@@ -113,6 +115,31 @@ try {
   await confirmOff.getByRole("button", { name: "Go back" }).click();
   await confirmOff.waitFor({ state: "hidden" });
   check("deactivating someone asks first", (await rowWith(staffList, pm.email, "Active").count()) === 1);
+
+  async function addPerson(name, email, role, more = async () => {}) {
+    await page.getByRole("button", { name: "New staff member" }).click();
+    dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Name").fill(name);
+    await dialog.getByLabel("Email").fill(email);
+    await choose(dialog, "Role", role);
+    await more(dialog);
+    await dialog.getByLabel(/Temporary password/).fill(worker.password);
+    await dialog.getByRole("button", { name: "Add staff member" }).click();
+    await dialog.waitFor({ state: "hidden" });
+  }
+  await addPerson("Wren Head", "head@example.com", "Writing Head");
+  await addPerson("Eli Editor", worker.email, "Employee", async (form) => {
+    await choose(form, "Department", "Editing");
+    await choose(form, "Reports to", "Wren Head");
+  });
+  await rowWith(staffList, worker.email, "Employee", "Editing", "Reports to Wren Head").waitFor();
+  check("an employee is added to a department under its head", true);
+  await staffList.getByRole("button", { name: "Edit Eli Editor" }).click();
+  dialog = page.getByRole("dialog");
+  await choose(dialog, "Department", "Writing");
+  await saving(() => dialog.getByRole("button", { name: "Save changes" }).click());
+  await rowWith(staffList, worker.email, "Writing", "Reports to Wren Head").waitFor();
+  check("a department can be changed, keeping a head who still covers it", true);
 
   await go("Clients");
   await page.getByRole("button", { name: "New client" }).click();
@@ -1249,11 +1276,11 @@ try {
   check("PM cannot open the Staff page", staffPage.status() === 404, staffPage.status());
   const add = await context.request.post(`${base}/api/staff`, {
     headers: { origin: base },
-    data: { name: "X", email: "x@example.com", role: "admin", password: "long-enough-password" },
+    data: { name: "X", email: "x@example.com", role: "ceo", password: "long-enough-password" },
   });
   check("PM cannot add staff through the API", add.status() === 403, add.status());
   const promote = await context.request.post(`${base}/api/auth/update-user`, {
-    headers: { origin: base }, data: { role: "admin" },
+    headers: { origin: base }, data: { role: "ceo" },
   });
   check("PM cannot promote themselves", !promote.ok(), promote.status());
   const signup = await context.request.post(`${base}/api/auth/sign-up/email`, {
@@ -1261,6 +1288,33 @@ try {
     data: { name: "X", email: "y@example.com", password: "long-enough-password" },
   });
   check("public sign-up is off", !signup.ok(), signup.status());
+
+  // Someone limited to task work: their own page, and nothing else.
+  await context.clearCookies();
+  await page.waitForTimeout(11000);
+  await signIn(worker);
+  await page.waitForURL("**/my-work");
+  await page.getByRole("region", { name: "My tasks" }).waitFor();
+  const offered = await menu.getByRole("link").allInnerTexts();
+  check("an employee is offered only My work", offered.join() === "My work", offered.join());
+  for (const path of ["/projects", "/clients", "/deliverables", "/agent-inbox", "/staff", `/projects/${boardBook.id}`]) {
+    await page.goto(base + path);
+    await page.getByText("Page not found", { exact: true }).waitFor();
+    // Pages with a loading skeleton have answered 200 before they refuse, so the
+    // whole response is read to be sure nothing came with it.
+    const sent = await (await context.request.get(base + path)).text();
+    const leaked = ["Walkthrough Client", "Board Book", "Northbound"].filter((name) => sent.includes(name));
+    check(`an employee cannot open ${path.replace(boardBook.id, "a project")}`, leaked.length === 0, leaked.join());
+  }
+  for (const path of ["/projects", "/clients", "/staff", "/board/projects", "/agent-inbox", `/projects/${boardBook.id}/status`, `/projects/${boardBook.id}/timeline`, `/projects/${boardBook.id}/plans`]) {
+    const r = await context.request.get(`${base}/api${path}`);
+    check(`an employee is refused /api${path.replace(boardBook.id, "(a project)")}`, r.status() === 403, r.status());
+  }
+  const sneak = await context.request.post(`${base}/api/projects/${boardBook.id}/tasks`, {
+    headers: { origin: base }, data: { title: "Sneaked in", assigneeId: boardBook.id },
+  });
+  check("an employee cannot add a task", sneak.status() === 403, sneak.status());
+  check("an employee still has My work", (await context.request.get(`${base}/api/my-work`)).status() === 200);
 
   await context.clearCookies();
   const statuses = [];

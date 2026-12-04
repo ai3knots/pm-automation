@@ -17,7 +17,7 @@ Needs Node.js 24 and PostgreSQL 16.
 4. `npm run db:migrate`
 5. `npm run db:migrate:test`
 6. `npm run db:seed` (optional: three made-up sample projects)
-7. `npm run staff:create` to make your first admin account
+7. `npm run staff:create` to make your first admin account (CEO, VP or IT)
 8. `npm run dev`, then open http://localhost:3000
 
 On Windows, `createdb` is in `C:\Program Files\PostgreSQL\16\bin`. pgAdmin can create the databases too.
@@ -41,9 +41,9 @@ On Windows, `createdb` is in `C:\Program Files\PostgreSQL\16\bin`. pgAdmin can c
 
 ## Demo data
 
-`npm run db:seed:demo` adds invented clients, projects and history covering the states the screens can show. Run it after creating your admin account; with several admins, name yourself with `-- --owner you@example.com`. It also creates demo PM and account manager sign-ins and prints their password once (or uses `DEMO_PASSWORD`).
+`npm run db:seed:demo` adds invented clients, projects and history covering the states the screens can show. Run it after creating your admin account; with several admins, name yourself with `-- --owner you@example.com`. It also creates demo sign-ins covering every role and prints their password once (or uses `DEMO_PASSWORD`).
 
-It only runs against a database on this machine, only adds, saves all or nothing, and does nothing the second time, except that older demo data is given the examples added since: health ratings, concerns, cleared promises and two voice agent calls. `-- --dry-run` shows the counts without saving. The timeline cannot be deleted, so removing demo data means restoring or recreating the database. Due dates are set around the day you run it. The data is in `scripts/demo-data.ts`.
+It only runs against a database on this machine, only adds, saves all or nothing, and does nothing the second time, except that older demo data is given the examples added since: health ratings, concerns, cleared promises, two voice agent calls and the department staff with a few tasks. `-- --dry-run` shows the counts without saving. The timeline cannot be deleted, so removing demo data means restoring or recreating the database. Due dates are set around the day you run it. The data is in `scripts/demo-data.ts`.
 
 ## Browser checks
 
@@ -63,8 +63,16 @@ The folder is on the same disk as the project, so copy it to another drive or ma
 
 - There is no public sign-up. Admins add staff on the Staff page, and staff change their own password on the Account page.
 - Project status (`/api/projects/[id]/status`) must stay safe to read to a client: no internal next steps, tasks or internal timeline entries.
-- Every signed-in staff member can view and edit all clients and projects. Only admins manage staff.
-- Pages call `requireStaff()` and API routes use `route()`. Every new page or route must do the same.
+- What each role may do is decided only in `src/lib/roles.ts`.
+
+| Roles | May |
+|---|---|
+| CEO, VP, IT (admins) | Everything, including staff accounts and the agent switches |
+| Project Manager - (Sales), Upsale Head, Upseller | See and edit all clients and projects |
+| All other roles | See only their own tasks on My work (task boards are being built) |
+
+- A project’s PM may be a Project Manager - (Sales), the CEO or the VP; its AM any of those or an Upsale Head or Upseller.
+- Pages call `requireStaff()` and API routes use `route()`. Both are closed to task-only roles unless they say otherwise, and `tests/access.test.ts` lists every one that does. A page with a loading skeleton answers 200 while showing “Page not found”, so check what it sends, not its status.
 
 ## Client health and what a voice agent may know
 

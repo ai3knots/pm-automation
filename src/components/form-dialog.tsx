@@ -148,6 +148,7 @@ export function FormPanel({
 export function FormDialog({
   title,
   trigger = title,
+  triggerLabel,
   variant,
   size,
   icon,
@@ -155,6 +156,8 @@ export function FormDialog({
 }: Pick<PanelProps, "title" | "description" | "side" | "wide" | "children"> & {
   /** Button text, if different from the title. */
   trigger?: string;
+  /** What the button is called aloud, where its text repeats down a list. */
+  triggerLabel?: string;
   variant?: React.ComponentProps<typeof Button>["variant"];
   size?: React.ComponentProps<typeof Button>["size"];
   icon?: React.ReactNode;
@@ -166,7 +169,7 @@ export function FormDialog({
       open={open}
       onOpenChange={setOpen}
       trigger={
-        <Button variant={variant} size={size}>
+        <Button variant={variant} size={size} aria-label={triggerLabel}>
           {icon}
           {trigger}
         </Button>

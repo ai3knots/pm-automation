@@ -18,10 +18,19 @@ import {
   type ProjectHealthSummary,
   SEVERITY_LABELS,
 } from "../lib/health";
+import { managesAccounts } from "../lib/roles";
 import { requireActiveStaff } from "./assignees";
 import { AppError } from "./errors";
 import { diff, recordChange, requireProject } from "./timeline";
 import { concernCreate, concernUpdate, healthRecord, parse, parseId } from "./validation";
+
+/** Concerns are only seen by account management and admins, so only they can own one. */
+async function requireConcernOwner(db: Db, staffId: string) {
+  const staff = await requireActiveStaff(db, staffId);
+  if (!managesAccounts(staff.role)) {
+    throw new AppError(400, "A concern can only be given to account management or an admin");
+  }
+}
 
 const raiser = alias(staffUsers, "raiser");
 const owner = alias(staffUsers, "concern_owner");
@@ -195,7 +204,7 @@ export async function raiseConcern(db: Db, actor: StaffDto, projectId: string, i
   return db.transaction(async (tx) => {
     const id = await requireProject(tx, projectId);
     let ownerId = values.ownerId;
-    if (ownerId) await requireActiveStaff(tx, ownerId);
+    if (ownerId) await requireConcernOwner(tx, ownerId);
     if (ownerId === undefined) {
       const [pm] = await tx
         .select({ id: staffUsers.id })
@@ -247,7 +256,7 @@ export async function updateConcern(db: Db, actor: StaffDto, concernId: string, 
     const fields = Object.keys(FIELD_LABELS) as (keyof typeof FIELD_LABELS)[];
     const changes: RecordChange[] = diff("concern", current.id, current, values, fields);
     if (values.ownerId && values.ownerId !== current.ownerId) {
-      await requireActiveStaff(tx, values.ownerId);
+      await requireConcernOwner(tx, values.ownerId);
     }
     if (resolving || reopening) {
       changes.push({

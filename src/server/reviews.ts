@@ -23,6 +23,7 @@ import {
   type ReviewQueueItem,
   type StaffDto,
 } from "../lib/domain";
+import { isAdmin, managesAccounts } from "../lib/roles";
 import { describeChanges, getDeliverable, lockDeliverable } from "./deliverables";
 import { AppError } from "./errors";
 import { currentVersionEvents, effective, isClientDecision, reviewState } from "./review-state";
@@ -33,7 +34,7 @@ import { parse, reviewAction } from "./validation";
 
 /** Internal approval comes from the project's PM or an admin. */
 export function canReview(actor: Pick<StaffDto, "id" | "role">, pmId: string | null) {
-  return actor.role === "admin" || actor.id === pmId;
+  return isAdmin(actor.role) || (actor.id === pmId && managesAccounts(actor.role));
 }
 
 /** A cover needs all six checks passed, or a written reason for going ahead anyway. */

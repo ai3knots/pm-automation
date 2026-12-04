@@ -19,6 +19,7 @@ import {
   type StaffDto,
   TASK_STATUS_LABELS,
 } from "../lib/domain";
+import { isAdmin, managesAccounts } from "../lib/roles";
 import { getDeliverable, lockDeliverable } from "./deliverables";
 import { AppError } from "./errors";
 import { hasReachedClient } from "./reached-client";
@@ -35,7 +36,7 @@ import {
 
 /** Complimentary work is approved by the project's AM or an admin (SOP slide 7). */
 export function canApproveComplimentary(actor: Pick<StaffDto, "id" | "role">, amId: string | null) {
-  return actor.role === "admin" || actor.id === amId;
+  return isAdmin(actor.role) || (actor.id === amId && managesAccounts(actor.role));
 }
 
 async function amOf(db: Db, projectId: string) {
@@ -237,7 +238,7 @@ export async function listOverAllowance(db: Db, staff: StaffDto): Promise<OverAl
     );
   const mine = rows.filter(
     ({ project }) =>
-      staff.role === "admin" || project.pmId === staff.id || project.amId === staff.id,
+      isAdmin(staff.role) || project.pmId === staff.id || project.amId === staff.id,
   );
   const summaries = await roundSummaries(
     db,

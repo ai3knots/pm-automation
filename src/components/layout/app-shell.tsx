@@ -20,17 +20,17 @@ import {
   SidebarTrigger,
   useSidebar,
 } from "@/components/ui/sidebar";
-import { ROLE_LABELS, type StaffRole } from "@/lib/domain";
+import { type Access, hasAccess, ROLE_LABELS, type StaffRole } from "@/lib/roles";
 
-type Item = { label: string; href: string; icon: LucideIcon; adminOnly?: boolean };
+type Item = { label: string; href: string; icon: LucideIcon; access: Access };
 
 const ITEMS: Item[] = [
-  { label: "My work", href: "/my-work", icon: Inbox },
-  { label: "Deliverables", href: "/deliverables", icon: Layers },
-  { label: "Projects", href: "/projects", icon: BookOpen },
-  { label: "Clients", href: "/clients", icon: Users },
-  { label: "Agent inbox", href: "/agent-inbox", icon: Bot },
-  { label: "Staff", href: "/staff", icon: ShieldCheck, adminOnly: true },
+  { label: "My work", href: "/my-work", icon: Inbox, access: "anyone" },
+  { label: "Deliverables", href: "/deliverables", icon: Layers, access: "accounts" },
+  { label: "Projects", href: "/projects", icon: BookOpen, access: "accounts" },
+  { label: "Clients", href: "/clients", icon: Users, access: "accounts" },
+  { label: "Agent inbox", href: "/agent-inbox", icon: Bot, access: "accounts" },
+  { label: "Staff", href: "/staff", icon: ShieldCheck, access: "admin" },
 ];
 
 type Who = { name: string; role: StaffRole };
@@ -60,7 +60,7 @@ function Navigation({ staff }: { staff: Who }) {
           <SidebarGroupContent>
             <nav aria-label="Main">
               <SidebarMenu className="gap-1">
-                {ITEMS.filter((item) => !item.adminOnly || staff.role === "admin").map((item) => (
+                {ITEMS.filter((item) => hasAccess(staff.role, item.access)).map((item) => (
                   <SidebarMenuItem key={item.href}>
                     <SidebarMenuButton asChild isActive={here(item.href)} className="h-9">
                       <GuardedLink

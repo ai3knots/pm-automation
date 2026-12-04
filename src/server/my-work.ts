@@ -8,6 +8,7 @@ import {
   type StaffDto,
   type WorkProjectDto,
 } from "../lib/domain";
+import { managesAccounts } from "../lib/roles";
 import { listProposalAlerts } from "./agent/proposals";
 import { blockers, listDeliverables } from "./deliverables";
 import { listConcernAlerts } from "./health";
@@ -28,7 +29,25 @@ function compareWork(a: WorkProjectDto, b: WorkProjectDto) {
   );
 }
 
+/**
+ * For someone limited to task work: their own tasks and nothing else. Projects,
+ * deliverable notes, concerns and prices are never gathered, so cannot be sent.
+ */
+async function getTaskWork(db: Db, staff: StaffDto, now: Date): Promise<MyWorkDto> {
+  return {
+    concerns: [],
+    proposals: [],
+    overAllowance: [],
+    reviews: [],
+    attention: [],
+    projects: [],
+    tasks: await listOpenTasksFor(db, staff.id, now),
+    today: dateIn(businessTimeZone(), now),
+  };
+}
+
 export async function getMyWork(db: Db, staff: StaffDto, now = new Date()): Promise<MyWorkDto> {
+  if (!managesAccounts(staff.role)) return getTaskWork(db, staff, now);
   const projects = (await listProjects(db, { mineFor: staff.id })).filter(
     (p) => p.state === "active" || p.state === "on_hold",
   );

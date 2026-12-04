@@ -3,8 +3,10 @@
 import type { ProposalAlert } from "./agent";
 import type { ConcernAlert } from "./health";
 import type { PackagePlanDto } from "./intake-types";
+import type { Department, StaffRole } from "./roles";
 
-export const STAFF_ROLES = ["admin", "pm", "am"] as const;
+export { ROLE_LABELS, STAFF_ROLES, type StaffRole } from "./roles";
+
 export const PROJECT_STAGES = [
   "onboarding",
   "production",
@@ -70,7 +72,6 @@ export const TIMELINE_KINDS = ["call", "email", "message", "note", "record_chang
 /** The kinds a person can log. "record_change" is written by the system's own rules only. */
 export const LOGGABLE_KINDS = ["call", "email", "message", "note"] as const;
 
-export type StaffRole = (typeof STAFF_ROLES)[number];
 export type ProjectStage = (typeof PROJECT_STAGES)[number];
 export type ProjectState = (typeof PROJECT_STATES)[number];
 export type DeliverableType = (typeof DELIVERABLE_TYPES)[number];
@@ -202,12 +203,6 @@ export const TIMELINE_KIND_LABELS: Record<TimelineKind, string> = {
   record_change: "Record change",
 };
 
-export const ROLE_LABELS: Record<StaffRole, string> = {
-  admin: "Admin",
-  pm: "Project Manager",
-  am: "Account Manager",
-};
-
 export const STAGE_LABELS: Record<ProjectStage, string> = {
   onboarding: "Onboarding",
   production: "Production",
@@ -232,6 +227,14 @@ export type StaffDto = {
   email: string;
   role: StaffRole;
   isActive: boolean;
+};
+
+/** An entry in the staff list. */
+export type StaffRecordDto = StaffDto & {
+  /** Recorded for employees and production members only. */
+  department: Department | null;
+  /** The head they report to. */
+  reportsToId: string | null;
 };
 
 export type ClientDto = {

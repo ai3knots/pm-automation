@@ -183,6 +183,7 @@ try {
     await page.getByRole("alertdialog").waitFor();
   });
   await opened("new-staff", "/staff", () => press("New staff member"));
+  await opened("edit-staff", "/staff", () => page.getByRole("button", { name: /^Edit / }).first().click());
   await opened("deactivate", "/staff", () => page.getByRole("button", { name: /^Deactivate / }).first().click());
 } finally {
   await browser.close();

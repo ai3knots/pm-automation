@@ -26,6 +26,7 @@ import {
   HEALTH_RATINGS,
   SEVERITY_LABELS,
 } from "@/lib/health";
+import { managesAccounts } from "@/lib/roles";
 
 type Request = { path: string; method: "POST" | "PATCH"; body: unknown };
 
@@ -113,7 +114,8 @@ export function ConcernForm({
             label="Who deals with it"
             noneLabel={concern ? "Nobody" : "The project’s PM"}
             options={staff.data
-              .filter((s) => s.isActive || s.id === concern?.ownerId)
+              // A concern is only seen by account management and admins.
+              .filter((s) => (s.isActive && managesAccounts(s.role)) || s.id === concern?.ownerId)
               .map((s) => ({ value: s.id, label: s.isActive ? s.name : `${s.name} (inactive)` }))}
             {...field("ownerId")}
           />

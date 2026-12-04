@@ -134,13 +134,13 @@ describe("staff and sign-in", () => {
       const auth = createAuth(db);
       const cookie = (await signIn(db, staff.email)).headers.get("set-cookie")!.split(";")[0];
       const response = await auth.api.updateUser({
-        body: { role: "admin" } as never,
+        body: { role: "ceo" } as never,
         headers: new Headers({ cookie }),
         asResponse: true,
       });
       expect(response.ok).toBe(false);
       const session = await auth.api.getSession({ headers: new Headers({ cookie }) });
-      expect(session?.user.role).toBe("pm");
+      expect(session?.user.role).toBe("project_manager_sales");
     }));
 
   it("lets only an admin manage staff", () =>
