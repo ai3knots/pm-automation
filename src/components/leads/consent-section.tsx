@@ -31,13 +31,13 @@ function ConsentForm({ clientId, onSaved }: { clientId: string; onSaved: () => v
   const [values, setValues] = useState({ kind: "", granted: "", method: "", evidence: "" });
   const save = useMutation({
     mutationFn: () =>
-      api(`/clients/${clientId}/consent`, {
+      api(`/leads/${clientId}/consent`, {
         method: "POST",
         body: { ...values, granted: values.granted === "" ? undefined : values.granted === "yes" },
       }),
     meta: { success: "Answer recorded" },
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["clients", clientId] });
+      await queryClient.invalidateQueries({ queryKey: ["leads", clientId] });
       onSaved();
     },
   });
@@ -125,8 +125,8 @@ export function ConsentSection({
   timeZone: string;
 }) {
   const consent = useQuery({
-    queryKey: ["clients", clientId, "consent"],
-    queryFn: () => api<ClientConsentDto>(`/clients/${clientId}/consent`),
+    queryKey: ["leads", clientId, "consent"],
+    queryFn: () => api<ClientConsentDto>(`/leads/${clientId}/consent`),
     initialData: initialConsent,
   });
   const { current, history } = consent.data;

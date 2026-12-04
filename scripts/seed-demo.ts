@@ -28,6 +28,7 @@ import {
   seedDemoComments,
   seedDemoFiles,
   seedDemoHealth,
+  seedDemoLeads,
   seedDemoProjectDetails,
   seedDemoTaskCards,
   seedDemoTeam,
@@ -95,7 +96,9 @@ async function main() {
           const calls = await seedDemoAgent(tx, owner);
           const talk = await seedDemoComments(tx, owner);
           const files = await seedDemoFiles(tx);
-          toppedUp = health || calls || newTeam || details || cards || boards || talk || files;
+          const leads = await seedDemoLeads(tx);
+          toppedUp =
+            health || calls || newTeam || details || cards || boards || talk || files || leads;
         }
         report = await summary(tx, owner);
         if (values["dry-run"]) tx.rollback();

@@ -83,7 +83,7 @@ const SALES_ROLES: readonly StaffRole[] = ["front_sale_head", "front_seller"];
 export const isAdmin = (role: StaffRole) => (ADMIN_ROLES as readonly StaffRole[]).includes(role);
 
 /**
- * Sees all projects and clients, with prices, concerns and briefs. Everyone else
+ * Sees all projects and leads, with prices, concerns and briefs. Everyone else
  * is limited to the work they are given.
  */
 export const managesAccounts = (role: StaffRole) => isAdmin(role) || ACCOUNT_ROLES.includes(role);
@@ -91,7 +91,10 @@ export const managesAccounts = (role: StaffRole) => isAdmin(role) || ACCOUNT_ROL
 export const canBePm = (role: StaffRole) => PM_ROLES.includes(role);
 export const canBeAm = (role: StaffRole) => AM_ROLES.includes(role);
 
-export const worksLeads = (role: StaffRole) => managesAccounts(role) || SALES_ROLES.includes(role);
+export const isFrontSales = (role: StaffRole) => SALES_ROLES.includes(role);
+export const worksLeads = (role: StaffRole) => managesAccounts(role) || isFrontSales(role);
+/** Sees every front-sales lead, and may say whose each one is. */
+export const headsFrontSales = (role: StaffRole) => role === "front_sale_head";
 
 export const departmentsLedBy = (role: StaffRole): readonly Department[] => LED_BY[role] ?? [];
 
@@ -108,9 +111,13 @@ export function headRolesFor(role: StaffRole, department: Department | null): St
 }
 
 /** What a page or an API route asks of the person using it. */
-export type Access = "anyone" | "accounts" | "admin";
+export type Access = "anyone" | "leads" | "accounts" | "admin";
 
-export function hasAccess(role: StaffRole, access: Access) {
-  if (access === "anyone") return true;
-  return access === "admin" ? isAdmin(role) : managesAccounts(role);
-}
+const ADMITS: Record<Access, (role: StaffRole) => boolean> = {
+  anyone: () => true,
+  leads: worksLeads,
+  accounts: managesAccounts,
+  admin: isAdmin,
+};
+
+export const hasAccess = (role: StaffRole, access: Access) => ADMITS[access](role);

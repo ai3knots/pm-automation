@@ -91,8 +91,8 @@ try {
     ["briefs", `/projects/${book.id}/briefs`],
     ["handoff", `/projects/${book.id}/handoff`],
     ["deliverable", `/projects/${book.id}/deliverables/${cover.id}`],
-    ["clients", "/clients"],
-    ["client", `/clients/${book.clientId}`],
+    ["leads", "/leads"],
+    ["lead", `/leads/${book.clientId}`],
     ["staff", "/staff"],
     ["account", "/account"],
     // Added by the overhaul; skipped while they do not exist.
@@ -145,7 +145,7 @@ try {
   await opened("call-details", "/agent-inbox", () => press("Details"));
   await opened("approve-update", "/agent-inbox", () => page.getByRole("button", { name: /^Approve: An update/ }).first().click());
   await opened("turn-on-calls", "/agent-inbox", () => page.getByRole("button", { name: /^Turn on / }).first().click());
-  await opened("record-consent", `/clients/${book.clientId}`, () => press("Record an answer"));
+  await opened("record-consent", `/leads/${book.clientId}`, () => press("Record an answer"));
   const at = (d) => `/projects/${book.id}/deliverables/${d.id}`;
   await capture(["long-text-deliverable", at(toReview)]);
   await capture(["long-text-overview", `/projects/${book.id}`]);
@@ -175,9 +175,9 @@ try {
   await opened("resolve-concern", project, () => press("Resolve"));
   await opened("rate-health", project, () => press("Rate"));
   await opened("agent-preview", project, () => press("Preview"));
-  await opened("new-client", "/clients", () => press("New client"));
-  await opened("discard", "/clients", async () => {
-    await press("New client");
+  await opened("new-lead", "/leads", () => press("New lead"));
+  await opened("discard", "/leads", async () => {
+    await press("New lead");
     await page.getByRole("dialog").getByLabel("Name").fill("Half typed");
     await page.keyboard.press("Escape");
     await page.getByRole("alertdialog").waitFor();

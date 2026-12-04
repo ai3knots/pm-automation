@@ -20,7 +20,7 @@ import { BRIEF_TYPES } from "../../lib/intake";
 import { sensitiveIn } from "../../lib/screen";
 import { BRIEF_ANSWERS } from "../brief-schemas";
 import { AppError } from "../errors";
-import { clientUpdate, projectUpdate } from "../validation";
+import { leadUpdate, projectUpdate } from "../validation";
 import { buildAgentContext } from "./context";
 import { addProposal } from "./proposals";
 import { asAnswer, missingQuestions } from "./questions";
@@ -214,7 +214,7 @@ export const TOOLS: Record<AgentToolName, (call: Call, input: unknown) => Promis
           ? {
               kind: "client_correction" as const,
               field: correction.field,
-              value: accepted(clientUpdate, correction.field, correction.value) as string,
+              value: accepted(leadUpdate, correction.field, correction.value) as string,
             }
           : {
               kind: "project_correction" as const,

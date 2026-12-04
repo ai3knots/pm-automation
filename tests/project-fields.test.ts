@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { parseTags } from "../src/lib/domain";
 import { listBoardDeliverables } from "../src/server/boards";
-import { createClient } from "../src/server/clients";
+import { createLead } from "../src/server/leads";
 import { createDeliverable } from "../src/server/deliverables";
 import { raiseConcern } from "../src/server/health";
 import { getMyWork } from "../src/server/my-work";
@@ -32,7 +32,7 @@ describe("project fields", () => {
   it("are saved, with whoever made the project as its lead", () =>
     rolledBack(async (db) => {
       const maker = await addStaff(db, "upsale_head");
-      const client = await createClient(db, { name: "Test Client" });
+      const client = await createLead(db, maker, { name: "Test Client", paid: true });
       const project = await createProject(db, maker, {
         clientId: client.id,
         bookTitle: "Open Water",

@@ -10,7 +10,7 @@ import { BRIEF_TYPES } from "../src/lib/intake";
 import { getBookDetails, saveBookDetails } from "../src/server/book-details";
 import { BRIEF_ANSWERS } from "../src/server/brief-schemas";
 import { listBriefs, saveBrief } from "../src/server/briefs";
-import { updateClient } from "../src/server/clients";
+import { updateLead } from "../src/server/leads";
 import { confirmHandoff, getHandoff, saveHandoff } from "../src/server/handoff";
 import { addMonths, addPlan, updatePlan } from "../src/server/plans";
 import { updateProject } from "../src/server/projects";
@@ -324,7 +324,7 @@ describe("sales handoff", () => {
       await expect(confirmHandoff(db, pm, project.id)).rejects.toThrow(/Missing: Genre/);
 
       await updateProject(db, pm, project.id, { genre: "Fantasy" });
-      await updateClient(db, client.id, { preferredChannel: "Email" });
+      await updateLead(db, pm, client.id, { preferredChannel: "Email" });
       await addPlan(db, pm, project.id, { planCode: "publishing_nationwide" });
       await saveBrief(db, pm, project.id, "cover_design", { status: "sent" });
       await saveHandoff(db, pm, project.id, {

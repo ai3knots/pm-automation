@@ -47,6 +47,7 @@ async function main() {
             id: uid(2, s.n),
             name: s.client,
             email: `client${s.n}@example.com`,
+            status: "closed" as const,
           })),
         )
         .onConflictDoNothing();

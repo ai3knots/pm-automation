@@ -26,7 +26,7 @@ import { BRIEF_TYPE_LABELS } from "../../lib/intake";
 import { isAdmin, managesAccounts } from "../../lib/roles";
 import { SCREEN_REASON_LABELS, screenText } from "../../lib/screen";
 import { saveBrief } from "../briefs";
-import { getClient, updateClient } from "../clients";
+import { getClient, updateLead } from "../leads";
 import { AppError } from "../errors";
 import { healthSummaries, recordHealth } from "../health";
 import { getProject, onAccountTeam, updateProject } from "../projects";
@@ -211,7 +211,7 @@ async function apply(db: Db, actor: StaffDto, projectId: string, payload: Propos
     }
     case "client_correction": {
       const { clientId } = await getProject(db, projectId);
-      await updateClient(db, clientId, { [payload.field]: payload.value });
+      await updateLead(db, actor, clientId, { [payload.field]: payload.value });
       return;
     }
     case "project_correction":

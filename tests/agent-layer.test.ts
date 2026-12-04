@@ -28,9 +28,9 @@ import {
 } from "../src/server/agent/sessions";
 import { setFlowSwitch } from "../src/server/agent/settings";
 import { listBriefs, saveBrief } from "../src/server/briefs";
-import { getClient } from "../src/server/clients";
 import { getClientConsent, recordConsent } from "../src/server/consent";
 import { getProjectHealth, raiseConcern } from "../src/server/health";
+import { getClient } from "../src/server/leads";
 import { getMyWork } from "../src/server/my-work";
 import { getProject, updateProject } from "../src/server/projects";
 import { listClientSafeEntries } from "../src/server/status";

@@ -57,7 +57,7 @@ const pastTime = z.iso
   .transform((value) => new Date(value))
   .refine((date) => date.getTime() <= Date.now() + CLOCK_SKEW_MS, "That time is in the future");
 
-export const clientCreate = z.strictObject({
+const leadFields = {
   name: requiredText("Name"),
   email: z
     .union([email, z.literal("").transform(() => null), z.null()])
@@ -65,8 +65,15 @@ export const clientCreate = z.strictObject({
   phone: optionalText,
   preferredChannel: optionalText,
   timeZone: optionalText,
+  notes: optionalTextUpTo(4000),
+  ownerId: z.union([z.uuid(), z.literal("").transform(() => null), z.null()]).optional(),
+};
+export const leadCreate = z.strictObject({
+  ...leadFields,
+  /** Someone who has already paid, such as a returning client. */
+  paid: z.boolean().optional(),
 });
-export const clientUpdate = clientCreate.partial();
+export const leadUpdate = z.strictObject(leadFields).partial();
 
 const projectFields = {
   bookTitle: requiredText("Book title"),

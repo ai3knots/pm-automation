@@ -4,6 +4,7 @@ import type { ProposalAlert } from "./agent";
 import type { CommentDoc } from "./comment-doc";
 import type { ConcernAlert } from "./health";
 import type { PackagePlanDto } from "./intake-types";
+import type { LeadStatus } from "./leads";
 import type { Department, StaffRole } from "./roles";
 import type { TaskPriority, TaskStage } from "./task-board";
 
@@ -300,15 +301,24 @@ export type StaffRecordDto = StaffDto & {
   reportsToId: string | null;
 };
 
-export type ClientDto = {
+/** A lead while open; a client once closed (paid). One record either way. */
+export type LeadDto = {
   id: string;
   name: string;
   email: string | null;
   phone: string | null;
   preferredChannel: string | null;
   timeZone: string | null;
+  notes: string | null;
+  ownerId: string | null;
+  ownerName: string | null;
+  status: LeadStatus;
+  closedAt: string | null;
+  closedByName: string | null;
   updatedAt: string;
 };
+
+export type LeadEventDto = { id: string; who: string; summary: string; at: string };
 
 export type ProjectDto = {
   id: string;

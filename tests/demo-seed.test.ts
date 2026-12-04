@@ -10,6 +10,7 @@ import {
   seedDemoComments,
   seedDemoFiles,
   seedDemoHealth,
+  seedDemoLeads,
   seedDemoProjectDetails,
   seedDemoTaskCards,
   seedDemoTeam,
@@ -179,6 +180,7 @@ describe("demo data", () => {
         expect(await seedDemoBoards(db)).toBe(false);
         expect(await seedDemoComments(db, owner)).toBe(false);
         expect(await seedDemoFiles(db)).toBe(false);
+        expect(await seedDemoLeads(db)).toBe(false);
         expect(await listProjects(db)).toHaveLength(before.length);
       }),
     slow,

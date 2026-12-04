@@ -7,8 +7,8 @@ import { requireStaff } from "@/auth/session";
 import { getDb } from "@/db";
 
 import { getCardPage, getTaskBoard } from "./card-views";
-import { getClient } from "./clients";
 import { getDeliverable } from "./deliverables";
+import { getLead } from "./leads";
 import { orNotFound } from "./or-not-found";
 import { getProject } from "./projects";
 
@@ -28,9 +28,9 @@ export const loadCard = cache(async (taskId: string) => {
   return orNotFound(getCardPage(getDb(), staff, taskId));
 });
 
-export const loadClient = cache(async (id: string) => {
-  await requireStaff();
-  return orNotFound(getClient(getDb(), id));
+export const loadLead = cache(async (id: string) => {
+  const staff = await requireStaff("leads");
+  return orNotFound(getLead(getDb(), staff, id));
 });
 
 export const loadDeliverable = cache(async (id: string) => {

@@ -12,7 +12,7 @@ import {
   FLOW_LABELS,
 } from "../lib/agent";
 import type { StaffDto } from "../lib/domain";
-import { getClient } from "./clients";
+import { getClient } from "./leads";
 import { consentRecord, parse } from "./validation";
 
 export async function getClientConsent(db: Db, clientId: string): Promise<ClientConsentDto> {

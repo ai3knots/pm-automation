@@ -37,6 +37,12 @@ describe("API routes", () => {
     expect(opened).toEqual([
       "attachments/[id]/route.ts",
       "comments/[id]/route.ts",
+      // Leads: front sales too, and each only the leads that are theirs to see.
+      "leads/[id]/close/route.ts",
+      "leads/[id]/history/route.ts",
+      "leads/[id]/reopen/route.ts",
+      "leads/[id]/route.ts",
+      "leads/route.ts",
       "mentions/[id]/route.ts",
       "my-work/route.ts",
       "projects/[id]/board/route.ts",
@@ -53,7 +59,7 @@ describe("signed-in pages", () => {
 
   it("each check who is asking", () => {
     for (const { path, source } of pages) {
-      expect(source, path).toMatch(/requireStaff\(|load(Project|Client|Deliverable)\(/);
+      expect(source, path).toMatch(/requireStaff\(|load(Project|Lead|Deliverable)\(/);
     }
   });
 
@@ -66,6 +72,7 @@ describe("signed-in pages", () => {
       "projects/[id]/tasks/[taskId]/page.tsx",
       "projects/[id]/tasks/page.tsx",
     ]);
+    expect(asking("leads")).toEqual(["leads/(list)/page.tsx", "leads/[id]/page.tsx"]);
     expect(asking("admin")).toEqual(["staff/page.tsx"]);
   });
 });

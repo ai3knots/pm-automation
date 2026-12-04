@@ -70,7 +70,7 @@ export function ProjectHeading({
         mark={<ProjectMark icon={project.icon} color={project.color} />}
         badges={project.state !== "active" && <ProjectStateBadge state={project.state} />}
         description={
-          <GuardedLink className="hover:underline" href={`/clients/${project.clientId}`}>
+          <GuardedLink className="hover:underline" href={`/leads/${project.clientId}`}>
             {project.clientName}
           </GuardedLink>
         }

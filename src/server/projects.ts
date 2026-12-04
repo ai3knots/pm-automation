@@ -165,7 +165,10 @@ export async function createProject(db: Db, actor: StaffDto, input: unknown) {
   const values = parse(projectCreate, input);
   return db.transaction(async (tx) => {
     const [client] = await tx.select().from(clients).where(eq(clients.id, values.clientId));
-    if (!client) throw new AppError(400, "Client not found");
+    if (!client) throw new AppError(400, "Lead not found");
+    if (client.status !== "closed") {
+      throw new AppError(409, "Mark the lead closed (paid) before adding a project for them");
+    }
     const { additionalAmIds = [], ...columns } = values;
     const others = settleAdditional(additionalAmIds, columns.amId ?? null);
     checkDates(columns.startDate ?? null, columns.endDate ?? null);

@@ -32,6 +32,7 @@ import {
   type TranscriptLine,
 } from "../lib/agent";
 import { PLAN_CATEGORIES, PLAN_CODES, PURCHASE_STATUSES } from "../lib/catalog";
+import { LEAD_EVENT_KINDS, LEAD_STATUSES } from "../lib/leads";
 import type { CommentDoc } from "../lib/comment-doc";
 import { TASK_PRIORITIES, TASK_STAGES } from "../lib/task-board";
 import {
@@ -244,15 +245,57 @@ export const verifications = pgTable(
   (t) => [index("verifications_identifier_idx").on(t.identifier)],
 );
 
-export const clients = pgTable("clients", {
-  id: id(),
-  name: text("name").notNull(),
-  email: text("email"),
-  phone: text("phone"),
-  preferredChannel: text("preferred_channel"),
-  timeZone: text("time_zone"),
-  ...timestamps,
-});
+export const leadStatus = pgEnum("lead_status", LEAD_STATUSES);
+export const leadEventKind = pgEnum("lead_event_kind", LEAD_EVENT_KINDS);
+
+// A lead and a client are one record: a lead while open, and a client once it is
+// marked closed (paid). The table keeps the name the rest of the schema links to.
+export const clients = pgTable(
+  "clients",
+  {
+    id: id(),
+    name: text("name").notNull(),
+    email: text("email"),
+    phone: text("phone"),
+    preferredChannel: text("preferred_channel"),
+    timeZone: text("time_zone"),
+    // For the team. Never given to a voice agent.
+    notes: text("notes"),
+    ownerId: uuid("owner_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    status: leadStatus("status").notNull().default("open"),
+    // Both empty on records that were already clients when leads were added.
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+    closedById: uuid("closed_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("clients_email_unique").on(sql`lower(${t.email})`),
+    index("clients_owner_idx").on(t.ownerId),
+    check(
+      "clients_open_not_closed",
+      sql`${t.status} = 'closed' or (${t.closedAt} is null and ${t.closedById} is null)`,
+    ),
+  ],
+);
+
+// What happened to a lead. Names fields, never repeats what is in them.
+export const leadEvents = pgTable(
+  "lead_events",
+  {
+    id: id(),
+    sequence: integer("sequence").generatedAlwaysAsIdentity(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "restrict" }),
+    actorId: uuid("actor_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "restrict" }),
+    kind: leadEventKind("kind").notNull(),
+    summary: text("summary").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("lead_events_client_idx").on(t.clientId, t.sequence)],
+);
 
 export const projects = pgTable(
   "projects",

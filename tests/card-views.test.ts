@@ -2,11 +2,11 @@
 import { describe, expect, it } from "vitest";
 
 import type { Db } from "../src/db/client";
-import { createClient } from "../src/server/clients";
 import { createDeliverable } from "../src/server/deliverables";
 import { getCardPage, getTaskBoard, listMyBoards } from "../src/server/card-views";
 import { saveHandoff } from "../src/server/handoff";
 import { raiseConcern } from "../src/server/health";
+import { createLead } from "../src/server/leads";
 import { getMyWork } from "../src/server/my-work";
 import { addPlan } from "../src/server/plans";
 import { createProject, updateProject } from "../src/server/projects";
@@ -24,10 +24,12 @@ async function loaded(db: Db) {
   const extra = await addStaff(db, "am", { name: "Ada Extra" });
   const primary = await addStaff(db, "am", { name: "Zed Primary" });
   const worker = await addStaff(db, "employee", { name: "Worker" });
-  const client = await createClient(db, {
+  const client = await createLead(db, pm, {
     name: "PLANTED client",
     email: "planted@example.com",
     phone: "+1 555 0100",
+    notes: "PLANTED lead note",
+    paid: true,
   });
   const project = await createProject(db, pm, {
     clientId: client.id,

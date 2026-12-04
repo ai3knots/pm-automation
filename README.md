@@ -68,9 +68,12 @@ The folder is on the same disk as the project, so copy it to another drive or ma
 | Roles | May |
 |---|---|
 | CEO, VP, IT (admins) | Everything, including staff accounts and the agent switches |
-| Project Manager - (Sales), Upsale Head, Upseller | See and edit all clients and projects |
-| All other roles | See My work, and the boards and cards of projects they are on. On those, only the book’s title, picture, description, tags, dates, estimated hours, stage, state, PM and AM names, and deliverable names with status and due date. Never money, client details, health, briefs, handoff, the timeline or agent screens |
+| Project Manager - (Sales), Upsale Head, Upseller | See and edit all leads (clients) and projects |
+| Front Sale Head | All open leads, and closed ones brought in by front sales; may say whose each is |
+| Front Seller | Their own leads; may edit one while it is open, and mark it closed (paid) |
+| All other roles, and front sales beyond their leads | See My work, and the boards and cards of projects they are on. On those, only the book’s title, picture, description, tags, dates, estimated hours, stage, state, PM and AM names, and deliverable names with status and due date. Never money, client details, health, briefs, handoff, the timeline or agent screens |
 
+- A lead and a client are one record (table `clients`): open while being talked to, a client once marked closed (paid). Only closed ones can be given new projects, only an admin reopens one, and its history (`lead_events`) cannot be edited. Lead notes never reach a voice agent.
 - A project’s PM may be a Project Manager - (Sales), the CEO or the VP; its AM any of those or an Upsale Head or Upseller.
 - A project has one primary AM, whom voice agents introduce and who approves complimentary work, and may have more. All of them have the project in their work and may decide voice agent suggestions.
 - Editing a project’s description is noted on the timeline without the text, so a mistake in it can be removed.

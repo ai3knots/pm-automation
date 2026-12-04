@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { createAuth } from "../src/auth/create-auth";
 import type { Db } from "../src/db/client";
 import { timelineEntries } from "../src/db/schema";
-import { createClient, updateClient } from "../src/server/clients";
+import { createLead, updateLead } from "../src/server/leads";
 import { updateProject } from "../src/server/projects";
 import { createStaff, updateStaff } from "../src/server/staff";
 import { addProject, addStaff, password, setupTestDb } from "./helpers";
@@ -28,8 +28,9 @@ const entries = (db: Db, projectId: string) =>
 describe("clients", () => {
   it("keeps fields that an update leaves out", () =>
     rolledBack(async (db) => {
-      const client = await createClient(db, { name: "A", email: "a@example.com", phone: "123" });
-      const updated = await updateClient(db, client.id, { phone: "" });
+      const actor = await addStaff(db, "am");
+      const client = await createLead(db, actor, { name: "A", email: "a@example.com", phone: "123" });
+      const updated = await updateLead(db, actor, client.id, { phone: "" });
       expect(updated).toMatchObject({ name: "A", email: "a@example.com", phone: null });
     }));
 });

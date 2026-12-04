@@ -24,7 +24,6 @@ import { createSession, saveTranscript } from "../src/server/agent/sessions";
 import { saveBookDetails } from "../src/server/book-details";
 import { fillFromBrief } from "../src/server/brief-fill";
 import { saveBrief } from "../src/server/briefs";
-import { createClient } from "../src/server/clients";
 import { addAttachment } from "../src/server/attachments";
 import { addComment } from "../src/server/comments";
 import { isProjectMember } from "../src/server/project-access";
@@ -37,6 +36,7 @@ import {
 } from "../src/server/deliverables";
 import { approveSpokenPromises, confirmHandoff, getHandoff, saveHandoff } from "../src/server/handoff";
 import { raiseConcern, recordHealth, updateConcern } from "../src/server/health";
+import { closeLead, createLead, listLeads } from "../src/server/leads";
 import { addPlan, updatePlan } from "../src/server/plans";
 import { createProject, listProjects, updateProject } from "../src/server/projects";
 import { reviewDeliverable } from "../src/server/reviews";
@@ -348,7 +348,8 @@ async function build(db: Db, you: StaffDto, password: string) {
   const { priya, dana, marcus, sam } = staff;
 
   const client = (name: string, email: string, preferredChannel: string, timeZone: string, n: number) =>
-    createClient(db, {
+    createLead(db, priya, {
+      paid: true,
       name,
       email,
       preferredChannel,
@@ -959,6 +960,7 @@ async function build(db: Db, you: StaffDto, password: string) {
   await seedDemoAgent(db, you);
   await seedDemoComments(db, you);
   await seedDemoFiles(db);
+  await seedDemoLeads(db);
   // Closed last, so that their history ends with the closing.
   await updatePlan(db, marcus, orbitPlan.id, { status: "completed" });
   await updateProject(db, you, orbit.id, { state: "completed" });
@@ -1437,6 +1439,53 @@ export async function seedDemoFiles(db: Db) {
       added = true;
     }
     return added;
+  });
+}
+
+// Name, email, the person who added them, and what was noted.
+const LEADS = [
+  ["Priscilla Vane", "priscilla@example.com", "bianca", "Wants a family history written from her recordings. Asked what editing would add."],
+  ["Kwame Asante", "kwame@example.com", "bianca", "Has a finished business book. Comparing publishing packages."],
+  ["Ingrid Solberg", "ingrid@example.com", "omar", "Referred by a friend. Call back after the holidays."],
+  ["Mateus Ferreira", "mateus@example.com", "marcus", "Illustrated children’s book. Sketches still to come."],
+  ["Dolores Quinn", "dolores@example.com", "priya", "Asked by email about cover design only."],
+] as const;
+/** Paid, with no project made for them yet. */
+const NEWLY_PAID = ["Anika Rahman", "anika@example.com", "bianca"] as const;
+
+/**
+ * Open leads in several hands, and one just closed. Separate, so that older demo
+ * data can be given them. Returns false, having done nothing, if the people are
+ * not there or the leads already are.
+ */
+export async function seedDemoLeads(db: Db) {
+  return db.transaction(async (tx) => {
+    const found = {
+      priya: await findStaffByEmail(tx, DEMO_STAFF.priya.email),
+      marcus: await findStaffByEmail(tx, DEMO_STAFF.marcus.email),
+      omar: await findStaffByEmail(tx, DEMO_TEAM.omar.email),
+      bianca: await findStaffByEmail(tx, DEMO_TEAM.bianca.email),
+    };
+    const { priya, marcus, omar, bianca } = found;
+    if (!priya || !marcus || !omar || !bianca) return false;
+    const people = { priya, marcus, omar, bianca };
+    const there = await listLeads(tx, priya);
+    if (there.some((lead) => lead.email === LEADS[0][1])) return false;
+
+    let n = 31;
+    const add = (name: string, email: string, by: keyof typeof people, notes?: string) =>
+      createLead(tx, people[by], {
+        name,
+        email,
+        notes,
+        phone: `+1 202 555 01${n++}`,
+        preferredChannel: "Phone call",
+        timeZone: "America/Chicago",
+      });
+    for (const [name, email, by, notes] of LEADS) await add(name, email, by, notes);
+    const paid = await add(...NEWLY_PAID);
+    await closeLead(tx, people[NEWLY_PAID[2]], paid.id);
+    return true;
   });
 }
 

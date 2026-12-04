@@ -5,7 +5,7 @@ import { UserPlus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-import { QuickClient } from "@/components/clients/quick-client";
+import { QuickLead } from "@/components/leads/quick-lead";
 import {
   CheckboxGroup,
   FormError,
@@ -20,7 +20,7 @@ import { FieldGroup, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
 import {
-  type ClientDto,
+  type LeadDto,
   parseTags,
   PROJECT_STAGES,
   PROJECT_STATES,
@@ -61,15 +61,15 @@ export function ProjectForm({
   /** With purchased plans recorded, there is nothing to type about the package. */
   hasPlans?: boolean;
   /** A new project started from a client's page is theirs. */
-  client?: Pick<ClientDto, "id" | "name">;
+  client?: Pick<LeadDto, "id" | "name">;
   onSaved?: () => void;
 }) {
   const queryClient = useQueryClient();
   const router = useRouter();
   const staff = useQuery({ queryKey: ["staff"], queryFn: () => api<StaffDto[]>("/staff") });
-  const clients = useQuery({
-    queryKey: ["clients"],
-    queryFn: () => api<ClientDto[]>("/clients"),
+  const leads = useQuery({
+    queryKey: ["leads"],
+    queryFn: () => api<LeadDto[]>("/leads"),
     enabled: !project && !client,
   });
   const [newClient, setNewClient] = useState(false);
@@ -184,7 +184,7 @@ export function ProjectForm({
                 For <span className="font-semibold">{client.name}</span>
               </p>
             ) : newClient ? (
-              <QuickClient
+              <QuickLead
                 onAdded={(id) => {
                   field("clientId").onChange(id);
                   setNewClient(false);
@@ -194,9 +194,12 @@ export function ProjectForm({
             ) : (
               <div className="flex flex-col gap-1">
                 <SelectField
-                  label="Client"
+                  label="Lead (client)"
                   placeholder="Choose a client"
-                  options={(clients.data ?? []).map((c) => ({ value: c.id, label: c.name }))}
+                  hint="Leads marked closed (paid)."
+                  options={(leads.data ?? [])
+                    .filter((lead) => lead.status === "closed")
+                    .map((lead) => ({ value: lead.id, label: lead.name }))}
                   {...field("clientId")}
                 />
                 <Button
@@ -334,7 +337,7 @@ export function ProjectForm({
           </Part>
         )}
 
-        <FormError error={save.error ?? staff.error ?? clients.error} />
+        <FormError error={save.error ?? staff.error ?? leads.error} />
         <SubmitButton pending={save.isPending}>
           {project ? "Save changes" : "Create project"}
         </SubmitButton>

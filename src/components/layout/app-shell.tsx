@@ -28,7 +28,7 @@ const ITEMS: Item[] = [
   { label: "My work", href: "/my-work", icon: Inbox, access: "anyone" },
   { label: "Deliverables", href: "/deliverables", icon: Layers, access: "accounts" },
   { label: "Projects", href: "/projects", icon: BookOpen, access: "accounts" },
-  { label: "Clients", href: "/clients", icon: Users, access: "accounts" },
+  { label: "Leads", href: "/leads", icon: Users, access: "leads" },
   { label: "Agent inbox", href: "/agent-inbox", icon: Bot, access: "accounts" },
   { label: "Staff", href: "/staff", icon: ShieldCheck, access: "admin" },
 ];

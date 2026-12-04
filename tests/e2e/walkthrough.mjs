@@ -82,7 +82,7 @@ async function choose(scope, label, option) {
 try {
   await page.goto(`${base}/projects`);
   check("signed-out visitor is sent to sign-in", page.url().endsWith("/login"), page.url());
-  for (const path of ["/api/projects", "/api/clients", "/api/staff"]) {
+  for (const path of ["/api/projects", "/api/leads", "/api/staff"]) {
     const r = await context.request.get(base + path);
     check(`signed-out ${path} is refused`, r.status() === 401, r.status());
   }
@@ -141,25 +141,26 @@ try {
   await rowWith(staffList, worker.email, "Writing", "Reports to Wren Head").waitFor();
   check("a department can be changed, keeping a head who still covers it", true);
 
-  await go("Clients");
-  await page.getByRole("button", { name: "New client" }).click();
+  await go("Leads");
+  await page.getByRole("button", { name: "New lead" }).click();
   dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name").fill("Walkthrough Client");
   await dialog.getByLabel("Email").fill("walk@example.com");
-  await dialog.getByRole("button", { name: "Create client" }).click();
+  await dialog.getByLabel(/Has already paid/).check();
+  await dialog.getByRole("button", { name: "Add lead" }).click();
   await dialog.waitFor({ state: "hidden" });
   await page.getByRole("link", { name: "Walkthrough Client" }).waitFor();
-  check("client is created and listed", true);
+  check("a paid lead is added and listed", true);
 
   await go("Projects");
   await page.getByRole("button", { name: "New project" }).click();
   dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "The client is not listed" }).click();
-  await dialog.getByLabel(/New client.s name/).fill("Added On The Way");
-  await dialog.getByRole("button", { name: "Add client" }).click();
-  await dialog.getByLabel("Client", { exact: true }).filter({ hasText: "Added On The Way" }).waitFor();
+  await dialog.getByLabel("Their name").fill("Added On The Way");
+  await dialog.getByRole("button", { name: "Add as paid" }).click();
+  await dialog.getByLabel("Lead (client)", { exact: true }).filter({ hasText: "Added On The Way" }).waitFor();
   check("a missing client can be added without leaving the new project", true);
-  await choose(dialog, "Client", "Walkthrough Client");
+  await choose(dialog, "Lead (client)", "Walkthrough Client");
   await dialog.getByLabel("Book title").fill("Walkthrough Book");
   await choose(dialog, "Project Manager", "Nadia PM");
   await dialog.getByRole("button", { name: "Create project" }).click();
@@ -410,19 +411,19 @@ try {
   check("All projects shows everything again", true);
 
   // ---- One project entered end to end: plans, briefs, book details, handoff ----
-  await go("Clients");
-  await page.getByLabel("Search clients").fill("walkthrough");
+  await go("Leads");
+  await page.getByLabel("Search leads").fill("walkthrough");
   await rowWith(page.getByRole("main"), "Walkthrough Client", "1 project").waitFor();
   await page.getByRole("link", { name: "Walkthrough Client" }).click();
   await page.getByRole("heading", { name: "Walkthrough Client" }).waitFor();
-  await page.getByRole("button", { name: "Edit client" }).click();
+  await page.getByRole("button", { name: "Edit lead" }).click();
   dialog = page.getByRole("dialog");
   await dialog.getByLabel("Phone").fill("+1 555 0100");
   await dialog.getByRole("button", { name: "Save changes" }).click();
   await dialog.waitFor({ state: "hidden" });
   await page.getByRole("region", { name: "Contact" }).getByText("+1 555 0100").waitFor();
   check("a client is read first, and edited when asked", true);
-  await page.getByRole("button", { name: "New project for this client" }).click();
+  await page.getByRole("button", { name: "New project" }).click();
   dialog = page.getByRole("dialog");
   await dialog.getByLabel("Book title").fill("End To End Book");
   await dialog.getByRole("button", { name: "Create project" }).click();
@@ -600,7 +601,7 @@ try {
   await dialog.waitFor({ state: "hidden" });
   warned = "";
   page.once("dialog", (d) => { warned = d.message(); d.dismiss(); });
-  await go("Clients");
+  await go("Leads");
   check("leaving unsaved book details asks first, and stays",
     warned !== "" && page.url().endsWith("/briefs"), warned);
   await book.getByLabel("Subtitle").fill("A Subtitle");
@@ -1025,7 +1026,7 @@ try {
     (await rounds.getByLabel(pathLabel).innerText()).includes("Team-assisted revisions"));
 
   // ---- Boards ----
-  const clients = await (await context.request.get(`${base}/api/clients`)).json();
+  const clients = await (await context.request.get(`${base}/api/leads`)).json();
   const post = async (path, data) =>
     (await context.request.post(`${base}/api${path}`, { headers: { origin: base }, data })).json();
   const boardBook = await post("/projects", {
@@ -1151,7 +1152,7 @@ try {
   await page.getByRole("button", { name: "Close", exact: true }).click();
   let leaving = "";
   page.once("dialog", (d) => { leaving = d.message(); d.dismiss(); });
-  await go("Clients");
+  await go("Leads");
   check("leaving with an unsaved entry asks first, even with its form closed",
     leaving !== "" && page.url().includes(boardBook.id), leaving);
   await page.getByRole("button", { name: "Log an interaction" }).click();
@@ -1251,7 +1252,7 @@ try {
     await dialog.getByRole("button", { name: "Record answer" }).click();
     await dialog.waitFor({ state: "hidden" });
   }
-  await page.goto(`${base}/clients/${boardBook.clientId}`);
+  await page.goto(`${base}/leads/${boardBook.clientId}`);
   await page.waitForLoadState("networkidle");
   await answer("Said no, or withdrew", "Wrote to say no AI calls");
   await page.getByRole("region", { name: "AI call consent" }).getByText("Said no", { exact: true }).waitFor();
@@ -1263,11 +1264,11 @@ try {
   const missing = await page.goto(`${base}/projects/not-a-real-id`);
   check("unknown project gives not found", missing.status() === 404, missing.status());
 
-  const cross = await context.request.post(`${base}/api/clients`, {
+  const cross = await context.request.post(`${base}/api/leads`, {
     headers: { origin: "http://evil.example" }, data: { name: "Nope" },
   });
   check("cross-site write is blocked", cross.status() === 403, cross.status());
-  const bad = await context.request.post(`${base}/api/clients`, {
+  const bad = await context.request.post(`${base}/api/leads`, {
     headers: { origin: base }, data: { name: "" },
   });
   check("invalid input gives a clear error", bad.status() === 400, (await bad.json()).error);
@@ -1415,7 +1416,7 @@ try {
   await page.getByRole("region", { name: "My tasks" }).waitFor();
   const offered = await menu.getByRole("link").allInnerTexts();
   check("an employee is offered only My work", offered.join() === "My work", offered.join());
-  for (const path of ["/projects", "/clients", "/deliverables", "/agent-inbox", "/staff", `/projects/${boardBook.id}`]) {
+  for (const path of ["/projects", "/leads", "/deliverables", "/agent-inbox", "/staff", `/projects/${boardBook.id}`]) {
     await page.goto(base + path);
     await page.getByText("Page not found", { exact: true }).waitFor();
     // Pages with a loading skeleton have answered 200 before they refuse, so the
@@ -1424,7 +1425,7 @@ try {
     const leaked = ["Walkthrough Client", "Board Book", "Northbound"].filter((name) => sent.includes(name));
     check(`an employee cannot open ${path.replace(boardBook.id, "a project")}`, leaked.length === 0, leaked.join());
   }
-  for (const path of ["/projects", "/clients", "/staff", "/board/projects", "/agent-inbox", `/projects/${boardBook.id}/status`, `/projects/${boardBook.id}/timeline`, `/projects/${boardBook.id}/plans`]) {
+  for (const path of ["/projects", "/leads", "/staff", "/board/projects", "/agent-inbox", `/projects/${boardBook.id}/status`, `/projects/${boardBook.id}/timeline`, `/projects/${boardBook.id}/plans`]) {
     const r = await context.request.get(`${base}/api${path}`);
     check(`an employee is refused /api${path.replace(boardBook.id, "(a project)")}`, r.status() === 403, r.status());
   }

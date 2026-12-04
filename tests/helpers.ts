@@ -11,8 +11,8 @@ import { afterAll, beforeAll } from "vitest";
 import { createDb, createPool, type Db } from "../src/db/client";
 import { COVER_CHECKS, type StaffRole } from "../src/lib/domain";
 import { needsDepartment } from "../src/lib/roles";
-import { createClient } from "../src/server/clients";
 import { getDeliverable } from "../src/server/deliverables";
+import { createLead } from "../src/server/leads";
 import { createProject, updateProject } from "../src/server/projects";
 import { reviewDeliverable } from "../src/server/reviews";
 import { insertStaff } from "../src/server/staff";
@@ -84,7 +84,7 @@ export async function approveByClient(db: Db, deliverableId: string) {
 
 export async function addProject(db: Db, bookTitle = "Test Book") {
   const pm = await addStaff(db, "pm");
-  const client = await createClient(db, { name: "Test Client" });
+  const client = await createLead(db, pm, { name: "Test Client", paid: true });
   const project = await createProject(db, pm, { clientId: client.id, bookTitle });
   return { pm, client, project };
 }

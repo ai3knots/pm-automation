@@ -58,6 +58,7 @@ describe("what each role may do", () => {
       expect(hasAccess(role, "anyone")).toBe(true);
       expect(hasAccess(role, "accounts")).toBe(managesAccounts(role));
       expect(hasAccess(role, "admin")).toBe(isAdmin(role));
+      expect(hasAccess(role, "leads")).toBe(worksLeads(role));
     }
   });
 

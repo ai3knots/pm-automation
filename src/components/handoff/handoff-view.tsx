@@ -4,12 +4,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleCheck, CircleDashed } from "lucide-react";
 import { useSyncExternalStore } from "react";
 
-import { ClientForm } from "@/components/clients/client-form";
 import { FormDialog } from "@/components/form-dialog";
 import { FormError, SubmitButton } from "@/components/form-fields";
 import { GuardedLink } from "@/components/layout/guarded-link";
 import { ProgressRing } from "@/components/layout/progress-ring";
 import { Section } from "@/components/layout/section";
+import { LeadForm } from "@/components/leads/lead-form";
 import { ProjectForm } from "@/components/projects/project-form";
 import { ProjectHeading } from "@/components/projects/project-heading";
 import { ProblemBadge, ToneBadge } from "@/components/status";
@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
 import { formatDateTime } from "@/lib/dates";
-import type { ClientDto, ProjectDto } from "@/lib/domain";
+import type { LeadDto, ProjectDto } from "@/lib/domain";
 import type { HandoffFieldKey } from "@/lib/handoff";
 import type { HandoffDto, PlanDto } from "@/lib/intake-types";
 
@@ -45,7 +45,7 @@ export function HandoffView(props: {
   /** Whether this person may clear promises for a voice agent. */
   canClear: boolean;
   initialProject: ProjectDto;
-  initialClient: ClientDto;
+  initialClient: LeadDto;
   initialPlans: PlanDto[];
   initialHandoff: HandoffDto;
 }) {
@@ -58,8 +58,8 @@ export function HandoffView(props: {
     initialData: props.initialProject,
   });
   const client = useQuery({
-    queryKey: ["clients", clientId],
-    queryFn: () => api<ClientDto>(`/clients/${clientId}`),
+    queryKey: ["leads", clientId],
+    queryFn: () => api<LeadDto>(`/leads/${clientId}`),
     initialData: props.initialClient,
   });
   const plans = useQuery({
@@ -98,7 +98,7 @@ export function HandoffView(props: {
     switch (key) {
       case "clientName":
       case "preferredCommunication":
-        return dialog("Edit client", (close) => <ClientForm client={client.data} onSaved={close} />);
+        return dialog("Edit client", (close) => <LeadForm lead={client.data} onSaved={close} />);
       case "bookTitle":
       case "genre":
         return dialog("Edit project", (close) => (
