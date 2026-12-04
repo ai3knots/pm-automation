@@ -1,16 +1,17 @@
 // Made-up data for trying out every screen. Everything goes through the same
 // services as the app, so histories, rounds and timelines obey the same rules.
 // All people, books and addresses here are invented.
-import { inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 
 import type { Db } from "../src/db/client";
-import { agentSessions, concerns, healthEvents } from "../src/db/schema";
+import { agentProposals, agentSessions, concerns, healthEvents } from "../src/db/schema";
 import { dateIn } from "../src/lib/dates";
 import { COVER_CHECKS, type CoverChecks, type StaffDto } from "../src/lib/domain";
-import type { AgentToolName, TranscriptLine } from "../src/lib/agent";
+import type { AgentFlow, AgentToolName, TranscriptLine } from "../src/lib/agent";
 import { type Department, isAdmin, type StaffRole } from "../src/lib/roles";
 import type { TaskPriority, TaskStage } from "../src/lib/task-board";
 import { performTool } from "../src/server/agent/dispatch";
+import { decideProposal, listProposals } from "../src/server/agent/proposals";
 import { createSession, saveTranscript } from "../src/server/agent/sessions";
 import { saveBookDetails } from "../src/server/book-details";
 import { fillFromBrief } from "../src/server/brief-fill";
@@ -84,6 +85,40 @@ export const DEMO_TEAM = {
   ivy: person("Ivy Chen", "production_member", { department: "cover_design", head: "felix" }),
   noah: person("Noah Berg", "production_member", { department: "publishing", head: "chloe" }),
   ada: person("Ada Nwosu", "production_member", { department: "animation", head: "yuki" }),
+};
+
+/**
+ * Priority, estimated hours and start (days from today) for the everyday cards,
+ * which the project stories below name in one line.
+ */
+const EVERYDAY: Record<string, [TaskPriority, number, number | null]> = {
+  "Run the welcome call": ["high", 1, 0],
+  "Chase the final manuscript file": ["high", 0.5, -4],
+  "Send the welcome pack": ["medium", 0.5, -5],
+  "Check the handoff and confirm it": ["high", 0.5, -1],
+  "Ask for the missing editing brief answers": ["medium", 0.5, -3],
+  "Assign an editor": ["medium", 0.5, 0],
+  "Review the cover concept": ["high", 1, -1],
+  "Follow up on the editorial report": ["urgent", 0.5, -4],
+  "Order a printed proof": ["low", 0.5, null],
+  "Book a stock photo licence": ["low", 1, -12],
+  "Send the approved cover to Theo": ["urgent", 0.5, 0],
+  "Brief the illustrator on the returned openers": ["high", 1, -1],
+  "Revise chapter 9 pacing": ["high", 6, -2],
+  "Collect the missing cover answers": ["medium", 0.5, -6],
+  "Ask whether the committee has met": ["low", 0.5, null],
+  "Decide on the extra cover round": ["urgent", 1, -4],
+  "Fix the interior layout notes": ["high", 3, -3],
+  "Second proofreading pass": ["medium", 5, 0],
+  "Collect final approval on the interior": ["high", 0.5, 0],
+  "Upload files to the retail platforms": ["medium", 2, 1],
+  "Draft the launch calendar": ["low", 3, 2],
+  "Pull last month’s sales figures": ["low", 1, 3],
+  "Send the final files archive": ["medium", 1, -63],
+  "Copyedit chapters four to six": ["medium", 10, -3],
+  "Check the spine lettering on the cover": ["high", 1, -1],
+  "Draft the author website outline": ["medium", 4, 1],
+  "Plan the interior layout": ["high", 5, -7],
 };
 
 const allPassed = Object.fromEntries(COVER_CHECKS.map((c) => [c.key, true])) as CoverChecks;
@@ -190,12 +225,14 @@ function tools(db: Db) {
       deliverableId?: string;
     } = {},
   ) {
+    const [priority, estimatedHours, start] = EVERYDAY[title] ?? ["medium", 1, null];
     const created = await createTask(db, by, project.id, {
       title,
       ownerId: owner.id,
       dueDate,
-      priority: "medium",
-      estimatedHours: 1,
+      priority,
+      estimatedHours,
+      ...(start === null ? {} : { startDate: day(start) }),
       ...card,
     });
     if (stage !== "todo") await updateTask(db, by, created.id, { stage });
@@ -317,6 +354,7 @@ async function build(db: Db, you: StaffDto, password: string) {
   const lucia = await client("Lucia Ferraro", "lucia@example.com", "Phone call", "Europe/Rome", 18);
   const owen = await client("Owen Callaghan", "owen@example.com", "Email", "Europe/Dublin", 19);
   const society = await client("Northshore Heritage Society", "books@example.org", "Monthly meeting", "America/Toronto", 20);
+  const colette = await client("Colette Marsh", "colette@example.com", "Phone call", "America/Denver", 21);
 
   const project = (
     clientRow: Ref,
@@ -430,6 +468,23 @@ async function build(db: Db, you: StaffDto, password: string) {
   await log(you, cedar, "call", 3, "Client asked whether the cover could avoid showing people. Agreed.", { clientSafe: true });
   await log(you, cedar, "message", 1, "Client confirmed the welcome call slot.", { clientSafe: true });
   await log(priya, cedar, "note", 2, "Preferred editor is booked until next week.");
+
+  // ── Onboarding: handoff confirmed, welcomed by a voice agent ──────────────
+  const almanac = await project(colette, "The Orchard Almanac", "Nature writing", priya, marcus);
+  await buy(marcus, almanac, "publishing_nationwide", 949, 4);
+  await brief(marcus, almanac, "cover_design", { status: "sent", sentOn: day(-3) });
+  await brief(marcus, almanac, "formatting_publishing", { status: "sent", sentOn: day(-3) });
+  await handoff(marcus, almanac, {
+    manuscriptStatus: "complete_unedited",
+    manuscriptWordCount: 52_000,
+    manuscriptNotes: "Twelve chapters, one for each month, with the author’s own sketches.",
+    clientExpectations: "A small hardback that feels like a field notebook.",
+    promises: ["A named project manager and account manager"],
+    futureRequirements: [],
+    welcomeCallAt: past(1, 16),
+  });
+  await confirmHandoff(db, priya, almanac.id);
+  await log(marcus, almanac, "email", 3, "Sent the cover and formatting briefs.", { clientSafe: true });
 
   // ── Onboarding: brand new, to show the empty states ───────────────────────
   const longWay = await project(lucia, "The Long Way Round", "Memoir", null, you);
@@ -803,6 +858,15 @@ async function build(db: Db, you: StaffDto, password: string) {
   await add(marcus, cookbook, { type: "other", name: "Author Central page", status: "in_progress", waitingOn: "team", dueDate: day(0), clientNextStep: "Your Author Central page goes live" });
   const trailer = await add(marcus, cookbook, { type: "other", name: "Video trailer script", status: "in_progress", waitingOn: "team" });
   await send(marcus, you, trailer, { dueDate: day(7), clientNextStep: "Approve the trailer script" });
+  // A cover through every step: returned, redone, passed all six checks, sent, changes asked for.
+  const jacket = await add(marcus, cookbook, { type: "cover", name: "Hardcover jacket", status: "in_progress", waitingOn: "team", planId: included.id });
+  await describe(marcus, jacket, { note: "Jacket with flaps, first pass.", fileUrl: file("northern/jacket-v1.pdf") });
+  await review(marcus, jacket, "submit");
+  await review(you, jacket, "return", { comment: "The spine title does not match the title page, and the back flap is still a draft." });
+  await createVersion(db, marcus, jacket.id, { note: "Spine corrected and back flap finished.", fileUrl: file("northern/jacket-v2.pdf") });
+  await changesRound(marcus, you, jacket, ["Warmer snow on the back panel", "Author name one size up"], "email", { dueDate: day(5), clientNextStep: "A revised jacket" });
+  await createVersion(db, marcus, jacket.id, { note: "Warmer back panel.", fileUrl: file("northern/jacket-v3.pdf") });
+  await tick(marcus, jacket, 1, 1);
   await add(marcus, cookbook, { type: "other", name: "Press release", waitingOn: "team", dueDate: day(21), ownerId: dana.id });
   await task(marcus, cookbook, "Upload files to the retail platforms", you, day(4));
   await task(marcus, cookbook, "Draft the launch calendar", marcus, day(10));
@@ -868,8 +932,6 @@ async function build(db: Db, you: StaffDto, password: string) {
   }
   await task(marcus, orbit, "Send the final files archive", you, day(-60), "completed");
   await log(marcus, orbit, "email", 70, "Congratulated the author on publication.", { clientSafe: true });
-  await updatePlan(db, marcus, orbitPlan.id, { status: "completed" });
-  await updateProject(db, you, orbit.id, { state: "completed" });
 
   // ── Cancelled ─────────────────────────────────────────────────────────────
   const boats = await project(eleanor, "Paper Boats at Dusk", "Children’s picture book", dana, marcus);
@@ -877,14 +939,18 @@ async function build(db: Db, you: StaffDto, password: string) {
   await add(dana, boats, { type: "illustrations", waitingOn: "nobody" });
   await log(marcus, boats, "call", 30, "Author decided to postpone this book indefinitely.", { clientSafe: true });
   await log(marcus, boats, "note", 29, "Refund of the unused balance is with accounts.");
-  await updatePlan(db, marcus, boatsPlan.id, { status: "cancelled" });
-  await updateProject(db, you, boats.id, { state: "cancelled" });
 
   await seedDemoHealth(db, you);
-  await seedDemoAgent(db, you);
   await seedDemoTeam(db, you, password);
   await seedDemoProjectDetails(db, you);
   await seedDemoTaskCards(db);
+  await seedDemoBoards(db);
+  await seedDemoAgent(db, you);
+  // Closed last, so that their history ends with the closing.
+  await updatePlan(db, marcus, orbitPlan.id, { status: "completed" });
+  await updateProject(db, you, orbit.id, { state: "completed" });
+  await updatePlan(db, marcus, boatsPlan.id, { status: "cancelled" });
+  await updateProject(db, you, boats.id, { state: "cancelled" });
   await updateStaff(db, you, sam.id, { isActive: false });
 }
 
@@ -1015,6 +1081,202 @@ export async function seedDemoTaskCards(db: Db) {
   });
 }
 
+type Who = keyof typeof DEMO_TEAM | "priya" | "dana" | "marcus";
+type BoardCard = {
+  title: string;
+  owner: Who;
+  stage: TaskStage;
+  priority: TaskPriority;
+  hours: number;
+  /** Start and end, in days from today. */
+  dates: [number | null, number | null];
+  members?: Who[];
+  /** A word from the related deliverable's name. */
+  about?: string;
+  description?: string;
+};
+
+const card = (
+  title: string,
+  owner: Who,
+  stage: TaskStage,
+  priority: TaskPriority,
+  hours: number,
+  dates: [number | null, number | null],
+  extra: Pick<BoardCard, "members" | "about" | "description"> = {},
+): BoardCard => ({ title, owner, stage, priority, hours, dates, ...extra });
+
+/** The departments' work, book by book. Beneath the Banyan has its board already. */
+const BOARDS: Record<string, BoardCard[]> = {
+  "Salt and Cedar": [
+    card("Edit the first three chapters", "nora", "review", "high", 12, [-6, 2], {
+      members: ["leo"],
+      about: "editorial",
+      description: "Line edit, keeping the author's short sentences.",
+    }),
+    card("Gather photographs of the boathouse", "felix", "waiting", "medium", 0.5, [-4, 3], {
+      members: ["ivy"],
+      about: "cover",
+      description: "The author promised a handful from last summer.",
+    }),
+    card("Register the author’s web address", "arjun", "completed", "medium", 1, [-7, -5], { members: ["mina"] }),
+    card("Estimate an audiobook edition", "priya", "on_hold", "low", 2, [null, 30]),
+    card("Order a physical mood board", "felix", "cancelled", "low", 3, [-8, -2]),
+  ],
+  "The Clockwork Harbor": [
+    card("Redraw the gull in chapter four", "felix", "in_progress", "high", 3, [-1, 2], {
+      members: ["ivy"],
+      about: "openers",
+      description: "Two legs this time, and the same line weight as chapter two.",
+    }),
+    card("Letter the fold-out map", "felix", "review", "urgent", 6, [-4, 1], { members: ["ivy"], about: "map" }),
+    card("Storyboard a ten-second harbour animation", "yuki", "todo", "low", 8, [6, 20], { members: ["ada"] }),
+    card("Confirm the map paper with the printer", "chloe", "waiting", "medium", 1.5, [-3, 4], {
+      members: ["noah"],
+      about: "map",
+    }),
+    card("Scan the ink originals", "ivy", "completed", "medium", 2, [-14, -10]),
+    card("Try the openers in colour", "felix", "cancelled", "low", 10, [-12, null]),
+    card("Draw the second batch of openers", "felix", "on_hold", "medium", 9, [null, 15], {
+      members: ["ivy"],
+      about: "openers",
+    }),
+  ],
+  "Northern Table: A Winter Cookbook": [
+    card("Set up the retail platform listings", "chloe", "in_progress", "high", 5, [-2, 5], { members: ["noah"] }),
+    card("Proof the recipe measurements", "nora", "review", "medium", 4, [-3, 1], { members: ["leo"] }),
+    card("Cut the trailer animatic", "yuki", "todo", "medium", 12, [3, 14], { members: ["ada"], about: "trailer" }),
+    card("Agree the social media calendar with the author", "daniel", "waiting", "medium", 1, [-5, 2]),
+    card("Write the launch press list", "daniel", "completed", "medium", 3, [-12, -6]),
+    card("Retouch the winter photographs", "felix", "on_hold", "low", 6, [null, 25], { members: ["ivy"] }),
+    card("Print a recipe card sampler", "marcus", "cancelled", "low", 2, [-20, -10]),
+    card("Redesign the hardcover jacket", "felix", "completed", "high", 7, [-9, -2], {
+      members: ["ivy"],
+      about: "jacket",
+      description: "The design work only. The author still has changes to see.",
+    }),
+  ],
+  "The Cartographer’s Apprentice": [
+    card("Draft chapters 13 to 15", "nora", "in_progress", "high", 18, [-5, 8], { members: ["leo"], about: "chapters 7" }),
+    card("Check the old harbour spellings", "leo", "todo", "medium", 3, [1, 6]),
+    card("Agree the outline with the author", "nora", "completed", "medium", 4, [-45, -38]),
+    card("Sketch an endpaper map", "felix", "on_hold", "low", 5, [null, null]),
+  ],
+  "A Field Guide to Quiet Mornings": [
+    card("Move page numbers to the outer edge", "chloe", "in_progress", "medium", 1.5, [-2, 0], {
+      members: ["noah"],
+      about: "interior",
+    }),
+    card("Fix the widow on page 41", "noah", "review", "medium", 0.5, [-1, 1], { about: "interior" }),
+    card("Hold the third cover direction until pricing is agreed", "felix", "on_hold", "high", 6, [-5, 3], {
+      about: "cover",
+    }),
+  ],
+  "Small Hours": [
+    card("Check line breaks against the author’s order", "nora", "in_progress", "high", 3, [-3, 1], {
+      members: ["leo"],
+      about: "proofreading",
+    }),
+    card("Reflow the new section order", "chloe", "todo", "medium", 4, [0, 6], { members: ["noah"], about: "formatting" }),
+  ],
+  "Letters to Marigold": [
+    card("Restore the 1952 spellings", "nora", "in_progress", "urgent", 2, [-1, 3], { members: ["leo"], about: "proofreading" }),
+    card("Package the final interior files", "noah", "waiting", "medium", 1.5, [-2, 5], { about: "formatting" }),
+    card("Design the thank-you bookmark", "felix", "completed", "low", 2, [-20, -14], { members: ["ivy"] }),
+  ],
+  "Where the River Remembers": [
+    card("Refresh the author website for the campaign", "arjun", "in_progress", "medium", 6, [-4, 7], { members: ["mina"] }),
+    card("Research the campaign audience", "daniel", "review", "medium", 5, [-6, 2], { about: "campaign" }),
+    card("Revisit the retail keywords", "chloe", "todo", "high", 2, [2, 8], { members: ["noah"] }),
+    card("Schedule the launch week posts", "daniel", "completed", "medium", 4, [-60, -50]),
+  ],
+  "The Lighthouse Keeper’s Daughter": [
+    card("Pass on the sales call notes", "bianca", "completed", "low", 0.5, [-6, -5]),
+    card("Prepare the editorial review template", "nora", "todo", "low", 1, [3, 10], { about: "editorial" }),
+  ],
+  "The Orchard Almanac": [
+    card("Send the welcome pack to Colette", "marcus", "completed", "medium", 0.5, [-3, -2]),
+    card("Assign a cover designer", "felix", "todo", "medium", 0.5, [1, 4]),
+    card("Collect the signed sketch permissions", "priya", "waiting", "medium", 0.5, [-1, 6]),
+    card("Note the author’s interest for a follow-up", "omar", "todo", "low", 0.5, [null, 20], { members: ["bianca"] }),
+  ],
+  "The Winter Ledger": [
+    card("Typeset the local history chapters", "chloe", "on_hold", "medium", 14, [-30, 20], {
+      members: ["noah"],
+      about: "formatting",
+    }),
+    card("Collect picture permissions", "priya", "waiting", "high", 3, [-25, -4]),
+    card("Scan the society’s archive photographs", "felix", "completed", "medium", 5, [-50, -35], { members: ["ivy"] }),
+    card("Order a proof for the committee", "priya", "cancelled", "low", 1, [-28, -20]),
+  ],
+  "Orbit of Small Things": [
+    card("Proofread the final files", "nora", "completed", "high", 6, [-80, -72], { members: ["leo"] }),
+    card("Build the author landing page", "arjun", "completed", "medium", 8, [-90, -68], { members: ["mina"] }),
+    card("Make a short orbit animation", "yuki", "cancelled", "low", 10, [-100, null], { members: ["ada"] }),
+  ],
+  "Paper Boats at Dusk": [
+    card("Sketch the first spreads", "felix", "cancelled", "medium", 8, [-42, -20], { members: ["ada"] }),
+    card("Record the postponement and close the brief", "dana", "completed", "medium", 0.5, [-30, -29]),
+  ],
+};
+
+/**
+ * Cards on the other books, in the hands of the department heads and their
+ * people. Separate, so that older demo data can be given them. Returns false,
+ * having done nothing, if there are no demo books or departments, or the cards
+ * are already there.
+ */
+export async function seedDemoBoards(db: Db) {
+  return db.transaction(async (tx) => {
+    const staff = await listStaff(tx);
+    const emails: Record<Who, string> = {
+      ...(Object.fromEntries(
+        Object.entries(DEMO_TEAM).map(([key, member]) => [key, member.email]),
+      ) as Record<keyof typeof DEMO_TEAM, string>),
+      priya: DEMO_STAFF.priya.email,
+      dana: DEMO_STAFF.dana.email,
+      marcus: DEMO_STAFF.marcus.email,
+    };
+    const find = (who: Who) => staff.find((s) => s.email === emails[who] && s.isActive);
+    const needed = Object.values(BOARDS)
+      .flat()
+      .flatMap((c) => [c.owner, ...(c.members ?? [])]);
+    const priya = find("priya");
+    if (!priya || !needed.every(find)) return false;
+
+    const projects = await listProjects(tx);
+    const books = Object.entries(BOARDS).flatMap(([title, cards]) => {
+      const project = projects.find((p) => p.bookTitle === title);
+      return project ? [{ project, cards }] : [];
+    });
+    if (books.length === 0) return false;
+    for (const { project, cards } of books) {
+      const there = (await listProjectTasks(tx, priya, project.id)).map((t) => t.title);
+      if (cards.some((c) => there.includes(c.title))) return false;
+    }
+
+    const { day, task } = tools(tx);
+    const on = (offset: number | null) => (offset === null ? null : day(offset));
+    for (const { project, cards } of books) {
+      const related = (await getCardOptions(tx, priya, project.id)).deliverables;
+      for (const c of cards) {
+        const [start, end] = c.dates;
+        await task(priya, project, c.title, find(c.owner)!, on(end), c.stage, {
+          priority: c.priority,
+          estimatedHours: c.hours,
+          ...(start === null ? {} : { startDate: day(start) }),
+          memberIds: (c.members ?? []).map((who) => find(who)!.id),
+          deliverableId: c.about
+            ? related.find((d) => d.title.toLowerCase().includes(c.about!))?.id
+            : undefined,
+          description: c.description,
+        });
+      }
+    }
+    return true;
+  });
+}
+
 /**
  * Pictures, tags, dates, budgets and extra account managers on the demo books.
  * Separate, so that older demo data can be given them. Returns false, having done
@@ -1042,6 +1304,7 @@ export async function seedDemoProjectDetails(db: Db, you: StaffDto) {
       ["Where the River Remembers", "book", "teal", ["Literary", "Marketing"], -240, 30, 85, 3_100, null],
       ["Orbit of Small Things", "moon", "blue", ["Science fiction"], -260, -60, 75, 2_200, null],
       ["Paper Boats at Dusk", "paw", "slate", ["Picture book"], -44, null, 50, 1_100, null],
+      ["The Orchard Almanac", "leaf", "teal", ["Nature", "Debut"], -4, 160, 80, 2_100, "A month-by-month notebook of one orchard, with the author’s sketches."],
     ] as const;
     const projects = await listProjects(tx);
     const books = details.flatMap((row) => {
@@ -1060,6 +1323,11 @@ export async function seedDemoProjectDetails(db: Db, you: StaffDto) {
       "Salt and Cedar": [grace.id],
       "Beneath the Banyan": [grace.id],
       "Northern Table: A Winter Cookbook": [priya.id, grace.id],
+      "The Clockwork Harbor": [priya.id],
+      "The Winter Ledger": [grace.id],
+      "Orbit of Small Things": [priya.id],
+      "Paper Boats at Dusk": [grace.id],
+      "The Orchard Almanac": [grace.id],
     };
     for (const { project, row } of books) {
       const [title, icon, color, tags, start, end, hours, dollars, description] = row;
@@ -1158,9 +1426,11 @@ export async function seedDemoHealth(db: Db, you: StaffDto) {
 }
 
 /**
- * Two finished voice agent calls on the demo books, with suggestions waiting for
- * approval. No switch is turned on. Returns false, having done nothing, if there
- * are no demo books or there have already been calls about them.
+ * Finished voice agent calls on the demo books: one handed to a person, one where
+ * the caller would not be recorded, suggestions waiting, approved and turned down,
+ * and a card made on a call that a production member has been put on. No switch is
+ * turned on. Returns false, having done nothing, if there are no demo books or
+ * there have already been calls about them.
  */
 export async function seedDemoAgent(db: Db, you: StaffDto) {
   return db.transaction(async (tx) => {
@@ -1178,9 +1448,10 @@ export async function seedDemoAgent(db: Db, you: StaffDto) {
     /** One call, run through the same tools an agent would use. */
     async function call(
       projectId: string,
-      flow: "brief_gathering" | "status_update",
+      flow: AgentFlow,
       steps: [AgentToolName, object][],
       transcript: TranscriptLine[],
+      recordingAccepted = true,
     ) {
       const { session } = await createSession(tx, {
         projectId,
@@ -1189,12 +1460,10 @@ export async function seedDemoAgent(db: Db, you: StaffDto) {
         verification: "verified",
         startedById: you.id,
       });
-      await performTool(tx, session, "record_consent", {
-        aiAccepted: true,
-        recordingAccepted: true,
-      });
+      await performTool(tx, session, "record_consent", { aiAccepted: true, recordingAccepted });
       for (const [tool, input] of steps) await performTool(tx, session, tool, input);
       await saveTranscript(tx, session.id, transcript);
+      return session;
     }
 
     await call(
@@ -1242,6 +1511,103 @@ export async function seedDemoAgent(db: Db, you: StaffDto) {
       method: "spoken_to_staff",
       evidence: "Said they would rather call us than be called.",
     });
+
+    const priya = await findStaffByEmail(tx, DEMO_STAFF.priya.email);
+    const ivy = await findStaffByEmail(tx, DEMO_TEAM.ivy.email);
+    const almanac = book("The Orchard Almanac");
+    const harbor = book("The Clockwork Harbor");
+    const cartographer = book("The Cartographer’s Apprentice");
+    const cedar = book("Salt and Cedar");
+
+    // A welcome call, and what the project manager made of its suggestions.
+    if (almanac && priya?.isActive) {
+      const welcome = await call(
+        almanac.id,
+        "welcome_call",
+        [
+          ["get_status", {}],
+          ["get_missing_questions", {}],
+          [
+            "propose_answer",
+            {
+              briefType: "formatting_publishing",
+              field: "fontPreferences",
+              value: "A warm serif, like an old field guide.",
+            },
+          ],
+          ["propose_correction", { target: "client", field: "preferredChannel", value: "Email" }],
+          ["propose_checkpoint", { rating: "green", reason: "Happy with the plan, and clear about whom to contact." }],
+          ["log_call_note", { summary: "Introduced the project manager and account manager, and went through the next steps." }],
+          ["end_call", {}],
+        ],
+        [
+          { speaker: "agent", text: "I am an AI assistant, and this call is recorded. Is that all right?" },
+          { speaker: "caller", text: "Yes, go ahead." },
+          { speaker: "agent", text: "Priya Raman is your project manager and looks after the schedule. Marcus Bell is your account manager and looks after your plan." },
+          { speaker: "caller", text: "Good. Please write to me from now on, email is easier. And I would like a warm serif." },
+        ],
+      );
+      for (const proposal of await listProposals(tx, priya, eq(agentProposals.sessionId, welcome.id))) {
+        await decideProposal(tx, priya, proposal.id, {
+          decision: proposal.kind === "brief_answer" ? "reject" : "approve",
+        });
+      }
+    }
+
+    // A status call that leaves two cards. A production member is put on one of
+    // them, and so may read that one and not the other.
+    if (harbor && priya?.isActive) {
+      const question = "When will the fold-out map be ready to look at?";
+      await call(
+        harbor.id,
+        "status_update",
+        [
+          ["get_status", {}],
+          ["log_open_question", { question }],
+          ["schedule_callback", { about: "the print schedule", preferredTime: "a weekday morning" }],
+          ["propose_client_update", { summary: "Asked when the fold-out map will be ready, and for a call about the print schedule." }],
+          ["end_call", {}],
+        ],
+        [
+          { speaker: "agent", text: "I am an AI assistant, and this call is recorded. Is that all right?" },
+          { speaker: "caller", text: "Yes. When can I look at the map? And could someone call me about printing?" },
+          { speaker: "agent", text: "I will pass both to your project manager." },
+        ],
+      );
+      const asked = (await listProjectTasks(tx, priya, harbor.id)).find(
+        (t) => t.fromCall && t.title.endsWith(question),
+      );
+      if (asked && ivy?.isActive) {
+        const { deliverables } = await getCardOptions(tx, priya, harbor.id);
+        await updateTask(tx, priya, asked.id, {
+          addMemberIds: [ivy.id],
+          deliverableId: deliverables.find((d) => d.title.toLowerCase().includes("map"))?.id,
+        });
+      }
+    }
+
+    // A caller who would not be recorded: the call ends there.
+    if (cartographer) {
+      await call(
+        cartographer.id,
+        "status_update",
+        [],
+        [
+          { speaker: "agent", text: "I am an AI assistant, and this call is recorded. Is that all right?" },
+          { speaker: "caller", text: "I am happy to talk, but not to be recorded." },
+          { speaker: "agent", text: "Understood. I will end the call here, and a person will ring you back." },
+        ],
+        false,
+      );
+    }
+    if (cedar) {
+      await recordConsent(tx, you, cedar.clientId, {
+        kind: "outbound_ai_calls",
+        granted: true,
+        method: "email",
+        evidence: "Replied yes when asked by email whether our assistant may call with updates.",
+      });
+    }
     return true;
   });
 }

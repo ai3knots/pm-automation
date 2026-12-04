@@ -6,21 +6,23 @@ import {
   requireLocalDatabase,
   seedDemo,
   seedDemoAgent,
+  seedDemoBoards,
   seedDemoHealth,
   seedDemoProjectDetails,
   seedDemoTaskCards,
   seedDemoTeam,
 } from "../scripts/demo-data";
 import type { Db } from "../src/db/client";
-import { briefs } from "../src/db/schema";
+import { agentProposals, briefs, consentEvents } from "../src/db/schema";
 import { DELIVERABLE_STATUSES, PROJECT_STAGES, PROJECT_STATES } from "../src/lib/domain";
 import { BRIEF_STATUSES } from "../src/lib/intake";
 import { needsYou } from "../src/lib/queue";
-import { STAFF_ROLES } from "../src/lib/roles";
-import { TASK_STAGES } from "../src/lib/task-board";
+import { departmentsLedBy, STAFF_ROLES } from "../src/lib/roles";
+import { isClosedStage, TASK_PRIORITIES, TASK_STAGES } from "../src/lib/task-board";
 import { getInbox } from "../src/server/agent/inbox";
 import { listBoardDeliverables, listBoardProjects } from "../src/server/boards";
 import { getHandoff } from "../src/server/handoff";
+import { getProjectHealth } from "../src/server/health";
 import { getMyWork } from "../src/server/my-work";
 import { listProjects } from "../src/server/projects";
 import { listStaff } from "../src/server/staff";
@@ -79,8 +81,14 @@ describe("demo data", () => {
         expect(queue.some((i) => i.kind === "proposals")).toBe(true);
 
         const inbox = await getInbox(db, owner);
-        expect(inbox.sessions.map((s) => s.endReason).sort()).toEqual(["completed", "handed_over"]);
-        expect(inbox.proposals).toHaveLength(2);
+        expect(inbox.sessions.map((s) => s.endReason).sort()).toEqual([
+          "completed",
+          "completed",
+          "completed",
+          "consent_declined",
+          "handed_over",
+        ]);
+        expect(inbox.proposals).toHaveLength(3);
         expect(inbox.flows.some((f) => f.enabled)).toBe(false);
 
         const ratings = (await listBoardProjects(db, owner)).map((p) => p.health.rating);
@@ -128,6 +136,33 @@ describe("demo data", () => {
   );
 
   it(
+    "shows suggestions approved and turned down, and consent given and refused",
+    () =>
+      rolledBack(async (db) => {
+        await seeded(db);
+        const decided = (await db.select().from(agentProposals)).map((p) => p.status);
+        expect(decided.sort()).toEqual([
+          "approved",
+          "approved",
+          "pending",
+          "pending",
+          "pending",
+          "rejected",
+        ]);
+        const consent = await db.select().from(consentEvents);
+        for (const method of ["on_call", "spoken_to_staff", "email"]) {
+          expect(consent.map((c) => c.method)).toContain(method);
+        }
+        expect(consent.some((c) => c.kind === "recording" && !c.granted)).toBe(true);
+        expect(consent.some((c) => c.kind === "outbound_ai_calls" && c.granted)).toBe(true);
+        // Approving the welcome call's rating is what put it on the book.
+        const almanac = (await listProjects(db)).find((p) => p.bookTitle === "The Orchard Almanac")!;
+        expect((await getProjectHealth(db, almanac.id)).rating).toBe("green");
+      }),
+    slow,
+  );
+
+  it(
     "adds nothing the second time",
     () =>
       rolledBack(async (db) => {
@@ -139,6 +174,7 @@ describe("demo data", () => {
         expect(await seedDemoTeam(db, owner, password)).toBe(false);
         expect(await seedDemoProjectDetails(db, owner)).toBe(false);
         expect(await seedDemoTaskCards(db)).toBe(false);
+        expect(await seedDemoBoards(db)).toBe(false);
         expect(await listProjects(db)).toHaveLength(before.length);
       }),
     slow,
@@ -153,9 +189,8 @@ describe("demo data", () => {
         for (const role of STAFF_ROLES) expect(staff.map((s) => s.role)).toContain(role);
         const ivy = staff.find((s) => s.name === "Ivy Chen")!;
         expect(staff.find((s) => s.id === ivy.reportsToId)?.role).toBe("design_head");
-        // The spine check, the photo she is helping with, the typesetting and the references.
         const hers = (await getMyWork(db, ivy)).tasks;
-        expect(hers).toHaveLength(4);
+        expect(hers).toHaveLength(10);
         expect(hers.some((t) => t.stage === "completed" || t.stage === "cancelled")).toBe(false);
         expect(owner.role).toBe("ceo");
       }),
@@ -179,6 +214,72 @@ describe("demo data", () => {
           (c) => c.deliverable.id === cover.deliverableId,
         )!;
         expect(deliverable.review).not.toBe("client_approved");
+      }),
+    slow,
+  );
+
+  it(
+    "gives every book but the empty one a board, with varied cards",
+    () =>
+      rolledBack(async (db) => {
+        const owner = await seeded(db);
+        const projects = await listProjects(db);
+        const boards = new Map<string, Awaited<ReturnType<typeof listProjectTasks>>>();
+        for (const project of projects) {
+          boards.set(project.bookTitle, await listProjectTasks(db, owner, project.id));
+        }
+        expect([...boards].filter(([, cards]) => cards.length === 0).map(([title]) => title)).toEqual([
+          "The Long Way Round",
+        ]);
+        for (const title of [
+          "Beneath the Banyan",
+          "Salt and Cedar",
+          "The Clockwork Harbor",
+          "Northern Table: A Winter Cookbook",
+        ]) {
+          for (const stage of TASK_STAGES) {
+            expect(boards.get(title)!.map((c) => c.stage)).toContain(stage);
+          }
+        }
+        const all = [...boards.values()].flat();
+        for (const priority of TASK_PRIORITIES) expect(all.map((c) => c.priority)).toContain(priority);
+        expect(new Set(all.map((c) => c.estimatedHours)).size).toBeGreaterThan(5);
+        expect(all.filter((c) => c.startDate && c.dueDate).length).toBeGreaterThan(40);
+        expect(all.filter((c) => c.deliverableId).length).toBeGreaterThan(15);
+
+        // Books that are over have nothing left open.
+        for (const project of projects.filter((p) => p.state === "completed" || p.state === "cancelled")) {
+          expect(boards.get(project.bookTitle)!.every((c) => isClosedStage(c.stage))).toBe(true);
+        }
+        // Every department head owns cards.
+        const staff = await listStaff(db);
+        for (const head of staff.filter((s) => departmentsLedBy(s.role).length > 0)) {
+          expect(all.some((c) => c.ownerId === head.id)).toBe(true);
+        }
+        for (const state of ["active", "on_hold", "completed", "cancelled"]) {
+          expect(projects.some((p) => p.state === state && p.additionalAms.length > 0)).toBe(true);
+        }
+      }),
+    slow,
+  );
+
+  it(
+    "lets a production member read the call card they are on, and no other",
+    () =>
+      rolledBack(async (db) => {
+        const owner = await seeded(db);
+        const ivy = (await listStaff(db)).find((s) => s.name === "Ivy Chen")!;
+        const projects = await listProjects(db);
+        const callCards = async (viewer: typeof owner, title: string) => {
+          const { id } = projects.find((p) => p.bookTitle === title)!;
+          return (await listProjectTasks(db, viewer, id)).filter((c) => c.fromCall).map((c) => c.title);
+        };
+        expect(await callCards(owner, "The Clockwork Harbor")).toHaveLength(2);
+        expect(await callCards(ivy, "The Clockwork Harbor")).toEqual([
+          "Answer the client: When will the fold-out map be ready to look at?",
+        ]);
+        expect(await callCards(owner, "Beneath the Banyan")).toHaveLength(1);
+        expect(await callCards(ivy, "Beneath the Banyan")).toEqual([]);
       }),
     slow,
   );

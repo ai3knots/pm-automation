@@ -24,6 +24,7 @@ import {
   requireLocalDatabase,
   seedDemo,
   seedDemoAgent,
+  seedDemoBoards,
   seedDemoHealth,
   seedDemoProjectDetails,
   seedDemoTaskCards,
@@ -84,11 +85,13 @@ async function main() {
         added = await seedDemo(tx, owner, password);
         if (!added) {
           const health = await seedDemoHealth(tx, owner);
-          const calls = await seedDemoAgent(tx, owner);
           newTeam = await seedDemoTeam(tx, owner, password);
           const details = await seedDemoProjectDetails(tx, owner);
           const cards = await seedDemoTaskCards(tx);
-          toppedUp = health || calls || newTeam || details || cards;
+          const boards = await seedDemoBoards(tx);
+          // After the team, whose people the calls' cards are given to.
+          const calls = await seedDemoAgent(tx, owner);
+          toppedUp = health || calls || newTeam || details || cards || boards;
         }
         report = await summary(tx, owner);
         if (values["dry-run"]) tx.rollback();
