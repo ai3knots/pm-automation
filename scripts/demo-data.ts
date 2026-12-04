@@ -9,6 +9,7 @@ import { dateIn } from "../src/lib/dates";
 import { COVER_CHECKS, type CoverChecks, type StaffDto } from "../src/lib/domain";
 import type { AgentToolName, TranscriptLine } from "../src/lib/agent";
 import { type Department, isAdmin, type StaffRole } from "../src/lib/roles";
+import type { TaskPriority, TaskStage } from "../src/lib/task-board";
 import { performTool } from "../src/server/agent/dispatch";
 import { createSession, saveTranscript } from "../src/server/agent/sessions";
 import { saveBookDetails } from "../src/server/book-details";
@@ -34,8 +35,8 @@ import {
   updateRevisionItem,
   withdrawComplimentary,
 } from "../src/server/revision-work";
-import { findStaffByEmail, insertStaff, updateStaff } from "../src/server/staff";
-import { createTask, updateTask } from "../src/server/tasks";
+import { findStaffByEmail, insertStaff, listStaff, updateStaff } from "../src/server/staff";
+import { createTask, getCardOptions, listProjectTasks, updateTask } from "../src/server/tasks";
 import { businessTimeZone } from "../src/server/time-zone";
 import { logInteraction } from "../src/server/timeline";
 import { createVersion, listVersions, updateVersion } from "../src/server/versions";
@@ -177,16 +178,27 @@ function tools(db: Db) {
     by: StaffDto,
     project: Ref,
     title: string,
-    assignee: StaffDto,
+    owner: StaffDto,
     dueDate: string | null,
-    status: "open" | "done" | "cancelled" = "open",
+    stage: TaskStage = "todo",
+    card: {
+      description?: string;
+      priority?: TaskPriority;
+      estimatedHours?: number;
+      startDate?: string;
+      memberIds?: string[];
+      deliverableId?: string;
+    } = {},
   ) {
     const created = await createTask(db, by, project.id, {
       title,
-      assigneeId: assignee.id,
+      ownerId: owner.id,
       dueDate,
+      priority: "medium",
+      estimatedHours: 1,
+      ...card,
     });
-    if (status !== "open") await updateTask(db, by, created.id, { status });
+    if (stage !== "todo") await updateTask(db, by, created.id, { stage });
   }
 
   return {
@@ -360,7 +372,7 @@ async function build(db: Db, you: StaffDto, password: string) {
   });
   await task(marcus, lighthouse, "Run the welcome call", you, day(2));
   await task(marcus, lighthouse, "Chase the final manuscript file", you, day(0));
-  await task(you, lighthouse, "Send the welcome pack", marcus, day(-4), "done");
+  await task(you, lighthouse, "Send the welcome pack", marcus, day(-4), "completed");
   await log(marcus, lighthouse, "call", 6, "Sales call: confirmed the Kickstarter plan and hardcover as a priority.", { clientSafe: true });
   await log(marcus, lighthouse, "email", 5, "Sent the cover and editing briefs.", { clientSafe: true });
   await log(you, lighthouse, "note", 1, "Author sounded anxious about the timeline. Keep updates frequent.");
@@ -854,7 +866,7 @@ async function build(db: Db, you: StaffDto, password: string) {
     await send(marcus, you, d);
     await review(marcus, d, "client_approve", { channel: "email" });
   }
-  await task(marcus, orbit, "Send the final files archive", you, day(-60), "done");
+  await task(marcus, orbit, "Send the final files archive", you, day(-60), "completed");
   await log(marcus, orbit, "email", 70, "Congratulated the author on publication.", { clientSafe: true });
   await updatePlan(db, marcus, orbitPlan.id, { status: "completed" });
   await updateProject(db, you, orbit.id, { state: "completed" });
@@ -872,6 +884,7 @@ async function build(db: Db, you: StaffDto, password: string) {
   await seedDemoAgent(db, you);
   await seedDemoTeam(db, you, password);
   await seedDemoProjectDetails(db, you);
+  await seedDemoTaskCards(db);
   await updateStaff(db, you, sam.id, { isActive: false });
 }
 
@@ -909,6 +922,95 @@ export async function seedDemoTeam(db: Db, you: StaffDto, password: string) {
       const project = book(title);
       if (project) await task(priya, project, what, who, day(due));
     }
+    return true;
+  });
+}
+
+/**
+ * A full board on one book and a few cards on another: every stage, descriptions,
+ * members and related deliverables. Separate, so that older demo data can be
+ * given them. Returns false, having done nothing, if there are no demo books or
+ * departments, or the cards are already there.
+ */
+export async function seedDemoTaskCards(db: Db) {
+  return db.transaction(async (tx) => {
+    const staff = await listStaff(tx);
+    const byEmail = (email: string) => staff.find((s) => s.email === email && s.isActive);
+    const priya = byEmail(DEMO_STAFF.priya.email);
+    const marcus = byEmail(DEMO_STAFF.marcus.email);
+    const team = Object.fromEntries(
+      Object.entries(DEMO_TEAM).map(([key, member]) => [key, byEmail(member.email)]),
+    ) as Record<keyof typeof DEMO_TEAM, StaffDto | undefined>;
+    const { nora, felix, mina, arjun, leo, ivy } = team;
+    if (!priya || !marcus || !nora || !felix || !mina || !arjun || !leo || !ivy) return false;
+
+    const projects = await listProjects(tx);
+    const banyan = projects.find((p) => p.bookTitle === "Beneath the Banyan");
+    const cedar = projects.find((p) => p.bookTitle === "Salt and Cedar");
+    if (!banyan || !cedar) return false;
+    const first = "Typeset the sample chapter";
+    if ((await listProjectTasks(tx, priya, banyan.id)).some((t) => t.title === first)) return false;
+
+    const { day, task } = tools(tx);
+    const related = (await getCardOptions(tx, priya, banyan.id)).deliverables;
+    const about = (word: string) =>
+      related.find((d) => d.title.toLowerCase().includes(word))?.id;
+
+    await task(priya, banyan, first, felix, day(4), "in_progress", {
+      description:
+        "Set chapter one in the 6 x 9 template so the author can judge the type.\nUse the serif from the cover.",
+      priority: "high",
+      estimatedHours: 6,
+      startDate: day(-2),
+      memberIds: [ivy.id],
+    });
+    await task(priya, banyan, "Draft the back cover copy", nora, day(8), "todo", {
+      description: "Two short paragraphs and a one-line biography. The author has the final say.",
+      estimatedHours: 3,
+      memberIds: [leo.id],
+      deliverableId: about("cover"),
+    });
+    await task(priya, banyan, "Proofread the revised chapter openers", nora, day(0), "review", {
+      priority: "urgent",
+      estimatedHours: 2.5,
+      startDate: day(-3),
+      memberIds: [leo.id],
+      deliverableId: about("editorial"),
+    });
+    await task(marcus, banyan, "Confirm the author photo choice", marcus, day(-1), "waiting", {
+      description: "Three photos were sent. Waiting to hear which one the author prefers.",
+      estimatedHours: 0.5,
+      memberIds: [ivy.id],
+    });
+    // Finished work on something the client has not approved: the card says nothing about that.
+    await task(priya, banyan, "Prepare the print-ready cover file", ivy, day(-5), "completed", {
+      description: "Bleed and spine checked against the printer's template.",
+      priority: "high",
+      estimatedHours: 4,
+      startDate: day(-8),
+      memberIds: [felix.id],
+      deliverableId: about("cover"),
+    });
+    await task(priya, banyan, "Mock up a gift box edition", felix, null, "on_hold", {
+      description: "Paused until the author decides whether to order one.",
+      priority: "low",
+      estimatedHours: 5,
+    });
+    await task(priya, banyan, "Commission a second map illustration", ivy, day(12), "cancelled", {
+      priority: "low",
+      estimatedHours: 8,
+    });
+
+    await task(marcus, cedar, "Choose the website template", arjun, day(5), "in_progress", {
+      description: "Two or three options that suit a quiet literary debut.",
+      estimatedHours: 2,
+      memberIds: [mina.id],
+    });
+    await task(priya, cedar, "Collect cover mood references", felix, day(9), "todo", {
+      priority: "low",
+      estimatedHours: 1.5,
+      memberIds: [ivy.id],
+    });
     return true;
   });
 }

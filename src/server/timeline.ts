@@ -41,6 +41,7 @@ export async function listTimeline(db: Db, projectId: string): Promise<TimelineE
     kind: entry.kind,
     summary: entry.summary,
     clientSafe: entry.clientSafe,
+    taskId: entry.taskId,
     correctsEntryId: entry.correctsEntryId,
     correctedById: correctedBy.get(entry.id) ?? null,
   }));
@@ -78,9 +79,11 @@ export async function recordChange(
   projectId: string,
   summary: string,
   changes?: RecordChange[],
+  taskId?: string,
 ) {
   await db.insert(timelineEntries).values({
     projectId,
+    taskId,
     occurredAt: new Date(),
     recordedByType: "staff",
     recordedByStaffId: actor.id,

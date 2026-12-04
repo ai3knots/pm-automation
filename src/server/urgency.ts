@@ -2,7 +2,7 @@
 
 /** Overdue means the due date has passed and the work is not finished. */
 export function isOverdue(item: { dueDate: string | null; status: string }, today: string) {
-  const finished = ["approved", "done", "cancelled"].includes(item.status);
+  const finished = ["approved", "completed", "cancelled"].includes(item.status);
   return !finished && item.dueDate !== null && item.dueDate < today;
 }
 

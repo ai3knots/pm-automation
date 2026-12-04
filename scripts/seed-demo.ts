@@ -26,6 +26,7 @@ import {
   seedDemoAgent,
   seedDemoHealth,
   seedDemoProjectDetails,
+  seedDemoTaskCards,
   seedDemoTeam,
 } from "./demo-data";
 
@@ -60,7 +61,7 @@ async function summary(db: Db, owner: StaffDto) {
   return [
     `Live projects by stage: ${count(projects.map((p) => p.project.stage), STAGE_LABELS)}`,
     `Live deliverables by status: ${count(deliverables.map((d) => d.deliverable.status), DELIVERABLE_STATUS_LABELS)}`,
-    `My work for ${owner.name}: ${needsYou(work).length} in "Needs you", ${work.tasks.length} open tasks, ${work.projects.length} projects`,
+    `My work for ${owner.name}: ${needsYou(work).length} in "Needs you", ${work.tasks.length} unfinished cards, ${work.projects.length} projects`,
   ].join("\n");
 }
 
@@ -86,7 +87,8 @@ async function main() {
           const calls = await seedDemoAgent(tx, owner);
           newTeam = await seedDemoTeam(tx, owner, password);
           const details = await seedDemoProjectDetails(tx, owner);
-          toppedUp = health || calls || newTeam || details;
+          const cards = await seedDemoTaskCards(tx);
+          toppedUp = health || calls || newTeam || details || cards;
         }
         report = await summary(tx, owner);
         if (values["dry-run"]) tx.rollback();

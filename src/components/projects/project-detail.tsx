@@ -14,6 +14,7 @@ import type { Tone } from "@/components/status";
 import { api } from "@/lib/api";
 import { formatDateTime } from "@/lib/dates";
 import {
+  type CardOptionsDto,
   PROJECT_STAGES,
   type ProjectDto,
   type ProjectStatusDto,
@@ -49,6 +50,7 @@ export function ProjectDetail(props: {
   initialStatus: ProjectStatusDto;
   initialDeliverables: StaffDeliverableDto[];
   initialTasks: TaskDto[];
+  cardOptions: CardOptionsDto;
   initialTimeline: TimelineEntryDto[];
   initialHealth: HealthDto;
 }) {
@@ -73,6 +75,11 @@ export function ProjectDetail(props: {
     queryKey: ["projects", id, "tasks"],
     queryFn: () => api<TaskDto[]>(`/projects/${id}/tasks`),
     initialData: props.initialTasks,
+  });
+  const cardOptions = useQuery({
+    queryKey: ["projects", id, "card-options"],
+    queryFn: () => api<CardOptionsDto>(`/projects/${id}/card-options`),
+    initialData: props.cardOptions,
   });
   const timeline = useQuery({
     queryKey: ["projects", id, "timeline"],
@@ -165,7 +172,12 @@ export function ProjectDetail(props: {
           <HealthSection projectId={id} health={health.data!} timeZone={timeZone} />
           <ProjectRecord project={project} />
           <PackageSummary project={status.data.project} plans={plans} />
-          <TasksSection projectId={id} selfId={props.selfId} tasks={tasks.data} />
+          <TasksSection
+            projectId={id}
+            selfId={props.selfId}
+            options={cardOptions.data}
+            tasks={tasks.data}
+          />
           <Section title="Safe to tell the client">
             {recentClientSafeEntries.length === 0 ? (
               <p className="text-sm text-muted-foreground">No client-safe entries.</p>

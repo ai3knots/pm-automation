@@ -43,7 +43,7 @@ describe("internal notes", () => {
         internalNextStep: "SECRET-ONE",
       });
       await updateDeliverable(db, pm, id, { internalNextStep: "SECRET-TWO" });
-      await createTask(db, pm, project.id, { title: "SECRET-TASK", assigneeId: pm.id });
+      await createTask(db, pm, project.id, { title: "SECRET-TASK", estimatedHours: 1, priority: "medium" });
       const status = JSON.stringify(await getProjectStatus(db, project.id, NOW));
       expect(status).toContain("We will send the concept");
       expect(status).not.toMatch(/SECRET|internalNextStep/);
@@ -183,16 +183,17 @@ describe("tasks", () => {
       const { pm, project } = await managedProject(db);
       const task = await createTask(db, pm, project.id, {
         title: "Chase approval",
-        assigneeId: pm.id,
+        estimatedHours: 1,
+        priority: "medium",
         dueDate: "2026-11-20",
       });
       expect((await getMyWork(db, pm, NOW)).tasks).toMatchObject([{ overdue: true }]);
-      await updateTask(db, pm, task.id, { status: "done" });
+      await updateTask(db, pm, task.id, { stage: "completed" });
       expect((await getMyWork(db, pm, NOW)).tasks).toEqual([]);
       const timeline = await listTimeline(db, project.id);
       expect(timeline.every((e) => !e.clientSafe)).toBe(true);
       expect(timeline.map((e) => e.summary)).toContain(
-        'Task "Chase approval": Status changed from Open to Done',
+        'Task "Chase approval": Stage changed from To Do to Completed',
       );
     }));
 
@@ -203,7 +204,7 @@ describe("tasks", () => {
       const gone = await addStaff(db, "pm");
       await updateStaff(db, admin, gone.id, { isActive: false });
       await expect(
-        createTask(db, pm, project.id, { title: "X", assigneeId: gone.id }),
+        createTask(db, pm, project.id, { title: "X", ownerId: gone.id, estimatedHours: 1, priority: "medium" }),
       ).rejects.toThrow(/not an active/);
     }));
 });
@@ -221,7 +222,8 @@ describe("My work", () => {
       await add(db, pm, urgent.id, { dueDate: "2026-11-20" });
       await createTask(db, pm, quiet.id, {
         title: "Due today",
-        assigneeId: pm.id,
+        estimatedHours: 1,
+        priority: "medium",
         dueDate: "2026-12-02",
       });
 

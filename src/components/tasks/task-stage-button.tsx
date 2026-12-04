@@ -6,33 +6,34 @@ import { ConfirmButton } from "@/components/form-dialog";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/lib/api";
-import type { TaskStatus } from "@/lib/domain";
+import { TASK_STAGE_LABELS, type TaskStage } from "@/lib/task-board";
 
-const SAID: Record<TaskStatus, string> = {
-  done: "Task finished",
+const SAID: Partial<Record<TaskStage, string>> = {
+  completed: "Task completed",
   cancelled: "Task cancelled",
-  open: "Task reopened",
+  todo: "Task moved to To Do",
 };
 
-export function TaskStatusButton({
+/** One button that moves a card to a stage. Cancelling asks first. */
+export function TaskStageButton({
   taskId,
   to,
   label,
   taskTitle,
 }: {
   taskId: string;
-  to: TaskStatus;
+  to: TaskStage;
   label: string;
   taskTitle: string;
 }) {
   const queryClient = useQueryClient();
   const save = useMutation({
-    mutationFn: () => api(`/tasks/${taskId}`, { method: "PATCH", body: { status: to } }),
-    meta: { success: SAID[to] },
+    mutationFn: () => api(`/tasks/${taskId}`, { method: "PATCH", body: { stage: to } }),
+    meta: { success: SAID[to] ?? `Task moved to ${TASK_STAGE_LABELS[to]}` },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
   });
   const button = {
-    variant: to === "done" ? ("outline" as const) : ("ghost" as const),
+    variant: to === "completed" ? ("outline" as const) : ("ghost" as const),
     size: "sm" as const,
     "aria-label": `${label}: ${taskTitle}`,
     disabled: save.isPending,
@@ -49,7 +50,7 @@ export function TaskStatusButton({
         <ConfirmButton
           {...button}
           title="Cancel this task?"
-          description={`“${taskTitle}” will be marked cancelled. You can reopen it later.`}
+          description={`“${taskTitle}” will be marked cancelled. It stays on record and can be reopened.`}
           confirm="Cancel the task"
           onConfirm={() => save.mutate()}
         >

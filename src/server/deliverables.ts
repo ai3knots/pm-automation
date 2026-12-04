@@ -25,6 +25,7 @@ import {
 } from "../lib/domain";
 import { requireActiveStaff } from "./assignees";
 import { AppError } from "./errors";
+import { joined, joinProject } from "./project-access";
 import { hasReachedClient } from "./reached-client";
 import { currentVersionEvents, isClientDecision, reviewState } from "./review-state";
 import { roundSummaries } from "./round-state";
@@ -199,6 +200,13 @@ function checkSince(waitingSince: string | null | undefined, today: string) {
   }
 }
 
+/** Whoever follows up a deliverable is on its project. */
+async function bringOnto(db: Db, actor: StaffDto, projectId: string, ownerId?: string | null) {
+  if (!ownerId) return;
+  const news = await joinProject(db, projectId, [ownerId]);
+  if (news.length > 0) await recordChange(db, actor, projectId, joined(news));
+}
+
 export async function createDeliverable(db: Db, actor: StaffDto, projectId: string, input: unknown) {
   const values = parse(deliverableCreate, input);
   const today = todayAt(new Date());
@@ -237,6 +245,7 @@ export async function createDeliverable(db: Db, actor: StaffDto, projectId: stri
       project.id,
       `${deliverableTitle(row)} added: ${DELIVERABLE_STATUS_LABELS[row.status]}, waiting on ${WAITING_ON_LABELS[row.waitingOn]}, due ${due}`,
     );
+    await bringOnto(tx, actor, project.id, row.ownerId);
     return getDeliverable(tx, row.id);
   });
 }
@@ -368,6 +377,9 @@ export async function updateDeliverable(db: Db, actor: StaffDto, id: string, inp
       `${deliverableTitle(current)}: ${await describeChanges(tx, changes)}`,
       changes,
     );
+    if (values.ownerId !== current.ownerId) {
+      await bringOnto(tx, actor, current.projectId, values.ownerId);
+    }
     return getDeliverable(tx, current.id);
   });
 }

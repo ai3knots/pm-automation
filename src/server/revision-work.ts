@@ -17,7 +17,7 @@ import {
   type OverAllowanceItem,
   type RevisionsDto,
   type StaffDto,
-  TASK_STATUS_LABELS,
+  REVISION_ITEM_STATUS_LABELS,
 } from "../lib/domain";
 import { isAdmin, managesAccounts } from "../lib/roles";
 import { getDeliverable, lockDeliverable } from "./deliverables";
@@ -148,7 +148,7 @@ export async function updateRevisionItem(db: Db, actor: StaffDto, itemId: string
       tx,
       actor,
       deliverable.projectId,
-      `${deliverableTitle(deliverable)}: a requested change in revision round ${round} marked ${TASK_STATUS_LABELS[status].toLowerCase()}`,
+      `${deliverableTitle(deliverable)}: a requested change in revision round ${round} marked ${REVISION_ITEM_STATUS_LABELS[status].toLowerCase()}`,
     );
     return { status };
   });

@@ -6,23 +6,27 @@ import { useState } from "react";
 import { DueDate } from "@/components/due-date";
 import { FormDialog } from "@/components/form-dialog";
 import { Section } from "@/components/layout/section";
+import { PriorityBadge, TaskStageBadge } from "@/components/status";
 import { TaskForm } from "@/components/tasks/task-form";
-import { TaskStatusButton } from "@/components/tasks/task-status-button";
+import { TaskStageButton } from "@/components/tasks/task-stage-button";
 import { Button } from "@/components/ui/button";
-import { type TaskDto, TASK_STATUS_LABELS } from "@/lib/domain";
+import type { CardOptionsDto, TaskDto } from "@/lib/domain";
+import { isClosedStage } from "@/lib/task-board";
 
 export function TasksSection({
   projectId,
   selfId,
+  options,
   tasks,
 }: {
   projectId: string;
   selfId: string;
+  options: CardOptionsDto;
   tasks: TaskDto[];
 }) {
   const [adding, setAdding] = useState(false);
-  const open = tasks.filter((t) => t.status === "open");
-  const closed = tasks.filter((t) => t.status !== "open");
+  const open = tasks.filter((t) => !isClosedStage(t.stage));
+  const closed = tasks.filter((t) => isClosedStage(t.stage));
 
   return (
     <Section
@@ -42,7 +46,7 @@ export function TasksSection({
     >
       {/* Hidden rather than removed, so closing it keeps what was typed. */}
       <div hidden={!adding} className="rounded-lg border bg-background p-3">
-        <TaskForm projectId={projectId} selfId={selfId} />
+        <TaskForm projectId={projectId} selfId={selfId} options={options} />
       </div>
       {open.length === 0 ? (
         <p className="text-sm text-muted-foreground">No open tasks.</p>
@@ -53,18 +57,33 @@ export function TasksSection({
               <div className="flex flex-col gap-0.5">
                 <span className="font-semibold wrap-anywhere">{task.title}</span>
                 <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
-                  <span>{task.assigneeName}</span>
+                  <span>{task.ownerName}</span>
                   <DueDate date={task.dueDate} overdue={task.overdue} />
+                </span>
+                <span className="mt-1 flex flex-wrap gap-1.5">
+                  <TaskStageBadge stage={task.stage} />
+                  <PriorityBadge priority={task.priority} />
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-1">
-                <TaskStatusButton taskId={task.id} taskTitle={task.title} to="done" label="Done" />
-                <FormDialog title="Edit task" trigger="Edit" variant="ghost" size="sm">
+                <TaskStageButton
+                  taskId={task.id}
+                  taskTitle={task.title}
+                  to="completed"
+                  label="Complete"
+                />
+                <FormDialog title="Edit task" trigger="Edit" variant="ghost" size="sm" side>
                   {(close) => (
-                    <TaskForm projectId={projectId} selfId={selfId} task={task} onSaved={close} />
+                    <TaskForm
+                      projectId={projectId}
+                      selfId={selfId}
+                      options={options}
+                      task={task}
+                      onSaved={close}
+                    />
                   )}
                 </FormDialog>
-                <TaskStatusButton
+                <TaskStageButton
                   taskId={task.id}
                   taskTitle={task.title}
                   to="cancelled"
@@ -78,14 +97,14 @@ export function TasksSection({
       {closed.length > 0 && (
         <details className="text-sm">
           <summary className="cursor-pointer text-muted-foreground">
-            Finished and cancelled ({closed.length})
+            Completed and cancelled ({closed.length})
           </summary>
           <ul className="mt-2 flex flex-col gap-2">
             {closed.map((task) => (
               <li key={task.id} className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span className="wrap-anywhere">{task.title}</span>
-                <span className="text-muted-foreground">{TASK_STATUS_LABELS[task.status]}</span>
-                <TaskStatusButton taskId={task.id} taskTitle={task.title} to="open" label="Reopen" />
+                <TaskStageBadge stage={task.stage} />
+                <TaskStageButton taskId={task.id} taskTitle={task.title} to="todo" label="Reopen" />
               </li>
             ))}
           </ul>

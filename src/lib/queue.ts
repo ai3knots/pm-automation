@@ -19,6 +19,8 @@ export type QueueItem = {
   rounds: RoundSummary | null;
   /** Who has the next move, where that is known. */
   who: string | null;
+  /** For a task: whether this person may mark it completed. */
+  canFinish: boolean;
 };
 
 /** Smaller comes first: concerns, late work, today, reviews, then allowances. */
@@ -52,6 +54,7 @@ export function needsYou({
       review: null,
       rounds: null,
       who: null,
+      canFinish: false,
     };
     items.set(key, found);
     return found;
@@ -70,10 +73,11 @@ export function needsYou({
     const title = `${count} voice agent ${count === 1 ? "suggestion" : "suggestions"} to check`;
     entry({ kind: "proposals", id: projectId, projectId, bookTitle, title });
   }
-  for (const { kind, id, projectId, bookTitle, title, dueDate, who } of attention) {
+  for (const { kind, id, projectId, bookTitle, title, dueDate, who, canFinish } of attention) {
     const item = entry({ kind, id, projectId, bookTitle, title });
     dated(item, dueDate);
     item.who = who;
+    item.canFinish = canFinish;
   }
   for (const { deliverableId: id, projectId, bookTitle, title, state, dueDate } of reviews) {
     const item = entry({ kind: "deliverable", id, projectId, bookTitle, title });

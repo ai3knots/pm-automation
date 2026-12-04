@@ -22,7 +22,7 @@ describe("what needs this person now", () => {
     const list = needsYou({
       ...empty,
       attention: [
-        { ...book, kind: "deliverable", id: "d", title: "Cover v1", who: "Ana", dueDate: "2026-12-01", overdue: true },
+        { ...book, kind: "deliverable", id: "d", title: "Cover v1", who: "Ana", dueDate: "2026-12-01", overdue: true, canFinish: false },
       ],
       reviews: [
         { ...book, deliverableId: "d", title: "Cover v1", state: "awaiting_review", dueDate: "2026-12-01" },
@@ -37,8 +37,8 @@ describe("what needs this person now", () => {
     const list = needsYou({
       ...empty,
       attention: [
-        { ...book, kind: "task", id: "today", title: "Today", who: null, dueDate: today, overdue: false },
-        { ...book, kind: "deliverable", id: "late", title: "Late", who: null, dueDate: "2026-11-20", overdue: true },
+        { ...book, kind: "task", id: "today", title: "Today", who: null, dueDate: today, overdue: false, canFinish: true },
+        { ...book, kind: "deliverable", id: "late", title: "Late", who: null, dueDate: "2026-11-20", overdue: true, canFinish: false },
       ],
       reviews: [
         { ...book, deliverableId: "send", title: "Send", state: "ready_to_send", dueDate: null },
@@ -53,7 +53,7 @@ describe("what needs this person now", () => {
     const list = needsYou({
       ...empty,
       attention: [
-        { ...book, kind: "deliverable", id: "late", title: "Late", who: null, dueDate: "2026-11-20", overdue: true },
+        { ...book, kind: "deliverable", id: "late", title: "Late", who: null, dueDate: "2026-11-20", overdue: true, canFinish: false },
       ],
       concerns: [{ ...book, id: "c", summary: "Unhappy about the dates", ownerName: "Ana" }],
     });

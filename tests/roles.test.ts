@@ -196,8 +196,9 @@ describe("My work for someone limited to task work", () => {
         internalNextStep: "PLANTED internal note",
       });
       await raiseConcern(db, pm, project.id, { summary: "PLANTED concern", severity: "major" });
-      await createTask(db, pm, project.id, { title: "Their task", assigneeId: worker.id });
-      await createTask(db, pm, project.id, { title: "PLANTED other task", assigneeId: pm.id });
+      const card = { estimatedHours: 1, priority: "medium" };
+      await createTask(db, pm, project.id, { ...card, title: "Their task", ownerId: worker.id });
+      await createTask(db, pm, project.id, { ...card, title: "PLANTED other task" });
 
       const work = await getMyWork(db, worker);
       expect(work.tasks.map((t) => t.title)).toEqual(["Their task"]);

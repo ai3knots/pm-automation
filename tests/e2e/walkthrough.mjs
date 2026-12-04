@@ -310,16 +310,17 @@ try {
 
   const tasks = page.getByRole("region", { name: "Tasks" });
   check("the task and interaction forms stay out of the way until asked for",
-    !(await tasks.getByLabel("Task", { exact: true }).isVisible()) &&
+    !(await tasks.getByLabel("Task name *").isVisible()) &&
     !(await timeline.getByLabel("Summary").isVisible()));
   await tasks.getByRole("button", { name: "Add a task" }).click();
-  await tasks.getByLabel("Who does it").waitFor();
-  await choose(tasks, "Who does it", "Nadia PM");
-  await tasks.getByLabel("Task", { exact: true }).fill("Chase the designer");
-  await tasks.getByLabel("Task due date").fill(iso(0));
+  await choose(tasks, "Owner", "Nadia PM");
+  await tasks.getByLabel("Task name *").fill("Chase the designer");
+  await tasks.getByLabel("Estimated hours *").fill("1.5");
+  await choose(tasks, "Priority *", "High");
+  await tasks.getByLabel("End date").fill(iso(0));
   await tasks.getByRole("button", { name: "Add task" }).click();
-  await tasks.getByRole("listitem").filter({ hasText: "Chase the designer" }).waitFor();
-  check("task is added to the project", true);
+  await rowWith(tasks, "Chase the designer", "Nadia PM", "To Do", "High priority").waitFor();
+  check("a task card is added with its owner, stage and priority", true);
 
   await timeline.getByRole("button", { name: "Log an interaction" }).click();
   await timeline.getByLabel("Summary").fill("Secret internal remark");
@@ -1284,7 +1285,7 @@ try {
   check("PM's My work shows their project, bottleneck and today's task",
     (await myProjects.getByText("Northbound").count()) === 0);
   await page.screenshot({ path: `${shots}/my-work.png`, fullPage: true });
-  await page.getByRole("button", { name: "Done: Chase the designer" }).click();
+  await page.getByRole("button", { name: "Complete: Chase the designer" }).click();
   await attention.getByText("Nothing is overdue or due today.").waitFor();
   check("finishing a task clears it from My work", true);
   check("PM has no Staff link", (await page.getByRole("link", { name: "Staff" }).count()) === 0);
@@ -1347,7 +1348,7 @@ try {
     check(`an employee is refused /api${path.replace(boardBook.id, "(a project)")}`, r.status() === 403, r.status());
   }
   const sneak = await context.request.post(`${base}/api/projects/${boardBook.id}/tasks`, {
-    headers: { origin: base }, data: { title: "Sneaked in", assigneeId: boardBook.id },
+    headers: { origin: base }, data: { title: "Sneaked in", estimatedHours: 1, priority: "low" },
   });
   check("an employee cannot add a task", sneak.status() === 403, sneak.status());
   check("an employee still has My work", (await context.request.get(`${base}/api/my-work`)).status() === 200);

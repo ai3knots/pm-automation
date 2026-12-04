@@ -59,7 +59,12 @@ async function planted(db: Db) {
     waitingOn: "team",
     clientNextStep: "Pay the extra $450 to continue",
   });
-  await createTask(db, pm, project.id, { title: "SECRET-task", assigneeId: pm.id });
+  await createTask(db, pm, project.id, {
+    title: "SECRET-task",
+    description: "SECRET-card-description",
+    estimatedHours: 1,
+    priority: "medium",
+  });
   await logInteraction(db, pm, project.id, { kind: "note", summary: "SECRET-internal-note" });
   await logInteraction(db, pm, project.id, {
     kind: "call",

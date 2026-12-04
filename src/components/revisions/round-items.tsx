@@ -8,11 +8,11 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { api } from "@/lib/api";
-import { type RevisionRoundDto, type TaskStatus } from "@/lib/domain";
+import { type RevisionRoundDto, type RevisionItemStatus } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 
 type Item = RevisionRoundDto["items"][number];
-type Change = { id: string; status: TaskStatus };
+type Change = { id: string; status: RevisionItemStatus };
 
 function RequestedChange({
   item,
@@ -24,9 +24,9 @@ function RequestedChange({
   onChange: (change: Change) => void;
 }) {
   const id = useId();
-  const set = (status: TaskStatus) => onChange({ id: item.id, status });
+  const set = (status: RevisionItemStatus) => onChange({ id: item.id, status });
   const dropped = item.status === "cancelled";
-  const button = (status: TaskStatus, label: string) => (
+  const button = (status: RevisionItemStatus, label: string) => (
     <Button
       variant="ghost"
       size="sm"

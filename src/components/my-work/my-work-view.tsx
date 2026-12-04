@@ -8,11 +8,11 @@ import { DueDate } from "@/components/due-date";
 import { FormError } from "@/components/form-fields";
 import { PageHeader } from "@/components/layout/page-header";
 import { Section } from "@/components/layout/section";
-import { TaskStatusButton } from "@/components/tasks/task-status-button";
+import { TaskStageButton } from "@/components/tasks/task-stage-button";
 import { NumberTicker } from "@/components/ui/number-ticker";
 import { api } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
-import type { MyWorkDto, TaskDto } from "@/lib/domain";
+import type { MyTaskDto, MyWorkDto } from "@/lib/domain";
 import { needsYou, type QueueItem } from "@/lib/queue";
 import { cn } from "@/lib/utils";
 
@@ -49,7 +49,7 @@ function Summary({ items }: { items: QueueItem[] }) {
   );
 }
 
-function Tasks({ tasks, today, queued }: { tasks: TaskDto[]; today: string; queued: number }) {
+function Tasks({ tasks, today, queued }: { tasks: MyTaskDto[]; today: string; queued: number }) {
   return (
     <Section title="My tasks">
       {tasks.length === 0 ? (
@@ -71,7 +71,14 @@ function Tasks({ tasks, today, queued }: { tasks: TaskDto[]; today: string; queu
                   <DueDate date={task.dueDate} overdue={task.overdue} dueToday={task.dueDate === today} />
                 </span>
               </div>
-              <TaskStatusButton taskId={task.id} taskTitle={task.title} to="done" label="Done" />
+              {task.canFinish && (
+                <TaskStageButton
+                  taskId={task.id}
+                  taskTitle={task.title}
+                  to="completed"
+                  label="Complete"
+                />
+              )}
             </li>
           ))}
         </ul>

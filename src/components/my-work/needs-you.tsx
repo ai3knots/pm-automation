@@ -8,7 +8,7 @@ import { DueDate } from "@/components/due-date";
 import { EmptyState } from "@/components/layout/empty-state";
 import { Section } from "@/components/layout/section";
 import { ProblemBadge, ReviewStateBadge } from "@/components/status";
-import { TaskStatusButton } from "@/components/tasks/task-status-button";
+import { TaskStageButton } from "@/components/tasks/task-stage-button";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { describeRounds } from "@/lib/domain";
@@ -56,7 +56,9 @@ function Row({ item }: { item: QueueItem }) {
       </div>
       <div className="flex items-center gap-2">
         {item.kind === "task" ? (
-          <TaskStatusButton taskId={item.id} taskTitle={item.title} to="done" label="Done" />
+          item.canFinish && (
+            <TaskStageButton taskId={item.id} taskTitle={item.title} to="completed" label="Complete" />
+          )
         ) : (
           <Button asChild size="sm" variant={item.review === "awaiting_review" ? "default" : "outline"}>
             <Link href={placeOf(item)} aria-describedby={titleId}>

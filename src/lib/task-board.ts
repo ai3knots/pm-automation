@@ -1,0 +1,91 @@
+// Task cards: their stages, and who may do what with one. The server decides with
+// these rules; the screens use the same ones, so as not to offer what it refuses.
+// A card is work for staff. Nothing done to it changes a deliverable.
+import { departmentsLedBy, managesAccounts, type StaffRole } from "./roles";
+
+export const TASK_STAGES = [
+  "todo",
+  "in_progress",
+  "review",
+  "waiting",
+  "completed",
+  "on_hold",
+  "cancelled",
+] as const;
+export type TaskStage = (typeof TASK_STAGES)[number];
+
+export const TASK_STAGE_LABELS: Record<TaskStage, string> = {
+  todo: "To Do",
+  in_progress: "In Progress",
+  review: "QA / Review Internal",
+  waiting: "Waiting for Feedback",
+  completed: "Completed",
+  on_hold: "On Hold",
+  cancelled: "Cancelled",
+};
+
+export const TASK_PRIORITIES = ["low", "medium", "high", "urgent"] as const;
+export type TaskPriority = (typeof TASK_PRIORITIES)[number];
+
+export const TASK_PRIORITY_LABELS: Record<TaskPriority, string> = {
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  urgent: "Urgent",
+};
+
+/** Finished one way or the other. Only managers and the owner put a card here, or take it out. */
+export const CLOSED_STAGES: readonly TaskStage[] = ["completed", "cancelled"];
+export const isClosedStage = (stage: TaskStage) => CLOSED_STAGES.includes(stage);
+
+type Viewer = { id: string; role: StaffRole };
+type People = { ownerId: string; members: { id: string }[] };
+
+export const isDepartmentHead = (role: StaffRole) => departmentsLedBy(role).length > 0;
+
+/** A department head makes cards only on projects they are already on, and owns them. */
+export function canCreateCard(viewer: Viewer, onProject: boolean) {
+  return managesAccounts(viewer.role) || (isDepartmentHead(viewer.role) && onProject);
+}
+
+/** Name, description, estimate, priority, dates and the related deliverable. */
+export function canEditCard(viewer: Viewer, card: Pick<People, "ownerId">) {
+  return (
+    managesAccounts(viewer.role) || (isDepartmentHead(viewer.role) && card.ownerId === viewer.id)
+  );
+}
+
+export const canChangeOwner = (viewer: Viewer) => managesAccounts(viewer.role);
+
+/** Whether this person may add people to a card at all, or take them off it. */
+export const canChangeMembers = canEditCard;
+
+/** A head adds and removes only the people who report to them. */
+export function canChangeMember(
+  viewer: Viewer,
+  card: Pick<People, "ownerId">,
+  person: { reportsToId: string | null },
+) {
+  if (managesAccounts(viewer.role)) return true;
+  return canChangeMembers(viewer, card) && person.reportsToId === viewer.id;
+}
+
+/** Why this person cannot move this card there, or null if they can. */
+export function moveRefusal(
+  viewer: Viewer,
+  card: People & { stage: TaskStage },
+  to: TaskStage,
+): string | null {
+  if (to === card.stage) return `Already in ${TASK_STAGE_LABELS[to]}`;
+  if (managesAccounts(viewer.role) || card.ownerId === viewer.id) return null;
+  if (!card.members.some((member) => member.id === viewer.id)) {
+    return "Only the card’s owner, its members or an account manager can move it";
+  }
+  if (isClosedStage(to)) {
+    return `Only the owner or an account manager can mark it ${TASK_STAGE_LABELS[to]}`;
+  }
+  if (isClosedStage(card.stage)) {
+    return "Only the owner or an account manager can reopen it";
+  }
+  return null;
+}

@@ -17,13 +17,14 @@ import {
   REVISION_PATHS,
   REVISION_POLICIES,
   STAFF_ROLES,
-  TASK_STATUSES,
+  REVISION_ITEM_STATUSES,
   uniqueTags,
   WAITING_ON,
 } from "../lib/domain";
 import { AGENT_FLOWS, CONSENT_KINDS, CONSENT_METHODS } from "../lib/agent";
 import { CHECKPOINTS, CONCERN_SEVERITIES, CONCERN_STATUSES, HEALTH_RATINGS } from "../lib/health";
 import { DEPARTMENTS } from "../lib/roles";
+import { TASK_PRIORITIES, TASK_STAGES } from "../lib/task-board";
 import { AppError } from "./errors";
 
 const requiredText = (label: string) =>
@@ -161,7 +162,7 @@ export const revisionItemCreate = z.strictObject({
     .min(1, "Say what they asked for")
     .max(2000, "Text is too long"),
 });
-export const revisionItemUpdate = z.strictObject({ status: z.enum(TASK_STATUSES) });
+export const revisionItemUpdate = z.strictObject({ status: z.enum(REVISION_ITEM_STATUSES) });
 export const complimentaryApprove = z.strictObject({
   note: z
     .string("Say what is being given at no charge")
@@ -251,15 +252,33 @@ export const reviewAction = z.discriminatedUnion("action", [
 ]);
 export const deliverableArchive = z.strictObject({ archived: z.boolean() });
 
+const people = z.array(z.uuid()).max(30, "That is too many people").optional();
 const taskFields = {
-  title: requiredText("Title"),
-  assigneeId: z.uuid("Choose who does it"),
+  title: requiredText("Task name"),
+  description: optionalTextUpTo(4000),
+  estimatedHours: z
+    .number("Estimated hours are required")
+    .positive("Estimated hours must be more than zero")
+    .max(9_999, "Estimated hours is too large")
+    .multipleOf(0.25, "Give estimated hours in quarters of an hour"),
+  priority: z.enum(TASK_PRIORITIES, "Choose a priority"),
+  startDate: optionalDate,
+  // The end date.
   dueDate: optionalDate,
+  // Left out, the person adding the card owns it.
+  ownerId: z.uuid("Choose an owner").optional(),
+  deliverableId: optionalId,
 };
-export const taskCreate = z.strictObject(taskFields);
+export const taskCreate = z.strictObject({ ...taskFields, memberIds: people });
 export const taskUpdate = z
-  .strictObject({ ...taskFields, status: z.enum(TASK_STATUSES) })
-  .partial();
+  .strictObject(taskFields)
+  .partial()
+  .extend({
+    stage: z.enum(TASK_STAGES).optional(),
+    // Said as additions and removals, so that one save cannot undo another's.
+    addMemberIds: people,
+    removeMemberIds: people,
+  });
 
 export const interactionCreate = z.strictObject({
   kind: z.enum(LOGGABLE_KINDS, "Choose a kind"),

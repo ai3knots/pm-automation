@@ -32,6 +32,7 @@ import {
   type TranscriptLine,
 } from "../lib/agent";
 import { PLAN_CATEGORIES, PLAN_CODES, PURCHASE_STATUSES } from "../lib/catalog";
+import { TASK_PRIORITIES, TASK_STAGES } from "../lib/task-board";
 import {
   CHECKPOINTS,
   CONCERN_SEVERITIES,
@@ -63,7 +64,7 @@ import {
   REVISION_PATHS,
   REVISION_POLICIES,
   STAFF_ROLES,
-  TASK_STATUSES,
+  REVISION_ITEM_STATUSES,
   TIMELINE_KINDS,
   WAITING_ON,
 } from "../lib/domain";
@@ -89,7 +90,9 @@ export const timelineKind = pgEnum("timeline_kind", TIMELINE_KINDS);
 
 export const recorderType = pgEnum("recorder_type", ["staff", "system", "agent"]);
 
-export const taskStatus = pgEnum("task_status", TASK_STATUSES);
+export const revisionItemStatus = pgEnum("task_status", REVISION_ITEM_STATUSES);
+export const taskStage = pgEnum("task_stage", TASK_STAGES);
+export const taskPriority = pgEnum("task_priority", TASK_PRIORITIES);
 
 export const revisionPolicy = pgEnum("revision_policy", REVISION_POLICIES);
 export const reviewKind = pgEnum("review_kind", REVIEW_KINDS);
@@ -415,7 +418,7 @@ export const revisionItems = pgTable(
       .notNull()
       .references(() => versionEvents.id, { onDelete: "restrict" }),
     description: text("description").notNull(),
-    status: taskStatus("status").notNull().default("open"),
+    status: revisionItemStatus("status").notNull().default("open"),
     ...timestamps,
   },
   (t) => [index("revision_items_event_idx").on(t.eventId)],
@@ -452,7 +455,8 @@ export const complimentaryEvents = pgTable(
   ],
 );
 
-// Internal work for staff. Never part of project status.
+// Task cards: internal work for staff, never part of project status. A card is
+// cancelled, never deleted, so that the timeline entries about it still make sense.
 export const tasks = pgTable(
   "tasks",
   {
@@ -461,16 +465,71 @@ export const tasks = pgTable(
       .notNull()
       .references(() => projects.id, { onDelete: "restrict" }),
     title: text("title").notNull(),
+    description: text("description"),
+    // The card's owner.
     assigneeId: uuid("assignee_id")
       .notNull()
       .references(() => staffUsers.id, { onDelete: "restrict" }),
+    // Shown as the end date.
     dueDate: date("due_date", { mode: "string" }),
-    status: taskStatus("status").notNull().default("open"),
+    stage: taskStage("stage").notNull().default("todo"),
+    priority: taskPriority("priority").notNull(),
+    estimatedHours: numeric("estimated_hours", { precision: 7, scale: 2, mode: "number" }).notNull(),
+    startDate: date("start_date", { mode: "string" }),
+    deliverableId: uuid("deliverable_id").references(() => deliverables.id, {
+      onDelete: "restrict",
+    }),
+    createdById: uuid("created_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    // Set when a voice agent made the card on a call.
+    agentSessionId: uuid("agent_session_id").references(() => agentSessions.id, {
+      onDelete: "restrict",
+    }),
     ...timestamps,
   },
   (t) => [
     index("tasks_project_idx").on(t.projectId),
-    index("tasks_assignee_status_idx").on(t.assigneeId, t.status),
+    index("tasks_assignee_stage_idx").on(t.assigneeId, t.stage),
+    check("tasks_dates_in_order", sql`${t.dueDate} >= ${t.startDate}`),
+    check("tasks_estimated_hours_positive", sql`${t.estimatedHours} > 0`),
+  ],
+);
+
+/** People working on a card besides its owner. */
+export const taskMembers = pgTable(
+  "task_members",
+  {
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "restrict" }),
+    staffId: uuid("staff_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "restrict" }),
+    addedAt: timestamp("added_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.taskId, t.staffId] }),
+    index("task_members_staff_idx").on(t.staffId),
+  ],
+);
+
+/**
+ * People brought onto a project by being given a card or a deliverable on it.
+ * Someone limited to task work sees a project only if they are here.
+ */
+export const projectMembers = pgTable(
+  "project_members",
+  {
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "restrict" }),
+    staffId: uuid("staff_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "restrict" }),
+    addedAt: timestamp("added_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.projectId, t.staffId] }),
+    index("project_members_staff_idx").on(t.staffId),
   ],
 );
 
@@ -770,6 +829,8 @@ export const timelineEntries = pgTable(
     agentSessionId: uuid("agent_session_id").references(() => agentSessions.id, {
       onDelete: "restrict",
     }),
+    // The task card an entry is about.
+    taskId: uuid("task_id").references((): AnyPgColumn => tasks.id, { onDelete: "restrict" }),
     kind: timelineKind("kind").notNull(),
     summary: text("summary").notNull(),
     // Internal unless someone explicitly marks it safe to repeat to the client.
@@ -782,6 +843,7 @@ export const timelineEntries = pgTable(
   },
   (t) => [
     index("timeline_entries_project_time_idx").on(t.projectId, t.occurredAt),
+    index("timeline_entries_task_idx").on(t.taskId),
     // One correction per entry; to fix a correction, correct the correction.
     uniqueIndex("timeline_entries_one_correction").on(t.correctsEntryId),
     check(

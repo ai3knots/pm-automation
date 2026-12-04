@@ -4,6 +4,7 @@ import type { ProposalAlert } from "./agent";
 import type { ConcernAlert } from "./health";
 import type { PackagePlanDto } from "./intake-types";
 import type { Department, StaffRole } from "./roles";
+import type { TaskPriority, TaskStage } from "./task-board";
 
 export { ROLE_LABELS, STAFF_ROLES, type StaffRole } from "./roles";
 
@@ -37,7 +38,7 @@ export const DELIVERABLE_STATUSES = [
   "approved",
 ] as const;
 export const WAITING_ON = ["team", "client", "nobody"] as const;
-export const TASK_STATUSES = ["open", "done", "cancelled"] as const;
+export const REVISION_ITEM_STATUSES = ["open", "done", "cancelled"] as const;
 /** What happened to a version: internal review, then the client's answer. */
 export const REVIEW_KINDS = [
   "submitted",
@@ -91,7 +92,7 @@ export function describeRevisions(policy: RevisionPolicy | null, rounds: number 
 export type DeliverableStatus = (typeof DELIVERABLE_STATUSES)[number];
 export type WaitingOn = (typeof WAITING_ON)[number];
 export type TimelineKind = (typeof TIMELINE_KINDS)[number];
-export type TaskStatus = (typeof TASK_STATUSES)[number];
+export type RevisionItemStatus = (typeof REVISION_ITEM_STATUSES)[number];
 export type ReviewKind = (typeof REVIEW_KINDS)[number];
 export type DecisionChannel = (typeof DECISION_CHANNELS)[number];
 export type RevisionPath = (typeof REVISION_PATHS)[number];
@@ -157,7 +158,7 @@ export const REVIEW_STATE_LABELS: Record<ReviewState, string> = {
   lapsed: "Approval no longer applies",
 };
 
-export const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
+export const REVISION_ITEM_STATUS_LABELS: Record<RevisionItemStatus, string> = {
   open: "Open",
   done: "Done",
   cancelled: "Cancelled",
@@ -430,7 +431,7 @@ export type RevisionRoundDto = {
   versionNumber: number;
   saidAt: string;
   channel: DecisionChannel;
-  items: { id: string; description: string; status: TaskStatus }[];
+  items: { id: string; description: string; status: RevisionItemStatus }[];
   beyondAllowance: boolean;
   complimentary: ComplimentaryDto | null;
 };
@@ -498,17 +499,43 @@ export type VersionDto = {
   fixed: boolean;
 };
 
-/** For signed-in staff only: tasks are internal. */
+export type PersonRef = { id: string; name: string };
+
+/** A task card. For signed-in staff on the project only: cards are internal. */
 export type TaskDto = {
   id: string;
   projectId: string;
   bookTitle: string;
   title: string;
-  assigneeId: string;
-  assigneeName: string;
+  description: string | null;
+  stage: TaskStage;
+  priority: TaskPriority;
+  estimatedHours: number;
+  startDate: string | null;
+  /** The card's end date. */
   dueDate: string | null;
-  status: TaskStatus;
+  ownerId: string;
+  ownerName: string;
+  /** By name. The owner is not repeated here. */
+  members: PersonRef[];
+  /** A deliverable this work goes towards. The card changes nothing about it. */
+  deliverableId: string | null;
+  /** Null for cards a voice agent made, and ones from before this was recorded. */
+  createdByName: string | null;
+  /** Made by a voice agent on a call, so it may carry what the client said. */
+  fromCall: boolean;
+  createdAt: string;
   overdue: boolean;
+};
+
+/** What this person may choose from when writing a card on one project. */
+export type CardOptionsDto = {
+  canCreate: boolean;
+  /** Who may own a card they make or edit. */
+  owners: PersonRef[];
+  /** Whom they may add to a card they own. */
+  members: PersonRef[];
+  deliverables: { id: string; title: string }[];
 };
 
 export type WorkProjectDto = {
@@ -529,7 +556,11 @@ export type AttentionItem = {
   who: string | null;
   dueDate: string;
   overdue: boolean;
+  /** For a task: whether this person may mark it completed. */
+  canFinish: boolean;
 };
+
+export type MyTaskDto = TaskDto & { canFinish: boolean };
 
 export type MyWorkDto = {
   /** Open major concerns on my books, or given to me. */
@@ -544,8 +575,8 @@ export type MyWorkDto = {
   attention: AttentionItem[];
   /** Most urgent first. */
   projects: WorkProjectDto[];
-  /** Open tasks assigned to me, most urgent first. */
-  tasks: TaskDto[];
+  /** Unfinished cards I own or am a member of, most urgent first. */
+  tasks: MyTaskDto[];
   today: string;
 };
 
@@ -557,6 +588,8 @@ export type TimelineEntryDto = {
   kind: TimelineKind;
   summary: string;
   clientSafe: boolean;
+  /** The task card this is about, if it is about one. */
+  taskId: string | null;
   correctsEntryId: string | null;
   /** Set when a later entry corrects this one. */
   correctedById: string | null;

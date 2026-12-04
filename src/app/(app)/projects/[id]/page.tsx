@@ -8,7 +8,7 @@ import { getProjectHealth } from "@/server/health";
 import { orNotFound } from "@/server/or-not-found";
 import { loadProject } from "@/server/page-data";
 import { getProjectStatus } from "@/server/status";
-import { listProjectTasks } from "@/server/tasks";
+import { getCardOptions, listProjectTasks } from "@/server/tasks";
 import { listTimeline } from "@/server/timeline";
 
 export async function generateMetadata({ params }: PageProps<"/projects/[id]">): Promise<Metadata> {
@@ -22,9 +22,10 @@ export default async function ProjectPage({ params }: PageProps<"/projects/[id]"
   const project = await loadProject(id);
   const status = await orNotFound(getProjectStatus(db, id));
   const projectId = project.id;
-  const [deliverables, tasks, timeline, health] = await Promise.all([
+  const [deliverables, tasks, cardOptions, timeline, health] = await Promise.all([
     listDeliverables(db, projectId, { includeArchived: true }),
-    listProjectTasks(db, projectId),
+    listProjectTasks(db, staff, projectId),
+    getCardOptions(db, staff, projectId),
     listTimeline(db, projectId),
     getProjectHealth(db, projectId),
   ]);
@@ -37,6 +38,7 @@ export default async function ProjectPage({ params }: PageProps<"/projects/[id]"
       initialStatus={status}
       initialDeliverables={deliverables}
       initialTasks={tasks}
+      cardOptions={cardOptions}
       initialTimeline={timeline}
       initialHealth={health}
     />

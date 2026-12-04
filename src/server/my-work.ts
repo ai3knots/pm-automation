@@ -5,11 +5,13 @@ import {
   type AttentionItem,
   deliverableTitle,
   isOnAccountTeam,
+  type MyTaskDto,
   type MyWorkDto,
   type StaffDto,
   type WorkProjectDto,
 } from "../lib/domain";
 import { managesAccounts } from "../lib/roles";
+import { moveRefusal } from "../lib/task-board";
 import { listProposalAlerts } from "./agent/proposals";
 import { blockers, listDeliverables } from "./deliverables";
 import { listConcernAlerts } from "./health";
@@ -30,8 +32,16 @@ function compareWork(a: WorkProjectDto, b: WorkProjectDto) {
   );
 }
 
+/** Their cards, each saying whether they may mark it completed. */
+async function myCards(db: Db, staff: StaffDto, now: Date): Promise<MyTaskDto[]> {
+  return (await listOpenTasksFor(db, staff.id, now)).map((task) => ({
+    ...task,
+    canFinish: moveRefusal(staff, task, "completed") === null,
+  }));
+}
+
 /**
- * For someone limited to task work: their own tasks and nothing else. Projects,
+ * For someone limited to task work: their own cards and nothing else. Projects,
  * deliverable notes, concerns and prices are never gathered, so cannot be sent.
  */
 async function getTaskWork(db: Db, staff: StaffDto, now: Date): Promise<MyWorkDto> {
@@ -42,7 +52,7 @@ async function getTaskWork(db: Db, staff: StaffDto, now: Date): Promise<MyWorkDt
     reviews: [],
     attention: [],
     projects: [],
-    tasks: await listOpenTasksFor(db, staff.id, now),
+    tasks: await myCards(db, staff, now),
     today: dateIn(businessTimeZone(), now),
   };
 }
@@ -58,7 +68,7 @@ export async function getMyWork(db: Db, staff: StaffDto, now = new Date()): Prom
     { now },
   );
   const openTasks = await listOpenTasks(db);
-  const myTasks = await listOpenTasksFor(db, staff.id, now);
+  const myTasks = await myCards(db, staff, now);
   const today = dateIn(businessTimeZone(), now);
 
   // Deliverables I answer for: on projects I manage, or where I am the follow-up owner.
@@ -78,6 +88,7 @@ export async function getMyWork(db: Db, staff: StaffDto, now = new Date()): Prom
                 who: d.ownerName,
                 dueDate: d.dueDate,
                 overdue: d.overdue,
+                canFinish: false,
               },
             ]
           : [],
@@ -92,9 +103,10 @@ export async function getMyWork(db: Db, staff: StaffDto, now = new Date()): Prom
             projectId: t.projectId,
             bookTitle: t.bookTitle,
             title: t.title,
-            who: t.assigneeName,
+            who: t.ownerName,
             dueDate: t.dueDate,
             overdue: t.overdue,
+            canFinish: t.canFinish,
           },
         ]
       : [],

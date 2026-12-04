@@ -7,6 +7,7 @@ import { projects, staffUsers, tasks, timelineEntries } from "../../db/schema";
 import { dateIn, formatDate } from "../../lib/dates";
 import { ADMIN_ROLES } from "../../lib/roles";
 import { AppError } from "../errors";
+import { joined, joinProject } from "../project-access";
 import { businessTimeZone } from "../time-zone";
 import type { SessionRow } from "./sessions";
 
@@ -16,9 +17,11 @@ export async function agentEntry(
   summary: string,
   now: Date,
   kind: "record_change" | "call" = "record_change",
+  taskId?: string,
 ) {
   await db.insert(timelineEntries).values({
     projectId: session.projectId,
+    taskId,
     occurredAt: now,
     recordedByType: "agent",
     agentSessionId: session.id,
@@ -52,17 +55,25 @@ export async function whoHandles(db: Db, projectId: string) {
   return admin;
 }
 
-/** A task due today, so it is in front of someone at once. */
+/** A high priority card due today, so it is in front of someone at once. */
 export async function followUp(db: Db, session: SessionRow, title: string, now: Date) {
   const assignee = await whoHandles(db, session.projectId);
   const dueDate = dateIn(businessTimeZone(), now);
-  await db
+  const [task] = await db
     .insert(tasks)
-    .values({ projectId: session.projectId, title, assigneeId: assignee.id, dueDate });
-  await agentEntry(
-    db,
-    session,
-    `Task added for ${assignee.name}: "${title}", due ${formatDate(dueDate)}`,
-    now,
-  );
+    .values({
+      projectId: session.projectId,
+      title,
+      assigneeId: assignee.id,
+      dueDate,
+      priority: "high",
+      estimatedHours: 0.5,
+      agentSessionId: session.id,
+    })
+    .returning({ id: tasks.id });
+  const record = (summary: string) =>
+    agentEntry(db, session, summary, now, "record_change", task.id);
+  await record(`Task added for ${assignee.name}: "${title}", due ${formatDate(dueDate)}`);
+  const news = await joinProject(db, session.projectId, [assignee.id]);
+  if (news.length > 0) await record(joined(news));
 }

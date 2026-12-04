@@ -132,6 +132,8 @@ async function main() {
             projectId: uid(3, 3),
             assigneeId: pm,
             title: "Agree a new review date with editorial",
+            priority: "high",
+            estimatedHours: 1,
             dueDate: "2026-12-02",
           },
           {
@@ -139,6 +141,8 @@ async function main() {
             projectId: uid(3, 2),
             assigneeId: pm,
             title: "Follow up on cover approval",
+            priority: "medium",
+            estimatedHours: 0.5,
             dueDate: "2026-11-27",
           },
         ])

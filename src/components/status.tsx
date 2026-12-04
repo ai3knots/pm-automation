@@ -2,12 +2,15 @@
 // blue: ours, amber: the client's, green: finished) and the icon and words say
 // which step. Red is kept for problems.
 import {
+  ArrowDown,
+  ArrowUp,
   CircleAlert,
   CircleCheck,
   CircleDashed,
   CircleSlash,
   Eye,
   type LucideIcon,
+  Minus,
   OctagonAlert,
   PauseCircle,
   PencilLine,
@@ -28,6 +31,12 @@ import {
 } from "@/lib/domain";
 import { HEALTH_LABELS, type HealthRating } from "@/lib/health";
 import { BRIEF_STATUS_LABELS, type BriefStatus } from "@/lib/intake";
+import {
+  TASK_PRIORITY_LABELS,
+  TASK_STAGE_LABELS,
+  type TaskPriority,
+  type TaskStage,
+} from "@/lib/task-board";
 
 export type Tone = "idle" | "ours" | "theirs" | "done" | "alert";
 type Look = [Tone, LucideIcon];
@@ -114,6 +123,30 @@ export const BriefStatusBadge = ({ status }: { status: BriefStatus }) =>
 
 export const PurchaseStatusBadge = ({ status }: { status: PurchaseStatus }) =>
   badge(PURCHASE_LOOK[status], PURCHASE_STATUS_LABELS[status]);
+
+const STAGE_LOOK: Record<TaskStage, Look> = {
+  todo: ["idle", CircleDashed],
+  in_progress: ["ours", PencilLine],
+  review: ["ours", Eye],
+  waiting: ["theirs", Send],
+  completed: ["done", CircleCheck],
+  on_hold: ["idle", PauseCircle],
+  cancelled: ["idle", CircleSlash],
+};
+
+export const TaskStageBadge = ({ stage }: { stage: TaskStage }) =>
+  badge(STAGE_LOOK[stage], TASK_STAGE_LABELS[stage]);
+
+// Only urgent work is coloured: the rest is told apart by the arrow and the word.
+const PRIORITY_LOOK: Record<TaskPriority, Look> = {
+  low: ["idle", ArrowDown],
+  medium: ["idle", Minus],
+  high: ["idle", ArrowUp],
+  urgent: ["alert", TriangleAlert],
+};
+
+export const PriorityBadge = ({ priority }: { priority: TaskPriority }) =>
+  badge(PRIORITY_LOOK[priority], `${TASK_PRIORITY_LABELS[priority]} priority`);
 
 // Health uses the same colours; the icon and the word carry it without them.
 const HEALTH_LOOK: Record<HealthRating, Look> = {

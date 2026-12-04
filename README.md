@@ -43,7 +43,7 @@ On Windows, `createdb` is in `C:\Program Files\PostgreSQL\16\bin`. pgAdmin can c
 
 `npm run db:seed:demo` adds invented clients, projects and history covering the states the screens can show. Run it after creating your admin account; with several admins, name yourself with `-- --owner you@example.com`. It also creates demo sign-ins covering every role and prints their password once (or uses `DEMO_PASSWORD`).
 
-It only runs against a database on this machine, only adds, saves all or nothing, and does nothing the second time, except that older demo data is given the examples added since: health ratings, concerns, cleared promises, two voice agent calls, the department staff with a few tasks, and project tags, dates, budgets and extra account managers. `-- --dry-run` shows the counts without saving. The timeline cannot be deleted, so removing demo data means restoring or recreating the database. Due dates are set around the day you run it. The data is in `scripts/demo-data.ts`.
+It only runs against a database on this machine, only adds, saves all or nothing, and does nothing the second time, except that older demo data is given the examples added since: health ratings, concerns, cleared promises, two voice agent calls, the department staff with a few tasks, project tags, dates, budgets and extra account managers, and task cards in every stage with members and related deliverables. `-- --dry-run` shows the counts without saving. The timeline cannot be deleted, so removing demo data means restoring or recreating the database. Due dates are set around the day you run it. The data is in `scripts/demo-data.ts`.
 
 ## Browser checks
 
@@ -75,6 +75,14 @@ The folder is on the same disk as the project, so copy it to another drive or ma
 - A project has one primary AM, whom voice agents introduce and who approves complimentary work, and may have more. All of them have the project in their work and may decide voice agent suggestions.
 - Editing a project’s description is noted on the timeline without the text, so a mistake in it can be removed.
 - Pages call `requireStaff()` and API routes use `route()`. Both are closed to task-only roles unless they say otherwise, and `tests/access.test.ts` lists every one that does. A page with a loading skeleton answers 200 while showing “Page not found”, so check what it sends, not its status.
+
+## Task cards
+
+- A card is internal work, separate from deliverables. It may name a related deliverable, and nothing done to a card changes that deliverable: completing one is never the client’s approval.
+- Who may add, edit, move and share cards is decided in `src/lib/task-board.ts`; the server and the screens use the same rules.
+- Being given a card or a deliverable puts someone on that project. There is no screen yet for taking someone off one.
+- Cards are cancelled, never deleted. Adding one and every change to it are entries on the project timeline linked to the card. A description’s text is not copied there, so a mistake in it can be removed.
+- A card a voice agent makes may quote the client, so outside account management only its owner and members see it.
 
 ## Client health and what a voice agent may know
 

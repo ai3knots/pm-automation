@@ -8,6 +8,7 @@ import {
   seedDemoAgent,
   seedDemoHealth,
   seedDemoProjectDetails,
+  seedDemoTaskCards,
   seedDemoTeam,
 } from "../scripts/demo-data";
 import type { Db } from "../src/db/client";
@@ -16,12 +17,14 @@ import { DELIVERABLE_STATUSES, PROJECT_STAGES, PROJECT_STATES } from "../src/lib
 import { BRIEF_STATUSES } from "../src/lib/intake";
 import { needsYou } from "../src/lib/queue";
 import { STAFF_ROLES } from "../src/lib/roles";
+import { TASK_STAGES } from "../src/lib/task-board";
 import { getInbox } from "../src/server/agent/inbox";
 import { listBoardDeliverables, listBoardProjects } from "../src/server/boards";
 import { getHandoff } from "../src/server/handoff";
 import { getMyWork } from "../src/server/my-work";
 import { listProjects } from "../src/server/projects";
 import { listStaff } from "../src/server/staff";
+import { listProjectTasks } from "../src/server/tasks";
 import { getProjectStatus } from "../src/server/status";
 import { listTimeline } from "../src/server/timeline";
 import { addStaff, password, setupTestDb } from "./helpers";
@@ -135,6 +138,7 @@ describe("demo data", () => {
         expect(await seedDemoAgent(db, owner)).toBe(false);
         expect(await seedDemoTeam(db, owner, password)).toBe(false);
         expect(await seedDemoProjectDetails(db, owner)).toBe(false);
+        expect(await seedDemoTaskCards(db)).toBe(false);
         expect(await listProjects(db)).toHaveLength(before.length);
       }),
     slow,
@@ -149,8 +153,32 @@ describe("demo data", () => {
         for (const role of STAFF_ROLES) expect(staff.map((s) => s.role)).toContain(role);
         const ivy = staff.find((s) => s.name === "Ivy Chen")!;
         expect(staff.find((s) => s.id === ivy.reportsToId)?.role).toBe("design_head");
-        expect((await getMyWork(db, ivy)).tasks).toHaveLength(1);
+        // The spine check, the photo she is helping with, the typesetting and the references.
+        const hers = (await getMyWork(db, ivy)).tasks;
+        expect(hers).toHaveLength(4);
+        expect(hers.some((t) => t.stage === "completed" || t.stage === "cancelled")).toBe(false);
         expect(owner.role).toBe("ceo");
+      }),
+    slow,
+  );
+
+  it(
+    "has a board with a card in every stage, some about deliverables",
+    () =>
+      rolledBack(async (db) => {
+        const owner = await seeded(db);
+        const banyan = (await listProjects(db)).find((p) => p.bookTitle === "Beneath the Banyan")!;
+        const cards = await listProjectTasks(db, owner, banyan.id);
+        for (const stage of TASK_STAGES) expect(cards.map((c) => c.stage)).toContain(stage);
+        expect(cards.some((c) => c.members.length > 0 && c.description)).toBe(true);
+
+        // A finished card about a deliverable the client has not approved.
+        const cover = cards.find((c) => c.title === "Prepare the print-ready cover file")!;
+        expect(cover.stage).toBe("completed");
+        const { deliverable } = (await listBoardDeliverables(db, owner)).find(
+          (c) => c.deliverable.id === cover.deliverableId,
+        )!;
+        expect(deliverable.review).not.toBe("client_approved");
       }),
     slow,
   );
