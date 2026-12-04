@@ -16,6 +16,7 @@ import type { MyTaskDto, MyWorkDto } from "@/lib/domain";
 import { needsYou, type QueueItem } from "@/lib/queue";
 import { cn } from "@/lib/utils";
 
+import { Mentions } from "./mentions";
 import { MyProjects } from "./my-projects";
 import { NeedsYou } from "./needs-you";
 
@@ -107,6 +108,7 @@ export function MyWorkView({ initialWork }: { initialWork: MyWorkDto }) {
       <FormError error={error} />
       <Summary items={items} />
       <NeedsYou items={items} />
+      <Mentions mentions={data.mentions} />
       <Tasks
         tasks={data.tasks.filter((task) => !queuedTasks.has(task.id))}
         today={data.today}

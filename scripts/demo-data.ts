@@ -4,7 +4,8 @@
 import { eq, inArray } from "drizzle-orm";
 
 import type { Db } from "../src/db/client";
-import { agentProposals, agentSessions, concerns, healthEvents } from "../src/db/schema";
+import { agentProposals, agentSessions, comments, concerns, healthEvents } from "../src/db/schema";
+import { type InlineNode, textComment } from "../src/lib/comment-doc";
 import { dateIn } from "../src/lib/dates";
 import { COVER_CHECKS, type CoverChecks, type StaffDto } from "../src/lib/domain";
 import type { AgentFlow, AgentToolName, TranscriptLine } from "../src/lib/agent";
@@ -17,6 +18,7 @@ import { saveBookDetails } from "../src/server/book-details";
 import { fillFromBrief } from "../src/server/brief-fill";
 import { saveBrief } from "../src/server/briefs";
 import { createClient } from "../src/server/clients";
+import { addComment } from "../src/server/comments";
 import { recordConsent } from "../src/server/consent";
 import {
   createDeliverable,
@@ -946,6 +948,7 @@ async function build(db: Db, you: StaffDto, password: string) {
   await seedDemoTaskCards(db);
   await seedDemoBoards(db);
   await seedDemoAgent(db, you);
+  await seedDemoComments(db, you);
   // Closed last, so that their history ends with the closing.
   await updatePlan(db, marcus, orbitPlan.id, { status: "completed" });
   await updateProject(db, you, orbit.id, { state: "completed" });
@@ -1274,6 +1277,85 @@ export async function seedDemoBoards(db: Db) {
       }
     }
     return true;
+  });
+}
+
+/** A stretch of a demo comment: plain words, bold words, or someone mentioned. */
+type Said = string | { bold: string } | { mention: Who | "you" };
+
+/** Who says what on which card. Each list is one paragraph. */
+const COMMENTS: [book: string, card: string, by: Who | "you", ...paragraphs: Said[][]][] = [
+  [
+    "Beneath the Banyan",
+    "Typeset the sample chapter",
+    "priya",
+    [{ mention: "ivy" }, " could you try the chapter opening with ", { bold: "more space above the title" }, "?"],
+  ],
+  [
+    "Beneath the Banyan",
+    "Typeset the sample chapter",
+    "felix",
+    ["Agreed. I will set two versions so the author can compare."],
+  ],
+  [
+    "The Clockwork Harbor",
+    "Redraw the gull in chapter four",
+    "felix",
+    [{ mention: "you" }, " the new gull is nearly done. Same line weight as chapter two."],
+  ],
+  [
+    "The Clockwork Harbor",
+    "Letter the fold-out map",
+    "felix",
+    [{ mention: "ivy" }, " the street names need one more pass at print size."],
+  ],
+  [
+    "Northern Table: A Winter Cookbook",
+    "Set up the retail platform listings",
+    "chloe",
+    ["Descriptions are in. Waiting on the final spine width before the print listing."],
+  ],
+];
+
+/**
+ * A few comments on the demo cards, some calling on people. Separate, so that
+ * older demo data can be given them. Returns false, having done nothing, if there
+ * are no demo cards or departments, or anything has been commented on.
+ */
+export async function seedDemoComments(db: Db, you: StaffDto) {
+  return db.transaction(async (tx) => {
+    const staff = await listStaff(tx);
+    const find = (who: Who | "you") => {
+      if (who === "you") return you;
+      const email = who in DEMO_TEAM
+        ? DEMO_TEAM[who as keyof typeof DEMO_TEAM].email
+        : DEMO_STAFF[who as keyof typeof DEMO_STAFF].email;
+      return staff.find((s) => s.email === email && s.isActive);
+    };
+    if ((await tx.select({ id: comments.id }).from(comments).limit(1)).length > 0) return false;
+    const projects = await listProjects(tx);
+
+    let added = false;
+    for (const [book, title, by, ...paragraphs] of COMMENTS) {
+      const project = projects.find((p) => p.bookTitle === book);
+      const author = find(by);
+      if (!project || !author) continue;
+      const found = (await listProjectTasks(tx, you, project.id)).find((t) => t.title === title);
+      if (!found) continue;
+      const body = textComment(
+        ...paragraphs.map((parts) =>
+          parts.map((part): InlineNode => {
+            if (typeof part === "string") return { type: "text", text: part };
+            if ("bold" in part) return { type: "text", text: part.bold, marks: [{ type: "bold" }] };
+            const person = find(part.mention)!;
+            return { type: "mention", attrs: { id: person.id, label: person.name } };
+          }),
+        ),
+      );
+      await addComment(tx, author, found.id, { body });
+      added = true;
+    }
+    return added;
   });
 }
 

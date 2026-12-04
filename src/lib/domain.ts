@@ -1,6 +1,7 @@
 // Allowed values shared by the database schema, validation and screens.
 // Keep this file free of server imports so the browser can use it.
 import type { ProposalAlert } from "./agent";
+import type { CommentDoc } from "./comment-doc";
 import type { ConcernAlert } from "./health";
 import type { PackagePlanDto } from "./intake-types";
 import type { Department, StaffRole } from "./roles";
@@ -582,6 +583,27 @@ export type TaskBoardDto = {
 /** Something recorded about a card. */
 export type ActivityDto = { id: string; at: string; who: string; summary: string };
 
+export type CommentDto = {
+  id: string;
+  at: string;
+  authorName: string;
+  body: CommentDoc;
+  canDelete: boolean;
+};
+
+/** Someone called on me in a comment. */
+export type MentionDto = {
+  commentId: string;
+  taskId: string;
+  projectId: string;
+  taskTitle: string;
+  bookTitle: string;
+  authorName: string;
+  /** The day it was written, in the business time zone. */
+  day: string;
+  excerpt: string;
+};
+
 export type CardPageDto = {
   task: TaskDto;
   project: { id: string; bookTitle: string };
@@ -589,6 +611,10 @@ export type CardPageDto = {
   deliverable: CardDeliverableDto | null;
   /** Newest first. */
   activity: ActivityDto[];
+  /** Oldest first. */
+  comments: CommentDto[];
+  /** Who else may read this card, and so may be mentioned on it. */
+  mentionable: PersonRef[];
   options: CardOptionsDto;
   timeZone: string;
 };
@@ -644,6 +670,8 @@ export type MyWorkDto = {
   tasks: MyTaskDto[];
   /** For someone limited to task work: the projects they are on. */
   boards: MyBoardDto[];
+  /** Comments that call on me and that I have not set aside, newest first. */
+  mentions: MentionDto[];
   today: string;
 };
 

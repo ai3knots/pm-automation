@@ -14,6 +14,7 @@ import { managesAccounts } from "../lib/roles";
 import { moveRefusal } from "../lib/task-board";
 import { listProposalAlerts } from "./agent/proposals";
 import { listMyBoards } from "./card-views";
+import { listMyMentions } from "./comments";
 import { blockers, listDeliverables } from "./deliverables";
 import { listConcernAlerts } from "./health";
 import { listProjects } from "./projects";
@@ -56,6 +57,7 @@ async function getTaskWork(db: Db, staff: StaffDto, now: Date): Promise<MyWorkDt
     projects: [],
     tasks: await myCards(db, staff, now),
     boards: await listMyBoards(db, staff),
+    mentions: await listMyMentions(db, staff),
     today: dateIn(businessTimeZone(), now),
   };
 }
@@ -134,6 +136,7 @@ export async function getMyWork(db: Db, staff: StaffDto, now = new Date()): Prom
       .sort(compareWork),
     tasks: myTasks,
     boards: [],
+    mentions: await listMyMentions(db, staff),
     today,
   };
 }

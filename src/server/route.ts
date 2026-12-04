@@ -15,6 +15,8 @@ type Context = {
   params: Record<string, string>;
   query: URLSearchParams;
   body: () => Promise<unknown>;
+  /** For what is not JSON, such as an uploaded file. */
+  request: Request;
 };
 
 function isSameOrigin(request: Request) {
@@ -46,11 +48,14 @@ export function route(
         staff,
         params: await context.params,
         query: new URL(request.url).searchParams,
+        request,
         body: () =>
           request.json().catch(() => {
             throw new AppError(400, "The request body must be JSON");
           }),
       });
+      // A handler that answers with something other than JSON, such as a file, builds it itself.
+      if (result instanceof Response) return result;
       return Response.json(result, { status: request.method === "POST" ? 201 : 200 });
     } catch (error) {
       if (error instanceof AppError) {

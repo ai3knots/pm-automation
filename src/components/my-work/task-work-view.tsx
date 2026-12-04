@@ -14,6 +14,8 @@ import { api } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
 import type { MyWorkDto } from "@/lib/domain";
 
+import { Mentions } from "./mentions";
+
 /** My work for someone limited to task work: their cards, and the boards they are on. */
 export function TaskWorkView({ initialWork }: { initialWork: MyWorkDto }) {
   const { data, error } = useQuery({
@@ -26,6 +28,7 @@ export function TaskWorkView({ initialWork }: { initialWork: MyWorkDto }) {
     <div className="flex max-w-3xl flex-col gap-6">
       <PageHeader title="My work" description={`Today is ${formatDate(data.today)}.`} />
       <FormError error={error} />
+      <Mentions mentions={data.mentions} />
       <Section title="My tasks">
         {data.tasks.length === 0 ? (
           <p className="text-muted-foreground">You have no open tasks.</p>

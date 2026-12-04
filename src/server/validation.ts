@@ -280,6 +280,9 @@ export const taskUpdate = z
     removeMemberIds: people,
   });
 
+// What the comment holds is checked part by part by readCommentDoc.
+export const commentCreate = z.strictObject({ body: z.unknown() });
+
 export const interactionCreate = z.strictObject({
   kind: z.enum(LOGGABLE_KINDS, "Choose a kind"),
   occurredAt: pastTime.optional(),

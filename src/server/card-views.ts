@@ -30,8 +30,9 @@ import {
 import { departmentsLedBy } from "../lib/roles";
 import { CLOSED_STAGES } from "../lib/task-board";
 import { AppError } from "./errors";
+import { listComments } from "./comments";
 import { requireProjectView } from "./project-access";
-import { getCardOptions, listProjectTasks, readableBy, selectTasks } from "./tasks";
+import { getCardOptions, listProjectTasks, readableBy, readersOf, requireCard, selectTasks } from "./tasks";
 import { businessTimeZone } from "./time-zone";
 import { isOverdue } from "./urgency";
 import { parseId } from "./validation";
@@ -179,11 +180,14 @@ export async function getCardPage(
   const related = task.deliverableId
     ? await cardDeliverables(db, and(eq(deliverables.id, task.deliverableId)), now)
     : [];
+  const readers = await readersOf(db, await requireCard(db, actor, task.id));
   return {
     task,
     project: { id: task.projectId, bookTitle: task.bookTitle },
     deliverable: related[0] ?? null,
     activity: await activityOf(db, task.id),
+    comments: await listComments(db, actor, task.id),
+    mentionable: readers.filter((person) => person.id !== actor.id),
     options: await getCardOptions(db, actor, task.projectId),
     timeZone: businessTimeZone(),
   };

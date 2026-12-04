@@ -32,6 +32,7 @@ import {
   type TranscriptLine,
 } from "../lib/agent";
 import { PLAN_CATEGORIES, PLAN_CODES, PURCHASE_STATUSES } from "../lib/catalog";
+import type { CommentDoc } from "../lib/comment-doc";
 import { TASK_PRIORITIES, TASK_STAGES } from "../lib/task-board";
 import {
   CHECKPOINTS,
@@ -509,6 +510,44 @@ export const taskMembers = pgTable(
   (t) => [
     primaryKey({ columns: [t.taskId, t.staffId] }),
     index("task_members_staff_idx").on(t.staffId),
+  ],
+);
+
+/**
+ * What staff say to each other on a card. Internal, and not history: unlike the
+ * timeline, a comment can be deleted, so a mistake in one can be removed.
+ */
+export const comments = pgTable(
+  "comments",
+  {
+    id: id(),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "restrict" }),
+    authorId: uuid("author_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "restrict" }),
+    body: jsonb("body").$type<CommentDoc>().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("comments_task_idx").on(t.taskId)],
+);
+
+/** Who a comment calls on, until they set it aside. */
+export const commentMentions = pgTable(
+  "comment_mentions",
+  {
+    commentId: uuid("comment_id")
+      .notNull()
+      .references(() => comments.id, { onDelete: "cascade" }),
+    staffId: uuid("staff_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "restrict" }),
+    dismissedAt: timestamp("dismissed_at", { withTimezone: true }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.commentId, t.staffId] }),
+    index("comment_mentions_staff_idx").on(t.staffId),
   ],
 );
 

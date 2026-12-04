@@ -154,6 +154,45 @@ export async function listProjectTasks(db: Db, actor: StaffDto, projectId: strin
   return found.sort(compareCards);
 }
 
+/** A card this person may read, as it is stored. To anyone else it does not exist. */
+export async function requireCard(db: Db, actor: StaffDto, taskId: string) {
+  const [card] = await db
+    .select()
+    .from(tasks)
+    .where(and(eq(tasks.id, parseId(taskId)), readableBy(db, actor)));
+  if (!card) throw new AppError(404, "Task not found");
+  return card;
+}
+
+/** Everyone who may read this card, which is who may be called on in a comment on it. */
+export async function readersOf(db: Db, card: typeof tasks.$inferSelect): Promise<PersonRef[]> {
+  const staff = await db
+    .select({ id: staffUsers.id, name: staffUsers.name, role: staffUsers.role })
+    .from(staffUsers)
+    .where(eq(staffUsers.isActive, true))
+    .orderBy(asc(staffUsers.name), asc(staffUsers.id));
+  const onProject = new Set(
+    (
+      await db
+        .select({ staffId: projectMembers.staffId })
+        .from(projectMembers)
+        .where(eq(projectMembers.projectId, card.projectId))
+    ).map((m) => m.staffId),
+  );
+  const onCard = new Set([
+    card.assigneeId,
+    ...((await membersOf(db, [card.id])).get(card.id) ?? []).map((m) => m.id),
+  ]);
+  return staff
+    .filter(
+      (s) =>
+        managesAccounts(s.role) ||
+        // The same rule as readableBy, asked about someone else.
+        (onProject.has(s.id) && (card.agentSessionId === null || onCard.has(s.id))),
+    )
+    .map(({ id, name }) => ({ id, name }));
+}
+
 const unfinished = notInArray(tasks.stage, [...CLOSED_STAGES]);
 
 /** Unfinished cards this person owns or is a member of. */

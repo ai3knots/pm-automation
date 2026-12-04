@@ -33,11 +33,14 @@ describe("API routes", () => {
 
   it("open only these beyond account management", () => {
     const opened = routes.filter(({ source }) => /\baccess:/.test(source)).map(({ path }) => path);
-    // The last three check, project by project and card by card, who may see and do what.
+    // All but My work check, project by project and card by card, who may see and do what.
     expect(opened).toEqual([
+      "comments/[id]/route.ts",
+      "mentions/[id]/route.ts",
       "my-work/route.ts",
       "projects/[id]/board/route.ts",
       "projects/[id]/tasks/route.ts",
+      "tasks/[id]/comments/route.ts",
       "tasks/[id]/route.ts",
     ]);
   });

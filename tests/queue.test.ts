@@ -15,6 +15,7 @@ const empty: MyWorkDto = {
   projects: [],
   tasks: [],
   boards: [],
+  mentions: [],
   today,
 };
 

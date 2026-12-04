@@ -5,6 +5,7 @@ import { CircleCheck, Pencil, Plus } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
+import { CommentsSection } from "@/components/comments/comments-section";
 import { DueDate } from "@/components/due-date";
 import { FormDialog } from "@/components/form-dialog";
 import { FormError, SelectField } from "@/components/form-fields";
@@ -271,6 +272,7 @@ export function CardView({
               </div>
             </Section>
           )}
+          <CommentsSection card={data} />
           <Section title="Details">
             <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-3">
               <Fact term="Owner">{task.ownerName}</Fact>
