@@ -538,6 +538,71 @@ export type CardOptionsDto = {
   deliverables: { id: string; title: string }[];
 };
 
+/**
+ * A project as someone limited to task work sees it. Built field by field: never
+ * the budget, prices, the client's contact details, concerns, health, briefs, the
+ * handoff or the timeline.
+ */
+export type TaskProjectDto = {
+  id: string;
+  bookTitle: string;
+  icon: ProjectIcon;
+  color: ProjectColor;
+  description: string | null;
+  tags: string[];
+  startDate: string | null;
+  endDate: string | null;
+  estimatedHours: number | null;
+  stage: ProjectStage;
+  state: ProjectState;
+  pmName: string | null;
+  /** The primary account manager first. */
+  amNames: string[];
+  deliverables: CardDeliverableDto[];
+};
+
+/** A deliverable as a board or card names it: what it is, how far it is, when it is due. */
+export type CardDeliverableDto = {
+  id: string;
+  title: string;
+  status: DeliverableStatus;
+  dueDate: string | null;
+  overdue: boolean;
+  archived: boolean;
+};
+
+export type TaskBoardDto = {
+  project: TaskProjectDto;
+  tasks: TaskDto[];
+  /** Everyone who owns or is on one of these cards, with their departments, for filtering. */
+  people: (PersonRef & { departments: Department[] })[];
+  options: CardOptionsDto;
+};
+
+/** Something recorded about a card. */
+export type ActivityDto = { id: string; at: string; who: string; summary: string };
+
+export type CardPageDto = {
+  task: TaskDto;
+  project: { id: string; bookTitle: string };
+  /** The related deliverable as it really stands. */
+  deliverable: CardDeliverableDto | null;
+  /** Newest first. */
+  activity: ActivityDto[];
+  options: CardOptionsDto;
+  timeZone: string;
+};
+
+/** A project whose board someone limited to task work is on. */
+export type MyBoardDto = {
+  id: string;
+  bookTitle: string;
+  icon: ProjectIcon;
+  color: ProjectColor;
+  state: ProjectState;
+  openCards: number;
+};
+
 export type WorkProjectDto = {
   project: ProjectDto;
   bottleneck: StaffDeliverableDto | null;
@@ -577,6 +642,8 @@ export type MyWorkDto = {
   projects: WorkProjectDto[];
   /** Unfinished cards I own or am a member of, most urgent first. */
   tasks: MyTaskDto[];
+  /** For someone limited to task work: the projects they are on. */
+  boards: MyBoardDto[];
   today: string;
 };
 

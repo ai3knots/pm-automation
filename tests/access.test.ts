@@ -33,7 +33,13 @@ describe("API routes", () => {
 
   it("open only these beyond account management", () => {
     const opened = routes.filter(({ source }) => /\baccess:/.test(source)).map(({ path }) => path);
-    expect(opened).toEqual(["my-work/route.ts"]);
+    // The last three check, project by project and card by card, who may see and do what.
+    expect(opened).toEqual([
+      "my-work/route.ts",
+      "projects/[id]/board/route.ts",
+      "projects/[id]/tasks/route.ts",
+      "tasks/[id]/route.ts",
+    ]);
   });
 });
 
@@ -49,7 +55,12 @@ describe("signed-in pages", () => {
   it("open only these beyond account management", () => {
     const asking = (what: string) =>
       pages.filter(({ source }) => source.includes(`requireStaff("${what}")`)).map((p) => p.path);
-    expect(asking("anyone")).toEqual(["account/page.tsx", "my-work/page.tsx"]);
+    expect(asking("anyone")).toEqual([
+      "account/page.tsx",
+      "my-work/page.tsx",
+      "projects/[id]/tasks/[taskId]/page.tsx",
+      "projects/[id]/tasks/page.tsx",
+    ]);
     expect(asking("admin")).toEqual(["staff/page.tsx"]);
   });
 });

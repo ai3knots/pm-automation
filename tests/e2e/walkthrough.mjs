@@ -1326,6 +1326,87 @@ try {
   });
   check("public sign-up is off", !signup.ok(), signup.status());
 
+  // Task cards: a project's board and a card's own page.
+  const walkBoard = `/projects/${walkId}/tasks`;
+  await context.request.patch(`${base}/api/projects/${walkId}`, {
+    headers: { origin: base },
+    data: { budgetCents: 98765400, description: "Anyone on the project may read this." },
+  });
+  await page.goto(`${base}/projects/${walkId}`);
+  await page.getByRole("navigation", { name: "Project" }).getByRole("link", { name: "Tasks" }).click();
+  await page.waitForURL(`**${walkBoard}`);
+  const cardBoard = page.getByRole("region", { name: "Cards by stage" });
+  const stageColumn = (name) => cardBoard.getByRole("region", { name, exact: true });
+  await stageColumn("Waiting for Feedback").waitFor();
+  const columns = await cardBoard.getByRole("heading", { level: 3 }).allInnerTexts();
+  check("the board has the seven stages in order",
+    columns.join("|") === "To Do|In Progress|QA / Review Internal|Waiting for Feedback|Completed|On Hold|Cancelled",
+    columns.join("|"));
+
+  const offeredHere = await (await context.request.get(`${base}/api/projects/${walkId}/card-options`)).json();
+  await page.getByRole("button", { name: "Add a task" }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Task name *").fill("Typeset chapter one");
+  await dialog.getByLabel("Description").fill("Use the six by nine template.");
+  await dialog.getByLabel("Estimated hours *").fill("4");
+  await choose(dialog, "Priority *", "Urgent");
+  await dialog.getByRole("checkbox", { name: "Eli Editor" }).click();
+  await choose(dialog, "Related deliverable", offeredHere.deliverables[0].title);
+  await dialog.getByRole("button", { name: "Add task" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  const typeset = stageColumn("To Do").getByRole("listitem", { name: "Typeset chapter one" });
+  await typeset.waitFor();
+  check("a card added on the board starts in To Do", true);
+
+  await choose(page, "With priority", "Low");
+  await typeset.waitFor({ state: "hidden" });
+  check("the board can be filtered by priority, kept in the address",
+    page.url().includes("priority=low"));
+  await choose(page, "With priority", "Any priority");
+  const chase = cardBoard.getByRole("listitem", { name: "Chase the designer" });
+  await chase.waitFor();
+  await choose(page, "Department", "Writing");
+  await chase.waitFor({ state: "hidden" });
+  check("the board can be filtered by department", await typeset.isVisible());
+  await choose(page, "Department", "Any department");
+
+  await saving(async () => {
+    await typeset.getByRole("button", { name: "Move Typeset chapter one to…" }).click();
+    await page.getByRole("menuitem", { name: /^In Progress/ }).click();
+  });
+  await stageColumn("In Progress").getByRole("listitem", { name: "Typeset chapter one" }).waitFor();
+  check("a card can be moved to another stage", true);
+  await page.screenshot({ path: `${shots}/task-board.png`, fullPage: true });
+
+  const deliverablesNow = async () =>
+    (await context.request.get(`${base}/api/projects/${walkId}/deliverables`)).text();
+  const untouched = await deliverablesNow();
+  await cardBoard.getByRole("link", { name: "Typeset chapter one" }).click();
+  await page.waitForURL(`**${walkBoard}/*`);
+  const cardUrl = new URL(page.url()).pathname;
+  await page.getByRole("heading", { level: 1, name: "Typeset chapter one" }).waitFor();
+  const about = page.getByRole("region", { name: "Related deliverable" });
+  check("a card says its deliverable has a status of its own",
+    (await about.innerText()).includes("not the client’s approval"));
+  await saving(() => page.getByRole("button", { name: "Mark complete" }).click());
+  await page.getByRole("button", { name: "Completed", exact: true }).waitFor();
+  check("completing a card leaves every deliverable as it was", (await deliverablesNow()) === untouched);
+  await saving(() => page.getByRole("button", { name: "Completed", exact: true }).click());
+  await page.getByRole("button", { name: "Mark complete" }).waitFor();
+  await saving(() => choose(page, "Priority", "High"));
+  const activity = page.getByRole("region", { name: "Activity" });
+  await activity.getByText(/Priority changed from Urgent to High/).waitFor();
+  await page.getByRole("button", { name: "Add or remove members" }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.getByRole("checkbox", { name: "Wren Head" }).click();
+  await dialog.getByRole("button", { name: "Save members" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await activity.getByText(/Members added: Wren Head/).waitFor();
+  check("a card keeps its own activity, with earlier entries a click away", true);
+  await activity.getByRole("button", { name: /^View more/ }).click();
+  await activity.getByText(/Task added for Nadia PM/).waitFor();
+  await page.screenshot({ path: `${shots}/card.png`, fullPage: true });
+
   // Someone limited to task work: their own page, and nothing else.
   await context.clearCookies();
   await page.waitForTimeout(11000);
@@ -1350,8 +1431,41 @@ try {
   const sneak = await context.request.post(`${base}/api/projects/${boardBook.id}/tasks`, {
     headers: { origin: base }, data: { title: "Sneaked in", estimatedHours: 1, priority: "low" },
   });
-  check("an employee cannot add a task", sneak.status() === 403, sneak.status());
+  check("a project an employee is not on does not exist for adding cards", sneak.status() === 404, sneak.status());
   check("an employee still has My work", (await context.request.get(`${base}/api/my-work`)).status() === 200);
+
+  // ...and the boards of the projects they have been brought onto.
+  await page.goto(`${base}/my-work`);
+  await page.getByRole("region", { name: "My projects" }).getByRole("link", { name: "Walkthrough Book" }).click();
+  await page.waitForURL(`**${walkBoard}`);
+  await cardBoard.getByRole("listitem", { name: "Typeset chapter one" }).waitFor();
+  await page.getByRole("region", { name: "About this project" }).getByText("Anyone on the project may read this.").waitFor();
+  check("an employee sees the board of a project they are on",
+    (await page.getByRole("navigation", { name: "Project" }).count()) === 0 &&
+    (await page.getByRole("button", { name: "Add a task" }).count()) === 0);
+  let given = "";
+  for (const path of [walkBoard, cardUrl, `/api/projects/${walkId}/board`, `/api/tasks/${cardUrl.split("/").pop()}`]) {
+    given += await (await context.request.get(base + path)).text();
+  }
+  const withheld = ["Walkthrough Client", "walk@example.com", "98765400", "987,654", "Secret internal remark", "PRIVATE"]
+    .filter((secret) => given.includes(secret));
+  check("the board and card give them nothing about the client, money, notes or the timeline",
+    given.includes("Typeset chapter one") && withheld.length === 0, withheld.join());
+
+  await cardBoard.getByRole("link", { name: "Typeset chapter one" }).click();
+  await page.getByRole("heading", { level: 1, name: "Typeset chapter one" }).waitFor();
+  check("a member can move a card but not complete or rewrite it",
+    (await page.getByRole("button", { name: "Mark complete" }).count()) === 0 &&
+    (await page.getByRole("button", { name: "Edit", exact: true }).count()) === 0);
+  await saving(() => choose(page, "Stage", "QA / Review Internal"));
+  await page.getByRole("region", { name: "Activity" }).getByText(/to QA \/ Review Internal/).waitFor();
+  check("their move is recorded on the card", true);
+  const uninvited = await context.request.post(`${base}/api/projects/${walkId}/tasks`, {
+    headers: { origin: base }, data: { title: "Sneaked in", estimatedHours: 1, priority: "low" },
+  });
+  check("an employee cannot add a card even to a project they are on", uninvited.status() === 403, uninvited.status());
+  const other = await context.request.get(`${base}/api/projects/${boardBook.id}/board`);
+  check("another project’s board does not exist for them", other.status() === 404, other.status());
 
   await context.clearCookies();
   const statuses = [];

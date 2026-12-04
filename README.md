@@ -69,7 +69,7 @@ The folder is on the same disk as the project, so copy it to another drive or ma
 |---|---|
 | CEO, VP, IT (admins) | Everything, including staff accounts and the agent switches |
 | Project Manager - (Sales), Upsale Head, Upseller | See and edit all clients and projects |
-| All other roles | See only their own tasks on My work (task boards are being built) |
+| All other roles | See My work, and the boards and cards of projects they are on. On those, only the book’s title, picture, description, tags, dates, estimated hours, stage, state, PM and AM names, and deliverable names with status and due date. Never money, client details, health, briefs, handoff, the timeline or agent screens |
 
 - A project’s PM may be a Project Manager - (Sales), the CEO or the VP; its AM any of those or an Upsale Head or Upseller.
 - A project has one primary AM, whom voice agents introduce and who approves complimentary work, and may have more. All of them have the project in their work and may decide voice agent suggestions.
@@ -80,6 +80,7 @@ The folder is on the same disk as the project, so copy it to another drive or ma
 
 - A card is internal work, separate from deliverables. It may name a related deliverable, and nothing done to a card changes that deliverable: completing one is never the client’s approval.
 - Who may add, edit, move and share cards is decided in `src/lib/task-board.ts`; the server and the screens use the same rules.
+- Each project has a board (`/projects/[id]/tasks`) and each card a page of its own with its activity. `src/server/card-views.ts` builds what those pages are sent, field by field: add a field there only after deciding that everyone on a project may read it.
 - Being given a card or a deliverable puts someone on that project. There is no screen yet for taking someone off one.
 - Cards are cancelled, never deleted. Adding one and every change to it are entries on the project timeline linked to the card. A description’s text is not copied there, so a mistake in it can be removed.
 - A card a voice agent makes may quote the client, so outside account management only its owner and members see it.

@@ -13,6 +13,7 @@ import {
 import { managesAccounts } from "../lib/roles";
 import { moveRefusal } from "../lib/task-board";
 import { listProposalAlerts } from "./agent/proposals";
+import { listMyBoards } from "./card-views";
 import { blockers, listDeliverables } from "./deliverables";
 import { listConcernAlerts } from "./health";
 import { listProjects } from "./projects";
@@ -41,8 +42,9 @@ async function myCards(db: Db, staff: StaffDto, now: Date): Promise<MyTaskDto[]>
 }
 
 /**
- * For someone limited to task work: their own cards and nothing else. Projects,
- * deliverable notes, concerns and prices are never gathered, so cannot be sent.
+ * For someone limited to task work: their own cards, the names of the projects
+ * they are on, and nothing else. Deliverable notes, concerns and prices are never
+ * gathered, so cannot be sent.
  */
 async function getTaskWork(db: Db, staff: StaffDto, now: Date): Promise<MyWorkDto> {
   return {
@@ -53,6 +55,7 @@ async function getTaskWork(db: Db, staff: StaffDto, now: Date): Promise<MyWorkDt
     attention: [],
     projects: [],
     tasks: await myCards(db, staff, now),
+    boards: await listMyBoards(db, staff),
     today: dateIn(businessTimeZone(), now),
   };
 }
@@ -130,6 +133,7 @@ export async function getMyWork(db: Db, staff: StaffDto, now = new Date()): Prom
       })
       .sort(compareWork),
     tasks: myTasks,
+    boards: [],
     today,
   };
 }

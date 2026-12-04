@@ -1,6 +1,7 @@
 "use client";
 
 import { Plus } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 
 import { DueDate } from "@/components/due-date";
@@ -33,15 +34,20 @@ export function TasksSection({
       title="Tasks"
       description="Internal. Never part of what a client hears."
       actions={
-        <Button
-          variant="outline"
-          size="sm"
-          aria-expanded={adding}
-          onClick={() => setAdding((was) => !was)}
-        >
-          {!adding && <Plus data-icon="inline-start" aria-hidden="true" />}
-          {adding ? "Close" : "Add a task"}
-        </Button>
+        <>
+          <Button asChild variant="ghost" size="sm">
+            <Link href={`/projects/${projectId}/tasks`}>Open the board</Link>
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            aria-expanded={adding}
+            onClick={() => setAdding((was) => !was)}
+          >
+            {!adding && <Plus data-icon="inline-start" aria-hidden="true" />}
+            {adding ? "Close" : "Add a task"}
+          </Button>
+        </>
       }
     >
       {/* Hidden rather than removed, so closing it keeps what was typed. */}
@@ -55,7 +61,12 @@ export function TasksSection({
           {open.map((task) => (
             <li key={task.id} className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0">
               <div className="flex flex-col gap-0.5">
-                <span className="font-semibold wrap-anywhere">{task.title}</span>
+                <Link
+                  href={`/projects/${projectId}/tasks/${task.id}`}
+                  className="font-semibold wrap-anywhere hover:underline"
+                >
+                  {task.title}
+                </Link>
                 <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
                   <span>{task.ownerName}</span>
                   <DueDate date={task.dueDate} overdue={task.overdue} />

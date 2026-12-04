@@ -14,6 +14,7 @@ const empty: MyWorkDto = {
   overAllowance: [],
   projects: [],
   tasks: [],
+  boards: [],
   today,
 };
 

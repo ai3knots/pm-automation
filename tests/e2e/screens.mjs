@@ -185,6 +185,36 @@ try {
   await opened("new-staff", "/staff", () => press("New staff member"));
   await opened("edit-staff", "/staff", () => page.getByRole("button", { name: /^Edit / }).first().click());
   await opened("deactivate", "/staff", () => page.getByRole("button", { name: /^Deactivate / }).first().click());
+
+  const card = await post(`/projects/${book.id}/tasks`, {
+    title: long,
+    description: long,
+    estimatedHours: 2.5,
+    priority: "urgent",
+    dueDate: "2020-01-01",
+    deliverableId: toReview.id,
+  });
+  await capture(["task-board", `${project}/tasks`]);
+  await capture(["task-card", `${project}/tasks/${card.id}`]);
+  await opened("add-card", `${project}/tasks`, () => press("Add a task"));
+  await opened("edit-card", `${project}/tasks/${card.id}`, () => press("Edit"));
+  await opened("card-members", `${project}/tasks/${card.id}`, () =>
+    page.getByRole("button", { name: "Add or remove members" }).click());
+
+  // What someone limited to task work sees.
+  await context.clearCookies();
+  await page.setViewportSize(sizes.desktop);
+  await visit("/login");
+  await page.getByLabel("Email").fill("editor@example.com");
+  await page.getByLabel("Password").fill("temporary-editor-pass");
+  await page.waitForTimeout(11000);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.waitForURL("**/my-work");
+  const work = await list("/my-work");
+  const theirs = `/projects/${work.boards[0].id}/tasks`;
+  await capture(["task-only-my-work", "/my-work"]);
+  await capture(["task-only-board", theirs]);
+  await capture(["task-only-card", `${theirs}/${work.tasks[0].id}`]);
 } finally {
   await browser.close();
 }

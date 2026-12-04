@@ -1,0 +1,210 @@
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import { Plus } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+
+import { TaskKanban } from "@/components/board/lazy";
+import { DueDate } from "@/components/due-date";
+import { FormDialog } from "@/components/form-dialog";
+import { CheckField, FormError, SelectField } from "@/components/form-fields";
+import { PageHeader } from "@/components/layout/page-header";
+import { Section } from "@/components/layout/section";
+import { ProjectHeading } from "@/components/projects/project-heading";
+import { ProjectMark } from "@/components/projects/project-mark";
+import { DeliverableStatusBadge, ProjectStateBadge } from "@/components/status";
+import { Badge } from "@/components/ui/badge";
+import { setAddress } from "@/lib/address";
+import { api } from "@/lib/api";
+import { formatDate } from "@/lib/dates";
+import {
+  type ProjectDto,
+  STAGE_LABELS,
+  STATE_LABELS,
+  type TaskBoardDto,
+  type TaskProjectDto,
+} from "@/lib/domain";
+import { DEPARTMENT_LABELS, DEPARTMENTS, type StaffRole } from "@/lib/roles";
+import { TASK_PRIORITIES, TASK_PRIORITY_LABELS } from "@/lib/task-board";
+
+import { TaskForm } from "./task-form";
+
+/** What anyone on the project may know about it. Holds no money, client or health details. */
+function AboutProject({ project }: { project: TaskProjectDto }) {
+  const date = (value: string | null) => (value ? formatDate(value) : "Not set");
+  const facts = [
+    ["State", STATE_LABELS[project.state]],
+    ["Stage", STAGE_LABELS[project.stage]],
+    ["Project Manager", project.pmName ?? "Not assigned"],
+    [
+      project.amNames.length > 1 ? "Account Managers" : "Account Manager",
+      project.amNames.join(", ") || "Not assigned",
+    ],
+    ["Start date", date(project.startDate)],
+    ["End date", date(project.endDate)],
+    ["Estimated hours", project.estimatedHours === null ? "Not set" : String(project.estimatedHours)],
+  ];
+  return (
+    <Section title="About this project">
+      {project.description && (
+        <p className="max-w-3xl wrap-anywhere whitespace-pre-wrap">{project.description}</p>
+      )}
+      {project.tags.length > 0 && (
+        <ul aria-label="Tags" className="flex flex-wrap gap-1.5">
+          {project.tags.map((tag) => (
+            <li key={tag}>
+              <Badge variant="secondary">{tag}</Badge>
+            </li>
+          ))}
+        </ul>
+      )}
+      <dl className="grid grid-cols-2 gap-x-10 gap-y-3 text-sm sm:flex sm:flex-wrap">
+        {facts.map(([term, value]) => (
+          <div key={term} className="min-w-0">
+            <dt className="text-muted-foreground">{term}</dt>
+            <dd className="wrap-anywhere">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {project.deliverables.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <h3 className="font-heading font-semibold">Deliverables</h3>
+          <ul className="max-w-3xl divide-y text-sm">
+            {project.deliverables.map((d) => (
+              <li key={d.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2">
+                <span className="wrap-anywhere">{d.title}</span>
+                <span className="flex flex-wrap items-center gap-3">
+                  <DeliverableStatusBadge status={d.status} />
+                  <DueDate date={d.dueDate} overdue={d.overdue} />
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </Section>
+  );
+}
+
+export function TaskBoardView({
+  viewer,
+  record,
+  initialBoard,
+}: {
+  viewer: { id: string; role: StaffRole };
+  /** The whole project, given to account management only. */
+  record: ProjectDto | null;
+  initialBoard: TaskBoardDto;
+}) {
+  const { id } = initialBoard.project;
+  const queryKey = ["projects", id, "board"];
+  const { data, error } = useQuery({
+    queryKey,
+    queryFn: () => api<TaskBoardDto>(`/projects/${id}/board`),
+    initialData: initialBoard,
+  });
+  const { project, tasks, people, options } = data;
+
+  // The filters live in the address, so a filtered board survives reload and Back.
+  const params = useSearchParams();
+  const filters = {
+    mine: params.get("mine") ?? "",
+    owner: params.get("owner") ?? "",
+    department: params.get("department") ?? "",
+    priority: params.get("priority") ?? "",
+  };
+  const field = (name: keyof typeof filters) => ({
+    value: filters[name],
+    onChange: (value: string) => setAddress({ [name]: value }),
+  });
+
+  const involved = (task: (typeof tasks)[number]) => [task.ownerId, ...task.members.map((m) => m.id)];
+  const inDepartment = new Set(
+    people
+      .filter((p) => (p.departments as string[]).includes(filters.department))
+      .map((p) => p.id),
+  );
+  const shown = tasks.filter(
+    (task) =>
+      (!filters.mine || involved(task).includes(viewer.id)) &&
+      (!filters.owner || task.ownerId === filters.owner) &&
+      (!filters.department || involved(task).some((person) => inDepartment.has(person))) &&
+      (!filters.priority || task.priority === filters.priority),
+  );
+  const owners = new Map(tasks.map((task) => [task.ownerId, task.ownerName]));
+
+  const add = options.canCreate && (
+    <FormDialog
+      title="Add a task"
+      icon={<Plus data-icon="inline-start" aria-hidden="true" />}
+      side
+    >
+      {(close) => (
+        <TaskForm projectId={id} selfId={viewer.id} options={options} onSaved={close} />
+      )}
+    </FormDialog>
+  );
+
+  return (
+    <div data-wide className="flex min-w-0 flex-col gap-5">
+      {record ? (
+        <ProjectHeading project={record} actions={add} />
+      ) : (
+        <PageHeader
+          crumbs={[{ label: "My work", href: "/my-work" }, { label: project.bookTitle }]}
+          title={project.bookTitle}
+          mark={<ProjectMark icon={project.icon} color={project.color} />}
+          badges={project.state !== "active" && <ProjectStateBadge state={project.state} />}
+          actions={add}
+        />
+      )}
+      <FormError error={error} />
+      <h2 className="sr-only">Board</h2>
+      <p className="text-sm text-muted-foreground">
+        Internal. Moving a card never changes a deliverable or counts as the client’s approval.
+      </p>
+      <div className="grid grid-cols-2 items-end gap-3 sm:flex sm:flex-wrap">
+        <div className="col-span-2 pb-2 sm:w-fit">
+          <CheckField
+            label="Only my cards"
+            checked={filters.mine === "1"}
+            onChange={(checked) => setAddress({ mine: checked ? "1" : "" })}
+          />
+        </div>
+        <div className="sm:w-52">
+          <SelectField
+            label="Owned by"
+            noneLabel="Anyone"
+            options={[...owners]
+              .map(([value, label]) => ({ value, label }))
+              .toSorted((a, b) => a.label.localeCompare(b.label))}
+            {...field("owner")}
+          />
+        </div>
+        <div className="sm:w-52">
+          <SelectField
+            label="Department"
+            noneLabel="Any department"
+            options={DEPARTMENTS.map((value) => ({ value, label: DEPARTMENT_LABELS[value] }))}
+            {...field("department")}
+          />
+        </div>
+        <div className="col-span-2 sm:w-52">
+          <SelectField
+            label="With priority"
+            noneLabel="Any priority"
+            options={TASK_PRIORITIES.map((value) => ({ value, label: TASK_PRIORITY_LABELS[value] }))}
+            {...field("priority")}
+          />
+        </div>
+      </div>
+      {shown.length < tasks.length && (
+        <p role="status" className="text-sm text-muted-foreground">
+          Showing {shown.length} of {tasks.length} cards.
+        </p>
+      )}
+      <TaskKanban viewer={viewer} queryKey={queryKey} cards={shown} />
+      {!record && <AboutProject project={project} />}
+    </div>
+  );
+}

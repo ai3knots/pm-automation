@@ -1,6 +1,7 @@
 "use client";
 
 import { Plus } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 
 import { FormDialog } from "@/components/form-dialog";
@@ -67,6 +68,15 @@ export function TimelineSection({
                 </Badge>
                 {entry.correctsEntryId && <Badge variant="outline">Correction</Badge>}
                 {entry.correctedById && <Badge variant="outline">Corrected</Badge>}
+                {entry.taskId && (
+                  <Link
+                    href={`/projects/${projectId}/tasks/${entry.taskId}`}
+                    className="text-primary hover:underline"
+                    aria-label={`Open the card for: ${entry.summary}`}
+                  >
+                    Open card
+                  </Link>
+                )}
               </div>
               <div className="flex items-start justify-between gap-3">
                 <p

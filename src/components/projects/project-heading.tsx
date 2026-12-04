@@ -13,6 +13,7 @@ import { ProjectMark } from "./project-mark";
 
 const TABS = [
   ["Overview", ""],
+  ["Tasks", "/tasks"],
   ["Plans", "/plans"],
   ["Briefs & book", "/briefs"],
   ["Handoff", "/handoff"],

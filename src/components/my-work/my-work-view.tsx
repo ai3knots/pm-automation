@@ -56,14 +56,19 @@ function Tasks({ tasks, today, queued }: { tasks: MyTaskDto[]; today: string; qu
         <p className="text-muted-foreground">
           {queued > 0
             ? "Your other open tasks are all under Needs you."
-            : "No open tasks. Add them from a project’s page."}
+            : "No open tasks. Add them from a project’s page or board."}
         </p>
       ) : (
         <ul className="divide-y">
           {tasks.map((task) => (
             <li key={task.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3 first:pt-0 last:pb-0">
               <div className="flex min-w-0 grow basis-64 flex-col gap-0.5">
-                <span className="wrap-anywhere">{task.title}</span>
+                <Link
+                  href={`/projects/${task.projectId}/tasks/${task.id}`}
+                  className="wrap-anywhere hover:underline"
+                >
+                  {task.title}
+                </Link>
                 <span className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
                   <Link href={`/projects/${task.projectId}`} className="hover:underline">
                     {task.bookTitle}
