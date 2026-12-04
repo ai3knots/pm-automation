@@ -591,6 +591,19 @@ export type CommentDto = {
   canDelete: boolean;
 };
 
+export type AttachmentDto = {
+  id: string;
+  /** The comment it was added with, if any. */
+  commentId: string | null;
+  name: string;
+  /** Its extension, such as PDF. */
+  kind: string;
+  sizeBytes: number;
+  at: string;
+  uploadedBy: string;
+  canRemove: boolean;
+};
+
 /** Someone called on me in a comment. */
 export type MentionDto = {
   commentId: string;
@@ -613,6 +626,8 @@ export type CardPageDto = {
   activity: ActivityDto[];
   /** Oldest first. */
   comments: CommentDto[];
+  /** Every file on the card, those added with comments too. Oldest first. */
+  attachments: AttachmentDto[];
   /** Who else may read this card, and so may be mentioned on it. */
   mentionable: PersonRef[];
   options: CardOptionsDto;

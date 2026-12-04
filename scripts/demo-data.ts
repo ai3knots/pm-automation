@@ -4,7 +4,14 @@
 import { eq, inArray } from "drizzle-orm";
 
 import type { Db } from "../src/db/client";
-import { agentProposals, agentSessions, comments, concerns, healthEvents } from "../src/db/schema";
+import {
+  agentProposals,
+  agentSessions,
+  attachments,
+  comments,
+  concerns,
+  healthEvents,
+} from "../src/db/schema";
 import { type InlineNode, textComment } from "../src/lib/comment-doc";
 import { dateIn } from "../src/lib/dates";
 import { COVER_CHECKS, type CoverChecks, type StaffDto } from "../src/lib/domain";
@@ -18,7 +25,9 @@ import { saveBookDetails } from "../src/server/book-details";
 import { fillFromBrief } from "../src/server/brief-fill";
 import { saveBrief } from "../src/server/briefs";
 import { createClient } from "../src/server/clients";
+import { addAttachment } from "../src/server/attachments";
 import { addComment } from "../src/server/comments";
+import { isProjectMember } from "../src/server/project-access";
 import { recordConsent } from "../src/server/consent";
 import {
   createDeliverable,
@@ -949,6 +958,7 @@ async function build(db: Db, you: StaffDto, password: string) {
   await seedDemoBoards(db);
   await seedDemoAgent(db, you);
   await seedDemoComments(db, you);
+  await seedDemoFiles(db);
   // Closed last, so that their history ends with the closing.
   await updatePlan(db, marcus, orbitPlan.id, { status: "completed" });
   await updateProject(db, you, orbit.id, { state: "completed" });
@@ -1353,6 +1363,77 @@ export async function seedDemoComments(db: Db, you: StaffDto) {
         ),
       );
       await addComment(tx, author, found.id, { body });
+      added = true;
+    }
+    return added;
+  });
+}
+
+/** A one-page PDF saying one line, small enough to make up on the spot. */
+function samplePdf(line: string) {
+  const text = `BT /F1 16 Tf 60 760 Td (${line.replace(/[()\\]/g, "")}) Tj ET`;
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+    `<< /Length ${text.length} >>\nstream\n${text}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  let pdf = "%PDF-1.4\n";
+  const offsets = objects.map((body, index) => {
+    const at = pdf.length;
+    pdf += `${index + 1} 0 obj\n${body}\nendobj\n`;
+    return `${String(at).padStart(10, "0")} 00000 n \n`;
+  });
+  const table = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.join("")}`;
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${table}\n%%EOF\n`;
+  return pdf;
+}
+
+/** Which made-up file goes on which card, and whether with that person's comment. */
+const FILES: [book: string, card: string, by: Who, name: string, line: string, onComment: boolean][] = [
+  ["Beneath the Banyan", "Typeset the sample chapter", "felix", "chapter-one-sample.pdf", "Sample chapter, first setting", false],
+  ["Beneath the Banyan", "Typeset the sample chapter", "ivy", "title-spacing-notes.txt", "Two settings: title 24 pt and 48 pt from the top.", false],
+  ["The Clockwork Harbor", "Letter the fold-out map", "felix", "map-lettering-proof.pdf", "Fold-out map, lettering proof", true],
+  ["The Clockwork Harbor", "Letter the fold-out map", "ivy", "street-names.csv", "street,size\nQuay Lane,7pt\nTide Walk,7pt", false],
+  ["Northern Table: A Winter Cookbook", "Set up the retail platform listings", "noah", "listing-descriptions.txt", "Short and long descriptions for the retail listings.", false],
+];
+
+/**
+ * A few made-up files on the demo cards. Separate, so that older demo data can be
+ * given them. Returns false, having done nothing, if there are no demo cards or
+ * departments, or there are files already.
+ */
+export async function seedDemoFiles(db: Db) {
+  return db.transaction(async (tx) => {
+    if ((await tx.select({ id: attachments.id }).from(attachments).limit(1)).length > 0) return false;
+    const staff = await listStaff(tx);
+    const projects = await listProjects(tx);
+
+    let added = false;
+    for (const [book, title, by, name, line, onComment] of FILES) {
+      const email = by in DEMO_TEAM
+        ? DEMO_TEAM[by as keyof typeof DEMO_TEAM].email
+        : DEMO_STAFF[by as keyof typeof DEMO_STAFF].email;
+      const person = staff.find((s) => s.email === email && s.isActive);
+      const project = projects.find((p) => p.bookTitle === book);
+      if (!person || !project) continue;
+      // A department's person may not be on a book that an older demo left them off.
+      if (!(await isProjectMember(tx, project.id, person.id))) continue;
+      const found = (await listProjectTasks(tx, person, project.id)).find((t) => t.title === title);
+      if (!found) continue;
+      const comment = onComment
+        ? (await tx.select().from(comments).where(eq(comments.taskId, found.id))).find(
+            (c) => c.authorId === person.id,
+          )
+        : undefined;
+      const content = name.endsWith(".pdf") ? samplePdf(line) : `${line}\n`;
+      await addAttachment(tx, person, found.id, {
+        name,
+        bytes: new TextEncoder().encode(content),
+        commentId: comment?.id,
+      });
       added = true;
     }
     return added;

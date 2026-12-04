@@ -9,6 +9,8 @@ import { CommentDocError, mentionedIds, nameMentions, plainText, readCommentDoc 
 import { dateIn } from "../lib/dates";
 import type { CommentDto, MentionDto, StaffDto } from "../lib/domain";
 import { managesAccounts } from "../lib/roles";
+import { removeStoredFile } from "./attachment-store";
+import { releaseCommentFiles } from "./attachments";
 import { AppError } from "./errors";
 import { readableBy, readersOf, requireCard } from "./tasks";
 import { businessTimeZone } from "./time-zone";
@@ -70,7 +72,7 @@ export async function addComment(db: Db, actor: StaffDto, taskId: string, input:
 }
 
 export async function deleteComment(db: Db, actor: StaffDto, commentId: string) {
-  return db.transaction(async (tx) => {
+  const { id, files } = await db.transaction(async (tx) => {
     const [comment] = await tx
       .select()
       .from(comments)
@@ -81,9 +83,13 @@ export async function deleteComment(db: Db, actor: StaffDto, commentId: string) 
     if (!canDelete(actor, comment.authorId)) {
       throw new AppError(403, "Only its author or an account manager can delete a comment");
     }
+    const files = await releaseCommentFiles(tx, actor, comment.id);
     await tx.delete(comments).where(eq(comments.id, comment.id));
-    return { id: comment.id };
+    return { id: comment.id, files };
   });
+  // Only once the deletion has been saved, so a refused one loses nothing.
+  await Promise.all(files.map(removeStoredFile));
+  return { id };
 }
 
 /** Comments that call on this person, on cards they can still read. */

@@ -26,6 +26,7 @@ import {
   seedDemoAgent,
   seedDemoBoards,
   seedDemoComments,
+  seedDemoFiles,
   seedDemoHealth,
   seedDemoProjectDetails,
   seedDemoTaskCards,
@@ -93,7 +94,8 @@ async function main() {
           // After the team, whose people the calls' cards are given to.
           const calls = await seedDemoAgent(tx, owner);
           const talk = await seedDemoComments(tx, owner);
-          toppedUp = health || calls || newTeam || details || cards || boards || talk;
+          const files = await seedDemoFiles(tx);
+          toppedUp = health || calls || newTeam || details || cards || boards || talk || files;
         }
         report = await summary(tx, owner);
         if (values["dry-run"]) tx.rollback();

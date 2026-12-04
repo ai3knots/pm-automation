@@ -30,6 +30,7 @@ import {
 import { departmentsLedBy } from "../lib/roles";
 import { CLOSED_STAGES } from "../lib/task-board";
 import { AppError } from "./errors";
+import { listAttachments } from "./attachments";
 import { listComments } from "./comments";
 import { requireProjectView } from "./project-access";
 import { getCardOptions, listProjectTasks, readableBy, readersOf, requireCard, selectTasks } from "./tasks";
@@ -187,6 +188,7 @@ export async function getCardPage(
     deliverable: related[0] ?? null,
     activity: await activityOf(db, task.id),
     comments: await listComments(db, actor, task.id),
+    attachments: await listAttachments(db, actor, task.id),
     mentionable: readers.filter((person) => person.id !== actor.id),
     options: await getCardOptions(db, actor, task.projectId),
     timeZone: businessTimeZone(),

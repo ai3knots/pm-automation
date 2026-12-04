@@ -552,6 +552,36 @@ export const commentMentions = pgTable(
 );
 
 /**
+ * Files on a card, some of them with a comment. The files are on disk; these are
+ * their records, which stay when a file is removed.
+ */
+export const attachments = pgTable(
+  "attachments",
+  {
+    id: id(),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "restrict" }),
+    commentId: uuid("comment_id").references(() => comments.id, { onDelete: "set null" }),
+    uploadedById: uuid("uploaded_by_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "restrict" }),
+    name: text("name").notNull(),
+    contentType: text("content_type").notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+    storageName: text("storage_name").notNull().unique(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    removedAt: timestamp("removed_at", { withTimezone: true }),
+    removedById: uuid("removed_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+  },
+  (t) => [
+    index("attachments_task_idx").on(t.taskId),
+    check("attachments_size_positive", sql`${t.sizeBytes} > 0`),
+    check("attachments_removal_is_whole", sql`(${t.removedAt} is null) = (${t.removedById} is null)`),
+  ],
+);
+
+/**
  * People brought onto a project by being given a card or a deliverable on it.
  * Someone limited to task work sees a project only if they are here.
  */

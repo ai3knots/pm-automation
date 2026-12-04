@@ -35,11 +35,13 @@ describe("API routes", () => {
     const opened = routes.filter(({ source }) => /\baccess:/.test(source)).map(({ path }) => path);
     // All but My work check, project by project and card by card, who may see and do what.
     expect(opened).toEqual([
+      "attachments/[id]/route.ts",
       "comments/[id]/route.ts",
       "mentions/[id]/route.ts",
       "my-work/route.ts",
       "projects/[id]/board/route.ts",
       "projects/[id]/tasks/route.ts",
+      "tasks/[id]/attachments/route.ts",
       "tasks/[id]/comments/route.ts",
       "tasks/[id]/route.ts",
     ]);

@@ -5,6 +5,8 @@ import { CircleCheck, Pencil, Plus } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
+import { AttachmentsSection } from "@/components/attachments/attachments-section";
+import { AttachButton } from "@/components/attachments/upload";
 import { CommentsSection } from "@/components/comments/comments-section";
 import { DueDate } from "@/components/due-date";
 import { FormDialog } from "@/components/form-dialog";
@@ -214,8 +216,9 @@ export function CardView({
             )}
           </span>
         </div>
-        {editable && (
-          <div className="sm:ml-auto">
+        <div className="flex flex-wrap gap-2 sm:ml-auto">
+          <AttachButton taskId={task.id} label="Attachment" />
+          {editable && (
             <FormDialog
               title="Edit task"
               trigger="Edit"
@@ -233,8 +236,8 @@ export function CardView({
                 />
               )}
             </FormDialog>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
@@ -272,6 +275,7 @@ export function CardView({
               </div>
             </Section>
           )}
+          <AttachmentsSection card={data} />
           <CommentsSection card={data} />
           <Section title="Details">
             <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-3">

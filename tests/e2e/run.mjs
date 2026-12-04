@@ -42,6 +42,8 @@ const env = {
   // So the walk-through can play the voice platform.
   AGENTS_ENABLED: "true",
   AGENT_PLATFORM_SECRET: randomBytes(32).toString("base64url"),
+  // Files made by the walk-through stay out of the folder holding real ones.
+  ATTACHMENTS_DIR: "tests/e2e/output/attachments",
 };
 const admin = {
   STAFF_EMAIL: "admin@example.com",

@@ -43,7 +43,7 @@ On Windows, `createdb` is in `C:\Program Files\PostgreSQL\16\bin`. pgAdmin can c
 
 `npm run db:seed:demo` adds invented clients, projects and history covering the states the screens can show. Run it after creating your admin account; with several admins, name yourself with `-- --owner you@example.com`. It also creates demo sign-ins covering every role and prints their password once (or uses `DEMO_PASSWORD`).
 
-It only runs against a database on this machine, only adds, saves all or nothing, and does nothing the second time, except that older demo data is given the examples added since: health ratings, concerns, cleared promises, the department staff with a few tasks, project tags, dates, budgets and extra account managers, task boards on the books with the departments' cards, and voice agent calls with suggestions waiting, approved and turned down. `-- --dry-run` shows the counts without saving. The timeline cannot be deleted, so removing demo data means restoring or recreating the database. Due dates are set around the day you run it. The data is in `scripts/demo-data.ts`.
+It only runs against a database on this machine, only adds, saves all or nothing, and does nothing the second time, except that older demo data is given the examples added since: health ratings, concerns, cleared promises, the department staff with a few tasks, project tags, dates, budgets and extra account managers, task boards on the books with the departments' cards, voice agent calls with suggestions waiting, approved and turned down, and a few comments and made-up files on cards. `-- --dry-run` shows the counts without saving. The timeline cannot be deleted, so removing demo data means restoring or recreating the database. Due dates are set around the day you run it. The data is in `scripts/demo-data.ts`.
 
 ## Browser checks
 
@@ -55,7 +55,7 @@ It builds the app, runs the walk-through in `tests/e2e/walkthrough.mjs`, then ph
 
 The `backup` remote is a bare repository on the Desktop, in `PM Automation Backup`. After committing, run `git push backup --all`.
 
-That copies committed code only. `docs/`, `draft/` and the database are not in git: copy the two folders into `PM Automation Backup/confidential`, and put a fresh `pg_dump -Fc` of the database in `PM Automation Backup/database`. `.env.local` holds secrets and is not backed up.
+That copies committed code only. `docs/`, `draft/`, `storage/` (files uploaded to task cards) and the database are not in git: copy `docs/` and `draft/` into `PM Automation Backup/confidential`, copy `storage/` alongside them, and put a fresh `pg_dump -Fc` of the database in `PM Automation Backup/database`. Take the database and `storage/` together, since each file has its record in the database. `.env.local` holds secrets and is not backed up.
 
 The folder is on the same disk as the project, so copy it to another drive or machine as well.
 

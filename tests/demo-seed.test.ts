@@ -8,6 +8,7 @@ import {
   seedDemoAgent,
   seedDemoBoards,
   seedDemoComments,
+  seedDemoFiles,
   seedDemoHealth,
   seedDemoProjectDetails,
   seedDemoTaskCards,
@@ -177,6 +178,7 @@ describe("demo data", () => {
         expect(await seedDemoTaskCards(db)).toBe(false);
         expect(await seedDemoBoards(db)).toBe(false);
         expect(await seedDemoComments(db, owner)).toBe(false);
+        expect(await seedDemoFiles(db)).toBe(false);
         expect(await listProjects(db)).toHaveLength(before.length);
       }),
     slow,

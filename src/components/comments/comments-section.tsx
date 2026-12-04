@@ -1,10 +1,13 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { MessageSquarePlus, Trash2 } from "lucide-react";
+import { MessageSquarePlus, Trash2, X } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useState } from "react";
+import { toast } from "sonner";
 
+import { AttachmentList } from "@/components/attachments/attachment-list";
+import { FileButton, uploadFiles } from "@/components/attachments/upload";
 import { ConfirmButton } from "@/components/form-dialog";
 import { FormError, SubmitButton } from "@/components/form-fields";
 import { Section } from "@/components/layout/section";
@@ -12,8 +15,9 @@ import { SensitiveWarning } from "@/components/sensitive-warning";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
+import { formatBytes } from "@/lib/attachments";
 import { formatDateTime } from "@/lib/dates";
-import type { CardPageDto, CommentDto } from "@/lib/domain";
+import type { AttachmentDto, CardPageDto, CommentDto } from "@/lib/domain";
 import { useUnsavedWarning } from "@/lib/unsaved";
 
 import { RichText } from "./rich-text";
@@ -27,12 +31,21 @@ const CommentEditor = dynamic(
 function Composer({ card, onClose }: { card: CardPageDto; onClose: () => void }) {
   const queryClient = useQueryClient();
   const [doc, setDoc] = useState<object | null>(null);
-  useUnsavedWarning(doc !== null);
+  const [files, setFiles] = useState<File[]>([]);
+  useUnsavedWarning(doc !== null || files.length > 0);
 
   const save = useMutation({
-    mutationFn: () => api(`/tasks/${card.task.id}/comments`, { method: "POST", body: { body: doc } }),
+    mutationFn: async () => {
+      const { id } = await api<{ id: string }>(`/tasks/${card.task.id}/comments`, {
+        method: "POST",
+        body: { body: doc },
+      });
+      return uploadFiles(card.task.id, files, id);
+    },
     meta: { success: "Comment saved" },
-    onSuccess: async () => {
+    onSuccess: async (failed) => {
+      // The comment itself is saved, so say which files did not go with it.
+      for (const reason of failed) toast.error(reason);
       await queryClient.invalidateQueries({ queryKey: ["projects"] });
       onClose();
     },
@@ -57,20 +70,53 @@ function Composer({ card, onClose }: { card: CardPageDto; onClose: () => void })
           setDoc(next);
         }}
       />
+      {files.length > 0 && (
+        <ul className="flex flex-col gap-1 text-sm">
+          {files.map((file, index) => (
+            <li key={`${index}-${file.name}`} className="flex items-center gap-2">
+              <span className="wrap-anywhere">
+                {file.name} <span className="text-muted-foreground">({formatBytes(file.size)})</span>
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={`Leave out ${file.name}`}
+                onClick={() => setFiles((was) => was.filter((_, place) => place !== index))}
+              >
+                <X aria-hidden="true" />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
       <FormError error={save.error} />
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <SubmitButton pending={save.isPending} disabled={doc === null}>
           Save comment
         </SubmitButton>
         <Button type="button" variant="outline" onClick={onClose}>
           Cancel
         </Button>
+        <FileButton
+          label="Attach files"
+          variant="ghost"
+          onChoose={(chosen) => setFiles((was) => [...was, ...chosen])}
+        />
       </div>
     </form>
   );
 }
 
-function Comment({ comment, timeZone }: { comment: CommentDto; timeZone: string }) {
+function Comment({
+  comment,
+  files,
+  timeZone,
+}: {
+  comment: CommentDto;
+  files: AttachmentDto[];
+  timeZone: string;
+}) {
   const queryClient = useQueryClient();
   const remove = useMutation({
     mutationFn: () => api(`/comments/${comment.id}`, { method: "DELETE" }),
@@ -93,7 +139,7 @@ function Comment({ comment, timeZone }: { comment: CommentDto; timeZone: string 
             aria-label={`Delete the comment by ${comment.authorName}, ${when}`}
             disabled={remove.isPending}
             title="Delete this comment?"
-            description="It is removed for everyone and cannot be brought back."
+            description="It is removed for everyone, with any files added with it, and cannot be brought back."
             confirm="Delete comment"
             onConfirm={() => remove.mutate()}
           >
@@ -102,6 +148,7 @@ function Comment({ comment, timeZone }: { comment: CommentDto; timeZone: string 
         )}
       </div>
       <RichText doc={comment.body} />
+      {files.length > 0 && <AttachmentList files={files} timeZone={timeZone} />}
       <FormError error={remove.error} />
     </li>
   );
@@ -126,7 +173,12 @@ export function CommentsSection({ card }: { card: CardPageDto }) {
       ) : (
         <ol className="divide-y">
           {card.comments.map((comment) => (
-            <Comment key={comment.id} comment={comment} timeZone={card.timeZone} />
+            <Comment
+              key={comment.id}
+              comment={comment}
+              files={card.attachments.filter((file) => file.commentId === comment.id)}
+              timeZone={card.timeZone}
+            />
           ))}
         </ol>
       )}

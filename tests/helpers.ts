@@ -1,6 +1,8 @@
 // Shared set-up for tests that use the database in TEST_DATABASE_URL.
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { TransactionRollbackError } from "drizzle-orm";
 import type { Pool } from "pg";
@@ -16,6 +18,8 @@ import { reviewDeliverable } from "../src/server/reviews";
 import { insertStaff } from "../src/server/staff";
 
 if (existsSync(".env.local")) process.loadEnvFile(".env.local");
+// Files made by tests stay out of the folder holding real ones.
+process.env.ATTACHMENTS_DIR = join(tmpdir(), "pm-automation-test-files");
 
 export const password = "a-long-test-password";
 
