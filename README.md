@@ -43,7 +43,7 @@ On Windows, `createdb` is in `C:\Program Files\PostgreSQL\16\bin`. pgAdmin can c
 
 `npm run db:seed:demo` adds invented clients, projects and history covering the states the screens can show. Run it after creating your admin account; with several admins, name yourself with `-- --owner you@example.com`. It also creates demo sign-ins covering every role and prints their password once (or uses `DEMO_PASSWORD`).
 
-It only runs against a database on this machine, only adds, saves all or nothing, and does nothing the second time, except that older demo data is given the examples added since: health ratings, concerns, cleared promises, two voice agent calls and the department staff with a few tasks. `-- --dry-run` shows the counts without saving. The timeline cannot be deleted, so removing demo data means restoring or recreating the database. Due dates are set around the day you run it. The data is in `scripts/demo-data.ts`.
+It only runs against a database on this machine, only adds, saves all or nothing, and does nothing the second time, except that older demo data is given the examples added since: health ratings, concerns, cleared promises, two voice agent calls, the department staff with a few tasks, and project tags, dates, budgets and extra account managers. `-- --dry-run` shows the counts without saving. The timeline cannot be deleted, so removing demo data means restoring or recreating the database. Due dates are set around the day you run it. The data is in `scripts/demo-data.ts`.
 
 ## Browser checks
 
@@ -62,7 +62,7 @@ The folder is on the same disk as the project, so copy it to another drive or ma
 ## Access
 
 - There is no public sign-up. Admins add staff on the Staff page, and staff change their own password on the Account page.
-- Project status (`/api/projects/[id]/status`) must stay safe to read to a client: no internal next steps, tasks or internal timeline entries.
+- Project status (`/api/projects/[id]/status`) must stay safe to read to a client: no internal next steps, tasks, internal timeline entries, or the project’s description, tags, budget, hours and planning dates. It picks its project fields one by one.
 - What each role may do is decided only in `src/lib/roles.ts`.
 
 | Roles | May |
@@ -72,6 +72,8 @@ The folder is on the same disk as the project, so copy it to another drive or ma
 | All other roles | See only their own tasks on My work (task boards are being built) |
 
 - A project’s PM may be a Project Manager - (Sales), the CEO or the VP; its AM any of those or an Upsale Head or Upseller.
+- A project has one primary AM, whom voice agents introduce and who approves complimentary work, and may have more. All of them have the project in their work and may decide voice agent suggestions.
+- Editing a project’s description is noted on the timeline without the text, so a mistake in it can be removed.
 - Pages call `requireStaff()` and API routes use `route()`. Both are closed to task-only roles unless they say otherwise, and `tests/access.test.ts` lists every one that does. A page with a loading skeleton answers 200 while showing “Page not found”, so check what it sends, not its status.
 
 ## Client health and what a voice agent may know
@@ -90,7 +92,7 @@ Three ElevenLabs agents can be set up and test-called from the dashboard: see [v
 - A platform calls `POST /api/agent/tools/<tool>` with the header `x-agent-secret` (`AGENT_PLATFORM_SECRET`) and `x-agent-session` (the conversation's token). Staff sign-in does not work there, and these headers work nowhere else.
 - A session is bound to one project and lasts 30 minutes. No tool accepts a project. Each kind of call has a fixed list of tools (`FLOW_TOOLS` in `src/lib/agent.ts`).
 - Every call starts with `record_consent`. If the client declines, a callback task is made and the call ends. A client recorded as saying no to AI calls cannot have one.
-- An agent may read the safe view, raise a concern, create follow-up tasks and write internal notes. Brief answers, corrections, health ratings and anything safe to tell the client are suggestions that the project's PM or AM, or an admin, approves. It cannot record client decisions, change stages or plans, or price anything.
+- An agent may read the safe view, raise a concern, create follow-up tasks and write internal notes. Brief answers, corrections, health ratings and anything safe to tell the client are suggestions that the project's PM or one of its AMs, or an admin, approves. It cannot record client decisions, change stages or plans, or price anything.
 - Every attempt is kept in `agent_events`, which cannot be edited; agent timeline entries name the kind of call. Text that reads like a password, ID or payment detail, date of birth or address is refused. Transcripts are redacted, can be deleted, and are removed after 30 days. Audio is not stored.
 - An admin can start a simulated session with `POST /api/agent-sessions` (`{ "projectId", "flow" }`), which returns the token once.
 - A new tool goes in `src/server/agent/tools.ts`, and takes strict input. Ask whether it should be a suggestion instead.

@@ -22,6 +22,7 @@ import {
 import { isAdmin, managesAccounts } from "../lib/roles";
 import { getDeliverable, lockDeliverable } from "./deliverables";
 import { AppError } from "./errors";
+import { onAccountTeam } from "./projects";
 import { hasReachedClient } from "./reached-client";
 import { roundSummaries, standingComplimentary, standingRounds } from "./round-state";
 import { recordChange } from "./timeline";
@@ -227,24 +228,24 @@ export async function withdrawComplimentary(db: Db, actor: StaffDto, id: string,
   });
 }
 
-/** Deliverables past their allowance on live projects, for the PM, AM or an admin. */
+/** Deliverables past their allowance on live projects, for the account team or an admin. */
 export async function listOverAllowance(db: Db, staff: StaffDto): Promise<OverAllowanceItem[]> {
   const rows = await db
     .select({ deliverable: deliverables, project: projects })
     .from(deliverables)
     .innerJoin(projects, eq(deliverables.projectId, projects.id))
     .where(
-      and(isNull(deliverables.archivedAt), inArray(projects.state, ["active", "on_hold"])),
+      and(
+        isNull(deliverables.archivedAt),
+        inArray(projects.state, ["active", "on_hold"]),
+        isAdmin(staff.role) ? undefined : onAccountTeam(db, staff.id),
+      ),
     );
-  const mine = rows.filter(
-    ({ project }) =>
-      isAdmin(staff.role) || project.pmId === staff.id || project.amId === staff.id,
-  );
   const summaries = await roundSummaries(
     db,
-    mine.map((row) => row.deliverable.id),
+    rows.map((row) => row.deliverable.id),
   );
-  return mine.flatMap(({ deliverable: d, project }) => {
+  return rows.flatMap(({ deliverable: d, project }) => {
     const rounds = summaries.get(d.id)!;
     if (rounds.over === 0) return [];
     return [

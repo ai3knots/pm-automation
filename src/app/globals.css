@@ -45,6 +45,19 @@
   --color-done: var(--done);
   --color-done-surface: var(--done-surface);
   --color-alert-surface: var(--alert-surface);
+  /* Telling projects apart. These carry no status. */
+  --color-tint-blue: var(--tint-blue);
+  --color-tint-blue-surface: var(--tint-blue-surface);
+  --color-tint-violet: var(--tint-violet);
+  --color-tint-violet-surface: var(--tint-violet-surface);
+  --color-tint-plum: var(--tint-plum);
+  --color-tint-plum-surface: var(--tint-plum-surface);
+  --color-tint-teal: var(--tint-teal);
+  --color-tint-teal-surface: var(--tint-teal-surface);
+  --color-tint-brown: var(--tint-brown);
+  --color-tint-brown-surface: var(--tint-brown-surface);
+  --color-tint-slate: var(--tint-slate);
+  --color-tint-slate-surface: var(--tint-slate-surface);
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
@@ -90,6 +103,20 @@
   --theirs-surface: #fff1d6;
   --done: #1b7046;
   --done-surface: #e2f2e9;
+
+  /* Telling projects apart. None is red, which is kept for problems. */
+  --tint-blue: #2a43b3;
+  --tint-blue-surface: #e8ecfb;
+  --tint-violet: #5b35b0;
+  --tint-violet-surface: #efe9fb;
+  --tint-plum: #8a2a6b;
+  --tint-plum-surface: #f8e9f3;
+  --tint-teal: #0f6466;
+  --tint-teal-surface: #e0f2f2;
+  --tint-brown: #7a4a21;
+  --tint-brown-surface: #f4ebe2;
+  --tint-slate: #3f4a5f;
+  --tint-slate-surface: #e9edf3;
 
   --radius: 0.5rem;
   --sidebar: #ffffff;

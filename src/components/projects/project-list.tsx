@@ -14,7 +14,7 @@ import { PROJECT_STAGES, PROJECT_STATES, STAGE_LABELS, STATE_LABELS } from "@/li
 
 import { ProjectRows } from "./project-rows";
 
-const CLEARED = { q: "", stage: "", state: "", sort: "" };
+const CLEARED = { q: "", stage: "", state: "", tag: "", sort: "" };
 
 export function ProjectList({
   mine,
@@ -34,6 +34,7 @@ export function ProjectList({
     q: params.get("q") ?? "",
     stage: params.get("stage") ?? "",
     state: params.get("state") ?? "",
+    tag: params.get("tag") ?? "",
     sort: params.get("sort") ?? "",
   };
   const field = (name: keyof typeof filters) => ({
@@ -46,8 +47,12 @@ export function ProjectList({
     ({ project }) =>
       (!filters.stage || project.stage === filters.stage) &&
       (!filters.state || project.state === filters.state) &&
+      (!filters.tag || project.tags.some((tag) => tag.toLowerCase() === filters.tag)) &&
       (!wanted || `${project.bookTitle} ${project.clientName}`.toLowerCase().includes(wanted)),
   );
+  // Every tag in use, once whatever its capitals. One still named in the address stays listed.
+  const tags = new Map(data.flatMap(({ project }) => project.tags.map((t) => [t.toLowerCase(), t])));
+  if (filters.tag && !tags.has(filters.tag)) tags.set(filters.tag, filters.tag);
   const shown =
     filters.sort === "title"
       ? found.toSorted((a, b) => a.project.bookTitle.localeCompare(b.project.bookTitle))
@@ -71,7 +76,7 @@ export function ProjectList({
   }
   return (
     <div className="flex flex-col gap-4">
-      <div className="grid grid-cols-2 items-end gap-3 lg:grid-cols-[2fr_1fr_1fr_1fr]">
+      <div className="grid grid-cols-2 items-end gap-3 lg:grid-cols-[2fr_1fr_1fr_1fr_1fr]">
         <TextField
           className="col-span-2 lg:col-span-1"
           label="Search books and clients"
@@ -90,6 +95,14 @@ export function ProjectList({
           noneLabel="Any state"
           options={PROJECT_STATES.map((value) => ({ value, label: STATE_LABELS[value] }))}
           {...field("state")}
+        />
+        <SelectField
+          label="Tag"
+          noneLabel="Any tag"
+          options={[...tags]
+            .map(([value, label]) => ({ value, label }))
+            .toSorted((a, b) => a.label.localeCompare(b.label))}
+          {...field("tag")}
         />
         <SelectField
           label="Order"

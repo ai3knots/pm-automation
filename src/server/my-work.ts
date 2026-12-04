@@ -4,6 +4,7 @@ import { dateIn } from "../lib/dates";
 import {
   type AttentionItem,
   deliverableTitle,
+  isOnAccountTeam,
   type MyWorkDto,
   type StaffDto,
   type WorkProjectDto,
@@ -62,7 +63,7 @@ export async function getMyWork(db: Db, staff: StaffDto, now = new Date()): Prom
 
   // Deliverables I answer for: on projects I manage, or where I am the follow-up owner.
   const dueDeliverables: AttentionItem[] = projects.flatMap((project) => {
-    const manages = project.pmId === staff.id || project.amId === staff.id;
+    const manages = isOnAccountTeam(project, staff.id);
     return blockers(deliverables.filter((d) => d.projectId === project.id))
       .filter((d) => manages || d.ownerId === staff.id)
       .flatMap((d) =>

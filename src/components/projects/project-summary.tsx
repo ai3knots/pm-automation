@@ -13,8 +13,8 @@ import {
   type DeliverableDto,
   deliverableTitle,
   describeRevisions,
-  type ProjectDto,
   type StaffDeliverableDto,
+  type StatusProjectDto,
 } from "@/lib/domain";
 import type { PackagePlanDto } from "@/lib/intake-types";
 import { cn } from "@/lib/utils";
@@ -79,7 +79,13 @@ export function Bottleneck({
 }
 
 /** Purchased plans are the package. Hand-entered details show only while there are none. */
-export function PackageSummary({ project, plans }: { project: ProjectDto; plans: PackagePlanDto[] }) {
+export function PackageSummary({
+  project,
+  plans,
+}: {
+  project: StatusProjectDto;
+  plans: PackagePlanDto[];
+}) {
   const manual =
     project.package ?? project.revisionPolicy ?? project.platforms ?? project.inclusions;
 

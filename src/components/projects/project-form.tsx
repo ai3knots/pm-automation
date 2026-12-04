@@ -7,6 +7,7 @@ import { useState } from "react";
 
 import { QuickClient } from "@/components/clients/quick-client";
 import {
+  CheckboxGroup,
   FormError,
   SelectField,
   SubmitButton,
@@ -20,9 +21,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
 import {
   type ClientDto,
+  parseTags,
   PROJECT_STAGES,
   PROJECT_STATES,
+  type ProjectColor,
   type ProjectDto,
+  type ProjectIcon,
   REVISION_POLICIES,
   REVISION_POLICY_LABELS,
   STAGE_LABELS,
@@ -30,7 +34,13 @@ import {
   type StaffDto,
 } from "@/lib/domain";
 import { changedFields } from "@/lib/forms";
+import { parseDollars, toDollars } from "@/lib/money";
 import { canBeAm, canBePm } from "@/lib/roles";
+
+import { MarkFields } from "./project-mark";
+
+/** Ticked boxes are held as one value, so that an unchanged set compares as equal. */
+const listed = (ids: string) => ids.split(",").filter(Boolean);
 
 function Part({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -75,16 +85,34 @@ export function ProjectForm({
     inclusions: project?.inclusions ?? "",
     pmId: project?.pmId ?? "",
     amId: project?.amId ?? "",
+    additionalAmIds: (project?.additionalAms ?? []).map((a) => a.id).sort().join(","),
     stage: project?.stage ?? "onboarding",
     state: project?.state ?? "active",
+    icon: project?.icon ?? "book",
+    color: project?.color ?? "blue",
+    startDate: project?.startDate ?? "",
+    endDate: project?.endDate ?? "",
+    description: project?.description ?? "",
+    tags: (project?.tags ?? []).join(", "),
+    budget: toDollars(project?.budgetCents),
+    estimatedHours: String(project?.estimatedHours ?? ""),
   });
   const [values, setValues] = useState<Record<keyof typeof initial, string>>(initial);
 
   const save = useMutation({
     mutationFn: () => {
-      const { clientId, pmId, amId, revisionPolicy, revisionRounds, ...rest } = project
-        ? changedFields(values, initial)
-        : values;
+      const {
+        clientId,
+        pmId,
+        amId,
+        additionalAmIds,
+        revisionPolicy,
+        revisionRounds,
+        tags,
+        budget,
+        estimatedHours,
+        ...rest
+      } = project ? changedFields(values, initial) : values;
       // The rule and its number are sent together, so they cannot disagree.
       const limited = values.revisionPolicy === "limited";
       const revisions =
@@ -101,6 +129,15 @@ export function ProjectForm({
         ...revisions,
         pmId: pmId === undefined ? undefined : pmId || null,
         amId: amId === undefined ? undefined : amId || null,
+        additionalAmIds: additionalAmIds === undefined ? undefined : listed(additionalAmIds),
+        tags: tags === undefined ? undefined : parseTags(tags),
+        budgetCents: budget === undefined ? undefined : parseDollars(budget),
+        estimatedHours:
+          estimatedHours === undefined
+            ? undefined
+            : estimatedHours === ""
+              ? null
+              : Number(estimatedHours),
       };
       return api<ProjectDto>(project ? `/projects/${project.id}` : "/projects", {
         method: project ? "PATCH" : "POST",
@@ -125,10 +162,11 @@ export function ProjectForm({
   });
 
   // Active people who can hold the role, plus whoever is already assigned.
-  const assignees = (as: "pm" | "am", assignedId: string | null | undefined) =>
+  const assignees = (as: "pm" | "am", assigned: (string | null | undefined)[]) =>
     (staff.data ?? [])
-      .filter((s) => s.id === assignedId || (s.isActive && (as === "pm" ? canBePm : canBeAm)(s.role)))
+      .filter((s) => assigned.includes(s.id) || (s.isActive && (as === "pm" ? canBePm : canBeAm)(s.role)))
       .map((s) => ({ value: s.id, label: s.isActive ? s.name : `${s.name} (inactive)` }));
+  const others = listed(values.additionalAmIds).filter((id) => id !== values.amId);
 
   return (
     <form
@@ -175,28 +213,76 @@ export function ProjectForm({
             ))}
           <TextField label="Book title" required {...field("bookTitle")} />
           <TextField label="Genre" {...field("genre")} />
+          <TextAreaField
+            label="Description"
+            hint="For the team. It is not told to the client."
+            maxLength={4000}
+            {...field("description")}
+          />
+          <TextField label="Tags" hint="Separate tags with commas." {...field("tags")} />
+          <MarkFields
+            icon={values.icon as ProjectIcon}
+            color={values.color as ProjectColor}
+            onIcon={field("icon").onChange}
+            onColor={field("color").onChange}
+          />
         </Part>
 
         <Part title="Who looks after it">
           {/* Shown once names are loaded, so an assigned person is never shown as blank. */}
           {staff.data ? (
-            <div className="grid gap-4 sm:grid-cols-2">
-              <SelectField
-                label="Project Manager"
-                noneLabel="Not assigned"
-                options={assignees("pm", project?.pmId)}
-                {...field("pmId")}
-              />
-              <SelectField
-                label="Account Manager"
-                noneLabel="Not assigned"
-                options={assignees("am", project?.amId)}
-                {...field("amId")}
-              />
-            </div>
+            <>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <SelectField
+                  label="Project Manager"
+                  noneLabel="Not assigned"
+                  options={assignees("pm", [project?.pmId])}
+                  {...field("pmId")}
+                />
+                <SelectField
+                  label="Account Manager"
+                  noneLabel="Not assigned"
+                  hint="The primary one, whom voice agents introduce."
+                  options={assignees("am", [project?.amId])}
+                  {...field("amId")}
+                />
+              </div>
+              {(values.amId || others.length > 0) && (
+                <CheckboxGroup
+                  label="Also managing the account"
+                  options={assignees("am", project?.additionalAms.map((a) => a.id) ?? [])
+                    .filter((choice) => choice.value !== values.amId)
+                    .toSorted((a, b) => a.label.localeCompare(b.label))}
+                  value={others}
+                  onChange={(ids) => field("additionalAmIds").onChange(ids.toSorted().join(","))}
+                />
+              )}
+            </>
           ) : (
             !staff.error && <Skeleton className="h-14" />
           )}
+        </Part>
+
+        <Part title="Plan">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <TextField label="Start date" type="date" {...field("startDate")} />
+            <TextField
+              label="End date"
+              type="date"
+              min={values.startDate || undefined}
+              {...field("endDate")}
+            />
+            <TextField
+              label="Estimated hours"
+              type="number"
+              inputMode="decimal"
+              min={0}
+              max={99999}
+              step={0.25}
+              {...field("estimatedHours")}
+            />
+            <TextField label="Budget (US dollars)" inputMode="decimal" {...field("budget")} />
+          </div>
         </Part>
 
         <Part title="Where it is">

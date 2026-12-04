@@ -18,6 +18,7 @@ export function PageHeader({
   title,
   description,
   badges,
+  mark,
   actions,
   children,
 }: {
@@ -26,6 +27,8 @@ export function PageHeader({
   title: string;
   description?: React.ReactNode;
   badges?: React.ReactNode;
+  /** A picture beside the title. */
+  mark?: React.ReactNode;
   actions?: React.ReactNode;
   /** Tabs or filters that sit under the title. */
   children?: React.ReactNode;
@@ -55,12 +58,17 @@ export function PageHeader({
         </Breadcrumb>
       )}
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
-        <div className="flex min-w-0 flex-col gap-1">
-          <div className="flex flex-wrap items-center gap-3">
-            <h1 className="font-heading text-2xl font-semibold wrap-anywhere sm:text-3xl">{title}</h1>
-            {badges}
+        <div className="flex min-w-0 items-start gap-3">
+          {mark}
+          <div className="flex min-w-0 flex-col gap-1">
+            <div className="flex flex-wrap items-center gap-3">
+              <h1 className="font-heading text-2xl font-semibold wrap-anywhere sm:text-3xl">
+                {title}
+              </h1>
+              {badges}
+            </div>
+            {description && <div className="text-muted-foreground">{description}</div>}
           </div>
-          {description && <div className="text-muted-foreground">{description}</div>}
         </div>
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
       </div>

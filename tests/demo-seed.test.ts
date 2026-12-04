@@ -7,6 +7,7 @@ import {
   seedDemo,
   seedDemoAgent,
   seedDemoHealth,
+  seedDemoProjectDetails,
   seedDemoTeam,
 } from "../scripts/demo-data";
 import type { Db } from "../src/db/client";
@@ -133,6 +134,7 @@ describe("demo data", () => {
         expect(await seedDemoHealth(db, owner)).toBe(false);
         expect(await seedDemoAgent(db, owner)).toBe(false);
         expect(await seedDemoTeam(db, owner, password)).toBe(false);
+        expect(await seedDemoProjectDetails(db, owner)).toBe(false);
         expect(await listProjects(db)).toHaveLength(before.length);
       }),
     slow,

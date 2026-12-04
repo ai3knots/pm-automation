@@ -24,7 +24,16 @@ const NOW = new Date("2026-12-02T12:00:00Z");
 /** A project with something that must stay inside in every place text can be typed. */
 async function planted(db: Db) {
   const { pm, project } = await addManagedProject(db, "Open Water");
+  const otherAm = await addStaff(db, "am", { name: "SECRET-other-manager" });
   await updateProject(db, pm, project.id, {
+    amId: pm.id,
+    additionalAmIds: [otherAm.id],
+    description: "SECRET-project-description",
+    tags: ["SECRET-tag"],
+    budgetCents: 765_400,
+    estimatedHours: 4321.25,
+    startDate: "2031-01-02",
+    endDate: "2031-08-09",
     genre: "Memoir",
     package: "SECRET-hand-typed-package",
     inclusions: "SECRET-hand-typed-inclusion",
@@ -89,6 +98,8 @@ describe("the view a voice agent gets", () => {
       expect(said).not.toContain(pm.email);
       expect(said).not.toContain("files.example.com");
       expect(said).not.toMatch(/7654|765400|7,654|\$/);
+      // Nor the project's own size, dates or tags.
+      expect(said).not.toMatch(/4321|2031-|budget|estimated|tags|description/i);
       expect(said).not.toMatch(/guarantee|best[\s-]?seller|news features|password/i);
       for (const note of PLAN_CATALOG.marketing_gold_12m.internalNotes) {
         expect(said).not.toContain(note);
@@ -104,7 +115,8 @@ describe("the view a voice agent gets", () => {
       expect(context).toMatchObject({
         client: { name: "Test Client" },
         book: { title: "Open Water", genre: "Memoir" },
-        team: { projectManager: pm.name, accountManager: null },
+        // Only the primary account manager is introduced.
+        team: { projectManager: pm.name, accountManager: pm.name },
         plans: [{ name: PLAN_CATALOG.marketing_gold_12m.name, included: [] }],
         recentUpdates: [{ summary: "Talked through the cover direction." }],
         promises: [],

@@ -29,6 +29,7 @@ import type { HealthDto } from "@/lib/health";
 import { DeliverablesSection } from "./deliverables-section";
 import { ProjectForm } from "./project-form";
 import { ProjectHeading } from "./project-heading";
+import { ProjectRecord } from "./project-record";
 import { Bottleneck, PackageSummary } from "./project-summary";
 import { SetupChecklist } from "./setup-checklist";
 import { TasksSection } from "./tasks-section";
@@ -44,13 +45,20 @@ function stageTone({ stage, state }: ProjectDto): Tone {
 /** The status view: where is this book, and what happens next? */
 export function ProjectDetail(props: {
   selfId: string;
+  initialProject: ProjectDto;
   initialStatus: ProjectStatusDto;
   initialDeliverables: StaffDeliverableDto[];
   initialTasks: TaskDto[];
   initialTimeline: TimelineEntryDto[];
   initialHealth: HealthDto;
 }) {
-  const { id } = props.initialStatus.project;
+  const { id } = props.initialProject;
+  // The whole record. Status carries only what may be read to a client.
+  const record = useQuery({
+    queryKey: ["projects", id],
+    queryFn: () => api<ProjectDto>(`/projects/${id}`),
+    initialData: props.initialProject,
+  });
   const status = useQuery({
     queryKey: ["projects", id, "status"],
     queryFn: () => api<ProjectStatusDto>(`/projects/${id}/status`),
@@ -72,8 +80,8 @@ export function ProjectDetail(props: {
     initialData: props.initialTimeline,
   });
   const health = useHealth(id, props.initialHealth);
-  const { project, plans, bottleneck, recentClientSafeEntries, lastUpdatedAt, timeZone } =
-    status.data;
+  const { plans, bottleneck, recentClientSafeEntries, lastUpdatedAt, timeZone } = status.data;
+  const project = record.data;
   const waiting = status.data.deliverables.filter(
     (d) => d.status !== "approved" && d.waitingOn !== "nobody",
   ).length;
@@ -96,7 +104,14 @@ export function ProjectDetail(props: {
         }
       />
       <FormError
-        error={status.error ?? deliverables.error ?? tasks.error ?? timeline.error ?? health.error}
+        error={
+          record.error ??
+          status.error ??
+          deliverables.error ??
+          tasks.error ??
+          timeline.error ??
+          health.error
+        }
       />
 
       <div className="flex flex-col gap-4">
@@ -112,6 +127,9 @@ export function ProjectDetail(props: {
             ["Genre", project.genre ?? "Not recorded"],
             ["Project Manager", project.pmName ?? "Not assigned"],
             ["Account Manager", project.amName ?? "Not assigned"],
+            ...(project.additionalAms.length > 0
+              ? [["Also managing the account", project.additionalAms.map((a) => a.name).join(", ")]]
+              : []),
             ["Last updated", formatDateTime(lastUpdatedAt, timeZone)],
           ].map(([term, value]) => (
             <div key={term} className="min-w-0">
@@ -145,7 +163,8 @@ export function ProjectDetail(props: {
         </div>
         <div className="flex min-w-0 flex-col gap-6 lg:col-start-2 lg:row-span-3 lg:row-start-1">
           <HealthSection projectId={id} health={health.data!} timeZone={timeZone} />
-          <PackageSummary project={project} plans={plans} />
+          <ProjectRecord project={project} />
+          <PackageSummary project={status.data.project} plans={plans} />
           <TasksSection projectId={id} selfId={props.selfId} tasks={tasks.data} />
           <Section title="Safe to tell the client">
             {recentClientSafeEntries.length === 0 ? (

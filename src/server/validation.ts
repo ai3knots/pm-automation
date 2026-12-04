@@ -7,13 +7,18 @@ import {
   DELIVERABLE_STATUSES,
   DELIVERABLE_TYPES,
   LOGGABLE_KINDS,
+  MAX_TAG_LENGTH,
+  MAX_TAGS,
   MIN_PASSWORD_LENGTH,
+  PROJECT_COLORS,
+  PROJECT_ICONS,
   PROJECT_STAGES,
   PROJECT_STATES,
   REVISION_PATHS,
   REVISION_POLICIES,
   STAFF_ROLES,
   TASK_STATUSES,
+  uniqueTags,
   WAITING_ON,
 } from "../lib/domain";
 import { AGENT_FLOWS, CONSENT_KINDS, CONSENT_METHODS } from "../lib/agent";
@@ -78,8 +83,39 @@ const projectFields = {
   inclusions: optionalTextUpTo(1000),
   pmId: optionalId,
   amId: optionalId,
+  additionalAmIds: z.array(z.uuid()).max(10, "That is too many account managers").optional(),
   stage: z.enum(PROJECT_STAGES).optional(),
   state: z.enum(PROJECT_STATES).optional(),
+  icon: z.enum(PROJECT_ICONS).optional(),
+  color: z.enum(PROJECT_COLORS).optional(),
+  startDate: optionalDate,
+  endDate: optionalDate,
+  description: optionalTextUpTo(4000),
+  tags: z
+    .array(
+      z
+        .string()
+        .trim()
+        .max(MAX_TAG_LENGTH, `A tag can be at most ${MAX_TAG_LENGTH} characters`)
+        .refine((tag) => !tag.includes(","), "A tag cannot contain a comma"),
+    )
+    .transform(uniqueTags)
+    .refine((tags) => tags.length <= MAX_TAGS, `At most ${MAX_TAGS} tags`)
+    .optional(),
+  budgetCents: z
+    .number("Budget must be an amount")
+    .int("Budget must be in whole cents")
+    .min(0, "Budget cannot be negative")
+    .max(1_000_000_000, "Budget is too large")
+    .nullable()
+    .optional(),
+  estimatedHours: z
+    .number("Estimated hours must be a number")
+    .min(0, "Estimated hours cannot be negative")
+    .max(99_999, "Estimated hours is too large")
+    .multipleOf(0.25, "Give estimated hours in quarters of an hour")
+    .nullable()
+    .optional(),
 };
 export const projectCreate = z.strictObject({ clientId: z.uuid("Choose a client"), ...projectFields });
 // A project cannot be moved to another client.

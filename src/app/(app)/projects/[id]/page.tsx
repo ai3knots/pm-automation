@@ -19,8 +19,9 @@ export default async function ProjectPage({ params }: PageProps<"/projects/[id]"
   const staff = await requireStaff();
   const { id } = await params;
   const db = getDb();
+  const project = await loadProject(id);
   const status = await orNotFound(getProjectStatus(db, id));
-  const projectId = status.project.id;
+  const projectId = project.id;
   const [deliverables, tasks, timeline, health] = await Promise.all([
     listDeliverables(db, projectId, { includeArchived: true }),
     listProjectTasks(db, projectId),
@@ -32,6 +33,7 @@ export default async function ProjectPage({ params }: PageProps<"/projects/[id]"
     <ProjectDetail
       key={id}
       selfId={staff.id}
+      initialProject={project}
       initialStatus={status}
       initialDeliverables={deliverables}
       initialTasks={tasks}

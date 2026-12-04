@@ -9,6 +9,8 @@ import { ProjectStateBadge } from "@/components/status";
 import type { ProjectDto } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 
+import { ProjectMark } from "./project-mark";
+
 const TABS = [
   ["Overview", ""],
   ["Plans", "/plans"],
@@ -53,7 +55,10 @@ export function ProjectHeading({
   project,
   actions,
 }: {
-  project: Pick<ProjectDto, "id" | "bookTitle" | "clientId" | "clientName" | "state">;
+  project: Pick<
+    ProjectDto,
+    "id" | "bookTitle" | "clientId" | "clientName" | "state" | "icon" | "color"
+  >;
   actions?: React.ReactNode;
 }) {
   return (
@@ -61,6 +66,7 @@ export function ProjectHeading({
       <PageHeader
         crumbs={[{ label: "Projects", href: "/projects" }, { label: project.bookTitle }]}
         title={project.bookTitle}
+        mark={<ProjectMark icon={project.icon} color={project.color} />}
         badges={project.state !== "active" && <ProjectStateBadge state={project.state} />}
         description={
           <GuardedLink className="hover:underline" href={`/clients/${project.clientId}`}>

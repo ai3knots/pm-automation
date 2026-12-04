@@ -21,6 +21,7 @@ import {
 import { managesAccounts } from "../lib/roles";
 import { requireActiveStaff } from "./assignees";
 import { AppError } from "./errors";
+import { onAccountTeam } from "./projects";
 import { diff, recordChange, requireProject } from "./timeline";
 import { concernCreate, concernUpdate, healthRecord, parse, parseId } from "./validation";
 
@@ -189,11 +190,7 @@ export async function listConcernAlerts(db: Db, staff: StaffDto): Promise<Concer
       and(
         eq(concerns.status, "open"),
         eq(concerns.severity, "major"),
-        or(
-          eq(projects.pmId, staff.id),
-          eq(projects.amId, staff.id),
-          eq(concerns.ownerId, staff.id),
-        ),
+        or(onAccountTeam(db, staff.id), eq(concerns.ownerId, staff.id)),
       ),
     )
     .orderBy(asc(concerns.createdAt));

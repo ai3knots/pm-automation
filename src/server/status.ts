@@ -4,7 +4,7 @@ import { alias } from "drizzle-orm/pg-core";
 
 import type { Db } from "../db/client";
 import { deliverables, timelineEntries } from "../db/schema";
-import type { ProjectStatusDto } from "../lib/domain";
+import type { ProjectDto, ProjectStatusDto, StatusProjectDto } from "../lib/domain";
 import { blockers, clientSafe, listDeliverables } from "./deliverables";
 import { listPackagePlans } from "./plans";
 import { getProject } from "./projects";
@@ -39,6 +39,29 @@ export async function listClientSafeEntries(db: Db, projectId: string) {
     .orderBy(desc(timelineEntries.occurredAt), desc(timelineEntries.recordedAt))
     .limit(RECENT_ENTRIES);
   return entries.map((e) => ({ ...e, occurredAt: e.occurredAt.toISOString() }));
+}
+
+/** Picked field by field, so that nothing new about a project reaches status by itself. */
+function statusProject(project: ProjectDto): StatusProjectDto {
+  return {
+    id: project.id,
+    clientId: project.clientId,
+    clientName: project.clientName,
+    bookTitle: project.bookTitle,
+    genre: project.genre,
+    package: project.package,
+    revisionPolicy: project.revisionPolicy,
+    revisionRounds: project.revisionRounds,
+    platforms: project.platforms,
+    inclusions: project.inclusions,
+    pmId: project.pmId,
+    pmName: project.pmName,
+    amId: project.amId,
+    amName: project.amName,
+    stage: project.stage,
+    state: project.state,
+    updatedAt: project.updatedAt,
+  };
 }
 
 export async function getProjectStatus(
@@ -78,7 +101,7 @@ export async function getProjectStatus(
   };
 
   return {
-    project: plans.length > 0 ? { ...project, ...manualCleared } : project,
+    project: { ...statusProject(project), ...(plans.length > 0 ? manualCleared : {}) },
     plans,
     deliverables: current.map(clientSafe),
     bottleneck: bottleneck ? clientSafe(bottleneck) : null,

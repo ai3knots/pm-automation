@@ -198,6 +198,42 @@ try {
   await dialog.waitFor({ state: "hidden" });
   await packageCard.getByRole("definition").filter({ hasText: "Unlimited" }).waitFor();
   check("revisions can be set to unlimited", true);
+
+  const bookUrl = page.url();
+  await page.getByRole("button", { name: "Edit project" }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Description").fill("An internal note about the shape of this book.");
+  await dialog.getByLabel("Tags").fill("Walkthrough, Priority, walkthrough");
+  await dialog.getByRole("radio", { name: "Feather", exact: true }).click();
+  await dialog.getByRole("radio", { name: "Teal", exact: true }).click();
+  await choose(dialog, "Account Manager", "Test Admin");
+  await dialog.getByRole("checkbox", { name: "Nadia PM" }).click();
+  await dialog.getByLabel("Start date").fill(iso(1));
+  await dialog.getByLabel("End date").fill(iso(LATER));
+  await dialog.getByLabel("Estimated hours").fill("120.5");
+  await dialog.getByLabel("Budget (US dollars)").fill("4,500");
+  await saving(() => dialog.getByRole("button", { name: "Save changes" }).click());
+  await dialog.waitFor({ state: "hidden" });
+  const details = page.getByRole("region", { name: "Project details" });
+  await details.getByText("$4,500.00").waitFor();
+  check("project details show the dates, hours, budget, lead and tags once each",
+    (await details.getByRole("definition").allInnerTexts()).join("|").replace(/\s+/g, " ") ===
+      `${shown(1)}|${shown(LATER)}|120.5|$4,500.00|Test Admin|Walkthrough Priority`,
+    (await details.getByRole("definition").allInnerTexts()).join("|"));
+  await page.getByText("Also managing the account").waitFor();
+  await timeline.getByText(/Additional AMs changed from none to Nadia PM/).waitFor();
+  check("a second account manager is added and recorded",
+    (await timeline.getByText(/An internal note about the shape/).count()) === 0);
+  const bookStatus = await (await context.request.get(
+    `${base}/api/projects/${bookUrl.split("/").pop()}/status`)).text();
+  check("status API leaves out the budget, description and tags",
+    !/450000|internal note about|Priority/.test(bookStatus));
+  await page.goto(`${base}/projects?tag=priority`);
+  await page.getByText(/^1 of \d+ projects?$/).waitFor();
+  check("the project list filters by tag",
+    (await page.getByRole("link", { name: "Walkthrough Book" }).count()) === 1);
+  await page.goto(bookUrl);
+  await page.getByRole("heading", { name: "Walkthrough Book" }).waitFor();
   await page.reload();
   check("project edit is saved and shown on the timeline",
     (await page.getByRole("definition").filter({ hasText: "Fantasy" }).count()) === 1);

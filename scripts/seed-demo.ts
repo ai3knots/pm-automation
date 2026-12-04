@@ -25,6 +25,7 @@ import {
   seedDemo,
   seedDemoAgent,
   seedDemoHealth,
+  seedDemoProjectDetails,
   seedDemoTeam,
 } from "./demo-data";
 
@@ -84,7 +85,8 @@ async function main() {
           const health = await seedDemoHealth(tx, owner);
           const calls = await seedDemoAgent(tx, owner);
           newTeam = await seedDemoTeam(tx, owner, password);
-          toppedUp = health || calls || newTeam;
+          const details = await seedDemoProjectDetails(tx, owner);
+          toppedUp = health || calls || newTeam || details;
         }
         report = await summary(tx, owner);
         if (values["dry-run"]) tx.rollback();

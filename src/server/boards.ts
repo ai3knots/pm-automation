@@ -2,7 +2,7 @@
 // the same services as the buttons do.
 import type { Db } from "../db/client";
 import type { BoardDeliverableDto, BoardProjectDto } from "../lib/board";
-import type { StaffDto } from "../lib/domain";
+import { isOnAccountTeam, type StaffDto } from "../lib/domain";
 import { blockers, listDeliverables } from "./deliverables";
 import { healthSummaries } from "./health";
 import { getProject, listProjects } from "./projects";
@@ -65,8 +65,7 @@ export async function listBoardDeliverables(
     )
   ).filter((d) => {
     if (!mine) return true;
-    const { pmId, amId } = byId.get(d.projectId)!;
-    return pmId === staff.id || amId === staff.id || d.ownerId === staff.id;
+    return isOnAccountTeam(byId.get(d.projectId)!, staff.id) || d.ownerId === staff.id;
   });
   const events = await currentVersionEvents(
     db,

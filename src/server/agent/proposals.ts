@@ -1,7 +1,7 @@
 // Changes an agent suggests. Nothing moves until a person approves, and an
 // approval goes through the same service as the person's own edit, with its
 // rules and its history.
-import { and, asc, count, desc, eq, or, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, type SQL } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
 import {
@@ -20,7 +20,7 @@ import {
   type ProposalPayload,
 } from "../../lib/agent";
 import { BRIEF_FIELDS } from "../../lib/brief-fields";
-import type { StaffDto } from "../../lib/domain";
+import { isOnAccountTeam, type StaffDto } from "../../lib/domain";
 import { HEALTH_LABELS } from "../../lib/health";
 import { BRIEF_TYPE_LABELS } from "../../lib/intake";
 import { isAdmin, managesAccounts } from "../../lib/roles";
@@ -29,7 +29,7 @@ import { saveBrief } from "../briefs";
 import { getClient, updateClient } from "../clients";
 import { AppError } from "../errors";
 import { healthSummaries, recordHealth } from "../health";
-import { getProject, updateProject } from "../projects";
+import { getProject, onAccountTeam, updateProject } from "../projects";
 import { logInteraction, recordChange } from "../timeline";
 import { parse, parseId, proposalDecision } from "../validation";
 import { agentEntry } from "./records";
@@ -71,10 +71,9 @@ export async function addProposal(
   await agentEntry(db, session, `Suggested, waiting for approval: ${proposalTitle(payload)}`, now);
 }
 
-/** The project's PM or AM, or an admin. */
-const canDecide = (actor: StaffDto, project: { pmId: string | null; amId: string | null }) =>
-  isAdmin(actor.role) ||
-  (managesAccounts(actor.role) && (actor.id === project.pmId || actor.id === project.amId));
+/** The project's PM or one of its account managers, or an admin. */
+const canDecide = (actor: StaffDto, onTeam: boolean) =>
+  isAdmin(actor.role) || (managesAccounts(actor.role) && onTeam);
 
 /** An answer as the brief screens would show it. */
 function shownAnswer(payload: Extract<ProposalPayload, { kind: "brief_answer" }>, value: unknown) {
@@ -154,6 +153,11 @@ export async function listProposals(
     .leftJoin(staffUsers, eq(agentProposals.decidedById, staffUsers.id))
     .where(where)
     .orderBy(newestFirst ? desc(agentProposals.createdAt) : asc(agentProposals.createdAt));
+  const theirs = new Set(
+    (await db.select({ id: projects.id }).from(projects).where(onAccountTeam(db, actor.id))).map(
+      (p) => p.id,
+    ),
+  );
   const result: ProposalDto[] = [];
   for (const { proposal, project, clientName, flow, decidedBy } of rows) {
     result.push({
@@ -170,7 +174,7 @@ export async function listProposals(
       createdAt: proposal.createdAt.toISOString(),
       decidedBy,
       decidedAt: proposal.decidedAt?.toISOString() ?? null,
-      canDecide: canDecide(actor, project),
+      canDecide: canDecide(actor, theirs.has(project.id)),
     });
   }
   return result;
@@ -185,7 +189,7 @@ export async function listProposalAlerts(db: Db, staff: StaffDto): Promise<Propo
     .where(
       and(
         eq(agentProposals.status, "pending"),
-        or(eq(projects.pmId, staff.id), eq(projects.amId, staff.id)),
+        onAccountTeam(db, staff.id),
       ),
     )
     .groupBy(projects.id, projects.bookTitle)
@@ -240,7 +244,7 @@ export async function decideProposal(db: Db, actor: StaffDto, proposalId: string
     if (!proposal) throw new AppError(404, "Suggestion not found");
     if (proposal.status !== "pending") throw new AppError(409, "That has already been decided");
     const project = await getProject(tx, proposal.projectId);
-    if (!canDecide(actor, project)) {
+    if (!canDecide(actor, isOnAccountTeam(project, actor.id))) {
       throw new AppError(403, "Only the project’s PM or AM, or an admin, can decide this");
     }
     const approved = decision === "approve";

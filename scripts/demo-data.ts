@@ -871,6 +871,7 @@ async function build(db: Db, you: StaffDto, password: string) {
   await seedDemoHealth(db, you);
   await seedDemoAgent(db, you);
   await seedDemoTeam(db, you, password);
+  await seedDemoProjectDetails(db, you);
   await updateStaff(db, you, sam.id, { isActive: false });
 }
 
@@ -907,6 +908,70 @@ export async function seedDemoTeam(db: Db, you: StaffDto, password: string) {
     for (const [title, what, who, due] of work) {
       const project = book(title);
       if (project) await task(priya, project, what, who, day(due));
+    }
+    return true;
+  });
+}
+
+/**
+ * Pictures, tags, dates, budgets and extra account managers on the demo books.
+ * Separate, so that older demo data can be given them. Returns false, having done
+ * nothing, if there are no demo books or any of them already has some.
+ */
+export async function seedDemoProjectDetails(db: Db, you: StaffDto) {
+  return db.transaction(async (tx) => {
+    const grace = await findStaffByEmail(tx, DEMO_TEAM.grace.email);
+    const priya = await findStaffByEmail(tx, DEMO_STAFF.priya.email);
+    if (!grace?.isActive || !priya?.isActive) return false;
+    const { day } = tools(tx);
+
+    // Title, picture, colour, tags, start and end in days from today, hours, budget in dollars.
+    const details = [
+      ["The Lighthouse Keeper’s Daughter", "compass", "teal", ["Historical", "Gift edition"], -6, 150, 60, 1_200, "A hardcover the author means to give to family in the spring."],
+      ["Salt and Cedar", "leaf", "brown", ["Literary", "Debut"], -14, 120, 90, 2_400, "Debut novel. The author wants a quiet, textured cover and an author website."],
+      ["Beneath the Banyan", "mountain", "violet", ["Family saga", "Priority"], -48, 75, 140, 3_800, "Three sisters, told across forty years. Editing and cover run side by side."],
+      ["The Clockwork Harbor", "sparkles", "blue", ["Middle grade", "Illustrated"], -62, 60, 180, 5_200, "Illustrated middle grade fantasy with a fold-out map."],
+      ["The Cartographer’s Apprentice", "globe", "slate", ["Ghostwriting", "Historical"], -90, 110, 260, 9_500, null],
+      ["The Winter Ledger", "school", "slate", ["Local history", "Society client"], -75, 90, 110, 2_900, "A local history for the heritage society, paused while they gather permissions."],
+      ["A Field Guide to Quiet Mornings", "moon", "plum", ["Wellbeing", "Non-fiction"], -120, 14, 95, 2_700, null],
+      ["Small Hours", "feather", "violet", ["Poetry"], -100, 21, 40, 900, null],
+      ["Letters to Marigold", "heart", "plum", ["Romance"], -130, 30, 70, 1_900, null],
+      ["Northern Table: A Winter Cookbook", "star", "brown", ["Cookery", "Illustrated", "Priority"], -160, 45, 220, 7_400, "Recipes and photography, with a marketing campaign after publication."],
+      ["Where the River Remembers", "book", "teal", ["Literary", "Marketing"], -240, 30, 85, 3_100, null],
+      ["Orbit of Small Things", "moon", "blue", ["Science fiction"], -260, -60, 75, 2_200, null],
+      ["Paper Boats at Dusk", "paw", "slate", ["Picture book"], -44, null, 50, 1_100, null],
+    ] as const;
+    const projects = await listProjects(tx);
+    const books = details.flatMap((row) => {
+      const project = projects.find((p) => p.bookTitle === row[0]);
+      return project ? [{ project, row }] : [];
+    });
+    const untouched = ({ project: p }: (typeof books)[number]) =>
+      !p.description &&
+      !p.startDate &&
+      p.budgetCents === null &&
+      p.tags.length === 0 &&
+      p.additionalAms.length === 0;
+    if (books.length === 0 || !books.every(untouched)) return false;
+
+    const alsoManaging: Record<string, string[]> = {
+      "Salt and Cedar": [grace.id],
+      "Beneath the Banyan": [grace.id],
+      "Northern Table: A Winter Cookbook": [priya.id, grace.id],
+    };
+    for (const { project, row } of books) {
+      const [title, icon, color, tags, start, end, hours, dollars, description] = row;
+      await updateProject(tx, you, project.id, {
+        icon,
+        color,
+        tags: [...tags],
+        startDate: day(start),
+        endDate: end === null ? null : day(end),
+        estimatedHours: hours,
+        budgetCents: dollars * 100,
+        description,
+        ...(alsoManaging[title] && project.amId ? { additionalAmIds: alsoManaging[title] } : {}),
+      });
     }
     return true;
   });

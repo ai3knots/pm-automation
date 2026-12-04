@@ -8,8 +8,10 @@ import {
   index,
   integer,
   jsonb,
+  numeric,
   pgEnum,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -50,6 +52,8 @@ import {
 import {
   DELIVERABLE_STATUSES,
   DELIVERABLE_TYPES,
+  PROJECT_COLORS,
+  PROJECT_ICONS,
   PROJECT_STAGES,
   PROJECT_STATES,
   COMPLIMENTARY_KINDS,
@@ -71,6 +75,9 @@ export const staffDepartment = pgEnum("department", DEPARTMENTS);
 export const projectStage = pgEnum("project_stage", PROJECT_STAGES);
 
 export const projectState = pgEnum("project_state", PROJECT_STATES);
+
+export const projectIcon = pgEnum("project_icon", PROJECT_ICONS);
+export const projectColor = pgEnum("project_color", PROJECT_COLORS);
 
 export const deliverableType = pgEnum("deliverable_type", DELIVERABLE_TYPES);
 
@@ -262,6 +269,17 @@ export const projects = pgTable(
     amId: uuid("am_id").references(() => staffUsers.id, { onDelete: "restrict" }),
     stage: projectStage("stage").notNull().default("onboarding"),
     state: projectState("state").notNull().default("active"),
+    icon: projectIcon("icon").notNull().default("book"),
+    color: projectColor("color").notNull().default("blue"),
+    // Shown as the project lead. Set when the project is made, and never changed.
+    createdById: uuid("created_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    startDate: date("start_date", { mode: "string" }),
+    endDate: date("end_date", { mode: "string" }),
+    description: text("description"),
+    tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
+    // US cents.
+    budgetCents: integer("budget_cents"),
+    estimatedHours: numeric("estimated_hours", { precision: 7, scale: 2, mode: "number" }),
     ...timestamps,
   },
   (t) => [
@@ -269,11 +287,32 @@ export const projects = pgTable(
     index("projects_pm_idx").on(t.pmId),
     index("projects_am_idx").on(t.amId),
     check("projects_revision_rounds_valid", sql`${t.revisionRounds} >= 0`),
+    check("projects_dates_in_order", sql`${t.endDate} >= ${t.startDate}`),
+    check("projects_budget_valid", sql`${t.budgetCents} >= 0`),
+    check("projects_estimated_hours_valid", sql`${t.estimatedHours} >= 0`),
     // A number of rounds goes with "limited", and only with it.
     check(
       "projects_revision_rounds_match_policy",
       sql`(${t.revisionPolicy} is not distinct from 'limited') = (${t.revisionRounds} is not null)`,
     ),
+  ],
+);
+
+/** Account managers beside the primary one, who is `projects.am_id`. */
+export const projectAccountManagers = pgTable(
+  "project_account_managers",
+  {
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "restrict" }),
+    staffId: uuid("staff_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "restrict" }),
+    addedAt: timestamp("added_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.projectId, t.staffId] }),
+    index("project_account_managers_staff_idx").on(t.staffId),
   ],
 );
 

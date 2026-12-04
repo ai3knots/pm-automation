@@ -213,11 +213,72 @@ export const STAGE_LABELS: Record<ProjectStage, string> = {
 };
 
 export const STATE_LABELS: Record<ProjectState, string> = {
-  active: "Active",
+  active: "In progress",
   on_hold: "On hold",
   completed: "Completed",
   cancelled: "Cancelled",
 };
+
+/** The pictures and colours a project can be told apart by. None is red, which means trouble. */
+export const PROJECT_ICONS = [
+  "book",
+  "feather",
+  "leaf",
+  "compass",
+  "heart",
+  "star",
+  "moon",
+  "mountain",
+  "globe",
+  "sparkles",
+  "school",
+  "paw",
+] as const;
+export type ProjectIcon = (typeof PROJECT_ICONS)[number];
+
+export const PROJECT_ICON_LABELS: Record<ProjectIcon, string> = {
+  book: "Book",
+  feather: "Feather",
+  leaf: "Leaf",
+  compass: "Compass",
+  heart: "Heart",
+  star: "Star",
+  moon: "Moon",
+  mountain: "Mountain",
+  globe: "Globe",
+  sparkles: "Sparkles",
+  school: "School",
+  paw: "Paw print",
+};
+
+export const PROJECT_COLORS = ["blue", "violet", "plum", "teal", "brown", "slate"] as const;
+export type ProjectColor = (typeof PROJECT_COLORS)[number];
+
+export const PROJECT_COLOR_LABELS: Record<ProjectColor, string> = {
+  blue: "Blue",
+  violet: "Violet",
+  plum: "Plum",
+  teal: "Teal",
+  brown: "Brown",
+  slate: "Slate",
+};
+
+export const MAX_TAGS = 10;
+export const MAX_TAG_LENGTH = 30;
+
+/** "Memoir, US launch" as separate tags: trimmed, and each one once whatever its capitals. */
+export function parseTags(text: string) {
+  const tags = text.split(",").map((tag) => tag.trim().replace(/\s+/g, " "));
+  return uniqueTags(tags);
+}
+
+export function uniqueTags(tags: string[]) {
+  const seen = new Map<string, string>();
+  for (const tag of tags) {
+    if (tag && !seen.has(tag.toLowerCase())) seen.set(tag.toLowerCase(), tag);
+  }
+  return [...seen.values()];
+}
 
 export const MIN_PASSWORD_LENGTH = 12;
 
@@ -262,12 +323,65 @@ export type ProjectDto = {
   inclusions: string | null;
   pmId: string | null;
   pmName: string | null;
+  /** The primary account manager: who agents introduce, and who approves free work. */
   amId: string | null;
   amName: string | null;
+  /** Other account managers on the project, by name. */
+  additionalAms: { id: string; name: string }[];
   stage: ProjectStage;
   state: ProjectState;
+  icon: ProjectIcon;
+  color: ProjectColor;
+  /** Project lead: whoever created it. Null if that is not recorded. */
+  createdById: string | null;
+  createdByName: string | null;
+  /** YYYY-MM-DD. Planning dates, not promises to the client. */
+  startDate: string | null;
+  endDate: string | null;
+  description: string | null;
+  tags: string[];
+  /** US cents. */
+  budgetCents: number | null;
+  estimatedHours: number | null;
   updatedAt: string;
 };
+
+/** The PM or one of the account managers. */
+export function isOnAccountTeam(
+  project: Pick<ProjectDto, "pmId" | "amId" | "additionalAms">,
+  staffId: string,
+) {
+  return (
+    project.pmId === staffId ||
+    project.amId === staffId ||
+    project.additionalAms.some((person) => person.id === staffId)
+  );
+}
+
+/**
+ * What project status says about the project itself. Status must stay safe to read
+ * to a client, so budget, hours, description, tags and planning dates are not in it.
+ */
+export type StatusProjectDto = Pick<
+  ProjectDto,
+  | "id"
+  | "clientId"
+  | "clientName"
+  | "bookTitle"
+  | "genre"
+  | "package"
+  | "revisionPolicy"
+  | "revisionRounds"
+  | "platforms"
+  | "inclusions"
+  | "pmId"
+  | "pmName"
+  | "amId"
+  | "amName"
+  | "stage"
+  | "state"
+  | "updatedAt"
+>;
 
 /** What may be told to the client. Project status uses only this. */
 export type DeliverableDto = {
@@ -450,7 +564,7 @@ export type TimelineEntryDto = {
 
 /** The answer to "where is this book, and what happens next?" */
 export type ProjectStatusDto = {
-  project: ProjectDto;
+  project: StatusProjectDto;
   deliverables: DeliverableDto[];
   /**
    * Current purchases. When there are any, they are the package, and the

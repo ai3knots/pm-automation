@@ -402,6 +402,20 @@ describe("suggestions", () => {
       expect((await getProject(db, project.id)).genre).toBe("Poetry");
     }));
 
+  it("can also be decided by an additional account manager", () =>
+    rolledBack(async (db) => {
+      const { project, pm, call } = await openCall(db);
+      await call("propose_correction", { target: "project", field: "genre", value: "Poetry" });
+      const primary = await addStaff(db, "am");
+      const second = await addStaff(db, "am");
+      await updateProject(db, pm, project.id, { amId: primary.id, additionalAmIds: [second.id] });
+      const [seen] = await pending(db, second);
+      expect(seen.canDecide).toBe(true);
+      expect((await getMyWork(db, second)).proposals).toHaveLength(1);
+      await decideProposal(db, second, seen.id, { decision: "approve" });
+      expect((await getProject(db, project.id)).genre).toBe("Poetry");
+    }));
+
   it("must be something the screens would accept", () =>
     rolledBack(async (db) => {
       const { pm, project, call } = await openCall(db);

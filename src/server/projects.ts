@@ -2,14 +2,25 @@ import { and, asc, eq, exists, inArray, isNull, ne, or, type SQL } from "drizzle
 import { alias } from "drizzle-orm/pg-core";
 
 import type { Db } from "../db/client";
-import { clients, deliverables, projects, type RecordChange, staffUsers } from "../db/schema";
 import {
+  clients,
+  deliverables,
+  projectAccountManagers,
+  projects,
+  type RecordChange,
+  staffUsers,
+} from "../db/schema";
+import { formatDate } from "../lib/dates";
+import {
+  PROJECT_COLOR_LABELS,
+  PROJECT_ICON_LABELS,
   type ProjectDto,
   REVISION_POLICY_LABELS,
   STAGE_LABELS,
   STATE_LABELS,
   type StaffDto,
 } from "../lib/domain";
+import { formatMoney } from "../lib/money";
 import { checkRole } from "./assignees";
 import { AppError } from "./errors";
 import { revisionRule } from "./revisions";
@@ -18,34 +29,88 @@ import { parse, parseId, projectCreate, projectUpdate } from "./validation";
 
 const pm = alias(staffUsers, "pm");
 const am = alias(staffUsers, "am");
+const lead = alias(staffUsers, "lead");
 
 function selectProjects(db: Db) {
   return db
-    .select({ project: projects, clientName: clients.name, pmName: pm.name, amName: am.name })
+    .select({
+      project: projects,
+      clientName: clients.name,
+      pmName: pm.name,
+      amName: am.name,
+      createdByName: lead.name,
+    })
     .from(projects)
     .innerJoin(clients, eq(projects.clientId, clients.id))
     .leftJoin(pm, eq(projects.pmId, pm.id))
     .leftJoin(am, eq(projects.amId, am.id))
+    .leftJoin(lead, eq(projects.createdById, lead.id))
     .$dynamic();
 }
 
-function toDto(row: Awaited<ReturnType<typeof selectProjects>>[number]): ProjectDto {
-  const { createdAt, updatedAt, ...project } = row.project;
-  void createdAt;
-  return {
-    ...project,
-    clientName: row.clientName,
-    pmName: row.pmName,
-    amName: row.amName,
-    updatedAt: updatedAt.toISOString(),
-  };
+/** The account managers beside the primary one, by project, in name order. */
+async function additionalAmsOf(db: Db, projectIds: string[]) {
+  const rows = projectIds.length
+    ? await db
+        .select({
+          projectId: projectAccountManagers.projectId,
+          id: staffUsers.id,
+          name: staffUsers.name,
+        })
+        .from(projectAccountManagers)
+        .innerJoin(staffUsers, eq(projectAccountManagers.staffId, staffUsers.id))
+        .where(inArray(projectAccountManagers.projectId, projectIds))
+        .orderBy(asc(staffUsers.name), asc(staffUsers.id))
+    : [];
+  const result = new Map<string, ProjectDto["additionalAms"]>();
+  for (const { projectId, ...person } of rows) {
+    result.set(projectId, [...(result.get(projectId) ?? []), person]);
+  }
+  return result;
 }
 
-/** Mine: I am the PM or AM, or the follow-up owner of one of its open deliverables. */
-function isMine(db: Db, staffId: string) {
+async function toDtos(
+  db: Db,
+  rows: Awaited<ReturnType<typeof selectProjects>>,
+): Promise<ProjectDto[]> {
+  const additional = await additionalAmsOf(
+    db,
+    rows.map((row) => row.project.id),
+  );
+  return rows.map(({ project: { createdAt, updatedAt, ...project }, ...names }) => {
+    void createdAt;
+    return {
+      ...project,
+      ...names,
+      additionalAms: additional.get(project.id) ?? [],
+      updatedAt: updatedAt.toISOString(),
+    };
+  });
+}
+
+/** Projects where this person is the PM or one of the account managers. */
+export function onAccountTeam(db: Db, staffId: string) {
   return or(
     eq(projects.pmId, staffId),
     eq(projects.amId, staffId),
+    exists(
+      db
+        .select({ id: projectAccountManagers.staffId })
+        .from(projectAccountManagers)
+        .where(
+          and(
+            eq(projectAccountManagers.projectId, projects.id),
+            eq(projectAccountManagers.staffId, staffId),
+          ),
+        ),
+    ),
+  );
+}
+
+/** Mine: on its account team, or the follow-up owner of one of its open deliverables. */
+function isMine(db: Db, staffId: string) {
+  return or(
+    onAccountTeam(db, staffId),
     exists(
       db
         .select({ id: deliverables.id })
@@ -69,13 +134,31 @@ export async function listProjects(db: Db, filter: { clientId?: string; mineFor?
   const rows = await selectProjects(db)
     .where(and(...conditions))
     .orderBy(asc(projects.bookTitle));
-  return rows.map(toDto);
+  return toDtos(db, rows);
 }
 
 export async function getProject(db: Db, id: string) {
-  const [row] = await selectProjects(db).where(eq(projects.id, parseId(id)));
-  if (!row) throw new AppError(404, "Project not found");
-  return toDto(row);
+  const rows = await selectProjects(db).where(eq(projects.id, parseId(id)));
+  if (rows.length === 0) throw new AppError(404, "Project not found");
+  return (await toDtos(db, rows))[0];
+}
+
+/**
+ * The additional account managers as they will be stored. The primary one is not
+ * listed twice, and there are none without a primary.
+ */
+function settleAdditional(ids: string[], primaryId: string | null) {
+  const others = [...new Set(ids)].filter((id) => id !== primaryId).sort();
+  if (others.length > 0 && !primaryId) {
+    throw new AppError(400, "A project with account managers needs a primary one");
+  }
+  return others;
+}
+
+function checkDates(startDate: string | null, endDate: string | null) {
+  if (startDate && endDate && endDate < startDate) {
+    throw new AppError(400, "The end date cannot be before the start date");
+  }
 }
 
 export async function createProject(db: Db, actor: StaffDto, input: unknown) {
@@ -83,13 +166,25 @@ export async function createProject(db: Db, actor: StaffDto, input: unknown) {
   return db.transaction(async (tx) => {
     const [client] = await tx.select().from(clients).where(eq(clients.id, values.clientId));
     if (!client) throw new AppError(400, "Client not found");
-    await checkRole(tx, values.pmId, "pm");
-    await checkRole(tx, values.amId, "am");
+    const { additionalAmIds = [], ...columns } = values;
+    const others = settleAdditional(additionalAmIds, columns.amId ?? null);
+    checkDates(columns.startDate ?? null, columns.endDate ?? null);
+    await checkRole(tx, columns.pmId, "pm");
+    for (const id of [columns.amId, ...others]) await checkRole(tx, id, "am");
 
     const [project] = await tx
       .insert(projects)
-      .values({ ...values, ...revisionRule({ revisionPolicy: null, revisionRounds: null }, values) })
+      .values({
+        ...columns,
+        ...revisionRule({ revisionPolicy: null, revisionRounds: null }, columns),
+        createdById: actor.id,
+      })
       .returning();
+    if (others.length > 0) {
+      await tx
+        .insert(projectAccountManagers)
+        .values(others.map((staffId) => ({ projectId: project.id, staffId })));
+    }
     await recordChange(tx, actor, project.id, "Project created");
     return getProject(tx, project.id);
   });
@@ -105,35 +200,69 @@ const FIELD_LABELS = {
   inclusions: "Also included",
   pmId: "PM",
   amId: "AM",
+  additionalAmIds: "Additional AMs",
   stage: "Stage",
   state: "State",
+  icon: "Icon",
+  color: "Icon colour",
+  startDate: "Start date",
+  endDate: "End date",
+  tags: "Tags",
+  budgetCents: "Budget",
+  estimatedHours: "Estimated hours",
 } as const;
+
+const VALUE_LABELS: Partial<Record<string, Record<string, string>>> = {
+  stage: STAGE_LABELS,
+  state: STATE_LABELS,
+  revisionPolicy: REVISION_POLICY_LABELS,
+  icon: PROJECT_ICON_LABELS,
+  color: PROJECT_COLOR_LABELS,
+};
+
+const PEOPLE_FIELDS = ["pmId", "amId", "additionalAmIds"];
 
 async function describe(db: Db, changes: RecordChange[]) {
   const ids = changes
-    .filter((c) => c.field === "pmId" || c.field === "amId")
+    .filter((c) => PEOPLE_FIELDS.includes(c.field))
     .flatMap((c) => [c.from, c.to])
-    .filter((v): v is string => typeof v === "string");
+    .flatMap((v) => (typeof v === "string" ? v.split(",") : []));
   const staff = ids.length
     ? await db.select().from(staffUsers).where(inArray(staffUsers.id, ids))
     : [];
-  const names: Record<string, string> = {
-    ...STAGE_LABELS,
-    ...STATE_LABELS,
-    ...REVISION_POLICY_LABELS,
-    ...Object.fromEntries(staff.map((s) => [s.id, s.name])),
-  };
+  const names = new Map(staff.map((s) => [s.id, s.name]));
   const show = (field: string, value: RecordChange["from"]) => {
     if (value === null) return "none";
-    if (["stage", "state", "revisionPolicy", "pmId", "amId"].includes(field)) return names[value];
+    if (PEOPLE_FIELDS.includes(field)) {
+      return String(value)
+        .split(",")
+        .map((id) => names.get(id))
+        .join(", ");
+    }
+    const labels = VALUE_LABELS[field];
+    if (labels) return labels[value];
+    if (field === "budgetCents") return formatMoney(Number(value));
+    if (field === "startDate" || field === "endDate") return formatDate(String(value));
     return typeof value === "number" ? String(value) : `"${value}"`;
   };
   return changes
     .map((c) => {
+      // The text itself is left out of the permanent record, so a mistake in it can be removed.
+      if (c.field === "description") return "Description edited";
       const label = FIELD_LABELS[c.field as keyof typeof FIELD_LABELS];
       return `${label} changed from ${show(c.field, c.from)} to ${show(c.field, c.to)}`;
     })
     .join("; ");
+}
+
+/** Lists as single values, so that they compare and read like any other field. */
+function flat<T extends { tags?: string[] }>(project: T, additionalAmIds: string[] | undefined) {
+  return {
+    ...project,
+    tags: project.tags === undefined ? undefined : project.tags.join(", ") || null,
+    additionalAmIds:
+      additionalAmIds === undefined ? undefined : additionalAmIds.join(",") || null,
+  };
 }
 
 export async function updateProject(db: Db, actor: StaffDto, id: string, input: unknown) {
@@ -147,15 +276,65 @@ export async function updateProject(db: Db, actor: StaffDto, id: string, input: 
       .for("update");
     if (!current) throw new AppError(404, "Project not found");
 
-    const next = { ...values, ...revisionRule(current, values) };
+    const { additionalAmIds, ...columns } = values;
+    const next = { ...columns, ...revisionRule(current, columns) };
+    const currentOthers = ((await additionalAmsOf(tx, [current.id])).get(current.id) ?? [])
+      .map((person) => person.id)
+      .sort();
+    const nextOthers = settleAdditional(
+      additionalAmIds ?? currentOthers,
+      next.amId === undefined ? current.amId : next.amId,
+    );
+    checkDates(
+      next.startDate === undefined ? current.startDate : next.startDate,
+      next.endDate === undefined ? current.endDate : next.endDate,
+    );
+
     const fields = Object.keys(FIELD_LABELS) as (keyof typeof FIELD_LABELS)[];
-    const changes = diff("project", current.id, current, next, fields);
+    const changes = diff<Record<keyof typeof FIELD_LABELS, unknown>>(
+      "project",
+      current.id,
+      flat(current, currentOthers),
+      flat(next, nextOthers),
+      fields,
+    );
+    if (next.description !== undefined && next.description !== current.description) {
+      changes.push({
+        entity: "project",
+        entityId: current.id,
+        field: "description",
+        from: null,
+        to: null,
+      });
+    }
     if (changes.length === 0) return getProject(tx, current.id);
 
-    if (values.pmId !== current.pmId) await checkRole(tx, values.pmId, "pm");
-    if (values.amId !== current.amId) await checkRole(tx, values.amId, "am");
+    // Only newly given work is checked, so someone who has left can stay on record.
+    if (next.pmId !== current.pmId) await checkRole(tx, next.pmId, "pm");
+    if (next.amId !== current.amId) await checkRole(tx, next.amId, "am");
+    const added = nextOthers.filter((id) => !currentOthers.includes(id));
+    for (const staffId of added) await checkRole(tx, staffId, "am");
+    const removed = currentOthers.filter((id) => !nextOthers.includes(id));
 
-    await tx.update(projects).set(next).where(eq(projects.id, current.id));
+    await tx
+      .update(projects)
+      .set({ ...next, updatedAt: new Date() })
+      .where(eq(projects.id, current.id));
+    if (removed.length > 0) {
+      await tx
+        .delete(projectAccountManagers)
+        .where(
+          and(
+            eq(projectAccountManagers.projectId, current.id),
+            inArray(projectAccountManagers.staffId, removed),
+          ),
+        );
+    }
+    if (added.length > 0) {
+      await tx
+        .insert(projectAccountManagers)
+        .values(added.map((staffId) => ({ projectId: current.id, staffId })));
+    }
     await recordChange(tx, actor, current.id, await describe(tx, changes), changes);
     return getProject(tx, current.id);
   });

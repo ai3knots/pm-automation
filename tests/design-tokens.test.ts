@@ -36,6 +36,12 @@ const TEXT: [string, string[]][] = [
   ["ours", ["ours-surface", "card"]],
   ["theirs", ["theirs-surface", "card"]],
   ["done", ["done-surface", "card"]],
+  ["tint-blue", ["tint-blue-surface"]],
+  ["tint-violet", ["tint-violet-surface"]],
+  ["tint-plum", ["tint-plum-surface"]],
+  ["tint-teal", ["tint-teal-surface"]],
+  ["tint-brown", ["tint-brown-surface"]],
+  ["tint-slate", ["tint-slate-surface"]],
   ["sidebar-foreground", ["sidebar"]],
   ["sidebar-accent-foreground", ["sidebar-accent"]],
 ];
