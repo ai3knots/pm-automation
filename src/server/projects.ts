@@ -210,6 +210,8 @@ const FIELD_LABELS = {
   color: "Icon colour",
   startDate: "Start date",
   endDate: "End date",
+  clientTargetDate: "Client’s target date",
+  clientTargetReason: "Reason for the target date",
   tags: "Tags",
   budgetCents: "Budget",
   estimatedHours: "Estimated hours",
@@ -245,7 +247,7 @@ async function describe(db: Db, changes: RecordChange[]) {
     const labels = VALUE_LABELS[field];
     if (labels) return labels[value];
     if (field === "budgetCents") return formatMoney(Number(value));
-    if (field === "startDate" || field === "endDate") return formatDate(String(value));
+    if (["startDate", "endDate", "clientTargetDate"].includes(field)) return formatDate(String(value));
     return typeof value === "number" ? String(value) : `"${value}"`;
   };
   return changes

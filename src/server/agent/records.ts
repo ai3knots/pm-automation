@@ -3,7 +3,8 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
-import { projects, staffUsers, tasks, timelineEntries } from "../../db/schema";
+import { projects, staffUsers, taskMembers, tasks, timelineEntries } from "../../db/schema";
+import type { Contact } from "../../lib/agent";
 import { dateIn, formatDate } from "../../lib/dates";
 import { ADMIN_ROLES } from "../../lib/roles";
 import { AppError } from "../errors";
@@ -30,13 +31,18 @@ export async function agentEntry(
   });
 }
 
-/** Who picks up what an agent cannot: the project's PM, else its AM, else an admin. */
-export async function whoHandles(db: Db, projectId: string) {
+/**
+ * Who picks up what an agent cannot: the one it is for, else the other of the
+ * project's PM and AM, else an admin.
+ */
+export async function whoHandles(db: Db, projectId: string, contact: Contact = "project_manager") {
   const [project] = await db
     .select({ pmId: projects.pmId, amId: projects.amId })
     .from(projects)
     .where(eq(projects.id, projectId));
-  const named = [project.pmId, project.amId].filter((id) => id !== null);
+  const order =
+    contact === "account_manager" ? [project.amId, project.pmId] : [project.pmId, project.amId];
+  const named = order.filter((id) => id !== null);
   const active = named.length
     ? await db
         .select()
@@ -55,15 +61,32 @@ export async function whoHandles(db: Db, projectId: string) {
   return admin;
 }
 
+type FollowUp = {
+  /** Whose it is. The PM unless said. */
+  contact?: Contact;
+  description?: string;
+  /** Also put on the card. */
+  alsoFor?: Contact;
+};
+
 /** A high priority card due today, so it is in front of someone at once. */
-export async function followUp(db: Db, session: SessionRow, title: string, now: Date) {
-  const assignee = await whoHandles(db, session.projectId);
+export async function followUp(
+  db: Db,
+  session: SessionRow,
+  title: string,
+  now: Date,
+  { contact, description, alsoFor }: FollowUp = {},
+) {
+  const assignee = await whoHandles(db, session.projectId, contact);
+  const other = alsoFor ? await whoHandles(db, session.projectId, alsoFor) : null;
+  const members = other && other.id !== assignee.id ? [other.id] : [];
   const dueDate = dateIn(businessTimeZone(), now);
   const [task] = await db
     .insert(tasks)
     .values({
       projectId: session.projectId,
-      title,
+      title: title.slice(0, 200),
+      description,
       assigneeId: assignee.id,
       dueDate,
       priority: "high",
@@ -74,6 +97,9 @@ export async function followUp(db: Db, session: SessionRow, title: string, now: 
   const record = (summary: string) =>
     agentEntry(db, session, summary, now, "record_change", task.id);
   await record(`Task added for ${assignee.name}: "${title}", due ${formatDate(dueDate)}`);
-  const news = await joinProject(db, session.projectId, [assignee.id]);
+  if (members.length > 0) {
+    await db.insert(taskMembers).values(members.map((staffId) => ({ taskId: task.id, staffId })));
+  }
+  const news = await joinProject(db, session.projectId, [assignee.id, ...members]);
   if (news.length > 0) await record(joined(news));
 }

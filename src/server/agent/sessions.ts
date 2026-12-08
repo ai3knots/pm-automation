@@ -5,7 +5,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { and, eq, isNotNull, lt } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
-import { agentEvents, agentSessions, projects } from "../../db/schema";
+import { agentEvents, agentSessions, clients, projects } from "../../db/schema";
 import type {
   AgentEndReason,
   AgentFlow,
@@ -16,9 +16,10 @@ import type {
 import type { StaffDto } from "../../lib/domain";
 import { isAdmin } from "../../lib/roles";
 import { redactTranscript } from "../../lib/screen";
-import { hasOptedOut } from "../consent";
 import { AppError } from "../errors";
 import { parse, parseId, sessionChange, sessionStart } from "../validation";
+import { callReadiness } from "./readiness";
+import { buildReport } from "./report";
 import { type AgentEnv, requireFlowOn } from "./settings";
 
 export const SESSION_MINUTES = 30;
@@ -62,6 +63,8 @@ export async function createSession(db: Db, values: NewSession) {
   return { session: row, token };
 }
 
+type StartOptions = { env?: AgentEnv; now?: Date };
+
 /**
  * An admin starts a call to try an agent out, standing in for the client. The
  * admin says who is calling, so there is nothing further to verify.
@@ -70,9 +73,52 @@ export async function startSimulatedSession(
   db: Db,
   actor: StaffDto,
   input: unknown,
-  { env, now }: { env?: AgentEnv; now?: Date } = {},
+  options: StartOptions = {},
 ) {
   if (!isAdmin(actor.role)) throw new AppError(403, "Only an admin can start a simulated call");
+  return startSession(db, actor, input, "simulated", options);
+}
+
+const dialled = (phone: string) => phone.replace(/[\s().-]/g, "");
+
+/**
+ * An admin has an agent ring a client. Only the number on the client's record can
+ * be rung, and it has to be given again, so that nobody is called by a slip. The
+ * caller is not verified beyond that: there is no PIN yet.
+ */
+export async function startPhoneSession(
+  db: Db,
+  actor: StaffDto,
+  input: unknown,
+  to: string,
+  options: StartOptions = {},
+) {
+  if (!isAdmin(actor.role)) throw new AppError(403, "Only an admin can place a call");
+  const number = dialled(to);
+  if (!/^\+[1-9]\d{7,14}$/.test(number)) {
+    throw new AppError(400, "Give the number with its country code, such as +12025550123");
+  }
+  const { projectId } = parse(sessionStart, input);
+  const [client] = await db
+    .select({ name: clients.name, phone: clients.phone })
+    .from(projects)
+    .innerJoin(clients, eq(projects.clientId, clients.id))
+    .where(eq(projects.id, projectId));
+  if (!client) throw new AppError(404, "Project not found");
+  if (!client.phone || dialled(client.phone) !== number) {
+    throw new AppError(409, `That is not the number on ${client.name}’s record`);
+  }
+  return { ...(await startSession(db, actor, input, "phone", options)), number };
+}
+
+/** Checks the switches and readiness, then writes the session. */
+async function startSession(
+  db: Db,
+  actor: StaffDto,
+  input: unknown,
+  mode: AgentMode,
+  { env, now }: StartOptions,
+) {
   const { projectId, flow } = parse(sessionStart, input);
   await requireFlowOn(db, flow, env);
   await purgeTranscripts(db, now);
@@ -80,19 +126,20 @@ export async function startSimulatedSession(
     const { session, token } = await createSession(tx, {
       projectId,
       flow,
-      mode: "simulated",
+      mode,
       verification: "verified",
       startedById: actor.id,
       now,
     });
-    if (await hasOptedOut(tx, session.clientId)) {
-      throw new AppError(409, "This client has said no to AI calls");
-    }
+    // Refusing here undoes the session just made.
+    const { checks } = await callReadiness(tx, session.projectId, flow);
+    const missing = checks.filter((c) => !c.ok).map((c) => c.detail);
+    if (missing.length > 0) throw new AppError(409, `This call cannot start. ${missing.join(". ")}`);
     await tx.insert(agentEvents).values({
       sessionId: session.id,
       tool: "start_session",
       outcome: "allowed",
-      detail: `Started by ${actor.name}`,
+      detail: mode === "phone" ? `Phone call placed by ${actor.name}` : `Started by ${actor.name}`,
     });
     return { sessionId: session.id, token, expiresAt: session.expiresAt.toISOString() };
   });
@@ -135,6 +182,13 @@ export async function changeSession(db: Db, actor: StaffDto, sessionId: string, 
     if (action === "stop") {
       if (session.endedAt) throw new AppError(409, "That call has already ended");
       await endSession(tx, session.id, "stopped");
+      const [used] = await tx
+        .select({ id: agentEvents.id })
+        .from(agentEvents)
+        .where(and(eq(agentEvents.sessionId, session.id), eq(agentEvents.tool, "get_status")))
+        .limit(1);
+      // A call that got going is still written up.
+      if (used) await buildReport(tx, session, new Date());
     } else {
       if (!session.transcript) throw new AppError(409, "There is no transcript to delete");
       await tx.update(agentSessions).set({ transcript: null }).where(eq(agentSessions.id, session.id));

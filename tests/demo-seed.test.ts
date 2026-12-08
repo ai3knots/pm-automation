@@ -7,6 +7,7 @@ import {
   seedDemo,
   seedDemoAgent,
   seedDemoBoards,
+  seedDemoCallPrep,
   seedDemoComments,
   seedDemoFiles,
   seedDemoFinishing,
@@ -17,13 +18,15 @@ import {
   seedDemoTeam,
 } from "../scripts/demo-data";
 import type { Db } from "../src/db/client";
-import { agentProposals, briefs, consentEvents } from "../src/db/schema";
+import { agentProposals, agentSessions, briefs } from "../src/db/schema";
 import { DELIVERABLE_STATUSES, PROJECT_STAGES, PROJECT_STATES } from "../src/lib/domain";
 import { BRIEF_STATUSES } from "../src/lib/intake";
 import { needsYou } from "../src/lib/queue";
 import { departmentsLedBy, STAFF_ROLES } from "../src/lib/roles";
 import { isClosedStage, TASK_PRIORITIES, TASK_STAGES } from "../src/lib/task-board";
 import { getInbox } from "../src/server/agent/inbox";
+import { callReadiness } from "../src/server/agent/readiness";
+import { getDoNotCall } from "../src/server/do-not-call";
 import { listBoardDeliverables, listBoardProjects } from "../src/server/boards";
 import { getHandoff } from "../src/server/handoff";
 import { getProjectHealth } from "../src/server/health";
@@ -93,7 +96,7 @@ describe("demo data", () => {
           "handed_over",
           "handed_over",
         ]);
-        expect(inbox.proposals).toHaveLength(3);
+        expect(inbox.proposals).toHaveLength(4);
         expect(inbox.flows.some((f) => f.enabled)).toBe(false);
 
         const ratings = (await listBoardProjects(db, owner)).map((p) => p.health.rating);
@@ -141,7 +144,7 @@ describe("demo data", () => {
   );
 
   it(
-    "shows suggestions approved and turned down, and consent given and refused",
+    "shows suggestions approved and turned down, a call report and Do not call",
     () =>
       rolledBack(async (db) => {
         await seeded(db);
@@ -152,17 +155,20 @@ describe("demo data", () => {
           "pending",
           "pending",
           "pending",
+          "pending",
           "rejected",
         ]);
-        const consent = await db.select().from(consentEvents);
-        for (const method of ["on_call", "spoken_to_staff", "email"]) {
-          expect(consent.map((c) => c.method)).toContain(method);
-        }
-        expect(consent.some((c) => c.kind === "ai_calls" && !c.granted)).toBe(true);
-        expect(consent.some((c) => c.kind === "outbound_ai_calls" && c.granted)).toBe(true);
+        const projects = await listProjects(db);
+        const named = (title: string) => projects.find((p) => p.bookTitle === title)!;
+        const mornings = named("A Field Guide to Quiet Mornings");
+        expect((await getDoNotCall(db, mornings.clientId)).on).toBe(true);
+        const reports = (await db.select().from(agentSessions)).flatMap((s) => s.report ?? []);
+        expect(reports).toHaveLength(1);
         // Approving the welcome call's rating is what put it on the book.
-        const almanac = (await listProjects(db)).find((p) => p.bookTitle === "The Orchard Almanac")!;
+        const almanac = named("The Orchard Almanac");
         expect((await getProjectHealth(db, almanac.id)).rating).toBe("green");
+        // One book is ready to be tried with a welcome call.
+        expect((await callReadiness(db, almanac.id, "welcome_call")).ready).toBe(true);
       }),
     slow,
   );
@@ -176,6 +182,7 @@ describe("demo data", () => {
         expect(await seedDemo(db, owner, password)).toBe(false);
         expect(await seedDemoHealth(db, owner)).toBe(false);
         expect(await seedDemoAgent(db, owner)).toBe(false);
+        expect(await seedDemoCallPrep(db, owner)).toBe(false);
         expect(await seedDemoTeam(db, owner, password)).toBe(false);
         expect(await seedDemoProjectDetails(db, owner)).toBe(false);
         expect(await seedDemoTaskCards(db)).toBe(false);

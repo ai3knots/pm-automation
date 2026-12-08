@@ -18,6 +18,7 @@ import {
 import { api } from "@/lib/api";
 import { formatDateTime } from "@/lib/dates";
 
+import { CallReportView } from "./call-report";
 import { ProposalCard } from "./proposal-card";
 
 export function EventList({ events, timeZone }: { events: AgentEventDto[]; timeZone: string }) {
@@ -55,7 +56,7 @@ function CallDetail({ id, timeZone }: { id: string; timeZone: string }) {
   if (!detail.data) {
     return detail.error ? <FormError error={detail.error} /> : <Skeleton className="h-40" />;
   }
-  const { session, events, proposals, transcript } = detail.data;
+  const { session, events, proposals, transcript, report } = detail.data;
 
   return (
     <div className="flex flex-col gap-5">
@@ -74,6 +75,7 @@ function CallDetail({ id, timeZone }: { id: string; timeZone: string }) {
           Stop this call
         </ConfirmButton>
       )}
+      {report && <CallReportView report={report} />}
       <section className="flex flex-col gap-2">
         <h3 className="font-semibold">What it did</h3>
         <EventList events={events} timeZone={timeZone} />

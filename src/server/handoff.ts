@@ -99,6 +99,7 @@ export async function getHandoff(db: Db, projectId: string): Promise<HandoffDto>
     confirmedAt: handoff?.confirmedAt?.toISOString() ?? null,
     details: handoff && toDetails(handoff),
     spokenPromises: (handoff?.promises ?? []).filter((p) => handoff?.spokenPromises?.includes(p)),
+    promisesDecided: !handoff?.promises?.length || handoff.promisesReviewedAt !== null,
     fields,
     missing: fields.filter((f) => !f.value).map((f) => f.label),
   };
@@ -154,6 +155,7 @@ export async function saveHandoff(db: Db, actor: StaffDto, projectId: string, in
       confirmedById: null,
       confirmedAt: null,
       spokenPromises: null,
+      promisesReviewedAt: null,
     };
     await tx
       .insert(handoffs)
@@ -238,11 +240,13 @@ export async function approveSpokenPromises(
     }
     const next = recorded.filter((p) => promises.includes(p));
     const before = recorded.filter((p) => current?.spokenPromises?.includes(p));
-    if (isDeepStrictEqual(next, before)) return getHandoff(tx, id);
+    const decided = current?.promisesReviewedAt != null || recorded.length === 0;
+    if (isDeepStrictEqual(next, before) && decided) return getHandoff(tx, id);
 
+    // Saving decides every promise: those not ticked are not to be repeated.
     await tx
       .update(handoffs)
-      .set({ spokenPromises: next.length > 0 ? next : null })
+      .set({ spokenPromises: next.length > 0 ? next : null, promisesReviewedAt: new Date() })
       .where(eq(handoffs.projectId, id));
     await recordChange(
       tx,

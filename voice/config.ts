@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 
 import type { AgentFlow } from "../src/lib/agent";
+import { transcriptCriteria } from "../src/lib/call-review";
 import { LLM, PLACEHOLDERS, VOICE_AGENTS, VOICE_ID } from "./agents";
 
 const promptFile = (flow: AgentFlow) => new URL(`./prompts/${flow}.md`, import.meta.url);
@@ -17,6 +18,27 @@ export function writePrompts(flow: AgentFlow, prompt: string, opening: string) {
   writeFileSync(promptFile(flow), `${clean(prompt)}\n`);
   writeFileSync(openingFile(flow), `${clean(opening)}\n`);
 }
+
+/** What ElevenLabs judges from the transcript after a call. Welcome calls only. */
+export const criteriaFor = (flow: AgentFlow) =>
+  flow === "welcome_call"
+    ? transcriptCriteria().map(({ id, name, goal }) => ({
+        id,
+        name,
+        type: "prompt" as const,
+        conversation_goal_prompt: goal,
+      }))
+    : [];
+
+/**
+ * Keeps these calls away from the workspace's own post-call webhook. An empty list
+ * is not kept (ElevenLabs puts "transcript" back), so the one event left is one that
+ * only Twilio calls with machine detection can raise, and these are neither.
+ */
+export const QUIET_WEBHOOKS = {
+  events: ["answering_machine_detection"],
+  exclude_transcript: true,
+};
 
 /** The parts of an agent this repository looks after. */
 export type Managed = { prompt: string; firstMessage: string; toolIds: string[] };
@@ -59,6 +81,7 @@ export function agentConfig(flow: AgentFlow, managed: Managed) {
       conversation: { max_duration_seconds: agent.maxMinutes * 60 },
     },
     platform_settings: {
+      evaluation: { criteria: criteriaFor(flow) },
       // Only signed-in members of the workspace can open a conversation.
       auth: { enable_auth: true },
       privacy: {
@@ -68,12 +91,7 @@ export function agentConfig(flow: AgentFlow, managed: Managed) {
         delete_audio: true,
       },
       call_limits: { daily_limit: 50 },
-      // Keeps these calls away from the workspace's own post-call webhook: the one
-      // event left only happens when dialling out fails, and these agents never dial.
-      // An empty list is not kept; ElevenLabs puts "transcript" back.
-      workspace_overrides: {
-        webhooks: { events: ["call_initiation_failure"], exclude_transcript: true },
-      },
+      workspace_overrides: { webhooks: QUIET_WEBHOOKS },
     },
   };
 }

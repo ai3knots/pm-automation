@@ -1179,13 +1179,13 @@ try {
   await page.getByText("Nothing is waiting for you.").waitFor();
   const start = () =>
     context.request.post(`${base}/api/agent-sessions`, {
-      headers: { origin: base }, data: { projectId: boardBook.id, flow: "welcome_call" },
+      headers: { origin: base }, data: { projectId: boardBook.id, flow: "status_update" },
     });
   const early = await start();
   check("no call can start while its switch is off", early.status() === 403, early.status());
-  await page.getByRole("button", { name: "Turn on welcome calls" }).click();
+  await page.getByRole("button", { name: "Turn on status update calls" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Turn on" }).click();
-  await page.getByRole("button", { name: "Turn off welcome calls" }).waitFor();
+  await page.getByRole("button", { name: "Turn off status update calls" }).waitFor();
   check("an admin switches a kind of call on, after being asked", true);
 
   const call = await (await start()).json();
@@ -1221,7 +1221,7 @@ try {
   check("approving it in the inbox makes the change", (await genre()) === "Suggested On A Call");
   const agentHistory = await (await context.request.get(`${base}/api/projects/${boardBook.id}/timeline`)).text();
   check("the timeline names the agent and the approval",
-    agentHistory.includes("Voice agent, welcome call") &&
+    agentHistory.includes("Voice agent, status update") &&
     agentHistory.includes("Approved a voice agent suggestion"));
 
   await page.getByRole("button", { name: "Details", exact: true }).first().click();
@@ -1239,24 +1239,15 @@ try {
   await dialog.waitFor({ state: "hidden" });
   await platform.close();
 
-  async function answer(name, how) {
-    await page.getByRole("button", { name: "Record an answer" }).click();
-    dialog = page.getByRole("dialog");
-    await choose(dialog, "About", "Talking with an AI on calls");
-    await dialog.getByRole("radio", { name, exact: true }).click();
-    await choose(dialog, "How they told us", "By email");
-    await dialog.getByLabel("What shows this?").fill(how);
-    await dialog.getByRole("button", { name: "Record answer" }).click();
-    await dialog.waitFor({ state: "hidden" });
-  }
   await page.goto(`${base}/leads/${boardBook.clientId}`);
   await page.waitForLoadState("networkidle");
-  await answer("Said no, or withdrew", "Wrote to say no AI calls");
-  await page.getByRole("region", { name: "AI call consent" }).getByText("Said no", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Switch on Do not call" }).click();
+  await page.getByRole("button", { name: "Allow calls again" }).waitFor();
   const refused = await start();
-  check("a client who said no cannot be given an agent call", refused.status() === 409, refused.status());
-  await answer("Agreed", "Wrote again to say it is fine");
-  check("the latest answer counts", (await start()).ok());
+  check("a client marked Do not call cannot be given an agent call", refused.status() === 409, refused.status());
+  await page.getByRole("button", { name: "Allow calls again" }).click();
+  await page.getByRole("button", { name: "Switch on Do not call" }).waitFor();
+  check("and can again once it is switched off", (await start()).ok());
 
   const missing = await page.goto(`${base}/projects/not-a-real-id`);
   check("unknown project gives not found", missing.status() === 404, missing.status());

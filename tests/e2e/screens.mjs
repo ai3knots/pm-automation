@@ -123,7 +123,6 @@ try {
   }
   // A book in trouble: the hold banner, a long concern and a cleared promise.
   await post(`/projects/${book.id}/health`, { rating: "yellow", reason: long });
-  await post(`/projects/${book.id}/concerns`, { summary: long, severity: "major" });
   // A voice agent call with long suggestions waiting and something refused.
   await context.request.patch(`${base}/api/agent-flows/brief_gathering`, { headers: { origin: base }, data: { enabled: true } });
   const call = await post("/agent-sessions", { projectId: book.id, flow: "brief_gathering" });
@@ -140,11 +139,12 @@ try {
     });
   }
   await platform.close();
+  // Raised after the call has started: no call starts on a book in this much trouble.
+  await post(`/projects/${book.id}/concerns`, { summary: long, severity: "major" });
   await capture(["long-text-agent-inbox", "/agent-inbox"]);
   await opened("call-details", "/agent-inbox", () => press("Details"));
   await opened("approve-update", "/agent-inbox", () => page.getByRole("button", { name: /^Approve: An update/ }).first().click());
   await opened("turn-on-calls", "/agent-inbox", () => page.getByRole("button", { name: /^Turn on / }).first().click());
-  await opened("record-consent", `/leads/${book.clientId}`, () => press("Record an answer"));
   const at = (d) => `/projects/${book.id}/deliverables/${d.id}`;
   await capture(["long-text-deliverable", at(toReview)]);
   await capture(["long-text-overview", `/projects/${book.id}`]);

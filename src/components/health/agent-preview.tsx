@@ -33,16 +33,26 @@ function Preview({ projectId }: { projectId: string }) {
   });
   if (preview.error) return <FormError error={preview.error} />;
   if (!preview.data) return <Skeleton className="h-64" />;
-  const { context, withheld } = preview.data;
-  const { team } = context;
+  const { context, withheld, welcome } = preview.data;
+  const { team, book, etas } = context;
 
   return (
     <div className="flex flex-col gap-4 text-sm wrap-anywhere">
-      {context.rules.handOverToHuman && (
+      {context.rules.needsPerson && (
         <p className="rounded-md border border-destructive/30 bg-alert-surface px-3 py-2 text-destructive">
-          This relationship needs attention, so an agent would hand the call to a person.
+          This relationship needs attention, so an agent does not call about it. A person should.
         </p>
       )}
+      <Part title={welcome.ready ? "Ready for a welcome call" : "Not ready for a welcome call"}>
+        <ul className="flex flex-col gap-0.5">
+          {welcome.checks.map((check) => (
+            <li key={check.label}>
+              {check.ok ? "Done" : "To do"}: {check.label}
+              {check.detail && `. ${check.detail}`}
+            </li>
+          ))}
+        </ul>
+      </Part>
       {withheld.length > 0 && (
         <Part title="Held back: reword these if the client should hear them">
           <ul className="list-disc pl-5">
@@ -64,16 +74,33 @@ function Preview({ projectId }: { projectId: string }) {
           Project Manager: {team.projectManager ?? "not assigned"}. Account Manager:{" "}
           {team.accountManager ?? "not assigned"}.
         </p>
+        <p>
+          Manuscript: {book.manuscriptStatus ?? "not recorded"}. Cover questionnaire:{" "}
+          {book.coverQuestionnaire ?? "none expected"}.
+        </p>
+        <p>
+          Publishing on: {book.platforms.join(", ") || "not recorded"}. Preferred channel:{" "}
+          {context.client.preferredChannel ?? "not recorded"}.
+        </p>
+        <p>
+          Client’s target date:{" "}
+          {book.targetDate
+            ? `${formatDate(book.targetDate.date)}${book.targetDate.reason ? `, ${book.targetDate.reason}` : ""}${book.targetDate.tight ? " (tight)" : ""}`
+            : "none to give"}
+          . Editorial review: {etas.editorialReview ? formatDate(etas.editorialReview) : "no date"}.
+          Cover concept: {etas.coverConcept ? formatDate(etas.coverConcept) : "no date"}.
+        </p>
       </Part>
       <Part title="Plans">
         {context.plans.length === 0 && <Nothing>None recorded.</Nothing>}
         <ul className="flex flex-col gap-1">
           {context.plans.map((plan, index) => (
             <li key={index}>
-              {plan.name}:{" "}
+              {plan.name}
+              {plan.formats.length > 0 && ` (${plan.formats.join(", ")})`}:{" "}
               {plan.included.length > 0
                 ? plan.included.join("; ")
-                : "name only, as no wording about what it includes has been approved."}
+                : "name only, as no lines about what it includes have been cleared."}
             </li>
           ))}
         </ul>
@@ -85,11 +112,11 @@ function Preview({ projectId }: { projectId: string }) {
             <li key={index}>
               {d.title}: {d.status}.{" "}
               {d.dueDate ? `Due ${formatDate(d.dueDate)}${d.overdue ? " (late)" : ""}.` : "No date to give."}
-              {d.clientNextStep && ` Next step for the client: ${d.clientNextStep}`}
+              {d.clientNextStep && ` Next step for the client: ${d.clientNextStep.replace(/\.$/, "")}.`}
               {d.revisionRounds &&
                 ` Revision rounds used: ${d.revisionRounds.used}${
                   d.revisionRounds.unlimited || d.revisionRounds.allowed === null
-                    ? ""
+                    ? " (unlimited)"
                     : ` of ${d.revisionRounds.allowed}`
                 }.`}
             </li>
@@ -106,6 +133,21 @@ function Preview({ projectId }: { projectId: string }) {
           ))}
         </ul>
       </Part>
+      {[
+        ["Waiting on the client", context.clientActions],
+        ["Already told us", context.knownAnswers.map((k) => `${k.topic}: ${k.answer}`)],
+        ["Hoping for, to ask about", context.hopes],
+        ["Worries to raise gently", context.concernsToRaise],
+      ].map(([title, items]) => (
+        <Part key={title as string} title={title as string}>
+          {items.length === 0 && <Nothing>Nothing.</Nothing>}
+          <ul className="list-disc pl-5">
+            {(items as string[]).map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        </Part>
+      ))}
       <Part title="Promises it may repeat">
         {context.promises.length === 0 && <Nothing>None cleared on the handoff.</Nothing>}
         <ul className="list-disc pl-5">
@@ -115,8 +157,8 @@ function Preview({ projectId }: { projectId: string }) {
         </ul>
       </Part>
       <p className="text-muted-foreground">
-        An agent never gets internal notes, tasks, concerns, prices, files or staff contact details,
-        and never offers extra services.
+        An agent never gets internal notes, tasks, raw concerns, health ratings, prices, files or
+        staff contact details, and never brings up extra services itself.
       </p>
     </div>
   );

@@ -19,6 +19,12 @@ export function ProjectRecord({ project }: { project: ProjectDto }) {
           ["Start date", date(project.startDate)],
           ["End date", date(project.endDate)],
           [
+            "Client’s target date",
+            project.clientTargetDate
+              ? `${formatDate(project.clientTargetDate)}${project.clientTargetReason ? `, ${project.clientTargetReason}` : ""}`
+              : "Not set",
+          ],
+          [
             "Estimated hours",
             project.estimatedHours === null ? "Not estimated" : String(project.estimatedHours),
           ],

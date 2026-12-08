@@ -1,0 +1,1 @@
+ALTER TABLE "call_preps" ADD COLUMN "expectation_lines" text[] DEFAULT '{}'::text[] NOT NULL;

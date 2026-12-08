@@ -183,6 +183,19 @@ export function deliverableTitle(d: { type: DeliverableType; name: string | null
   return `${title} v${d.version}`;
 }
 
+const ORDINALS = ["second", "third", "fourth", "fifth"];
+
+/** The same work as said to a client: "Cover design", not "Cover v1". */
+export function spokenTitle(d: { type: DeliverableType; name: string | null; version: number }) {
+  const kind =
+    d.type === "cover" ? "Cover design" : d.type === "other" ? "Other work" : DELIVERABLE_TYPE_LABELS[d.type];
+  const title = !d.name ? kind : d.type === "other" ? d.name : `${kind}: ${d.name}`;
+  // A first version is just the work; a later one is worth saying.
+  if (d.version < 2) return title;
+  const which = ORDINALS[d.version - 2];
+  return which ? `${title}, ${which} version` : `${title}, version ${d.version}`;
+}
+
 export const DELIVERABLE_STATUS_LABELS: Record<DeliverableStatus, string> = {
   not_started: "Not started",
   in_progress: "In progress",
@@ -303,6 +316,8 @@ export type StaffRecordDto = StaffDto & {
 
 /** A lead while open; a client once closed (paid). One record either way. */
 export type LeadDto = {
+  /** Set while the voice agent must not call them. */
+  doNotCall: boolean;
   id: string;
   name: string;
   email: string | null;
@@ -321,6 +336,9 @@ export type LeadDto = {
 export type LeadEventDto = { id: string; who: string; summary: string; at: string };
 
 export type ProjectDto = {
+  /** When the client hopes to have the book, and why. Not our end date. */
+  clientTargetDate: string | null;
+  clientTargetReason: string | null;
   id: string;
   clientId: string;
   clientName: string;

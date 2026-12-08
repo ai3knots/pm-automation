@@ -3,21 +3,21 @@
 // server agree. Anything not named in AgentContext stays inside.
 import type { HealthRating } from "./health";
 import type { BriefType } from "./intake";
+import type { CallReport, Readiness } from "./call-review";
 import type { ScreenReason } from "./screen";
 
 export const AGENT_FLOWS = ["status_update", "brief_gathering", "welcome_call"] as const;
 export const AGENT_MODES = ["simulated", "phone"] as const;
 export const AGENT_VERIFICATIONS = ["pending", "verified", "failed"] as const;
-export const AGENT_END_REASONS = ["completed", "handed_over", "stopped"] as const;
+export const AGENT_END_REASONS = ["completed", "handed_over", "stopped", "voicemail"] as const;
 export const AGENT_OUTCOMES = ["allowed", "refused"] as const;
-export const CONSENT_KINDS = ["ai_calls", "recording", "outbound_ai_calls"] as const;
-export const CONSENT_METHODS = ["on_call", "spoken_to_staff", "email", "written"] as const;
 export const PROPOSAL_KINDS = [
   "brief_answer",
   "client_correction",
   "project_correction",
   "health_checkpoint",
   "client_update",
+  "revision_feedback",
 ] as const;
 export const PROPOSAL_STATUSES = ["pending", "approved", "rejected"] as const;
 export const HANDOVER_REASONS = [
@@ -43,15 +43,37 @@ export const AGENT_TOOLS = [
   "propose_correction",
   "propose_checkpoint",
   "propose_client_update",
+  "capture_revision_feedback",
+  "log_discovery",
+  "flag_do_not_call",
+  "log_voicemail",
 ] as const;
+/** Who on the team something is for. The PM looks after the work, the AM the relationship. */
+export const CONTACTS = ["project_manager", "account_manager"] as const;
+export const CALL_VERSIONS = ["full", "short"] as const;
+/** How soon the agent says we will try again after leaving a voicemail. */
+export const VOICEMAIL_RETRY = "within the next business day";
+/** What was learned about an author's goals. */
+export const DISCOVERY_TOPICS = [
+  "success",
+  "series",
+  "author_brand",
+  "libraries_bookstores",
+  "website_social",
+  "international",
+  "other",
+] as const;
+/** An answer may be referred to later. An interest is a note for the account manager only. */
+export const DISCOVERY_KINDS = ["answer", "interest"] as const;
 
 export type AgentFlow = (typeof AGENT_FLOWS)[number];
 export type AgentMode = (typeof AGENT_MODES)[number];
 export type AgentVerification = (typeof AGENT_VERIFICATIONS)[number];
 export type AgentEndReason = (typeof AGENT_END_REASONS)[number];
 export type AgentOutcome = (typeof AGENT_OUTCOMES)[number];
-export type ConsentKind = (typeof CONSENT_KINDS)[number];
-export type ConsentMethod = (typeof CONSENT_METHODS)[number];
+export type Contact = (typeof CONTACTS)[number];
+export type DiscoveryTopic = (typeof DISCOVERY_TOPICS)[number];
+export type DiscoveryKind = (typeof DISCOVERY_KINDS)[number];
 export type ProposalKind = (typeof PROPOSAL_KINDS)[number];
 export type ProposalStatus = (typeof PROPOSAL_STATUSES)[number];
 export type HandoverReason = (typeof HANDOVER_REASONS)[number];
@@ -66,19 +88,18 @@ const EVERY_CALL: AgentToolName[] = [
   "log_call_note",
   "end_call",
   "propose_client_update",
+  "propose_correction",
+  "capture_revision_feedback",
+  "log_discovery",
+  "flag_do_not_call",
+  "log_voicemail",
 ];
 
 /** The tools each kind of call has. Anything else is refused. */
 export const FLOW_TOOLS: Record<AgentFlow, readonly AgentToolName[]> = {
   status_update: EVERY_CALL,
   brief_gathering: [...EVERY_CALL, "get_missing_questions", "propose_answer"],
-  welcome_call: [
-    ...EVERY_CALL,
-    "get_missing_questions",
-    "propose_answer",
-    "propose_correction",
-    "propose_checkpoint",
-  ],
+  welcome_call: [...EVERY_CALL, "get_missing_questions", "propose_answer", "propose_checkpoint"],
 };
 
 export const FLOW_LABELS: Record<AgentFlow, string> = {
@@ -100,17 +121,24 @@ export const END_REASON_LABELS: Record<AgentEndReason, string> = {
   completed: "Finished",
   handed_over: "Handed to a person",
   stopped: "Stopped by staff",
+  voicemail: "Left a voicemail",
 };
-export const CONSENT_KIND_LABELS: Record<ConsentKind, string> = {
-  ai_calls: "Talking with an AI on calls",
-  recording: "Having calls recorded",
-  outbound_ai_calls: "Being called by an AI",
+export const CONTACT_LABELS: Record<Contact, string> = {
+  project_manager: "Project Manager",
+  account_manager: "Account Manager",
 };
-export const CONSENT_METHOD_LABELS: Record<ConsentMethod, string> = {
-  on_call: "Answered on a call with the agent",
-  spoken_to_staff: "Told a staff member",
-  email: "By email",
-  written: "In a signed document",
+export const DISCOVERY_TOPIC_LABELS: Record<DiscoveryTopic, string> = {
+  success: "What success looks like",
+  series: "More books or a series",
+  author_brand: "Author brand or this title",
+  libraries_bookstores: "Libraries and bookshops",
+  website_social: "Website and social media",
+  international: "International reach",
+  other: "Something else",
+};
+export const DISCOVERY_KIND_LABELS: Record<DiscoveryKind, string> = {
+  answer: "Answer",
+  interest: "Interest in a service",
 };
 export const HANDOVER_LABELS: Record<HandoverReason, string> = {
   asked_for_person: "asked for a person",
@@ -119,7 +147,7 @@ export const HANDOVER_LABELS: Record<HandoverReason, string> = {
   legal: "a legal matter came up",
   price: "a price question",
   relationship: "the relationship needs a person",
-  no_ai: "they do not want AI or recorded calls",
+  no_ai: "they would rather talk to a person than an AI",
   other: "other",
 };
 export const PROPOSAL_STATUS_LABELS: Record<ProposalStatus, string> = {
@@ -140,6 +168,10 @@ const TOOL_LABELS: Record<AgentToolName, string> = {
   propose_correction: "Suggested a correction",
   propose_checkpoint: "Suggested a health rating",
   propose_client_update: "Suggested a client update",
+  capture_revision_feedback: "Took revision feedback",
+  log_discovery: "Noted something about their goals",
+  flag_do_not_call: "Switched on Do not call",
+  log_voicemail: "Left a voicemail",
 };
 /** Everything that can appear in the record of calls, including what staff did. */
 export const EVENT_LABELS: Record<string, string> = {
@@ -156,13 +188,29 @@ export const EVENT_LABELS: Record<string, string> = {
 export type AgentContext = {
   /** The time zone used to decide what is overdue. */
   timeZone: string;
-  client: { name: string };
-  book: { title: string; genre: string | null };
+  /** YYYY-MM-DD in that zone, so that "next March" can be worked out. */
+  today: string;
+  client: { name: string; preferredChannel: string | null };
+  book: {
+    title: string;
+    genre: string | null;
+    /** How far along the manuscript was at the sale, as it is said aloud. */
+    manuscriptStatus: string | null;
+    /** Where the cover questionnaire stands. Null: none is expected. */
+    coverQuestionnaire: string | null;
+    /** Where the purchased plans publish. */
+    platforms: string[];
+    /** The client's own goal date, not our end date. Left out once it has passed. */
+    targetDate: { date: string; reason: string | null; tight: boolean } | null;
+  };
   team: { projectManager: string | null; accountManager: string | null };
   stage: string;
   state: string;
-  /** Current purchases: their names, and only the inclusion lines the business has approved. */
-  plans: { name: string; included: string[] }[];
+  /** Current purchases: names, book formats, and only the inclusion lines cleared for saying aloud. */
+  plans: { name: string; formats: string[]; included: string[] }[];
+  /** When the first two things are expected. Null: no date to give. */
+  etas: { editorialReview: string | null; coverConcept: string | null };
+  /** Our late work first, then what waits on the client, then work in hand. */
   deliverables: {
     title: string;
     status: string;
@@ -171,17 +219,27 @@ export type AgentContext = {
     dueDate: string | null;
     overdue: boolean;
     clientNextStep: string | null;
-    /** Left out unless sharing round counts is switched on. */
+    /** Left out when no revision rule is recorded for it. */
     revisionRounds?: { used: number; allowed: number | null; unlimited: boolean };
   }[];
+  /** What is waiting for the client to do. */
+  clientActions: string[];
+  /** What the client has already told us, so it is not asked again. */
+  knownAnswers: { topic: string; answer: string }[];
+  /** What a person wrote out that the client hopes for, now or later. */
+  hopes: string[];
+  /** Worries a person has written out for the agent to raise gently. */
+  concernsToRaise: string[];
   recentUpdates: { occurredAt: string; summary: string }[];
   /** Promises from the sale that a PM has cleared for repeating. */
   promises: string[];
+  /** Two times to offer when this one is bad. A person confirms. */
+  callbackSlots: string[];
   rules: {
     /** Agents never offer or price services. */
     mayOfferServices: false;
-    /** Something is wrong in this relationship: a person should take over. */
-    handOverToHuman: boolean;
+    /** Something is wrong in this relationship: stop and offer a person. */
+    needsPerson: boolean;
   };
 };
 
@@ -189,14 +247,14 @@ export type AgentContext = {
 export type Withheld = { where: string; reasons: ScreenReason[] };
 
 /** For signed-in staff: what the agent would get, and what was held back. */
-export type AgentPreview = { context: AgentContext; withheld: Withheld[] };
+export type AgentPreview = { context: AgentContext; withheld: Withheld[]; welcome: Readiness };
 
 export type TranscriptLine = { speaker: "agent" | "caller"; text: string };
 
 /** The client details an agent may suggest correcting. */
 export const CLIENT_FIELDS = ["name", "email", "phone", "preferredChannel", "timeZone"] as const;
 /** The book details an agent may suggest correcting. */
-export const PROJECT_FIELDS = ["bookTitle", "genre"] as const;
+export const PROJECT_FIELDS = ["bookTitle", "genre", "clientTargetDate", "clientTargetReason"] as const;
 
 export type ClientField = (typeof CLIENT_FIELDS)[number];
 export type ProjectField = (typeof PROJECT_FIELDS)[number];
@@ -209,6 +267,8 @@ export const CORRECTABLE_LABELS: Record<ClientField | ProjectField, string> = {
   timeZone: "client time zone",
   bookTitle: "book title",
   genre: "genre",
+  clientTargetDate: "client’s target date",
+  clientTargetReason: "reason for the target date",
 };
 
 /** A brief question still to be answered, as an agent is given it. */
@@ -230,7 +290,8 @@ export type ProposalPayload =
   | { kind: "client_correction"; field: ClientField; value: string }
   | { kind: "project_correction"; field: ProjectField; value: string }
   | { kind: "health_checkpoint"; rating: HealthRating; reason: string }
-  | { kind: "client_update"; summary: string };
+  | { kind: "client_update"; summary: string }
+  | { kind: "revision_feedback"; deliverableId: string; work: string; feedback: string };
 
 /** A change an agent suggested, as a staff member reads it before deciding. */
 export type ProposalDto = {
@@ -289,6 +350,8 @@ export type AgentSessionDetailDto = {
   events: AgentEventDto[];
   proposals: ProposalDto[];
   transcript: TranscriptLine[] | null;
+  /** Made when a welcome call ends. */
+  report: CallReport | null;
 };
 
 export type FlowSwitchDto = {
@@ -314,19 +377,9 @@ export type AgentInboxDto = {
 /** Suggestions waiting on one book, for My work. */
 export type ProposalAlert = { projectId: string; bookTitle: string; count: number };
 
-export type ConsentEventDto = {
-  id: string;
-  kind: ConsentKind;
-  granted: boolean;
-  method: ConsentMethod;
-  evidence: string;
-  recordedBy: string;
-  createdAt: string;
-};
-
-export type ClientConsentDto = {
-  /** The latest answer of each kind. Null: never recorded. */
-  current: { kind: ConsentKind; latest: ConsentEventDto | null }[];
-  /** Newest first. */
-  history: ConsentEventDto[];
+export type DoNotCallDto = {
+  on: boolean;
+  since: string | null;
+  /** Who switched it on. */
+  by: string | null;
 };

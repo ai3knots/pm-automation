@@ -24,12 +24,13 @@ import {
   AGENT_MODES,
   AGENT_OUTCOMES,
   AGENT_VERIFICATIONS,
-  CONSENT_KINDS,
-  CONSENT_METHODS,
+  DISCOVERY_KINDS,
+  DISCOVERY_TOPICS,
   PROPOSAL_STATUSES,
   type ProposalPayload,
   type TranscriptLine,
 } from "../lib/agent";
+import type { CallReport } from "../lib/call-review";
 import { PLAN_CATEGORIES, PLAN_CODES, PURCHASE_STATUSES } from "../lib/catalog";
 import { LEAD_EVENT_KINDS, LEAD_STATUSES } from "../lib/leads";
 import type { CommentDoc } from "../lib/comment-doc";
@@ -130,8 +131,8 @@ export const agentMode = pgEnum("agent_mode", AGENT_MODES);
 export const agentVerification = pgEnum("agent_verification", AGENT_VERIFICATIONS);
 export const agentEndReason = pgEnum("agent_end_reason", AGENT_END_REASONS);
 export const agentOutcome = pgEnum("agent_outcome", AGENT_OUTCOMES);
-export const consentKind = pgEnum("consent_kind", CONSENT_KINDS);
-export const consentMethod = pgEnum("consent_method", CONSENT_METHODS);
+export const discoveryKind = pgEnum("discovery_kind", DISCOVERY_KINDS);
+export const discoveryTopic = pgEnum("discovery_topic", DISCOVERY_TOPICS);
 export const proposalStatus = pgEnum("proposal_status", PROPOSAL_STATUSES);
 
 /** One changed field, kept so an earlier value (such as a due date) is never lost. */
@@ -264,6 +265,13 @@ export const clients = pgTable(
     // Both empty on records that were already clients when leads were added.
     closedAt: timestamp("closed_at", { withTimezone: true }),
     closedById: uuid("closed_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    // Do not call: set while the voice agent must not call them. Who set it is one
+    // of a staff member, or the call on which the client asked.
+    doNotCallAt: timestamp("do_not_call_at", { withTimezone: true }),
+    doNotCallById: uuid("do_not_call_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    doNotCallSessionId: uuid("do_not_call_session_id").references((): AnyPgColumn => agentSessions.id, {
+      onDelete: "restrict",
+    }),
     ...timestamps,
   },
   (t) => [
@@ -272,6 +280,10 @@ export const clients = pgTable(
     check(
       "clients_open_not_closed",
       sql`${t.status} = 'closed' or (${t.closedAt} is null and ${t.closedById} is null)`,
+    ),
+    check(
+      "clients_do_not_call_source",
+      sql`case when ${t.doNotCallAt} is null then ${t.doNotCallById} is null and ${t.doNotCallSessionId} is null else (${t.doNotCallById} is null) <> (${t.doNotCallSessionId} is null) end`,
     ),
   ],
 );
@@ -320,6 +332,9 @@ export const projects = pgTable(
     createdById: uuid("created_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
     startDate: date("start_date", { mode: "string" }),
     endDate: date("end_date", { mode: "string" }),
+    // When the client hopes to have the book, in their terms. Not our end date.
+    clientTargetDate: date("client_target_date", { mode: "string" }),
+    clientTargetReason: text("client_target_reason"),
     description: text("description"),
     tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
     // US cents.
@@ -743,6 +758,8 @@ export const handoffs = pgTable("handoffs", {
   // The promises a PM has cleared a voice agent to repeat, worded as above.
   // Any change to the handoff clears them.
   spokenPromises: text("spoken_promises").array(),
+  // When the PM last decided every promise. Any change to the handoff clears it.
+  promisesReviewedAt: timestamp("promises_reviewed_at", { withTimezone: true }),
   status: handoffStatus("status").notNull().default("draft"),
   confirmedById: uuid("confirmed_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
   confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
@@ -761,6 +778,10 @@ export const concerns = pgTable(
     source: concernSource("source").notNull().default("staff"),
     // Null when a voice agent raised it.
     raisedById: uuid("raised_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    // The call it was raised on.
+    agentSessionId: uuid("agent_session_id").references((): AnyPgColumn => agentSessions.id, {
+      onDelete: "restrict",
+    }),
     // Who is dealing with it.
     ownerId: uuid("owner_id").references(() => staffUsers.id, { onDelete: "restrict" }),
     resolution: text("resolution"),
@@ -826,6 +847,8 @@ export const agentSessions = pgTable(
     endReason: agentEndReason("end_reason"),
     // Redacted before it is stored, and removed after 30 days.
     transcript: jsonb("transcript").$type<TranscriptLine[]>(),
+    // The summary, digest and quality checks of a welcome call.
+    report: jsonb("report").$type<CallReport>(),
     ...timestamps,
   },
   (t) => [
@@ -865,32 +888,42 @@ export const agentEvents = pgTable(
   (t) => [index("agent_events_session_idx").on(t.sessionId, t.sequence)],
 );
 
-// What a client has agreed to about AI calls, as they said it. Append-only
-// (database trigger): taking it back is a new entry.
-export const consentEvents = pgTable(
-  "consent_events",
+// What a person wrote out for the voice agent to use on this book's calls. The
+// raw notes it is drawn from stay inside.
+export const callPreps = pgTable("call_preps", {
+  projectId: projectRef().primaryKey(),
+  // Lines of the purchased plans that may be said aloud to this client.
+  packageLines: text("package_lines").array().notNull().default(sql`'{}'::text[]`),
+  // Worries to raise gently, worded for the client to hear.
+  concernLines: text("concern_lines").array().notNull().default(sql`'{}'::text[]`),
+  // What the client hopes for, now or later, for the agent to ask about.
+  expectationLines: text("expectation_lines").array().notNull().default(sql`'{}'::text[]`),
+  tightDeadline: boolean("tight_deadline").notNull().default(false),
+  updatedById: uuid("updated_by_id")
+    .notNull()
+    .references(() => staffUsers.id, { onDelete: "restrict" }),
+  ...timestamps,
+});
+
+// What was learned about an author's goals, from sales or on a call.
+export const discoveryNotes = pgTable(
+  "discovery_notes",
   {
     id: id(),
     sequence: integer("sequence").generatedAlwaysAsIdentity(),
-    clientId: uuid("client_id")
-      .notNull()
-      .references(() => clients.id, { onDelete: "restrict" }),
-    kind: consentKind("kind").notNull(),
-    granted: boolean("granted").notNull(),
-    method: consentMethod("method").notNull(),
-    evidence: text("evidence").notNull(),
+    projectId: projectRef(),
+    kind: discoveryKind("kind").notNull(),
+    topic: discoveryTopic("topic").notNull(),
+    text: text("text").notNull(),
     // Exactly one of these: who wrote it down, or the call on which it was said.
     recordedById: uuid("recorded_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
     sessionId: uuid("session_id").references(() => agentSessions.id, { onDelete: "restrict" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    index("consent_events_client_idx").on(t.clientId, t.sequence),
-    check("consent_events_evidence_present", sql`length(trim(${t.evidence})) > 0`),
-    check(
-      "consent_events_one_recorder",
-      sql`(${t.recordedById} is null) <> (${t.sessionId} is null)`,
-    ),
+    index("discovery_notes_project_idx").on(t.projectId, t.sequence),
+    check("discovery_notes_text_present", sql`length(trim(${t.text})) > 0`),
+    check("discovery_notes_one_recorder", sql`(${t.recordedById} is null) <> (${t.sessionId} is null)`),
   ],
 );
 

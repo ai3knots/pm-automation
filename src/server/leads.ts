@@ -44,6 +44,7 @@ function toDto({ lead, ownerName, closedByName }: Found): LeadDto {
     ownerId,
     ownerName,
     status,
+    doNotCall: lead.doNotCallAt !== null,
     closedAt: lead.closedAt?.toISOString() ?? null,
     closedByName,
     updatedAt: lead.updatedAt.toISOString(),

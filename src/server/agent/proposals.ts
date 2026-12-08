@@ -9,11 +9,11 @@ import {
   agentSessions,
   briefs,
   clients,
+  deliverables,
   projects,
   staffUsers,
 } from "../../db/schema";
 import {
-  CORRECTABLE_LABELS,
   type AnswerValue,
   type ProposalAlert,
   type ProposalDto,
@@ -22,7 +22,6 @@ import {
 import { BRIEF_FIELDS } from "../../lib/brief-fields";
 import { isOnAccountTeam, type StaffDto } from "../../lib/domain";
 import { HEALTH_LABELS } from "../../lib/health";
-import { BRIEF_TYPE_LABELS } from "../../lib/intake";
 import { isAdmin, managesAccounts } from "../../lib/roles";
 import { SCREEN_REASON_LABELS, screenText } from "../../lib/screen";
 import { saveBrief } from "../briefs";
@@ -30,26 +29,30 @@ import { getClient, updateLead } from "../leads";
 import { AppError } from "../errors";
 import { healthSummaries, recordHealth } from "../health";
 import { getProject, onAccountTeam, updateProject } from "../projects";
+import { createTask } from "../tasks";
 import { logInteraction, recordChange } from "../timeline";
 import { parse, parseId, proposalDecision } from "../validation";
+import { proposalTitle } from "./proposal-titles";
 import { agentEntry } from "./records";
 import type { SessionRow } from "./sessions";
 
+export { proposalTitle };
+
 const MAX_PER_CALL = 40;
 
-export function proposalTitle(payload: ProposalPayload) {
+/** What a suggestion is about, where a call can only mean its latest word on it. */
+function subject(payload: ProposalPayload) {
   switch (payload.kind) {
-    case "brief_answer": {
-      const field = BRIEF_FIELDS[payload.briefType].find((f) => f.key === payload.field);
-      return `${BRIEF_TYPE_LABELS[payload.briefType]}: ${field?.label ?? payload.field}`;
-    }
     case "client_correction":
     case "project_correction":
-      return `Correct the ${CORRECTABLE_LABELS[payload.field]}`;
+      return `${payload.kind}:${payload.field}`;
+    case "brief_answer":
+      return `${payload.kind}:${payload.briefType}:${payload.field}`;
     case "health_checkpoint":
-      return `Health after the welcome call: ${HEALTH_LABELS[payload.rating]}`;
-    case "client_update":
-      return "An update safe to tell the client";
+      return payload.kind;
+    // Each piece of news or feedback stands on its own.
+    default:
+      return null;
   }
 }
 
@@ -59,6 +62,25 @@ export async function addProposal(
   payload: ProposalPayload,
   now: Date,
 ) {
+  // Without what was said: it may be corrected or rejected, and the timeline is for good.
+  const noted = () =>
+    agentEntry(db, session, `Suggested, waiting for approval: ${proposalTitle(payload)}`, now);
+  const about = subject(payload);
+  if (about) {
+    const waiting = await db
+      .select({ id: agentProposals.id, payload: agentProposals.payload })
+      .from(agentProposals)
+      .where(and(eq(agentProposals.sessionId, session.id), eq(agentProposals.status, "pending")));
+    const earlier = waiting.find((p) => subject(p.payload) === about);
+    if (earlier) {
+      await db
+        .update(agentProposals)
+        .set({ payload, updatedAt: now })
+        .where(eq(agentProposals.id, earlier.id));
+      if (proposalTitle(earlier.payload) !== proposalTitle(payload)) await noted();
+      return;
+    }
+  }
   const [{ made }] = await db
     .select({ made: count() })
     .from(agentProposals)
@@ -67,8 +89,7 @@ export async function addProposal(
   await db
     .insert(agentProposals)
     .values({ sessionId: session.id, projectId: session.projectId, payload, createdAt: now });
-  // Without what was said: it may be corrected or rejected, and the timeline is for good.
-  await agentEntry(db, session, `Suggested, waiting for approval: ${proposalTitle(payload)}`, now);
+  await noted();
 }
 
 /** The project's PM or one of its account managers, or an admin. */
@@ -127,6 +148,20 @@ async function compare(db: Db, projectId: string, clientId: string, payload: Pro
         current: null,
         proposed: payload.summary,
         caution: reasons.length > 0 ? `Reads like ${found}.` : null,
+      };
+    }
+    case "revision_feedback": {
+      const [work] = await db
+        .select({ waitingOn: deliverables.waitingOn })
+        .from(deliverables)
+        .where(eq(deliverables.id, payload.deliverableId));
+      return {
+        current: null,
+        proposed: payload.feedback,
+        caution:
+          work?.waitingOn === "client"
+            ? "Approving adds a card. It does not record the client’s decision or count a revision round."
+            : "This work is not waiting on the client at the moment.",
       };
     }
   }
@@ -230,6 +265,24 @@ async function apply(db: Db, actor: StaffDto, projectId: string, payload: Propos
         summary: payload.summary,
         clientSafe: true,
       });
+      return;
+    case "revision_feedback": {
+      // A card for the team. Whether it is a revision round is decided when
+      // someone records the client's answer on the deliverable.
+      const [owner] = await db
+        .select({ id: staffUsers.id })
+        .from(deliverables)
+        .innerJoin(staffUsers, eq(deliverables.ownerId, staffUsers.id))
+        .where(and(eq(deliverables.id, payload.deliverableId), eq(staffUsers.isActive, true)));
+      await createTask(db, actor, projectId, {
+        title: `Revision feedback from a call: ${payload.work}`.slice(0, 200),
+        description: payload.feedback,
+        estimatedHours: 1,
+        priority: "high",
+        ownerId: owner?.id,
+        deliverableId: payload.deliverableId,
+      });
+    }
   }
 }
 

@@ -21,7 +21,7 @@ import {
   uniqueTags,
   WAITING_ON,
 } from "../lib/domain";
-import { AGENT_FLOWS, CONSENT_KINDS, CONSENT_METHODS } from "../lib/agent";
+import { AGENT_FLOWS, DISCOVERY_KINDS, DISCOVERY_TOPICS } from "../lib/agent";
 import { CHECKPOINTS, CONCERN_SEVERITIES, CONCERN_STATUSES, HEALTH_RATINGS } from "../lib/health";
 import { DEPARTMENTS } from "../lib/roles";
 import { TASK_PRIORITIES, TASK_STAGES } from "../lib/task-board";
@@ -98,6 +98,8 @@ const projectFields = {
   color: z.enum(PROJECT_COLORS).optional(),
   startDate: optionalDate,
   endDate: optionalDate,
+  clientTargetDate: optionalDate,
+  clientTargetReason: optionalTextUpTo(120),
   description: optionalTextUpTo(4000),
   tags: z
     .array(
@@ -368,13 +370,17 @@ export const sessionChange = z.strictObject({
   action: z.enum(["stop", "delete_transcript"]),
 });
 export const proposalDecision = z.strictObject({ decision: z.enum(["approve", "reject"]) });
-export const consentRecord = z.strictObject({
-  kind: z.enum(CONSENT_KINDS, "Choose what it is about"),
-  granted: z.boolean("Say whether they agreed"),
-  // What was said on a call is recorded by the call itself.
-  method: z.enum(
-    CONSENT_METHODS.filter((m) => m !== "on_call"),
-    "Say how they told you",
-  ),
-  evidence: reason("Say where this can be checked"),
+export const doNotCallChange = z.strictObject({ on: z.boolean() });
+
+const lines = z.array(z.string().trim().min(1).max(300)).max(20, "That is too many lines");
+export const callPrepUpdate = z.strictObject({
+  packageLines: lines,
+  concernLines: lines,
+  expectationLines: lines,
+  tightDeadline: z.boolean(),
+});
+export const discoveryAdd = z.strictObject({
+  kind: z.enum(DISCOVERY_KINDS, "Say whether it is an answer or an interest"),
+  topic: z.enum(DISCOVERY_TOPICS, "Choose what it is about"),
+  text: reason("Say what they told us"),
 });

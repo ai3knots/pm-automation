@@ -22,6 +22,7 @@ import type { HandoffFieldKey } from "@/lib/handoff";
 import type { HandoffDto, PlanDto } from "@/lib/intake-types";
 
 import { HandoffForm, salesId } from "./handoff-form";
+import { CallPrep } from "./call-prep";
 import { SpokenPromises } from "./spoken-promises";
 
 const subscribe = () => () => {};
@@ -199,6 +200,8 @@ export function HandoffView(props: {
       </Section>
 
       <SpokenPromises handoff={handoff.data} canClear={props.canClear} />
+
+      <CallPrep projectId={handoff.data.projectId} />
     </div>
   );
 }

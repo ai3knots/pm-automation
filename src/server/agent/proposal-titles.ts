@@ -1,0 +1,23 @@
+// What a suggestion is called, wherever it is listed.
+import { CORRECTABLE_LABELS, type ProposalPayload } from "../../lib/agent";
+import { BRIEF_FIELDS } from "../../lib/brief-fields";
+import { HEALTH_LABELS } from "../../lib/health";
+import { BRIEF_TYPE_LABELS } from "../../lib/intake";
+
+export function proposalTitle(payload: ProposalPayload) {
+  switch (payload.kind) {
+    case "brief_answer": {
+      const field = BRIEF_FIELDS[payload.briefType].find((f) => f.key === payload.field);
+      return `${BRIEF_TYPE_LABELS[payload.briefType]}: ${field?.label ?? payload.field}`;
+    }
+    case "client_correction":
+    case "project_correction":
+      return `Correct the ${CORRECTABLE_LABELS[payload.field]}`;
+    case "health_checkpoint":
+      return `Health after the welcome call: ${HEALTH_LABELS[payload.rating]}`;
+    case "client_update":
+      return "An update safe to tell the client";
+    case "revision_feedback":
+      return `Revision feedback: ${payload.work}`;
+  }
+}

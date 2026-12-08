@@ -5,7 +5,7 @@ import { LeadDetail } from "@/components/leads/lead-detail";
 import { getDb } from "@/db";
 import { managesAccounts } from "@/lib/roles";
 import { listBoardProjects } from "@/server/boards";
-import { getClientConsent } from "@/server/consent";
+import { getDoNotCall } from "@/server/do-not-call";
 import { listLeadHistory, listLeadOwners } from "@/server/leads";
 import { loadLead } from "@/server/page-data";
 import { businessTimeZone } from "@/server/time-zone";
@@ -24,8 +24,8 @@ export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
     listLeadHistory(db, staff, id),
     listLeadOwners(db, staff),
     managesAccounts(staff.role)
-      ? Promise.all([listBoardProjects(db, staff, { clientId: id }), getClientConsent(db, id)]).then(
-          ([projects, consent]) => ({ projects, consent }),
+      ? Promise.all([listBoardProjects(db, staff, { clientId: id }), getDoNotCall(db, id)]).then(
+          ([projects, doNotCall]) => ({ projects, doNotCall }),
         )
       : null,
   ]);

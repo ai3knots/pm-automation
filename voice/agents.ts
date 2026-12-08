@@ -1,6 +1,6 @@
 // The three voice agents, as ElevenLabs is to be told about them. Prompts and
 // opening lines are in prompts/. Nothing here is secret.
-import type { AgentFlow, AgentToolName } from "../src/lib/agent";
+import { type AgentFlow, type AgentToolName, VOICEMAIL_RETRY } from "../src/lib/agent";
 
 export const COMPANY = "Marketing & Publishing House LLC";
 
@@ -13,8 +13,12 @@ export const LLM = "claude-sonnet-5-5";
 /** Filled in for each test call. The token's name keeps it out of the model's sight. */
 export const TOKEN_VARIABLE = "secret__session_token";
 export const PLACEHOLDERS: Record<string, string> = {
-  client_name: "the author",
+  client_first_name: "the author",
   book_title: "your book",
+  // Needed before the status is read, for a voicemail.
+  pm_name: "your Project Manager",
+  am_name: "your Account Manager",
+  retry_window: VOICEMAIL_RETRY,
   [TOKEN_VARIABLE]: "not-set",
 };
 
@@ -26,6 +30,8 @@ const EVERY_AGENT: AgentToolName[] = [
   "transfer_to_human",
   "log_call_note",
   "end_call",
+  "flag_do_not_call",
+  "log_voicemail",
 ];
 
 export type VoiceAgent = {
@@ -38,17 +44,53 @@ export type VoiceAgent = {
 export const VOICE_AGENTS: Record<AgentFlow, VoiceAgent> = {
   status_update: {
     name: "MPH CRM - Status Update",
-    tools: [...EVERY_AGENT, "propose_client_update"],
+    tools: [
+      ...EVERY_AGENT,
+      "propose_client_update",
+      "propose_correction",
+      "capture_revision_feedback",
+      "log_discovery",
+    ],
     maxMinutes: 10,
   },
   brief_gathering: {
     name: "MPH CRM - Brief Gathering",
-    tools: [...EVERY_AGENT, "get_missing_questions", "propose_answer"],
+    tools: [
+      ...EVERY_AGENT,
+      "get_missing_questions",
+      "propose_answer",
+      "capture_revision_feedback",
+      "log_discovery",
+    ],
     maxMinutes: 20,
   },
   welcome_call: {
     name: "MPH CRM - Welcome Call",
-    tools: [...EVERY_AGENT, "propose_correction", "propose_checkpoint"],
+    tools: [
+      ...EVERY_AGENT,
+      "propose_correction",
+      "propose_checkpoint",
+      "log_discovery",
+      "capture_revision_feedback",
+      "propose_client_update",
+    ],
     maxMinutes: 20,
   },
+};
+
+/**
+ * How the agents sound. Applied only by `npm run voice -- tune`, so that later
+ * changes made by ear in ElevenLabs are not overwritten by a push.
+ */
+export const SOUND = {
+  temperature: 0.5,
+  expressive: true,
+  /** No "one second" filler: on a real call it was heard after most saves. -1 is off. */
+  fillerAfterSeconds: -1,
+  /** Waits longer before replying. */
+  patient: ["welcome_call"] as AgentFlow[],
+  /** No "let me pull that up": the prompt has her answer first, then look. */
+  quietWhileLooking: ["get_status"] as AgentToolName[],
+  /** Speaking over the goodbye made it start again. */
+  hangUpInterruption: "disable_during_tool",
 };

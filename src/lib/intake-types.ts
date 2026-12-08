@@ -94,6 +94,8 @@ export type HandoffDto = {
   } | null;
   /** Promises a PM has cleared for a voice agent to repeat. Editing the handoff clears them. */
   spokenPromises: string[];
+  /** Whether the PM has said, for every promise, if a voice agent may repeat it. */
+  promisesDecided: boolean;
   /** The eleven SOP fields, in order. Null means still missing. */
   fields: { key: HandoffFieldKey; label: string; value: string | null }[];
   missing: string[];

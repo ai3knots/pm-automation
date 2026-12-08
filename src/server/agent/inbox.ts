@@ -118,8 +118,8 @@ export async function getSessionDetail(
   const id = parseId(sessionId);
   const [session] = await listSessions(db, eq(agentSessions.id, id), now);
   if (!session) throw new AppError(404, "Call not found");
-  const [{ transcript }] = await db
-    .select({ transcript: agentSessions.transcript })
+  const [{ transcript, report }] = await db
+    .select({ transcript: agentSessions.transcript, report: agentSessions.report })
     .from(agentSessions)
     .where(eq(agentSessions.id, id));
   const events = await db
@@ -132,5 +132,6 @@ export async function getSessionDetail(
     events: events.map(toEvent),
     proposals: await listProposals(db, staff, eq(agentProposals.sessionId, id)),
     transcript,
+    report,
   };
 }

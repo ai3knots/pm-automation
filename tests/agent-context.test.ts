@@ -3,10 +3,13 @@
 import { describe, expect, it } from "vitest";
 
 import type { Db } from "../src/db/client";
+import { callbackSlots } from "../src/lib/call-slots";
 import { PLAN_CATALOG, PLAN_CODES } from "../src/lib/catalog";
+import { spokenTitle } from "../src/lib/domain";
 import { screenText } from "../src/lib/screen";
 import { buildAgentContext } from "../src/server/agent/context";
 import { saveBookDetails } from "../src/server/book-details";
+import { getCallPrep, saveCallPrep } from "../src/server/call-prep";
 import { createDeliverable } from "../src/server/deliverables";
 import { approveSpokenPromises, getHandoff, saveHandoff } from "../src/server/handoff";
 import { raiseConcern, recordHealth, updateConcern } from "../src/server/health";
@@ -125,10 +128,10 @@ describe("the view a voice agent gets", () => {
         plans: [{ name: PLAN_CATALOG.marketing_gold_12m.name, included: [] }],
         recentUpdates: [{ summary: "Talked through the cover direction." }],
         promises: [],
-        rules: { mayOfferServices: false, handOverToHuman: false },
+        rules: { mayOfferServices: false, needsPerson: false },
       });
       expect(context.deliverables).toContainEqual({
-        title: "Cover v1",
+        title: "Cover design",
         status: "In progress",
         nextMove: "team",
         dueDate: "2026-12-20",
@@ -141,21 +144,88 @@ describe("the view a voice agent gets", () => {
     rolledBack(async (db) => {
       const { project } = await planted(db);
       const { context, withheld } = await buildAgentContext(db, project.id, { now: NOW });
-      expect(context.deliverables.map((d) => d.title)).toContain("Other v1");
+      expect(context.deliverables.map((d) => d.title)).toContain("Other work");
       expect(withheld.map((w) => w.reasons)).toEqual(
         expect.arrayContaining([["claim"], ["price"], ["credential"]]),
       );
       expect(JSON.stringify(withheld)).not.toContain("SECRET");
     }));
 
-  it("shares revision rounds only when switched on", () =>
+  it("gives revision rounds only where a policy is recorded", () =>
     rolledBack(async (db) => {
-      const { project } = await planted(db);
-      const off = await buildAgentContext(db, project.id, { now: NOW, shareRoundCounts: false });
-      expect(off.context.deliverables[0]).not.toHaveProperty("revisionRounds");
-      const on = await buildAgentContext(db, project.id, { now: NOW, shareRoundCounts: true });
-      expect(on.context.deliverables[0].revisionRounds).toMatchObject({ used: 0 });
+      const { pm, project } = await addManagedProject(db);
+      await createDeliverable(db, pm, project.id, { type: "cover", waitingOn: "team" });
+      const rounds = async () =>
+        (await buildAgentContext(db, project.id)).context.deliverables[0].revisionRounds;
+      expect(await rounds()).toBeUndefined();
+      await updateProject(db, pm, project.id, { revisionPolicy: "limited", revisionRounds: 2 });
+      expect(await rounds()).toEqual({ used: 0, allowed: 2, unlimited: false });
     }));
+
+  it("says our late work first, then what waits on the client", () =>
+    rolledBack(async (db) => {
+      const { pm, project } = await addManagedProject(db);
+      const add = (type: string, waitingOn: string, dueDate: string) =>
+        createDeliverable(db, pm, project.id, { type, waitingOn, dueDate, status: "in_progress" });
+      await add("formatting", "team", "2026-12-30");
+      await add("cover", "client", "2026-12-15");
+      await add("editorial_review", "team", "2026-11-20");
+      const { context } = await buildAgentContext(db, project.id, { now: NOW });
+      expect(context.deliverables.map((d) => [d.nextMove, d.overdue])).toEqual([
+        ["team", true],
+        ["client", false],
+        ["team", false],
+      ]);
+      // A date already missed is not one to promise.
+      expect(context.etas).toEqual({ editorialReview: null, coverConcept: null });
+      expect(context.clientActions).toHaveLength(1);
+    }));
+
+  it("gives the client’s own date, and only the wording the PM wrote out", () =>
+    rolledBack(async (db) => {
+      const { pm, project } = await addManagedProject(db);
+      const plan = await addPlan(db, pm, project.id, { planCode: "publishing_kickstarter" });
+      await updateProject(db, pm, project.id, {
+        clientTargetDate: "2027-03-15",
+        clientTargetReason: "a school book fair",
+      });
+      const line = (await getCallPrep(db, pm, project.id)).packageLines.find(
+        (l) => screenText(l).length === 0,
+      )!;
+      await saveCallPrep(db, pm, project.id, {
+        packageLines: [line],
+        concernLines: ["Wondering about timing"],
+        expectationLines: ["Hoping to see it in a local shop"],
+        tightDeadline: true,
+      });
+      await expect(
+        saveCallPrep(db, pm, project.id, {
+          packageLines: [],
+          concernLines: ["We guarantee a bestseller"],
+          expectationLines: [],
+          tightDeadline: false,
+        }),
+      ).rejects.toMatchObject({ status: 400 });
+      const { context } = await buildAgentContext(db, project.id, { now: NOW });
+      expect(context.book.targetDate).toEqual({
+        date: "2027-03-15",
+        reason: "a school book fair",
+        tight: true,
+      });
+      expect(context.plans).toEqual([
+        { name: plan.name, formats: expect.any(Array), included: [line] },
+      ]);
+      expect(context.hopes).toEqual(["Hoping to see it in a local shop"]);
+      expect(context.concernsToRaise).toEqual(["Wondering about timing"]);
+      const later = await buildAgentContext(db, project.id, { now: new Date("2027-04-01T12:00:00Z") });
+      expect(later.context.book.targetDate).toBeNull();
+    }));
+
+  it("offers callback times on working days", () => {
+    // A Friday.
+    expect(callbackSlots("2026-12-04")).toEqual(["Monday morning", "Tuesday afternoon"]);
+    expect(callbackSlots("2026-12-01")).toEqual(["tomorrow morning", "Thursday afternoon"]);
+  });
 
   it("names only approved inclusion lines that this client bought", () =>
     rolledBack(async (db) => {
@@ -193,12 +263,12 @@ describe("the view a voice agent gets", () => {
         severity: "major",
       });
       const rules = async () => (await buildAgentContext(db, project.id)).context.rules;
-      expect(await rules()).toEqual({ mayOfferServices: false, handOverToHuman: true });
+      expect(await rules()).toEqual({ mayOfferServices: false, needsPerson: true });
       await updateConcern(db, pm, raised.concerns[0].id, {
         status: "resolved",
         resolution: "Settled",
       });
-      expect(await rules()).toEqual({ mayOfferServices: false, handOverToHuman: false });
+      expect(await rules()).toEqual({ mayOfferServices: false, needsPerson: false });
     }));
 });
 
@@ -260,4 +330,17 @@ describe("promises from the sale", () => {
         approveSpokenPromises(db, pm, project.id, { promises: ["Guaranteed bestseller"] }),
       ).rejects.toThrow("guarantee, sales or ranking claim");
     }));
+});
+
+describe("how work is named to a client", () => {
+  it("says no version until there is a second one", () => {
+    const work = { type: "cover", name: null, version: 1 } as const;
+    expect(spokenTitle(work)).toBe("Cover design");
+    expect(spokenTitle({ ...work, version: 2 })).toBe("Cover design, second version");
+    expect(spokenTitle({ ...work, version: 9 })).toBe("Cover design, version 9");
+    expect(spokenTitle({ type: "illustrations", name: "Harbor map", version: 1 })).toBe(
+      "Illustrations: Harbor map",
+    );
+    expect(spokenTitle({ type: "other", name: "Author website", version: 1 })).toBe("Author website");
+  });
 });

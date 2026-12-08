@@ -9,9 +9,10 @@ import type { Pool } from "pg";
 import { afterAll, beforeAll } from "vitest";
 
 import { createDb, createPool, type Db } from "../src/db/client";
-import { COVER_CHECKS, type StaffRole } from "../src/lib/domain";
+import { handoffs } from "../src/db/schema";
+import { COVER_CHECKS, type StaffDto, type StaffRole } from "../src/lib/domain";
 import { needsDepartment } from "../src/lib/roles";
-import { getDeliverable } from "../src/server/deliverables";
+import { createDeliverable, getDeliverable } from "../src/server/deliverables";
 import { createLead } from "../src/server/leads";
 import { createProject, updateProject } from "../src/server/projects";
 import { reviewDeliverable } from "../src/server/reviews";
@@ -94,4 +95,14 @@ export async function addManagedProject(db: Db, bookTitle = "Test Book") {
   const added = await addProject(db, bookTitle);
   const project = await updateProject(db, added.pm, added.project.id, { pmId: added.pm.id });
   return { ...added, project };
+}
+
+/** The homework a welcome call waits for: a confirmed handoff and the first dates. */
+export async function readyForWelcome(db: Db, pm: StaffDto, projectId: string) {
+  await db
+    .insert(handoffs)
+    .values({ projectId, status: "confirmed", confirmedById: pm.id, confirmedAt: new Date() });
+  for (const type of ["editorial_review", "cover"]) {
+    await createDeliverable(db, pm, projectId, { type, waitingOn: "team", dueDate: "2031-03-01" });
+  }
 }

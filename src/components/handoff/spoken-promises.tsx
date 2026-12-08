@@ -31,7 +31,7 @@ function Choices({ handoff }: { handoff: HandoffDto }) {
         method: "PATCH",
         body: { promises: chosen },
       }),
-    meta: { success: "Cleared promises saved" },
+    meta: { success: "Promises decided" },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
   });
 
@@ -65,8 +65,19 @@ function Choices({ handoff }: { handoff: HandoffDto }) {
         })}
       </ul>
       <FormError error={save.error} />
-      <SubmitButton pending={save.isPending} disabled={!changed} variant="outline">
-        Save cleared promises
+      <p className="text-sm text-muted-foreground">
+        {handoff.promisesDecided
+          ? "Every promise has been decided."
+          : "Not decided yet. A welcome call cannot start until you save."}{" "}
+        Saving decides all of them: the agent may repeat those ticked and will not mention the rest.
+        Settle anything outside the plan with the client first.
+      </p>
+      <SubmitButton
+        pending={save.isPending}
+        disabled={!changed && handoff.promisesDecided}
+        variant="outline"
+      >
+        Save decision
       </SubmitButton>
     </form>
   );
@@ -84,7 +95,10 @@ export function SpokenPromises({ handoff, canClear }: { handoff: HandoffDto; can
         <p className="text-sm text-muted-foreground">No promises are recorded.</p>
       ) : canClear ? (
         // Started afresh whenever the promises or what is cleared change.
-        <Choices key={JSON.stringify([promises, handoff.spokenPromises])} handoff={handoff} />
+        <Choices
+          key={JSON.stringify([promises, handoff.spokenPromises, handoff.promisesDecided])}
+          handoff={handoff}
+        />
       ) : (
         <>
           <ul className="divide-y text-sm">

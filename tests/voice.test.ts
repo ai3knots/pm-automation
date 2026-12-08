@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { AGENT_FLOWS, type AgentFlow, type AgentToolName, FLOW_TOOLS } from "../src/lib/agent";
 import { BRIEF_FIELDS } from "../src/lib/brief-fields";
+import { EXPECTATION_POINTS } from "../src/lib/call-review";
 import { callTool } from "../src/server/agent/dispatch";
 import { handleAgentRequest } from "../src/server/agent/http";
 import { missingQuestions } from "../src/server/agent/questions";
@@ -18,7 +19,7 @@ import { COMPANY, PLACEHOLDERS, TOKEN_VARIABLE, VOICE_AGENTS } from "../voice/ag
 import { agentConfig, localAgent, readOpening, readPrompt } from "../voice/config";
 import { createGate } from "../voice/gate";
 import { toolConfig, VOICE_TOOLS } from "../voice/tools";
-import { addManagedProject, addStaff, setupTestDb } from "./helpers";
+import { addManagedProject, addStaff, readyForWelcome, setupTestDb } from "./helpers";
 
 const rolledBack = setupTestDb();
 const env = { AGENTS_ENABLED: "true", AGENT_PLATFORM_SECRET: "s".repeat(40) };
@@ -37,14 +38,17 @@ describe("what every agent is told", () => {
   it("covers identity, honesty, objections, private details, selling, trouble and claims", () => {
     for (const must of [
       "Check who you have",
-      "tell them the truth straight away",
+      "Be straight about what you are",
+      "Not a person, no. I'm June",
       "Never say or suggest that you are human",
       "no_ai",
       "dates of birth, home addresses",
       "Never sell",
-      "handOverToHuman",
+      "needsPerson",
       "Never guarantee sales, rankings, bestseller status",
       "press or media coverage",
+      "mph_flag_do_not_call",
+      "mph_log_voicemail",
     ]) {
       expect(rules("status_update")).toContain(must);
     }
@@ -52,17 +56,24 @@ describe("what every agent is told", () => {
 
   it("opens as June, only asking who has answered", () => {
     for (const flow of AGENT_FLOWS) {
-      expect(readOpening(flow)).toBe("Hi, is this {{client_name}}?");
+      expect(readOpening(flow)).toBe("Hi, is this {{client_first_name}}?");
       expect(readPrompt(flow)).toContain("You are June");
+      // The consent script is gone.
+      expect(readPrompt(flow)).not.toMatch(/consent/i);
       expect(readPrompt(flow)).toContain(COMPANY);
     }
   });
 
-  it("introduces both roles on a welcome call", () => {
+  it("introduces both roles on a welcome call, and covers all ten points", () => {
     const prompt = readPrompt("welcome_call");
-    expect(prompt).toContain("Introduce both roles, always");
+    expect(prompt).toContain("always introduce both roles");
     expect(prompt).toContain("team.projectManager");
     expect(prompt).toContain("team.accountManager");
+    const points = prompt.split("all ten of these points")[1].split("Tell it in three short parts")[0];
+    expect(points.match(/^\d+\. /gm)).toHaveLength(EXPECTATION_POINTS.length);
+    for (const must of ["reviews it before it reaches them", "commercial and audience opportunities", "before anything goes live"]) {
+      expect(points).toContain(must);
+    }
   });
 
   it("names only tools and variables that the agent has", () => {
@@ -104,6 +115,16 @@ describe("the ElevenLabs configuration", () => {
     expect(made.platform_settings.auth.enable_auth).toBe(true);
     expect(made.platform_settings.privacy).toMatchObject({ record_voice: false, retention_days: 30 });
   });
+
+  it("sends nothing about these calls to the workspace's own post-call webhook", () => {
+    for (const flow of AGENT_FLOWS) {
+      const made = agentConfig(flow, localAgent(flow, ["a"]));
+      const { events, exclude_transcript } = made.platform_settings.workspace_overrides.webhooks;
+      // The one event left is raised only by Twilio's machine detection, which is never used.
+      expect(events).toEqual(["answering_machine_detection"]);
+      expect(exclude_transcript).toBe(true);
+    }
+  });
 });
 
 describe("what the agents send", () => {
@@ -112,14 +133,22 @@ describe("what the agents send", () => {
     get_status: {},
     get_missing_questions: {},
     log_concern: { summary: "Worried about timing", severity: "minor" },
-    log_open_question: { question: "When is the draft due?" },
-    schedule_callback: { about: "the draft", preferredTime: "Friday" },
-    log_call_note: { summary: "A friendly call" },
+    log_open_question: {
+      question: "When is the draft due?",
+      forClient: "When your draft is due",
+      for: "project_manager",
+    },
+    schedule_callback: { about: "the draft", preferredTime: "Friday", for: "account_manager" },
+    log_call_note: { summary: "A friendly call", version: "full" },
     propose_answer: { briefType: "cover_design", field: "styleCategory", value: "Picture based" },
     propose_correction: { target: "client", field: "preferredChannel", value: "Email" },
     propose_checkpoint: { rating: "green", reason: "Pleased" },
     propose_client_update: { summary: "We went over the next step" },
-    transfer_to_human: { reason: "asked_for_person" },
+    transfer_to_human: { reason: "asked_for_person", for: "project_manager", preferredTime: "Friday" },
+    capture_revision_feedback: { work: "Cover", feedback: "A warmer colour" },
+    log_discovery: { kind: "answer", topic: "success", text: "Seeing it in a library" },
+    flag_do_not_call: {},
+    log_voicemail: {},
     end_call: {},
   };
 
@@ -134,20 +163,25 @@ describe("what the agents send", () => {
       const { pm, project } = await addManagedProject(db);
       const admin = await addStaff(db, "admin");
       await saveBrief(db, pm, project.id, "cover_design", {});
+      await readyForWelcome(db, pm, project.id);
       await setFlowSwitch(db, admin, "welcome_call", { enabled: true });
       const start = () =>
         startSimulatedSession(db, admin, { projectId: project.id, flow: "welcome_call" }, { env });
       const { token } = await start();
-      // The two that end a call come last, each on a call of its own.
-      const { transfer_to_human, end_call, ...rest } = samples;
+      // Those that end a call come last, each on a call of its own. Do not call
+      // comes after the last call has started.
+      const { transfer_to_human, end_call, log_voicemail, flag_do_not_call, ...rest } = samples;
       for (const [tool, input] of Object.entries(rest)) {
         await expect(callTool(db, { token, tool, input }, { env }), tool).resolves.toBeDefined();
       }
       await callTool(db, { token, tool: "transfer_to_human", input: transfer_to_human }, { env });
       const second = await start();
-      const call = (tool: string, input: unknown) =>
-        callTool(db, { token: second.token, tool, input }, { env });
-      await expect(call("end_call", end_call)).resolves.toEqual({ ended: true });
+      const third = await start();
+      const on = (token: string) => (tool: string, input: unknown) =>
+        callTool(db, { token, tool, input }, { env });
+      await expect(on(second.token)("log_voicemail", log_voicemail)).resolves.toEqual({ logged: true });
+      await on(third.token)("flag_do_not_call", flag_do_not_call);
+      await expect(on(third.token)("end_call", end_call)).resolves.toEqual({ ended: true });
     }));
 
   it("can be spoken answers sent as text", () =>
@@ -217,7 +251,6 @@ describe("the missing questions", () => {
       const { pm, project } = await addManagedProject(db);
       const admin = await addStaff(db, "admin");
       await saveBrief(db, pm, project.id, "cover_design", {});
-      await raiseConcern(db, pm, project.id, { summary: "Unhappy", severity: "major" });
       await setFlowSwitch(db, admin, "brief_gathering", { enabled: true });
       const { token } = await startSimulatedSession(
         db,
@@ -225,9 +258,11 @@ describe("the missing questions", () => {
         { projectId: project.id, flow: "brief_gathering" },
         { env },
       );
+      // Raised while the call is going on: no new call would start now.
+      await raiseConcern(db, pm, project.id, { summary: "Unhappy", severity: "major" });
       const call = (tool: string, input: unknown) => callTool(db, { token, tool, input }, { env });
       await expect(call("get_missing_questions", {})).resolves.toEqual({
-        handOverToHuman: true,
+        needsPerson: true,
         questions: [],
       });
     }));

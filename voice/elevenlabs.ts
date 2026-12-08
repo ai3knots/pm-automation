@@ -54,6 +54,60 @@ export async function pointTools(made: Made, baseUrl: string) {
   }
 }
 
+type Conversation = {
+  status: string;
+  transcript?: { role: string; message: string | null }[];
+  analysis?: {
+    evaluation_criteria_results?: Record<
+      string,
+      { criteria_id: string; result: "success" | "failure" | "unknown"; rationale: string }
+    >;
+  } | null;
+};
+
+/** The transcript and judgements of a finished conversation. Null: not ready yet. */
+export async function readAnalysis(conversationId: string) {
+  const found = await eleven<Conversation>("GET", `/v1/convai/conversations/${conversationId}`);
+  if (found.status !== "done" || !found.analysis) return null;
+  return {
+    transcript: (found.transcript ?? []).flatMap((turn) =>
+      turn.message
+        ? [{ speaker: turn.role === "agent" ? ("agent" as const) : ("caller" as const), text: turn.message }]
+        : [],
+    ),
+    judgements: Object.values(found.analysis.evaluation_criteria_results ?? {}).map((r) => ({
+      id: r.criteria_id,
+      result: r.result,
+      rationale: r.rationale,
+    })),
+  };
+}
+
+/** Rings a number over the SIP trunk. Answers once the call is picked up or has failed. */
+export const dialSip = (call: {
+  agentId: string;
+  phoneNumberId: string;
+  to: string;
+  variables: Record<string, string>;
+}) =>
+  eleven<{ success: boolean; message: string; conversation_id: string | null }>(
+    "POST",
+    "/v1/convai/sip-trunk/outbound-call",
+    {
+      agent_id: call.agentId,
+      agent_phone_number_id: call.phoneNumberId,
+      to_number: call.to,
+      conversation_initiation_client_data: { dynamic_variables: call.variables },
+      telephony_call_config: { ringing_timeout_secs: 45 },
+    },
+  );
+
+/** Whether the talking is over, however it ended. */
+export async function hasHungUp(conversationId: string) {
+  const { status } = await eleven<Conversation>("GET", `/v1/convai/conversations/${conversationId}`);
+  return status === "processing" || status === "done" || status === "failed";
+}
+
 /** What the next test call from the dashboard is given. */
 export const setVariables = (agentId: string, values: Record<string, string>) =>
   eleven("PATCH", `/v1/convai/agents/${agentId}`, {

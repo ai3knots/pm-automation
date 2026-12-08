@@ -92,6 +92,8 @@ export function ProjectForm({
     color: project?.color ?? "blue",
     startDate: project?.startDate ?? "",
     endDate: project?.endDate ?? "",
+    clientTargetDate: project?.clientTargetDate ?? "",
+    clientTargetReason: project?.clientTargetReason ?? "",
     description: project?.description ?? "",
     tags: (project?.tags ?? []).join(", "),
     budget: toDollars(project?.budgetCents),
@@ -285,6 +287,18 @@ export function ProjectForm({
               {...field("estimatedHours")}
             />
             <TextField label="Budget (US dollars)" inputMode="decimal" {...field("budget")} />
+            <TextField
+              label="Client’s target date"
+              type="date"
+              hint="When they hope to have the book. Not our end date."
+              {...field("clientTargetDate")}
+            />
+            <TextField
+              label="Reason for that date"
+              maxLength={120}
+              placeholder="school book fair"
+              {...field("clientTargetReason")}
+            />
           </div>
         </Part>
 

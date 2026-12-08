@@ -8,12 +8,14 @@ import {
   agentProposals,
   agentSessions,
   attachments,
+  callPreps,
   comments,
   concerns,
   healthEvents,
 } from "../src/db/schema";
 import { type InlineNode, textComment } from "../src/lib/comment-doc";
 import { dateIn } from "../src/lib/dates";
+import { screenText } from "../src/lib/screen";
 import { COVER_CHECKS, type CoverChecks, type StaffDto } from "../src/lib/domain";
 import type { AgentFlow, AgentToolName, TranscriptLine } from "../src/lib/agent";
 import { type Department, isAdmin, type StaffRole } from "../src/lib/roles";
@@ -27,13 +29,15 @@ import { saveBrief } from "../src/server/briefs";
 import { addAttachment } from "../src/server/attachments";
 import { addComment } from "../src/server/comments";
 import { isProjectMember } from "../src/server/project-access";
-import { recordConsent } from "../src/server/consent";
+import { addDiscoveryNote, getCallPrep, saveCallPrep } from "../src/server/call-prep";
 import {
   createDeliverable,
   getDeliverable,
+  listDeliverables,
   setDeliverableArchived,
   updateDeliverable,
 } from "../src/server/deliverables";
+import { setDoNotCall } from "../src/server/do-not-call";
 import { approveSpokenPromises, confirmHandoff, getHandoff, saveHandoff } from "../src/server/handoff";
 import { raiseConcern, recordHealth, updateConcern } from "../src/server/health";
 import { closeLead, createLead, listLeads, reopenLead, updateLead } from "../src/server/leads";
@@ -957,6 +961,7 @@ async function build(db: Db, you: StaffDto, password: string) {
   await seedDemoProjectDetails(db, you);
   await seedDemoTaskCards(db);
   await seedDemoBoards(db);
+  await seedDemoCallPrep(db, you);
   await seedDemoAgent(db, you);
   await seedDemoComments(db, you);
   await seedDemoFiles(db);
@@ -1804,10 +1809,65 @@ export async function seedDemoHealth(db: Db, you: StaffDto) {
 }
 
 /**
- * Finished voice agent calls on the demo books: one handed to a person, one where
- * the caller would not be recorded, suggestions waiting, approved and turned down,
- * and a card made on a call that a production member has been put on. No switch is
- * turned on. Returns false, having done nothing, if there are no demo books or
+ * One demo book made ready for a welcome call (first dates, decided promises, the
+ * client's own date, and what the project manager wrote out for the agent). Only
+ * adds. Separate, so that older demo data can be given it. Returns false, having
+ * done nothing, if the book is not there or has been prepared already.
+ */
+export async function seedDemoCallPrep(db: Db, you: StaffDto) {
+  return db.transaction(async (tx) => {
+    const priya = await findStaffByEmail(tx, DEMO_STAFF.priya.email);
+    const marcus = await findStaffByEmail(tx, DEMO_STAFF.marcus.email);
+    const almanac = (await listProjects(tx)).find((p) => p.bookTitle === "The Orchard Almanac");
+    if (!priya?.isActive || !marcus?.isActive || !almanac) return false;
+    const [prepared] = await tx
+      .select({ projectId: callPreps.projectId })
+      .from(callPreps)
+      .where(eq(callPreps.projectId, almanac.id));
+    if (prepared) return false;
+    const { day, add } = tools(tx);
+
+    const types = (await listDeliverables(tx, almanac.id)).map((d) => d.type);
+    const first = [
+      ["cover", 11, "A first cover concept for you to look at"],
+      ["editorial_review", 14, "Our editorial review of your manuscript"],
+    ] as const;
+    for (const [type, due, clientNextStep] of first) {
+      if (!types.includes(type)) {
+        await add(priya, almanac, { type, waitingOn: "team", dueDate: day(due), clientNextStep });
+      }
+    }
+    const { details } = await getHandoff(tx, almanac.id);
+    if (details?.promises?.length) {
+      await approveSpokenPromises(tx, you, almanac.id, { promises: details.promises });
+    }
+    if (!almanac.clientTargetDate) {
+      await updateProject(tx, you, almanac.id, {
+        clientTargetDate: day(120),
+        clientTargetReason: "the orchard’s open day",
+      });
+    }
+    const { packageLines } = await getCallPrep(tx, priya, almanac.id);
+    await saveCallPrep(tx, priya, almanac.id, {
+      packageLines: packageLines.filter((line) => screenText(line).length === 0).slice(0, 3),
+      concernLines: ["Wondering whether the pencil sketches will print clearly"],
+      expectationLines: ["Hoping to have the book on sale in the orchard’s own shop"],
+      tightDeadline: false,
+    });
+    await addDiscoveryNote(tx, marcus, almanac.id, {
+      kind: "answer",
+      topic: "libraries_bookstores",
+      text: "Would like the book on sale in the orchard’s own shop.",
+    });
+    return true;
+  });
+}
+
+/**
+ * Finished voice agent calls on the demo books: two handed to a person,
+ * suggestions waiting, approved and turned down, a welcome call with its report,
+ * a card made on a call that a production member has been put on, and a client
+ * marked Do not call. No switch is turned on. Returns false, having done nothing, if there are no demo books or
  * there have already been calls about them.
  */
 export async function seedDemoAgent(db: Db, you: StaffDto) {
@@ -1881,19 +1941,14 @@ export async function seedDemoAgent(db: Db, you: StaffDto) {
         { speaker: "agent", text: "I cannot answer that. I will ask your project manager to take this over." },
       ],
     );
-    await recordConsent(tx, you, mornings.clientId, {
-      kind: "outbound_ai_calls",
-      granted: false,
-      method: "spoken_to_staff",
-      evidence: "Said they would rather call us than be called.",
-    });
+    // They told a member of staff they would rather ring than be rung.
+    await setDoNotCall(tx, you, mornings.clientId, { on: true });
 
     const priya = await findStaffByEmail(tx, DEMO_STAFF.priya.email);
     const ivy = await findStaffByEmail(tx, DEMO_TEAM.ivy.email);
     const almanac = book("The Orchard Almanac");
     const harbor = book("The Clockwork Harbor");
     const cartographer = book("The Cartographer’s Apprentice");
-    const cedar = book("Salt and Cedar");
 
     // A welcome call, and what the project manager made of its suggestions.
     if (almanac && priya?.isActive) {
@@ -1912,13 +1967,19 @@ export async function seedDemoAgent(db: Db, you: StaffDto) {
             },
           ],
           ["propose_correction", { target: "client", field: "preferredChannel", value: "Email" }],
+          [
+            "log_discovery",
+            { kind: "answer", topic: "success", text: "Seeing it on the shelf in time for the open day." },
+          ],
           ["propose_checkpoint", { rating: "green", reason: "Happy with the plan, and clear about whom to contact." }],
           ["log_call_note", { summary: "Introduced the project manager and account manager, and went through the next steps." }],
           ["end_call", {}],
         ],
         [
-          { speaker: "agent", text: "Hey, it's June, your assistant and coordinator. Welcome aboard! Got a few minutes?" },
-          { speaker: "caller", text: "Yes, go ahead." },
+          { speaker: "agent", text: "Hi, is this Colette?" },
+          { speaker: "caller", text: "Yes, speaking." },
+          { speaker: "agent", text: "Hey Colette! It's June from Marketing and Publishing House, your project coordinator on The Orchard Almanac. How are you doing today?" },
+          { speaker: "caller", text: "Good, thanks. Go ahead." },
           { speaker: "agent", text: "Priya Raman is your project manager and looks after the schedule. Marcus Bell is your account manager and looks after your plan." },
           { speaker: "caller", text: "Good. Please write to me from now on, email is easier. And I would like a warm serif." },
         ],
@@ -1941,6 +2002,10 @@ export async function seedDemoAgent(db: Db, you: StaffDto) {
           ["get_status", {}],
           ["log_open_question", { question }],
           ["schedule_callback", { about: "the print schedule", preferredTime: "a weekday morning" }],
+          [
+            "capture_revision_feedback",
+            { work: "Editorial review", feedback: "Wants the notes on the middle chapters explained with examples." },
+          ],
           ["propose_client_update", { summary: "Asked when the fold-out map will be ready, and for a call about the print schedule." }],
           ["end_call", {}],
         ],
@@ -1969,19 +2034,12 @@ export async function seedDemoAgent(db: Db, you: StaffDto) {
         "status_update",
         [["transfer_to_human", { reason: "no_ai" }]],
         [
-          { speaker: "agent", text: "Hey, it's June with a quick update on your book. Is now okay?" },
+          { speaker: "agent", text: "I've got a quick update on your book. Is now all right?" },
           { speaker: "caller", text: "Is this an AI? I would rather talk to a person." },
-          { speaker: "agent", text: "Yes, I'm an AI assistant. Of course, someone from the team will be in touch." },
+          { speaker: "agent", text: "Yes, I am. Would you like Marcus to call you instead?" },
+          { speaker: "caller", text: "Yes please." },
         ],
       );
-    }
-    if (cedar) {
-      await recordConsent(tx, you, cedar.clientId, {
-        kind: "outbound_ai_calls",
-        granted: true,
-        method: "email",
-        evidence: "Replied yes when asked by email whether our assistant may call with updates.",
-      });
     }
     return true;
   });

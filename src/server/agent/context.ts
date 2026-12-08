@@ -2,44 +2,86 @@
 // anything added to the records stays inside until someone names it here. Do not
 // build it from project status: that carries hand-typed package text, internal
 // IDs and proposal wording.
-import { eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
-import { handoffs } from "../../db/schema";
-import type { AgentContext, AgentPreview, Withheld } from "../../lib/agent";
+import {
+  briefs,
+  callPreps,
+  clients,
+  discoveryNotes,
+  handoffs,
+  projects,
+} from "../../db/schema";
+import {
+  type AgentContext,
+  type AgentPreview,
+  DISCOVERY_TOPIC_LABELS,
+  type Withheld,
+} from "../../lib/agent";
+import { callbackSlots } from "../../lib/call-slots";
 import { PLAN_CATALOG, type PlanCode } from "../../lib/catalog";
+import { dateIn } from "../../lib/dates";
 import {
   DELIVERABLE_STATUS_LABELS,
   deliverableTitle,
+  spokenTitle,
   STAGE_LABELS,
   STATE_LABELS,
 } from "../../lib/domain";
+import {
+  BOOK_FORMAT_LABELS,
+  type BriefStatus,
+  BRIEF_TYPE_LABELS,
+  type ManuscriptStatus,
+  PUBLISHING_PLATFORM_LABELS,
+} from "../../lib/intake";
 import { screenText } from "../../lib/screen";
 import { clientSafe, listDeliverables } from "../deliverables";
-import { pitchBlocks, healthSummaries } from "../health";
+import { healthSummaries, pitchBlocks } from "../health";
 import { listPlans } from "../plans";
 import { getProject } from "../projects";
 import { listClientSafeEntries } from "../status";
 import { businessTimeZone } from "../time-zone";
+import { callReadiness } from "./readiness";
 
 export type AgentOptions = {
   now?: Date;
-  /** Whether the client may be told how many revision rounds are used. Off unless switched on. */
-  shareRoundCounts?: boolean;
   /** The approved inclusion lines per plan. Defaults to the catalog's. */
   approvedWording?: Partial<Record<PlanCode, readonly string[]>>;
 };
 
+type Item = AgentContext["deliverables"][number];
+
+const MANUSCRIPT_SPOKEN: Record<ManuscriptStatus, string> = {
+  not_yet_written: "still to be written",
+  partial_draft: "partly drafted",
+  complete_unedited: "complete and not yet edited",
+  previously_edited: "complete and edited once before",
+  final_approved: "final and approved",
+};
+/** So an agent never says a form arrived when it did not. */
+const QUESTIONNAIRE_SPOKEN: Record<BriefStatus, string | null> = {
+  not_sent: "not sent to them yet",
+  sent: "not received yet",
+  submitted: "received",
+  needs_information: "received, with some answers still needed",
+  accepted: "received",
+  not_needed: null,
+};
+
+/** Our late work is said first, then what waits on the client, then work in hand. */
+const rank = (d: Item) =>
+  d.nextMove === "team" && d.overdue ? 0 : d.nextMove === "client" ? 1 : d.nextMove === "team" ? 2 : 3;
+
 export async function buildAgentContext(
   db: Db,
   projectId: string,
-  {
-    now = new Date(),
-    shareRoundCounts = process.env.AGENT_SHARE_ROUND_COUNTS === "true",
-    approvedWording,
-  }: AgentOptions = {},
-): Promise<AgentPreview> {
+  { now = new Date(), approvedWording }: AgentOptions = {},
+): Promise<Omit<AgentPreview, "welcome">> {
   const project = await getProject(db, projectId);
+  const timeZone = businessTimeZone();
+  const today = dateIn(timeZone, now);
   const withheld: Withheld[] = [];
   /** The text if it passes the screen; otherwise nothing, and a note for staff. */
   const screened = (where: string, text: string | null) => {
@@ -49,43 +91,93 @@ export async function buildAgentContext(
     withheld.push({ where, reasons });
     return null;
   };
+  const screenedList = (where: string, lines: string[]) =>
+    lines.flatMap((line) => screened(where, line) ?? []);
 
-  const deliverables = (await listDeliverables(db, project.id, { now })).map((full) => {
+  const found = await listDeliverables(db, project.id, { now });
+  const items = found.map((full) => {
     const d = clientSafe(full);
     const plain = deliverableTitle({ ...d, name: null });
     const name = screened(`Name of ${plain}`, d.name);
-    const title = deliverableTitle({ ...d, name });
-    const view: AgentContext["deliverables"][number] = {
-      title,
+    const view: Item = {
+      title: spokenTitle({ ...d, name }),
       status: DELIVERABLE_STATUS_LABELS[d.status],
       nextMove: d.waitingOn,
       dueDate: d.dueDate,
       overdue: d.overdue,
-      clientNextStep: screened(`Client next step on ${title}`, d.clientNextStep),
+      clientNextStep: screened(`Client next step on ${deliverableTitle({ ...d, name })}`, d.clientNextStep),
     };
-    if (shareRoundCounts) {
-      view.revisionRounds = {
-        used: full.rounds.used,
-        allowed: full.rounds.allowed,
-        unlimited: full.rounds.policy === "unlimited",
-      };
+    const { policy, allowed, used } = full.rounds;
+    if (policy === "unlimited" || (policy === "limited" && allowed !== null)) {
+      view.revisionRounds = { used, allowed, unlimited: policy === "unlimited" };
     }
-    return view;
+    return { id: full.id, type: d.type, view };
   });
 
-  const plans = (await listPlans(db, project.id))
-    .filter((p) => p.status !== "cancelled")
-    .map((p) => {
-      const approved = approvedWording
-        ? (approvedWording[p.planCode] ?? [])
-        : PLAN_CATALOG[p.planCode].spokenInclusions;
-      return {
-        name: p.name,
-        // Both bought by this client and approved for saying aloud.
-        included: p.inclusions
-          .filter((line) => approved.includes(line))
-          .flatMap((line) => screened(`What ${p.name} includes`, line) ?? []),
-      };
+  /** The date we still expect to meet for the first deliverable of a kind. */
+  const eta = (type: "editorial_review" | "cover") =>
+    items.find(
+      ({ type: own, view }) =>
+        own === type && view.nextMove !== "client" && !view.overdue && view.dueDate,
+    )?.view.dueDate ?? null;
+
+  const [prep] = await db.select().from(callPreps).where(eq(callPreps.projectId, project.id));
+  const purchased = (await listPlans(db, project.id)).filter((p) => p.status !== "cancelled");
+  const plans = purchased.map((p) => {
+    const approved = approvedWording
+      ? (approvedWording[p.planCode] ?? [])
+      : PLAN_CATALOG[p.planCode].spokenInclusions;
+    const cleared = prep?.packageLines ?? [];
+    return {
+      name: p.name,
+      formats: PLAN_CATALOG[p.planCode].formats.map((f) => BOOK_FORMAT_LABELS[f]),
+      // Bought by this client, and approved for saying aloud: by the business, or
+      // for this book by the PM.
+      included: screenedList(
+        `What ${p.name} includes`,
+        p.inclusions.filter((line) => approved.includes(line) || cleared.includes(line)),
+      ),
+    };
+  });
+  const platforms = [...new Set(purchased.flatMap((p) => p.platforms ?? []))].map(
+    (platform) => PUBLISHING_PLATFORM_LABELS[platform],
+  );
+
+  const [client] = await db
+    .select({ preferredChannel: clients.preferredChannel })
+    .from(clients)
+    .where(eq(clients.id, project.clientId));
+
+  const tracked = await db
+    .select({ type: briefs.type, status: briefs.status })
+    .from(briefs)
+    .where(eq(briefs.projectId, project.id))
+    .orderBy(asc(briefs.type));
+  const waitingBriefs = tracked.filter(
+    (b) => b.status === "sent" || b.status === "needs_information",
+  );
+  const coverBrief = tracked.find((b) => b.type === "cover_design");
+  const clientActions = [
+    ...items
+      .filter(({ view }) => view.nextMove === "client")
+      .map(({ view }) =>
+        view.clientNextStep ? `${view.title}: ${view.clientNextStep}` : `Look at ${view.title}`,
+      ),
+    ...waitingBriefs.map((b) => `Answer the ${BRIEF_TYPE_LABELS[b.type]} questions`),
+  ];
+
+  // Anything the client has told us about any of their books.
+  const notes = await db
+    .select({ topic: discoveryNotes.topic, text: discoveryNotes.text, kind: discoveryNotes.kind })
+    .from(discoveryNotes)
+    .innerJoin(projects, eq(discoveryNotes.projectId, projects.id))
+    .where(eq(projects.clientId, project.clientId))
+    .orderBy(asc(discoveryNotes.sequence));
+  const knownAnswers = notes
+    .filter((n) => n.kind === "answer")
+    .flatMap((n) => {
+      const answer = screened("Something known about the author", n.text);
+      return answer ? [{ topic: DISCOVERY_TOPIC_LABELS[n.topic], answer }] : [];
     });
 
   const recentUpdates = (await listClientSafeEntries(db, project.id)).flatMap((entry) => {
@@ -94,33 +186,71 @@ export async function buildAgentContext(
   });
 
   const [handoff] = await db
-    .select({ promises: handoffs.promises, cleared: handoffs.spokenPromises })
+    .select({
+      promises: handoffs.promises,
+      cleared: handoffs.spokenPromises,
+      manuscriptStatus: handoffs.manuscriptStatus,
+    })
     .from(handoffs)
     .where(eq(handoffs.projectId, project.id));
-  const promises = (handoff?.promises ?? [])
-    .filter((promise) => handoff.cleared?.includes(promise))
-    .flatMap((promise) => screened("A cleared promise from the sale", promise) ?? []);
+  const promises = screenedList(
+    "A cleared promise from the sale",
+    (handoff?.promises ?? []).filter((promise) => handoff.cleared?.includes(promise)),
+  );
 
   const blocks = await pitchBlocks(db, project.clientId);
   const health = (await healthSummaries(db, [project.id])).get(project.id);
 
+  const goal = project.clientTargetDate;
   return {
     context: {
-      timeZone: businessTimeZone(),
-      client: { name: project.clientName },
-      book: { title: project.bookTitle, genre: screened("Genre", project.genre) },
+      timeZone,
+      today,
+      client: {
+        name: project.clientName,
+        preferredChannel: screened("Preferred channel", client.preferredChannel),
+      },
+      book: {
+        title: project.bookTitle,
+        genre: screened("Genre", project.genre),
+        manuscriptStatus: handoff?.manuscriptStatus
+          ? MANUSCRIPT_SPOKEN[handoff.manuscriptStatus]
+          : null,
+        coverQuestionnaire: coverBrief ? QUESTIONNAIRE_SPOKEN[coverBrief.status] : null,
+        platforms,
+        targetDate:
+          goal && goal >= today
+            ? {
+                date: goal,
+                reason: screened("Reason for the target date", project.clientTargetReason),
+                tight: prep?.tightDeadline ?? false,
+              }
+            : null,
+      },
       team: { projectManager: project.pmName, accountManager: project.amName },
       stage: STAGE_LABELS[project.stage],
       state: STATE_LABELS[project.state],
       plans,
-      deliverables,
+      etas: { editorialReview: eta("editorial_review"), coverConcept: eta("cover") },
+      deliverables: items.map((i) => i.view).sort((a, b) => rank(a) - rank(b)),
+      clientActions,
+      knownAnswers,
+      hopes: screenedList("Something the client hopes for", prep?.expectationLines ?? []),
+      concernsToRaise: screenedList("A worry to raise gently", prep?.concernLines ?? []),
       recentUpdates,
       promises,
+      callbackSlots: callbackSlots(today),
       rules: {
         mayOfferServices: false,
-        handOverToHuman: blocks.length > 0 || health?.rating === "red",
+        needsPerson: blocks.length > 0 || health?.rating === "red",
       },
     },
     withheld,
   };
+}
+
+/** What staff are shown: the same view, and whether a welcome call could start. */
+export async function previewAgentContext(db: Db, projectId: string): Promise<AgentPreview> {
+  const built = await buildAgentContext(db, projectId);
+  return { ...built, welcome: await callReadiness(db, projectId, "welcome_call") };
 }

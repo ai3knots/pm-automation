@@ -10,7 +10,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { Section } from "@/components/layout/section";
 import { ProjectForm } from "@/components/projects/project-form";
 import { ProjectRows } from "@/components/projects/project-rows";
-import type { ClientConsentDto } from "@/lib/agent";
+import type { DoNotCallDto } from "@/lib/agent";
 import { api } from "@/lib/api";
 import type { BoardProjectDto } from "@/lib/board";
 import { formatDateTime } from "@/lib/dates";
@@ -18,12 +18,12 @@ import type { LeadDto, LeadEventDto } from "@/lib/domain";
 import { canEditLead } from "@/lib/leads";
 import { isAdmin, managesAccounts, type StaffRole } from "@/lib/roles";
 
-import { ConsentSection } from "./consent-section";
+import { DoNotCallSection } from "./do-not-call-section";
 import { LeadStatusBadge } from "./lead-badge";
 import { LeadForm, type OwnerChoice } from "./lead-form";
 
 /** What account management also sees about a lead. */
-export type LeadAccount = { projects: BoardProjectDto[]; consent: ClientConsentDto };
+export type LeadAccount = { projects: BoardProjectDto[]; doNotCall: DoNotCallDto };
 
 function Projects({ lead, initial }: { lead: LeadDto; initial: BoardProjectDto[] }) {
   const projects = useQuery({
@@ -188,7 +188,7 @@ export function LeadDetail({
       {account && (
         <>
           <Projects lead={lead.data} initial={account.projects} />
-          <ConsentSection clientId={id} initialConsent={account.consent} timeZone={timeZone} />
+          <DoNotCallSection clientId={id} initial={account.doNotCall} timeZone={timeZone} />
         </>
       )}
       <Section title="History" description={`Times are shown in ${timeZone}.`}>
