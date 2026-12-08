@@ -22,8 +22,8 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { PURCHASE_STATUS_LABELS, type PurchaseStatus } from "@/lib/catalog";
 import {
-  DELIVERABLE_STATUS_LABELS,
-  type DeliverableStatus,
+  CLIENT_STATUS_LABELS,
+  type ClientStatus,
   type ProjectState,
   REVIEW_STATE_LABELS,
   type ReviewState,
@@ -41,7 +41,7 @@ import {
 export type Tone = "idle" | "ours" | "theirs" | "done" | "alert";
 type Look = [Tone, LucideIcon];
 
-export const DELIVERABLE_LOOK: Record<DeliverableStatus, Look> = {
+export const CLIENT_STATUS_LOOK: Record<ClientStatus, Look> = {
   not_started: ["idle", CircleDashed],
   in_progress: ["ours", PencilLine],
   internal_review: ["ours", Eye],
@@ -110,8 +110,8 @@ function badge([tone, icon]: Look, label: string) {
   );
 }
 
-export const DeliverableStatusBadge = ({ status }: { status: DeliverableStatus }) =>
-  badge(DELIVERABLE_LOOK[status], DELIVERABLE_STATUS_LABELS[status]);
+export const ClientStatusBadge = ({ status }: { status: ClientStatus }) =>
+  badge(CLIENT_STATUS_LOOK[status], CLIENT_STATUS_LABELS[status]);
 
 export const ReviewStateBadge = ({ state }: { state: ReviewState }) =>
   badge(REVIEW_LOOK[state], REVIEW_STATE_LABELS[state]);

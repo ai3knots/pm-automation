@@ -102,7 +102,7 @@ export function MyWorkView({ initialWork }: { initialWork: MyWorkDto }) {
   const items = needsYou(data);
   // Client work is queued as such, but is also one of my cards.
   const queuedTasks = new Set(
-    items.filter((i) => i.kind === "task" || i.kind === "deliverable").map((i) => i.id),
+    items.filter((i) => i.kind === "task" || i.kind === "client").map((i) => i.id),
   );
 
   return (

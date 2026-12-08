@@ -1,11 +1,11 @@
 // Everything on My work that is asking for this person now, as one list. A
-// deliverable that is late, waiting for review and over its allowance is one
+// piece of client work that is late, waiting for review and over its allowance is one
 // row that says all three, not three rows.
 import type { MyWorkDto, ReviewQueueItem, RoundSummary } from "./domain";
 
 export type QueueItem = {
   key: string;
-  kind: "deliverable" | "task" | "concern" | "proposals";
+  kind: "client" | "task" | "concern" | "proposals";
   id: string;
   projectId: string;
   bookTitle: string;
@@ -79,13 +79,13 @@ export function needsYou({
     item.who = who;
     item.canFinish = canFinish;
   }
-  for (const { deliverableId: id, projectId, bookTitle, title, state, dueDate } of reviews) {
-    const item = entry({ kind: "deliverable", id, projectId, bookTitle, title });
+  for (const { taskId: id, projectId, bookTitle, title, state, dueDate } of reviews) {
+    const item = entry({ kind: "client", id, projectId, bookTitle, title });
     dated(item, dueDate);
     item.review = state;
   }
-  for (const { deliverableId: id, projectId, bookTitle, title, rounds } of overAllowance) {
-    entry({ kind: "deliverable", id, projectId, bookTitle, title }).rounds = rounds;
+  for (const { taskId: id, projectId, bookTitle, title, rounds } of overAllowance) {
+    entry({ kind: "client", id, projectId, bookTitle, title }).rounds = rounds;
   }
 
   return [...items.values()].sort(

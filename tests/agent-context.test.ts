@@ -2,15 +2,15 @@
 // planted all over a project, and none of them may come out.
 import { describe, expect, it } from "vitest";
 
+import { addClientWork } from "../scripts/client-work";
 import type { Db } from "../src/db/client";
 import { callbackSlots } from "../src/lib/call-slots";
 import { PLAN_CATALOG, PLAN_CODES } from "../src/lib/catalog";
-import { spokenTitle } from "../src/lib/domain";
+import { type ClientWorkType, spokenTitle } from "../src/lib/domain";
 import { screenText } from "../src/lib/screen";
 import { buildAgentContext } from "../src/server/agent/context";
 import { saveBookDetails } from "../src/server/book-details";
 import { getCallPrep, saveCallPrep } from "../src/server/call-prep";
-import { createDeliverable } from "../src/server/deliverables";
 import { approveSpokenPromises, getHandoff, saveHandoff } from "../src/server/handoff";
 import { raiseConcern, recordHealth, updateConcern } from "../src/server/health";
 import { addPlan, updatePlan } from "../src/server/plans";
@@ -43,23 +43,21 @@ async function planted(db: Db) {
     platforms: "SECRET-hand-typed-platform",
   });
   await addPlan(db, pm, project.id, { planCode: "marketing_gold_12m", agreedPriceCents: 765_400 });
-  const cover = await createDeliverable(db, pm, project.id, {
+  const cover = await addClientWork(db, pm, project.id, {
     type: "cover",
-    status: "in_progress",
-    waitingOn: "team",
+    stage: "in_progress",
     dueDate: "2026-12-20",
     clientNextStep: "Cover concept coming for your approval",
-    internalNextStep: "SECRET-internal-next-step",
+    description: "SECRET-internal-next-step",
   });
   const [version] = await listVersions(db, cover.id);
   await updateVersion(db, pm, version.id, {
     note: "SECRET-version-note",
     fileUrl: "https://files.example.com/SECRET-file.pdf",
   });
-  await createDeliverable(db, pm, project.id, {
+  await addClientWork(db, pm, project.id, {
     type: "other",
     name: "Guaranteed bestseller push",
-    waitingOn: "team",
     clientNextStep: "Pay the extra $450 to continue",
   });
   await createTask(db, pm, project.id, {
@@ -154,7 +152,7 @@ describe("the view a voice agent gets", () => {
   it("gives revision rounds only where a policy is recorded", () =>
     rolledBack(async (db) => {
       const { pm, project } = await addManagedProject(db);
-      await createDeliverable(db, pm, project.id, { type: "cover", waitingOn: "team" });
+      await addClientWork(db, pm, project.id, { type: "cover" });
       const rounds = async () =>
         (await buildAgentContext(db, project.id)).context.deliverables[0].revisionRounds;
       expect(await rounds()).toBeUndefined();
@@ -165,11 +163,11 @@ describe("the view a voice agent gets", () => {
   it("says our late work first, then what waits on the client", () =>
     rolledBack(async (db) => {
       const { pm, project } = await addManagedProject(db);
-      const add = (type: string, waitingOn: string, dueDate: string) =>
-        createDeliverable(db, pm, project.id, { type, waitingOn, dueDate, status: "in_progress" });
-      await add("formatting", "team", "2026-12-30");
-      await add("cover", "client", "2026-12-15");
-      await add("editorial_review", "team", "2026-11-20");
+      const add = (type: ClientWorkType, stage: "in_progress" | "waiting", dueDate: string) =>
+        addClientWork(db, pm, project.id, { type, stage, dueDate });
+      await add("formatting", "in_progress", "2026-12-30");
+      await add("cover", "waiting", "2026-12-15");
+      await add("editorial_review", "in_progress", "2026-11-20");
       const { context } = await buildAgentContext(db, project.id, { now: NOW });
       expect(context.deliverables.map((d) => [d.nextMove, d.overdue])).toEqual([
         ["team", true],

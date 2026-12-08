@@ -6,7 +6,7 @@ import { CardView } from "@/components/tasks/card-view";
 import { getDb } from "@/db";
 import type { StaffDto } from "@/lib/domain";
 import { managesAccounts } from "@/lib/roles";
-import { getDeliverable } from "@/server/deliverables";
+import { getClientWork } from "@/server/client-tasks";
 import { loadCard, loadProject } from "@/server/page-data";
 import { canReview } from "@/server/reviews";
 import { getRevisions } from "@/server/revision-work";
@@ -16,15 +16,15 @@ import { listVersions } from "@/server/versions";
 /** Versions, decisions and rounds: read only for account management, so never sent to others. */
 async function loadClientPanel(staff: StaffDto, projectId: string, taskId: string) {
   const db = getDb();
-  const [project, deliverable, versions, revisions] = await Promise.all([
+  const [project, work, versions, revisions] = await Promise.all([
     loadProject(projectId),
-    getDeliverable(db, taskId),
+    getClientWork(db, taskId),
     listVersions(db, taskId),
     getRevisions(db, staff, taskId),
   ]);
   return {
     project,
-    deliverable,
+    work,
     versions,
     revisions,
     canReview: canReview(staff, project.pmId),

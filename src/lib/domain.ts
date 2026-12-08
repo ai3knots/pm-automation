@@ -20,7 +20,7 @@ export const PROJECT_STAGES = [
 ] as const;
 export const PROJECT_STATES = ["active", "on_hold", "completed", "cancelled"] as const;
 
-export const DELIVERABLE_TYPES = [
+export const CLIENT_WORK_TYPES = [
   "editorial_review",
   "proofreading",
   "cover",
@@ -31,17 +31,16 @@ export const DELIVERABLE_TYPES = [
 ] as const;
 /** How revisions are limited. No value means not confirmed. */
 export const REVISION_POLICIES = ["unlimited", "limited"] as const;
-// What the old deliverables table can hold. Goes when that table does.
-export const STORED_DELIVERABLE_STATUSES = [
+/** Where client work stands, as it is told. It follows from the task's stage and is never stored. */
+export const CLIENT_STATUSES = [
   "not_started",
   "in_progress",
   "internal_review",
   "with_client",
   "changes_requested",
   "approved",
+  "on_hold",
 ] as const;
-/** Where client-facing work stands, as it is told. It follows from the task's stage. */
-export const DELIVERABLE_STATUSES = [...STORED_DELIVERABLE_STATUSES, "on_hold"] as const;
 export const WAITING_ON = ["team", "client", "nobody"] as const;
 export const REVISION_ITEM_STATUSES = ["open", "done", "cancelled"] as const;
 /** What happened to a version: internal review, then the client's answer. */
@@ -60,8 +59,6 @@ export const REVISION_PATHS = ["author", "team_assisted"] as const;
 export const COMPLIMENTARY_KINDS = ["approved", "withdrawn"] as const;
 /** How the client told us. */
 export const DECISION_CHANNELS = ["call", "email", "message", "meeting"] as const;
-/** Statuses a person may set by hand. The others follow from review and client decisions. */
-export const HAND_SET_STATUSES = ["not_started", "in_progress", "on_hold"] as const;
 
 /** The internal quality checks on a cover, from slide 9 of the SOP. */
 export const COVER_CHECKS = [
@@ -80,7 +77,7 @@ export const LOGGABLE_KINDS = ["call", "email", "message", "note"] as const;
 
 export type ProjectStage = (typeof PROJECT_STAGES)[number];
 export type ProjectState = (typeof PROJECT_STATES)[number];
-export type DeliverableType = (typeof DELIVERABLE_TYPES)[number];
+export type ClientWorkType = (typeof CLIENT_WORK_TYPES)[number];
 export type RevisionPolicy = (typeof REVISION_POLICIES)[number];
 
 export const REVISION_POLICY_LABELS: Record<RevisionPolicy, string> = {
@@ -94,7 +91,7 @@ export function describeRevisions(policy: RevisionPolicy | null, rounds: number 
   if (policy === null || rounds === null) return "Not confirmed";
   return rounds === 0 ? "None included" : String(rounds);
 }
-export type DeliverableStatus = (typeof DELIVERABLE_STATUSES)[number];
+export type ClientStatus = (typeof CLIENT_STATUSES)[number];
 export type WaitingOn = (typeof WAITING_ON)[number];
 export type TimelineKind = (typeof TIMELINE_KINDS)[number];
 export type RevisionItemStatus = (typeof REVISION_ITEM_STATUSES)[number];
@@ -107,7 +104,7 @@ export const REVISION_PATH_LABELS: Record<RevisionPath, string> = {
   team_assisted: "Team-assisted revisions",
 };
 
-/** Revision rounds used on one deliverable, against what covers it. */
+/** Revision rounds used on one piece of client work, against what covers it. */
 export type RoundSummary = {
   used: number;
   policy: RevisionPolicy | null;
@@ -169,7 +166,7 @@ export const REVISION_ITEM_STATUS_LABELS: Record<RevisionItemStatus, string> = {
   cancelled: "Cancelled",
 };
 
-export const DELIVERABLE_TYPE_LABELS: Record<DeliverableType, string> = {
+export const CLIENT_WORK_TYPE_LABELS: Record<ClientWorkType, string> = {
   editorial_review: "Editorial review",
   proofreading: "Proofreading",
   cover: "Cover",
@@ -180,8 +177,8 @@ export const DELIVERABLE_TYPE_LABELS: Record<DeliverableType, string> = {
 };
 
 /** "Cover v2", "Illustrations: Chapter art v1", or for "other" just its name. */
-export function deliverableTitle(d: { type: DeliverableType; name: string | null; version: number }) {
-  const type = DELIVERABLE_TYPE_LABELS[d.type];
+export function workTitle(d: { type: ClientWorkType; name: string | null; version: number }) {
+  const type = CLIENT_WORK_TYPE_LABELS[d.type];
   const title = !d.name ? type : d.type === "other" ? d.name : `${type}: ${d.name}`;
   return `${title} v${d.version}`;
 }
@@ -189,9 +186,9 @@ export function deliverableTitle(d: { type: DeliverableType; name: string | null
 const ORDINALS = ["second", "third", "fourth", "fifth"];
 
 /** The same work as said to a client: "Cover design", not "Cover v1". */
-export function spokenTitle(d: { type: DeliverableType; name: string | null; version: number }) {
+export function spokenTitle(d: { type: ClientWorkType; name: string | null; version: number }) {
   const kind =
-    d.type === "cover" ? "Cover design" : d.type === "other" ? "Other work" : DELIVERABLE_TYPE_LABELS[d.type];
+    d.type === "cover" ? "Cover design" : d.type === "other" ? "Other work" : CLIENT_WORK_TYPE_LABELS[d.type];
   const title = !d.name ? kind : d.type === "other" ? d.name : `${kind}: ${d.name}`;
   // A first version is just the work; a later one is worth saying.
   if (d.version < 2) return title;
@@ -199,7 +196,7 @@ export function spokenTitle(d: { type: DeliverableType; name: string | null; ver
   return which ? `${title}, ${which} version` : `${title}, version ${d.version}`;
 }
 
-export const DELIVERABLE_STATUS_LABELS: Record<DeliverableStatus, string> = {
+export const CLIENT_STATUS_LABELS: Record<ClientStatus, string> = {
   not_started: "Not started",
   in_progress: "In progress",
   internal_review: "Internal review",
@@ -418,14 +415,14 @@ export type StatusProjectDto = Pick<
 >;
 
 /** What may be told to the client. Project status uses only this. */
-export type DeliverableDto = {
+export type ClientSafeWorkDto = {
   id: string;
   projectId: string;
-  type: DeliverableType;
-  /** Tells apart deliverables of one type. Required for "other". */
+  type: ClientWorkType;
+  /** Tells apart work of one type. Required for "other". */
   name: string | null;
   version: number;
-  status: DeliverableStatus;
+  status: ClientStatus;
   waitingOn: WaitingOn;
   /** Who has the next move. Null if nobody, or no one is assigned. */
   ownerName: string | null;
@@ -439,7 +436,7 @@ export type DeliverableDto = {
 };
 
 /** For signed-in staff only. */
-export type StaffDeliverableDto = DeliverableDto & {
+export type ClientWorkDto = ClientSafeWorkDto & {
   ownerId: string | null;
   internalNextStep: string | null;
   archived: boolean;
@@ -483,7 +480,7 @@ export type RevisionsDto = {
 };
 
 export type OverAllowanceItem = {
-  deliverableId: string;
+  taskId: string;
   projectId: string;
   bookTitle: string;
   title: string;
@@ -507,7 +504,7 @@ export type ReviewEventDto = {
 };
 
 export type ReviewQueueItem = {
-  deliverableId: string;
+  taskId: string;
   projectId: string;
   bookTitle: string;
   title: string;
@@ -568,7 +565,7 @@ export type TaskDto = {
  * from. Nothing the client or a reviewer said is here.
  */
 export type ClientCardDto = {
-  type: DeliverableType;
+  type: ClientWorkType;
   version: number;
   /** Where the current version stands. */
   review: ReviewState | null;
@@ -614,14 +611,14 @@ export type TaskProjectDto = {
   pmName: string | null;
   /** The primary account manager first. */
   amNames: string[];
-  clientWork: CardDeliverableDto[];
+  clientWork: CardWorkDto[];
 };
 
 /** Client work as someone not working on it sees it: what, how far, and when it is due. */
-export type CardDeliverableDto = {
+export type CardWorkDto = {
   id: string;
   title: string;
-  status: DeliverableStatus;
+  status: ClientStatus;
   dueDate: string | null;
   overdue: boolean;
   archived: boolean;
@@ -676,7 +673,7 @@ export type CardPageDto = {
   task: TaskDto;
   project: { id: string; bookTitle: string };
   /** The client work this card is part of, as it really stands. */
-  partOf: CardDeliverableDto | null;
+  partOf: CardWorkDto | null;
   /** Newest first. */
   activity: ActivityDto[];
   /** Oldest first. */
@@ -701,14 +698,14 @@ export type MyBoardDto = {
 
 export type WorkProjectDto = {
   project: ProjectDto;
-  bottleneck: StaffDeliverableDto | null;
+  bottleneck: ClientWorkDto | null;
   otherBlockers: number;
   openTasks: number;
 };
 
 /** Something that is overdue or due today. */
 export type AttentionItem = {
-  kind: "task" | "deliverable";
+  kind: "task" | "client";
   id: string;
   projectId: string;
   bookTitle: string;
@@ -728,7 +725,7 @@ export type MyWorkDto = {
   concerns: ConcernAlert[];
   /** My books with voice agent suggestions to check. */
   proposals: ProposalAlert[];
-  /** Deliverables past their revision allowance, for the PM, AM or an admin. */
+  /** Client work past its revision allowance, for the PM, AM or an admin. */
   overAllowance: OverAllowanceItem[];
   /** Versions I can approve, and approved ones not yet sent. */
   reviews: ReviewQueueItem[];
@@ -763,14 +760,14 @@ export type TimelineEntryDto = {
 /** The answer to "where is this book, and what happens next?" */
 export type ProjectStatusDto = {
   project: StatusProjectDto;
-  deliverables: DeliverableDto[];
+  deliverables: ClientSafeWorkDto[];
   /**
    * Current purchases. When there are any, they are the package, and the
    * hand-entered package fields on `project` are left empty.
    */
   plans: PackagePlanDto[];
   /** The most urgent thing someone is waiting on. */
-  bottleneck: DeliverableDto | null;
+  bottleneck: ClientSafeWorkDto | null;
   /** Newest first. Only client-safe entries that have not been corrected. */
   recentClientSafeEntries: Pick<TimelineEntryDto, "id" | "occurredAt" | "kind" | "summary">[];
   lastUpdatedAt: string;

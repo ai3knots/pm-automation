@@ -1,5 +1,5 @@
 import { formatDate } from "@/lib/dates";
-import { type DeliverableDto, type WaitingOn as Who, WAITING_ON_LABELS } from "@/lib/domain";
+import { type ClientSafeWorkDto, type WaitingOn as Who, WAITING_ON_LABELS } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 
 const DOT: Record<Who, string> = { team: "bg-ours", client: "bg-theirs", nobody: "bg-idle" };
@@ -8,7 +8,7 @@ const DOT: Record<Who, string> = { team: "bg-ours", client: "bg-theirs", nobody:
 export function WaitingOn({
   item,
 }: {
-  item: Pick<DeliverableDto, "waitingOn" | "ownerName" | "waitingSince">;
+  item: Pick<ClientSafeWorkDto, "waitingOn" | "ownerName" | "waitingSince">;
 }) {
   const dot = (
     <span aria-hidden="true" className={cn("mt-1.5 size-2 shrink-0 rounded-full", DOT[item.waitingOn])} />

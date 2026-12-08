@@ -17,9 +17,9 @@ import { FieldGroup } from "@/components/ui/field";
 import { api } from "@/lib/api";
 import {
   type CardOptionsDto,
-  DELIVERABLE_TYPE_LABELS,
-  DELIVERABLE_TYPES,
-  type DeliverableType,
+  CLIENT_WORK_TYPE_LABELS,
+  CLIENT_WORK_TYPES,
+  type ClientWorkType,
   type PersonRef,
   type TaskDto,
 } from "@/lib/domain";
@@ -33,7 +33,7 @@ const listed = (ids: string) => ids.split(",").filter(Boolean);
 
 /** The name a type gives by itself. Other work has to be named. */
 const nameFor = (type: string) =>
-  type && type !== "other" ? DELIVERABLE_TYPE_LABELS[type as DeliverableType] : "";
+  type && type !== "other" ? CLIENT_WORK_TYPE_LABELS[type as ClientWorkType] : "";
 
 export function TaskForm({
   projectId,
@@ -195,9 +195,9 @@ export function TaskForm({
           <SelectField
             label="Type of client work *"
             placeholder="Choose a type"
-            options={DELIVERABLE_TYPES.map((value) => ({
+            options={CLIENT_WORK_TYPES.map((value) => ({
               value,
-              label: DELIVERABLE_TYPE_LABELS[value],
+              label: CLIENT_WORK_TYPE_LABELS[value],
             }))}
             value={values.clientType}
             onChange={chooseType}

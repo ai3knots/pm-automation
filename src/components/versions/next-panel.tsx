@@ -10,7 +10,7 @@ import { ReviewStateBadge, type Tone } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/lib/api";
-import type { ProjectDto, StaffDeliverableDto, VersionDto } from "@/lib/domain";
+import type { ProjectDto, ClientWorkDto, VersionDto } from "@/lib/domain";
 import type { TaskStage } from "@/lib/task-board";
 import { cn } from "@/lib/utils";
 
@@ -71,19 +71,19 @@ function Said({ label, children }: { label: string; children: string }) {
 }
 
 export function StartVersionButton({
-  deliverable,
+  work,
   primary,
 }: {
-  deliverable: StaffDeliverableDto;
+  work: ClientWorkDto;
   primary?: boolean;
 }) {
   return (
     <FormDialog title="Start new version" variant={primary ? "default" : "outline"} side>
       {(close) => (
         <NewVersionForm
-          deliverableId={deliverable.id}
-          number={deliverable.version + 1}
-          keep={deliverable.review === "returned" ? deliverable : undefined}
+          taskId={work.id}
+          number={work.version + 1}
+          keep={work.review === "returned" ? work : undefined}
           onSaved={close}
         />
       )}
@@ -91,14 +91,8 @@ export function StartVersionButton({
   );
 }
 
-function Archived({ deliverable }: { deliverable: StaffDeliverableDto }) {
-  const queryClient = useQueryClient();
-  const restore = useMutation({
-    mutationFn: () =>
-      api(`/deliverables/${deliverable.id}/archive`, { method: "PATCH", body: { archived: false } }),
-    meta: { success: "Restored" },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
-  });
+function Cancelled({ taskId, back }: { taskId: string; back: TaskStage }) {
+  const restore = useMoveTo(taskId, back, "Restored");
   return (
     <Panel tone="idle" title="Restore this card to work on it">
       <p>It is cancelled, so it is out of use. Its history is kept.</p>
@@ -148,11 +142,11 @@ function AskClientButton({ taskId }: { taskId: string }) {
 }
 
 /** Waiting on them for something we asked for, rather than for their answer. */
-function Asked({ deliverable }: { deliverable: StaffDeliverableDto }) {
-  const carryOn = useMoveTo(deliverable.id, "in_progress", "Back in progress");
+function Asked({ work }: { work: ClientWorkDto }) {
+  const carryOn = useMoveTo(work.id, "in_progress", "Back in progress");
   return (
     <Panel tone="theirs" title="Waiting for something from the client">
-      <p className="wrap-anywhere">{deliverable.clientNextStep ?? "What we need is not recorded."}</p>
+      <p className="wrap-anywhere">{work.clientNextStep ?? "What we need is not recorded."}</p>
       <Actions>
         <Button disabled={carryOn.isPending} onClick={() => carryOn.mutate()}>
           {carryOn.isPending && <Spinner data-icon="inline-start" role="presentation" aria-hidden="true" />}
@@ -165,7 +159,7 @@ function Asked({ deliverable }: { deliverable: StaffDeliverableDto }) {
 }
 
 type Props = {
-  deliverable: StaffDeliverableDto;
+  work: ClientWorkDto;
   stage: TaskStage;
   resumeStage: TaskStage | null;
   project: Pick<ProjectDto, "pmName">;
@@ -175,14 +169,13 @@ type Props = {
 };
 
 /** What happens next to the current version, and who can do it. */
-export function NextPanel({ deliverable, project, version, canReview, stage, resumeStage }: Props) {
-  const submit = useReview(deliverable);
-  const { review, status, version: number } = deliverable;
-  if (deliverable.archived) return <Archived deliverable={deliverable} />;
-  if (status === "on_hold") {
-    return <OnHold taskId={deliverable.id} back={resumeStage ?? "in_progress"} />;
-  }
-  if (stage === "waiting" && status !== "with_client") return <Asked deliverable={deliverable} />;
+export function NextPanel({ work, project, version, canReview, stage, resumeStage }: Props) {
+  const submit = useReview(work);
+  const { review, status, version: number } = work;
+  const back = resumeStage ?? "in_progress";
+  if (work.archived) return <Cancelled taskId={work.id} back={back} />;
+  if (status === "on_hold") return <OnHold taskId={work.id} back={back} />;
+  if (stage === "waiting" && status !== "with_client") return <Asked work={work} />;
 
   const badge = review && <ReviewStateBadge state={review} />;
   const last = version && latestStanding(version.events);
@@ -200,7 +193,7 @@ export function NextPanel({ deliverable, project, version, canReview, stage, res
       trigger="Withdraw this decision"
       variant="outline"
     >
-      {(close) => <WithdrawForm deliverable={deliverable} onDone={close} />}
+      {(close) => <WithdrawForm work={work} onDone={close} />}
     </FormDialog>
   ) : (
     <p className="text-sm text-muted-foreground">
@@ -230,7 +223,7 @@ export function NextPanel({ deliverable, project, version, canReview, stage, res
                   >
                     {(close) => (
                       <ReviewForm
-                        deliverable={deliverable}
+                        work={work}
                         version={version}
                         start={start}
                         onDone={close}
@@ -252,7 +245,7 @@ export function NextPanel({ deliverable, project, version, canReview, stage, res
           <p>Send it the usual way, then record it here so the client’s turn starts.</p>
           <Actions>
             <FormDialog title={`Send version ${number}`} trigger="Mark sent to client">
-              {(close) => <SendForm deliverable={deliverable} onDone={close} />}
+              {(close) => <SendForm work={work} onDone={close} />}
             </FormDialog>
             {canReview && (
               <FormDialog
@@ -260,7 +253,7 @@ export function NextPanel({ deliverable, project, version, canReview, stage, res
                 trigger="Withdraw approval"
                 variant="ghost"
               >
-                {(close) => <WithdrawApprovalForm deliverable={deliverable} onDone={close} />}
+                {(close) => <WithdrawApprovalForm work={work} onDone={close} />}
               </FormDialog>
             )}
           </Actions>
@@ -272,7 +265,7 @@ export function NextPanel({ deliverable, project, version, canReview, stage, res
         <Panel tone="ours" title={`Fix it in version ${number + 1}`} badge={badge}>
           {last?.comment && <Said label="What needs fixing">{last.comment}</Said>}
           <Actions>
-            <StartVersionButton deliverable={deliverable} primary />
+            <StartVersionButton work={work} primary />
           </Actions>
         </Panel>
       );
@@ -285,8 +278,8 @@ export function NextPanel({ deliverable, project, version, canReview, stage, res
             Tick each change off under Revision rounds as it is done.
           </p>
           <Actions>
-            <StartVersionButton deliverable={deliverable} primary />
-            <AskClientButton taskId={deliverable.id} />
+            <StartVersionButton work={work} primary />
+            <AskClientButton taskId={work.id} />
             {withdrawDecision}
           </Actions>
         </Panel>
@@ -312,7 +305,7 @@ export function NextPanel({ deliverable, project, version, canReview, stage, res
         <Actions>
           <FormDialog title={`Client approved version ${number}`} trigger="Client approved">
             {(close) => (
-              <ClientDecisionForm deliverable={deliverable} decision="client_approve" onDone={close} />
+              <ClientDecisionForm work={work} decision="client_approve" onDone={close} />
             )}
           </FormDialog>
           <FormDialog
@@ -322,7 +315,7 @@ export function NextPanel({ deliverable, project, version, canReview, stage, res
             side
           >
             {(close) => (
-              <ClientDecisionForm deliverable={deliverable} decision="client_changes" onDone={close} />
+              <ClientDecisionForm work={work} decision="client_changes" onDone={close} />
             )}
           </FormDialog>
         </Actions>
@@ -338,7 +331,7 @@ export function NextPanel({ deliverable, project, version, canReview, stage, res
     );
   }
 
-  if (approvalLapsed(deliverable, version)) {
+  if (approvalLapsed(work, version)) {
     return (
       <Panel tone="ours" title={`Carry on in version ${number + 1}`} badge={badge}>
         <p>
@@ -346,7 +339,7 @@ export function NextPanel({ deliverable, project, version, canReview, stage, res
           again, so the next round of work goes into a new version.
         </p>
         <Actions>
-          <StartVersionButton deliverable={deliverable} primary />
+          <StartVersionButton work={work} primary />
         </Actions>
       </Panel>
     );
@@ -370,7 +363,7 @@ export function NextPanel({ deliverable, project, version, canReview, stage, res
       </p>
       <Actions>
         {submitButton}
-        <AskClientButton taskId={deliverable.id} />
+        <AskClientButton taskId={work.id} />
         {version && !version.fixed && !version.fileUrl && (
           <FormDialog title={`Version ${number}`} trigger="Add a file link first" variant="ghost">
             {(close) => <EditVersionForm version={version} onSaved={close} />}

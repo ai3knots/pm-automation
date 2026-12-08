@@ -19,7 +19,7 @@ import {
 } from "../scripts/demo-data";
 import type { Db } from "../src/db/client";
 import { agentProposals, agentSessions, briefs } from "../src/db/schema";
-import { DELIVERABLE_STATUSES, PROJECT_STAGES, PROJECT_STATES } from "../src/lib/domain";
+import { CLIENT_STATUSES, PROJECT_STAGES, PROJECT_STATES } from "../src/lib/domain";
 import { BRIEF_STATUSES } from "../src/lib/intake";
 import { needsYou } from "../src/lib/queue";
 import { departmentsLedBy, STAFF_ROLES } from "../src/lib/roles";
@@ -28,7 +28,7 @@ import { getInbox } from "../src/server/agent/inbox";
 import { callReadiness } from "../src/server/agent/readiness";
 import { getDoNotCall } from "../src/server/do-not-call";
 import { listBoardProjects } from "../src/server/boards";
-import { listDeliverables } from "../src/server/deliverables";
+import { listClientWork } from "../src/server/client-tasks";
 import { getHandoff } from "../src/server/handoff";
 import { getProjectHealth } from "../src/server/health";
 import { listLeadHistory, listLeads } from "../src/server/leads";
@@ -52,7 +52,7 @@ async function seeded(db: Db) {
 /** What the client hears about on the books still in hand. */
 async function liveClientWork(db: Db) {
   const live = (await listProjects(db)).filter((p) => p.state === "active" || p.state === "on_hold");
-  return listDeliverables(
+  return listClientWork(
     db,
     live.map((p) => p.id),
   );
@@ -70,7 +70,7 @@ describe("demo data", () => {
         for (const state of PROJECT_STATES) expect(projects.map((p) => p.state)).toContain(state);
 
         const cards = await liveClientWork(db);
-        for (const status of DELIVERABLE_STATUSES) {
+        for (const status of CLIENT_STATUSES) {
           expect(cards.map((d) => d.status)).toContain(status);
         }
         for (const review of [

@@ -12,7 +12,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { Section } from "@/components/layout/section";
 import { ProjectHeading } from "@/components/projects/project-heading";
 import { ProjectMark } from "@/components/projects/project-mark";
-import { DeliverableStatusBadge, ProjectStateBadge } from "@/components/status";
+import { ClientStatusBadge, ProjectStateBadge } from "@/components/status";
 import { Badge } from "@/components/ui/badge";
 import { setAddress } from "@/lib/address";
 import { api } from "@/lib/api";
@@ -74,7 +74,7 @@ function AboutProject({ project }: { project: TaskProjectDto }) {
               <li key={d.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2">
                 <span className="wrap-anywhere">{d.title}</span>
                 <span className="flex flex-wrap items-center gap-3">
-                  <DeliverableStatusBadge status={d.status} />
+                  <ClientStatusBadge status={d.status} />
                   <DueDate date={d.dueDate} overdue={d.overdue} />
                 </span>
               </li>

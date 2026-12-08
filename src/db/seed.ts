@@ -6,7 +6,7 @@ import { COVER_CHECKS, type CoverChecks } from "../lib/domain";
 import { createDb, createPool } from "./client";
 import {
   clients,
-  deliverableVersions,
+  taskVersions,
   projects,
   staffUsers,
   tasks,
@@ -125,11 +125,11 @@ async function main() {
         .onConflictDoNothing();
 
       await tx
-        .insert(deliverableVersions)
+        .insert(taskVersions)
         .values(
           [1, 1, 2, 1].map((number, i) => ({
             id: uid(7, i + 1),
-            deliverableId: uid(4, i + 1),
+            taskId: uid(4, i + 1),
             number,
           })),
         )

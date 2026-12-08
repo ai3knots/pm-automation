@@ -7,7 +7,7 @@ import { asc, eq, inArray } from "drizzle-orm";
 import type { Db } from "../db/client";
 import {
   complimentaryEvents,
-  deliverableVersions,
+  taskVersions,
   projectPlans,
   projects,
   staffUsers,
@@ -32,7 +32,7 @@ const from = (rule: Rule, source: string): Allowance =>
     : NOT_CONFIRMED;
 
 /**
- * What covers a deliverable's revisions: the purchase chosen for it; otherwise
+ * What covers a piece of client work's revisions: the purchase chosen for it; otherwise
  * the project's publishing or ghostwriting plan; or, with nothing purchased on
  * record, the rule typed in by hand. Plans that disagree leave it unconfirmed.
  */
@@ -51,22 +51,22 @@ export function allowanceFor(plans: Plan[], byHand: Rule, chosenId: string | nul
     : NOT_CONFIRMED;
 }
 
-/** Each deliverable's standing change requests, oldest first, across its versions. */
-export async function standingRounds(db: Db, deliverableIds: string[]) {
+/** Each client task's standing change requests, oldest first, across its versions. */
+export async function standingRounds(db: Db, taskIds: string[]) {
   const rows = await db
     .select({
-      deliverableId: deliverableVersions.deliverableId,
-      versionNumber: deliverableVersions.number,
+      taskId: taskVersions.taskId,
+      versionNumber: taskVersions.number,
       event: versionEvents,
     })
     .from(versionEvents)
-    .innerJoin(deliverableVersions, eq(versionEvents.versionId, deliverableVersions.id))
-    .where(inArray(deliverableVersions.deliverableId, deliverableIds))
+    .innerJoin(taskVersions, eq(versionEvents.versionId, taskVersions.id))
+    .where(inArray(taskVersions.taskId, taskIds))
     .orderBy(asc(versionEvents.sequence));
 
   return new Map(
-    deliverableIds.map((id) => {
-      const history = rows.filter((row) => row.deliverableId === id);
+    taskIds.map((id) => {
+      const history = rows.filter((row) => row.taskId === id);
       // Withdrawals apply within a version.
       const standing = [...new Set(history.map((row) => row.versionNumber))].flatMap((number) =>
         effective(
@@ -84,23 +84,23 @@ export async function standingRounds(db: Db, deliverableIds: string[]) {
 
 export type StandingComplimentary = ComplimentaryDto & { roundEventId: string | null };
 
-/** Complimentary approvals that have not been withdrawn, by deliverable. */
-export async function standingComplimentary(db: Db, deliverableIds: string[]) {
+/** Complimentary approvals that have not been withdrawn, by task. */
+export async function standingComplimentary(db: Db, taskIds: string[]) {
   const rows = await db
     .select({ event: complimentaryEvents, approvedBy: staffUsers.name })
     .from(complimentaryEvents)
     .innerJoin(staffUsers, eq(complimentaryEvents.actorId, staffUsers.id))
-    .where(inArray(complimentaryEvents.deliverableId, deliverableIds))
+    .where(inArray(complimentaryEvents.taskId, taskIds))
     .orderBy(asc(complimentaryEvents.sequence));
   const withdrawn = new Set(rows.map((row) => row.event.withdrawsId));
   const standing = rows.filter(
     (row) => row.event.kind === "approved" && !withdrawn.has(row.event.id),
   );
   return new Map(
-    deliverableIds.map((id) => [
+    taskIds.map((id) => [
       id,
       standing
-        .filter((row) => row.event.deliverableId === id)
+        .filter((row) => row.event.taskId === id)
         .map(({ event, approvedBy }) => ({
           id: event.id,
           note: event.note,
@@ -125,8 +125,8 @@ export function summarize(
   return { ...allowance, used: roundIds.length, over };
 }
 
-/** The round summary for each of these deliverables. */
-export async function roundSummaries(db: Db, deliverableIds: string[]) {
+/** The round summary for each of these tasks. */
+export async function roundSummaries(db: Db, taskIds: string[]) {
   const items = await db
     .select({
       id: tasks.id,
@@ -137,7 +137,7 @@ export async function roundSummaries(db: Db, deliverableIds: string[]) {
     })
     .from(tasks)
     .innerJoin(projects, eq(tasks.projectId, projects.id))
-    .where(inArray(tasks.id, deliverableIds));
+    .where(inArray(tasks.id, taskIds));
   const plans = await db
     .select()
     .from(projectPlans)
@@ -147,8 +147,8 @@ export async function roundSummaries(db: Db, deliverableIds: string[]) {
         items.map((d) => d.projectId),
       ),
     );
-  const rounds = await standingRounds(db, deliverableIds);
-  const complimentary = await standingComplimentary(db, deliverableIds);
+  const rounds = await standingRounds(db, taskIds);
+  const complimentary = await standingComplimentary(db, taskIds);
 
   return new Map(
     items.map((d) => {

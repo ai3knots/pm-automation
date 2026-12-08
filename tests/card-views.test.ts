@@ -1,8 +1,8 @@
 // What the board and card pages send, above all to someone limited to task work.
 import { describe, expect, it } from "vitest";
 
+import { addClientWork } from "../scripts/client-work";
 import type { Db } from "../src/db/client";
-import { createDeliverable } from "../src/server/deliverables";
 import { getCardPage, getTaskBoard, listMyBoards } from "../src/server/card-views";
 import { saveHandoff } from "../src/server/handoff";
 import { raiseConcern } from "../src/server/health";
@@ -43,12 +43,11 @@ async function loaded(db: Db) {
     platforms: "PLANTED platforms",
   });
   await addPlan(db, pm, project.id, { planCode: "marketing_gold_12m", agreedPriceCents: 765_400 });
-  const cover = await createDeliverable(db, pm, project.id, {
+  const cover = await addClientWork(db, pm, project.id, {
     type: "cover",
-    waitingOn: "team",
     dueDate: "2020-01-01",
     clientNextStep: "PLANTED client step",
-    internalNextStep: "PLANTED internal step",
+    description: "PLANTED internal step",
   });
   await raiseConcern(db, pm, project.id, { summary: "PLANTED concern", severity: "major" });
   await logInteraction(db, pm, project.id, { kind: "note", summary: "PLANTED note" });

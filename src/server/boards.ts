@@ -6,7 +6,7 @@ import type { Db } from "../db/client";
 import { tasks } from "../db/schema";
 import type { BoardProjectDto } from "../lib/board";
 import { isOnAccountTeam, type StaffDto, type TaskDto } from "../lib/domain";
-import { blockers, listDeliverables } from "./deliverables";
+import { blockers, listClientWork } from "./client-tasks";
 import { healthSummaries } from "./health";
 import { listProjects } from "./projects";
 import { compareCards, selectTasks } from "./tasks";
@@ -18,7 +18,7 @@ export async function listBoardProjects(
   { mine = false, clientId }: { mine?: boolean; clientId?: string } = {},
 ): Promise<BoardProjectDto[]> {
   const projects = await listProjects(db, { clientId, mineFor: mine ? staff.id : undefined });
-  const deliverables = await listDeliverables(
+  const clientWork = await listClientWork(
     db,
     projects.map((p) => p.id),
   );
@@ -28,7 +28,7 @@ export async function listBoardProjects(
   );
   return projects
     .map((project) => {
-      const own = deliverables.filter((d) => d.projectId === project.id);
+      const own = clientWork.filter((d) => d.projectId === project.id);
       const blocking = blockers(own);
       return {
         project,

@@ -24,12 +24,12 @@ describe("what needs this person now", () => {
     const list = needsYou({
       ...empty,
       attention: [
-        { ...book, kind: "deliverable", id: "d", title: "Cover v1", who: "Ana", dueDate: "2026-12-01", overdue: true, canFinish: false },
+        { ...book, kind: "client", id: "d", title: "Cover v1", who: "Ana", dueDate: "2026-12-01", overdue: true, canFinish: false },
       ],
       reviews: [
-        { ...book, deliverableId: "d", title: "Cover v1", state: "awaiting_review", dueDate: "2026-12-01" },
+        { ...book, taskId: "d", title: "Cover v1", state: "awaiting_review", dueDate: "2026-12-01" },
       ],
-      overAllowance: [{ ...book, deliverableId: "d", title: "Cover v1", rounds }],
+      overAllowance: [{ ...book, taskId: "d", title: "Cover v1", rounds }],
     });
     expect(list).toHaveLength(1);
     expect(list[0]).toMatchObject({ overdue: true, review: "awaiting_review", rounds, who: "Ana" });
@@ -40,13 +40,13 @@ describe("what needs this person now", () => {
       ...empty,
       attention: [
         { ...book, kind: "task", id: "today", title: "Today", who: null, dueDate: today, overdue: false, canFinish: true },
-        { ...book, kind: "deliverable", id: "late", title: "Late", who: null, dueDate: "2026-11-20", overdue: true, canFinish: false },
+        { ...book, kind: "client", id: "late", title: "Late", who: null, dueDate: "2026-11-20", overdue: true, canFinish: false },
       ],
       reviews: [
-        { ...book, deliverableId: "send", title: "Send", state: "ready_to_send", dueDate: null },
-        { ...book, deliverableId: "review", title: "Review", state: "awaiting_review", dueDate: "2027-01-01" },
+        { ...book, taskId: "send", title: "Send", state: "ready_to_send", dueDate: null },
+        { ...book, taskId: "review", title: "Review", state: "awaiting_review", dueDate: "2027-01-01" },
       ],
-      overAllowance: [{ ...book, deliverableId: "over", title: "Over", rounds }],
+      overAllowance: [{ ...book, taskId: "over", title: "Over", rounds }],
     });
     expect(list.map((item) => item.id)).toEqual(["late", "today", "review", "send", "over"]);
   });
@@ -55,7 +55,7 @@ describe("what needs this person now", () => {
     const list = needsYou({
       ...empty,
       attention: [
-        { ...book, kind: "deliverable", id: "late", title: "Late", who: null, dueDate: "2026-11-20", overdue: true, canFinish: false },
+        { ...book, kind: "client", id: "late", title: "Late", who: null, dueDate: "2026-11-20", overdue: true, canFinish: false },
       ],
       concerns: [{ ...book, id: "c", summary: "Unhappy about the dates", ownerName: "Ana" }],
     });
@@ -67,7 +67,7 @@ describe("what needs this person now", () => {
     const [item] = needsYou({
       ...empty,
       reviews: [
-        { ...book, deliverableId: "d", title: "Cover v1", state: "awaiting_review", dueDate: "2026-11-30" },
+        { ...book, taskId: "d", title: "Cover v1", state: "awaiting_review", dueDate: "2026-11-30" },
       ],
     });
     expect(item).toMatchObject({ overdue: true, dueToday: false });

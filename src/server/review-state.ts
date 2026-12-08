@@ -2,33 +2,33 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
 
 import type { Db } from "../db/client";
-import { deliverableVersions, tasks, versionEvents } from "../db/schema";
+import { taskVersions, tasks, versionEvents } from "../db/schema";
 import { type ClientStatus, effective, isClientDecision } from "../lib/client-task";
 import type { ReviewKind, ReviewState } from "../lib/domain";
 
 export { effective, isClientDecision };
 
-/** The events on each deliverable's current version, oldest first. */
-export async function currentVersionEvents(db: Db, deliverableIds: string[]) {
-  const byDeliverable = new Map<string, ReviewKind[]>();
-  if (deliverableIds.length === 0) return byDeliverable;
+/** The events on the current version of each piece of work, oldest first. */
+export async function currentVersionEvents(db: Db, taskIds: string[]) {
+  const byTask = new Map<string, ReviewKind[]>();
+  if (taskIds.length === 0) return byTask;
   const rows = await db
-    .select({ deliverableId: tasks.id, kind: versionEvents.kind })
+    .select({ taskId: tasks.id, kind: versionEvents.kind })
     .from(versionEvents)
-    .innerJoin(deliverableVersions, eq(versionEvents.versionId, deliverableVersions.id))
+    .innerJoin(taskVersions, eq(versionEvents.versionId, taskVersions.id))
     .innerJoin(
       tasks,
       and(
-        eq(deliverableVersions.deliverableId, tasks.id),
-        eq(deliverableVersions.number, tasks.version),
+        eq(taskVersions.taskId, tasks.id),
+        eq(taskVersions.number, tasks.version),
       ),
     )
-    .where(inArray(tasks.id, deliverableIds))
+    .where(inArray(tasks.id, taskIds))
     .orderBy(asc(versionEvents.sequence));
   for (const row of rows) {
-    byDeliverable.set(row.deliverableId, [...(byDeliverable.get(row.deliverableId) ?? []), row.kind]);
+    byTask.set(row.taskId, [...(byTask.get(row.taskId) ?? []), row.kind]);
   }
-  return byDeliverable;
+  return byTask;
 }
 
 export function reviewState(status: ClientStatus, events: ReviewKind[] = []): ReviewState | null {

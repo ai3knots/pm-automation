@@ -1,25 +1,25 @@
-// The version history of a deliverable. Staff only.
+// The version history of a work. Staff only.
 import { asc, desc, eq, inArray } from "drizzle-orm";
 
 import type { Db } from "../db/client";
-import { deliverableVersions, staffUsers, tasks, versionEvents } from "../db/schema";
+import { taskVersions, staffUsers, tasks, versionEvents } from "../db/schema";
 import { dateIn } from "../lib/dates";
-import { deliverableTitle, type StaffDto, type VersionDto } from "../lib/domain";
-import { type DeliverableRow, describeChanges, getDeliverable, lockDeliverable } from "./deliverables";
+import { workTitle, type StaffDto, type VersionDto } from "../lib/domain";
+import { type ClientWorkRow, describeChanges, getClientWork, lockClientWork } from "./client-tasks";
 import { AppError } from "./errors";
 import { businessTimeZone } from "./time-zone";
 import { diff, recordChange } from "./timeline";
 import { parse, parseId, versionCreate, versionUpdate } from "./validation";
 
 /** Newest first. */
-export async function listVersions(db: Db, deliverableId: string): Promise<VersionDto[]> {
-  const deliverable = await getDeliverable(db, deliverableId);
+export async function listVersions(db: Db, taskId: string): Promise<VersionDto[]> {
+  const work = await getClientWork(db, taskId);
   const rows = await db
-    .select({ version: deliverableVersions, createdByName: staffUsers.name })
-    .from(deliverableVersions)
-    .leftJoin(staffUsers, eq(deliverableVersions.createdById, staffUsers.id))
-    .where(eq(deliverableVersions.deliverableId, deliverable.id))
-    .orderBy(desc(deliverableVersions.number));
+    .select({ version: taskVersions, createdByName: staffUsers.name })
+    .from(taskVersions)
+    .leftJoin(staffUsers, eq(taskVersions.createdById, staffUsers.id))
+    .where(eq(taskVersions.taskId, work.id))
+    .orderBy(desc(taskVersions.number));
   const events = await db
     .select({ event: versionEvents, actorName: staffUsers.name })
     .from(versionEvents)
@@ -41,7 +41,7 @@ export async function listVersions(db: Db, deliverableId: string): Promise<Versi
       fileUrl: v.fileUrl,
       createdByName,
       createdAt: v.createdAt.toISOString(),
-      current: v.number === deliverable.version,
+      current: v.number === work.version,
       events: own.map(({ event: e, actorName }) => ({
         id: e.id,
         kind: e.kind,
@@ -63,15 +63,15 @@ export async function listVersions(db: Db, deliverableId: string): Promise<Versi
  * Starts the next version: back in progress with the team. The old due date and
  * client next step described the old version, so they are replaced.
  */
-export async function createVersion(db: Db, actor: StaffDto, deliverableId: string, input: unknown) {
+export async function createVersion(db: Db, actor: StaffDto, taskId: string, input: unknown) {
   const values = parse(versionCreate, input);
   return db.transaction(async (tx) => {
-    const current = await lockDeliverable(tx, deliverableId);
-    if (current.archivedAt) throw new AppError(409, "Restore this deliverable before changing it");
+    const current = await lockClientWork(tx, taskId);
+    if (current.archivedAt) throw new AppError(409, "Restore this card before changing it");
 
     const number = current.version + 1;
-    await tx.insert(deliverableVersions).values({
-      deliverableId: current.id,
+    await tx.insert(taskVersions).values({
+      taskId: current.id,
       number,
       note: values.note,
       fileUrl: values.fileUrl,
@@ -83,15 +83,15 @@ export async function createVersion(db: Db, actor: StaffDto, deliverableId: stri
       dueDate: values.dueDate ?? null,
       clientNextStep: values.clientNextStep ?? null,
     };
-    const after: Partial<DeliverableRow> = {
+    const after: Partial<ClientWorkRow> = {
       ...next,
       status: "in_progress",
       waitingOn: "team",
       // The internal note is the task's description, so it stays unless a new one is given.
       ...(values.internalNextStep && { internalNextStep: values.internalNextStep }),
     };
-    const fields = Object.keys(after) as (keyof DeliverableRow)[];
-    const changes = diff<DeliverableRow>("deliverable", current.id, current, after, fields);
+    const fields = Object.keys(after) as (keyof ClientWorkRow)[];
+    const changes = diff<ClientWorkRow>("deliverable", current.id, current, after, fields);
     await tx
       .update(tasks)
       .set({
@@ -105,10 +105,10 @@ export async function createVersion(db: Db, actor: StaffDto, deliverableId: stri
       tx,
       actor,
       current.projectId,
-      `${deliverableTitle({ ...current, version: number })} started: ${await describeChanges(tx, changes)}`,
+      `${workTitle({ ...current, version: number })} started: ${await describeChanges(tx, changes)}`,
       changes,
     );
-    return getDeliverable(tx, current.id);
+    return getClientWork(tx, current.id);
   });
 }
 
@@ -117,13 +117,13 @@ export async function updateVersion(db: Db, actor: StaffDto, versionId: string, 
   return db.transaction(async (tx) => {
     const [version] = await tx
       .select()
-      .from(deliverableVersions)
-      .where(eq(deliverableVersions.id, parseId(versionId)))
+      .from(taskVersions)
+      .where(eq(taskVersions.id, parseId(versionId)))
       .for("update");
     if (!version) throw new AppError(404, "Version not found");
-    const deliverable = await lockDeliverable(tx, version.deliverableId);
-    if (deliverable.archivedAt) {
-      throw new AppError(409, "Restore this deliverable before changing it");
+    const work = await lockClientWork(tx, version.taskId);
+    if (work.archivedAt) {
+      throw new AppError(409, "Restore this card before changing it");
     }
     const events = await tx
       .select({ kind: versionEvents.kind })
@@ -139,13 +139,13 @@ export async function updateVersion(db: Db, actor: StaffDto, versionId: string, 
     ].filter(Boolean);
     if (changed.length === 0) return;
 
-    await tx.update(deliverableVersions).set(values).where(eq(deliverableVersions.id, version.id));
+    await tx.update(taskVersions).set(values).where(eq(taskVersions.id, version.id));
     // Which fields changed, not their contents: a share link must stay removable.
     await recordChange(
       tx,
       actor,
-      deliverable.projectId,
-      `${deliverableTitle({ ...deliverable, version: version.number })}: ${changed.join(" and ")} updated`,
+      work.projectId,
+      `${workTitle({ ...work, version: version.number })}: ${changed.join(" and ")} updated`,
     );
   });
 }

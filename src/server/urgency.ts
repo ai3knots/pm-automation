@@ -1,4 +1,4 @@
-// How "overdue" and "most urgent" are decided, for deliverables and tasks.
+// How "overdue" and "most urgent" are decided, for client work and internal tasks.
 
 /** Overdue means the due date has passed and the work is not finished. */
 export function isOverdue(item: { dueDate: string | null; status: string }, today: string) {

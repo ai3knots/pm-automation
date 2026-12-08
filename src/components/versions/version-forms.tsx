@@ -23,12 +23,12 @@ function useSave(send: () => Promise<unknown>, success: string, onSaved: () => v
 }
 
 export function NewVersionForm({
-  deliverableId,
+  taskId,
   number,
   keep,
   onSaved,
 }: {
-  deliverableId: string;
+  taskId: string;
   number: number;
   /** After an internal return the client has seen nothing, so their dates still stand. */
   keep?: { dueDate: string | null; clientNextStep: string | null };
@@ -43,7 +43,7 @@ export function NewVersionForm({
   });
   const save = useSave(
     () =>
-      api(`/deliverables/${deliverableId}/versions`, {
+      api(`/tasks/${taskId}/versions`, {
         method: "POST",
         body: { ...values, dueDate: values.dueDate || null },
       }),

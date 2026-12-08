@@ -1,9 +1,9 @@
-// What a version's history and a deliverable's status mean for the screen.
+// What a version's history and the client work's status mean for the screen.
 import type { Tone } from "@/components/status";
-import type { ReviewEventDto, StaffDeliverableDto, VersionDto } from "@/lib/domain";
+import type { ReviewEventDto, ClientWorkDto, VersionDto } from "@/lib/domain";
 
 /** The path every version walks before it is finished. */
-export function versionPath({ status, review }: Pick<StaffDeliverableDto, "status" | "review">) {
+export function versionPath({ status, review }: Pick<ClientWorkDto, "status" | "review">) {
   const steps = ["Draft", "Internal review", "Approved", "With client", "Done"];
   const at = (current: number, tone: Tone) => ({ steps, current, tone });
   switch (status) {
@@ -29,7 +29,7 @@ export function versionPath({ status, review }: Pick<StaffDeliverableDto, "statu
  * A decided version cannot be submitted again.
  */
 export function approvalLapsed(
-  { status, review }: Pick<StaffDeliverableDto, "status" | "review">,
+  { status, review }: Pick<ClientWorkDto, "status" | "review">,
   version: Pick<VersionDto, "fixed"> | undefined,
 ) {
   return (
@@ -42,11 +42,11 @@ export function approvalLapsed(
 
 /** Whether a new version is the next step, so the panel offers it and the header does not. */
 export function startsNewVersionHere(
-  deliverable: Pick<StaffDeliverableDto, "status" | "review">,
+  work: Pick<ClientWorkDto, "status" | "review">,
   version: Pick<VersionDto, "fixed"> | undefined,
 ) {
-  const { review } = deliverable;
-  return review === "returned" || review === "client_changes" || approvalLapsed(deliverable, version);
+  const { review } = work;
+  return review === "returned" || review === "client_changes" || approvalLapsed(work, version);
 }
 
 /** The latest thing that still counts: a withdrawal cancels the client decision before it. */

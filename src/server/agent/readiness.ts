@@ -7,7 +7,7 @@ import type { Db } from "../../db/client";
 import { briefs, clients, handoffs, projects } from "../../db/schema";
 import type { AgentFlow } from "../../lib/agent";
 import type { Readiness, ReadinessCheck } from "../../lib/call-review";
-import { listDeliverables } from "../deliverables";
+import { listClientWork } from "../client-tasks";
 import { pitchBlocks } from "../health";
 
 const ETA_TYPES = [
@@ -43,7 +43,7 @@ async function welcomeChecks(db: Db, projectId: string): Promise<ReadinessCheck[
   const [handoff] = await db.select().from(handoffs).where(eq(handoffs.projectId, projectId));
   const confirmed = handoff?.status === "confirmed";
   const decided = !handoff?.promises?.length || handoff.promisesReviewedAt !== null;
-  const items = await listDeliverables(db, projectId);
+  const items = await listClientWork(db, projectId);
   const undated = ETA_TYPES.filter(({ type }) => {
     // June gives no date for work on hold, so it does not count.
     const own = items.filter((d) => d.type === type && d.status !== "on_hold");

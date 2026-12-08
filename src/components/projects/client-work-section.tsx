@@ -15,8 +15,8 @@ import { Button } from "@/components/ui/button";
 import { WaitingOn } from "@/components/waiting-on";
 import {
   type CardOptionsDto,
-  deliverableTitle,
-  type StaffDeliverableDto,
+  workTitle,
+  type ClientWorkDto,
   type TaskDto,
 } from "@/lib/domain";
 
@@ -29,7 +29,7 @@ function Fact({ term, children }: { term: string; children: React.ReactNode }) {
   );
 }
 
-function Row({ item, card }: { item: StaffDeliverableDto; card?: TaskDto }) {
+function Row({ item, card }: { item: ClientWorkDto; card?: TaskDto }) {
   return (
     <li className="flex flex-col gap-2.5 py-4 first:pt-0 last:pb-0">
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -37,7 +37,7 @@ function Row({ item, card }: { item: StaffDeliverableDto; card?: TaskDto }) {
           className="font-heading font-semibold wrap-anywhere hover:underline"
           href={`/projects/${item.projectId}/tasks/${item.id}`}
         >
-          {deliverableTitle(item)}
+          {workTitle(item)}
         </Link>
         {card && <TaskStageBadge stage={card.stage} />}
         {card && <ClientBadges card={card} />}
@@ -71,7 +71,7 @@ export function ClientWorkSection({
   projectId: string;
   selfId: string;
   options: CardOptionsDto;
-  items: StaffDeliverableDto[];
+  items: ClientWorkDto[];
   tasks: TaskDto[];
 }) {
   const cards = new Map(tasks.map((task) => [task.id, task]));
@@ -130,7 +130,7 @@ export function ClientWorkSection({
                   className="hover:underline"
                   href={`/projects/${projectId}/tasks/${item.id}`}
                 >
-                  {deliverableTitle(item)}
+                  {workTitle(item)}
                 </Link>
               </li>
             ))}

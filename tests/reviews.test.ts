@@ -1,15 +1,17 @@
 // Step 3.2: internal review. Nothing reaches the client without it.
 import { describe, expect, it } from "vitest";
 
+import { addClientWork, type NewClientWork } from "../scripts/client-work";
 import type { Db } from "../src/db/client";
 import { COVER_CHECKS, type StaffDto } from "../src/lib/domain";
-import { createDeliverable, getDeliverable, updateDeliverable } from "../src/server/deliverables";
+import { getClientWork } from "../src/server/client-tasks";
 import { getMyWork } from "../src/server/my-work";
 import { updateProject } from "../src/server/projects";
-import { reviewDeliverable } from "../src/server/reviews";
+import { reviewClientWork } from "../src/server/reviews";
 import { getProjectStatus } from "../src/server/status";
 import { listTimeline } from "../src/server/timeline";
 import { createVersion, listVersions, updateVersion } from "../src/server/versions";
+import { createTask, updateTask } from "../src/server/tasks";
 import { addProject, addStaff, setupTestDb } from "./helpers";
 
 const rolledBack = setupTestDb();
@@ -17,35 +19,37 @@ const rolledBack = setupTestDb();
 const allPassed = Object.fromEntries(COVER_CHECKS.map((c) => [c.key, true]));
 
 /** A project with a PM, and one deliverable on it. */
-async function setUp(db: Db, values: object = {}) {
+async function setUp(db: Db, values: Partial<NewClientWork> = {}) {
   const made = await addProject(db);
   const project = await updateProject(db, made.pm, made.project.id, { pmId: made.pm.id });
-  const item = await createDeliverable(db, made.pm, project.id, {
+  const item = await addClientWork(db, made.pm, project.id, {
     type: "cover",
-    waitingOn: "team",
     ...values,
   });
   const act = (actor: StaffDto, action: string, extra: object = {}, version = item.version) =>
-    reviewDeliverable(db, actor, item.id, { action, version, ...extra });
+    reviewClientWork(db, actor, item.id, { action, version, ...extra });
   return { pm: made.pm, project, item, act };
 }
 
 describe("the gate", () => {
-  const reached = ["internal_review", "with_client", "changes_requested", "approved"];
+  const past = ["review", "waiting", "completed"];
 
-  it.each(reached)("does not let a deliverable be created as %s", (status) =>
+  it.each(past)("does not let work be added already in %s", (stage) =>
     rolledBack(async (db) => {
-      await expect(setUp(db, { status })).rejects.toThrow(/through internal review/);
+      const { pm, project } = await addProject(db);
+      const card = { title: "Cover", clientType: "cover", estimatedHours: 1, priority: "medium" };
+      await expect(createTask(db, pm, project.id, { ...card, stage })).rejects.toThrow(
+        /Unrecognized key/,
+      );
     }),
   );
 
-  it.each(reached)(
-    "does not let the status be typed in as %s",
-    (status) =>
-      rolledBack(async (db) => {
-        const { pm, item } = await setUp(db);
-        await expect(updateDeliverable(db, pm, item.id, { status })).rejects.toThrow();
-      }),
+  it.each(["waiting", "completed"])("does not let a card be sent or finished by moving it to %s", (stage) =>
+    rolledBack(async (db) => {
+      const { pm, item } = await setUp(db);
+      await expect(updateTask(db, pm, item.id, { stage })).rejects.toThrow();
+      expect(await getClientWork(db, item.id)).toMatchObject({ status: "not_started" });
+    }),
   );
 
   it("takes a version from submission to the client, recording each step", () =>
@@ -103,7 +107,7 @@ describe("cover checks", () => {
       });
     }));
 
-  it("do not apply to other deliverables", () =>
+  it("do not apply to other work", () =>
     rolledBack(async (db) => {
       const { pm, act } = await setUp(db, { type: "editorial_review" });
       await act(pm, "submit");
@@ -115,7 +119,7 @@ describe("cover checks", () => {
       const { pm, item, act } = await setUp(db, { type: "manuscript" });
       await act(pm, "submit");
       await act(pm, "approve");
-      await expect(updateDeliverable(db, pm, item.id, { type: "cover" })).rejects.toThrow(
+      await expect(updateTask(db, pm, item.id, { clientType: "cover" })).rejects.toThrow(
         /type cannot change/,
       );
     }));
@@ -172,12 +176,13 @@ describe("returns and fixed versions", () => {
       const { pm, item, act } = await setUp(db);
       await act(pm, "submit");
       await act(pm, "approve", { checks: allPassed });
-      for (const edit of [{ status: "in_progress" }, { waitingOn: "client" }]) {
-        await expect(updateDeliverable(db, pm, item.id, edit)).rejects.toThrow(
-          /returns it from there/,
-        );
+      for (const [stage, why] of [
+        ["in_progress", /Return it with a note/],
+        ["waiting", /Send to client/],
+      ] as const) {
+        await expect(updateTask(db, pm, item.id, { stage })).rejects.toThrow(why);
       }
-      expect((await getDeliverable(db, item.id)).review).toBe("ready_to_send");
+      expect((await getClientWork(db, item.id)).review).toBe("ready_to_send");
     }));
 
   it("fixes a version's note and link once it has a decision", () =>

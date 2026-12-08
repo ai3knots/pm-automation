@@ -1026,7 +1026,8 @@ try {
     clientId: clients.find((c) => c.name === "Walkthrough Client").id,
     bookTitle: "Board Book",
   });
-  await post(`/projects/${boardBook.id}/deliverables`, { type: "cover", waitingOn: "team" });
+  const clientCard = (clientType, title) => ({ clientType, title, estimatedHours: 1, priority: "medium" });
+  await post(`/projects/${boardBook.id}/tasks`, clientCard("cover", "Cover"));
   // Large enough that no card or column has to be scrolled to while dragging.
   await page.setViewportSize({ width: 1900, height: 1800 });
   await go("Client work");
@@ -1080,7 +1081,7 @@ try {
   await drag(cardIn(QA, v1), column(THEIRS));
   dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "Mark as sent" }).waitFor();
-  const waiting = await (await context.request.get(`${base}/api/projects/${boardBook.id}/deliverables`)).json();
+  const waiting = await (await context.request.get(`${base}/api/projects/${boardBook.id}/client-work`)).json();
   check("dragging to the client's column asks for the same details as the button, before saving",
     waiting[0].status === "internal_review", waiting[0].status);
   await dialog.getByRole("button", { name: "Mark as sent" }).click();
@@ -1155,9 +1156,9 @@ try {
   await page.setViewportSize({ width: 1280, height: 900 });
 
   // Whatever asks, the server keeps to the same gates as the screens.
-  const edit2 = await post(`/projects/${boardBook.id}/deliverables`, { type: "editorial_review", waitingOn: "team" });
-  await post(`/deliverables/${edit2.id}/review`, { action: "submit", version: 1 });
-  await post(`/deliverables/${edit2.id}/review`, { action: "approve", version: 1 });
+  const edit2 = await post(`/projects/${boardBook.id}/tasks`, clientCard("editorial_review", "Editorial review"));
+  await post(`/tasks/${edit2.id}/review`, { action: "submit", version: 1 });
+  await post(`/tasks/${edit2.id}/review`, { action: "approve", version: 1 });
   for (const stage of ["in_progress", "waiting", "completed"]) {
     const forced = await context.request.patch(`${base}/api/tasks/${edit2.id}`, {
       headers: { origin: base }, data: { stage },
@@ -1365,9 +1366,9 @@ try {
   check("a card can be moved to another stage", true);
   await page.screenshot({ path: `${shots}/task-board.png`, fullPage: true });
 
-  const deliverablesNow = async () =>
-    (await context.request.get(`${base}/api/projects/${walkId}/deliverables`)).text();
-  const untouched = await deliverablesNow();
+  const clientWorkNow = async () =>
+    (await context.request.get(`${base}/api/projects/${walkId}/client-work`)).text();
+  const untouched = await clientWorkNow();
   await cardBoard.getByRole("link", { name: "Typeset chapter one" }).click();
   await page.waitForURL(`**${walkBoard}/*`);
   const cardUrl = new URL(page.url()).pathname;
@@ -1377,7 +1378,7 @@ try {
     (await about.innerText()).includes("not the client’s approval"));
   await saving(() => page.getByRole("button", { name: "Mark complete" }).click());
   await page.getByRole("button", { name: "Completed", exact: true }).waitFor();
-  check("completing a card leaves the client work as it was", (await deliverablesNow()) === untouched);
+  check("completing a card leaves the client work as it was", (await clientWorkNow()) === untouched);
   await saving(() => page.getByRole("button", { name: "Completed", exact: true }).click());
   await page.getByRole("button", { name: "Mark complete" }).waitFor();
   await saving(() => choose(page, "Priority", "High"));
@@ -1468,8 +1469,11 @@ try {
   await saving(() => choose(page, "Stage", "QA / Review Internal"));
   await page.getByText("Awaiting internal review").first().waitFor();
   check("an employee can hand their client work in for review", true);
-  const refusedRead = await context.request.get(`${base}/api/deliverables/${given1.id}`);
-  check("an employee is refused the client side of their own card", refusedRead.status() === 403, refusedRead.status());
+  for (const path of [`/tasks/${given1.id}/client`, `/tasks/${given1.id}/versions`, `/tasks/${given1.id}/revisions`, `/projects/${walkId}/client-work`]) {
+    const refusedRead = await context.request.get(`${base}/api${path}`);
+    check(`an employee is refused the client side of their own card (${path.split("/").pop()})`,
+      refusedRead.status() === 403, refusedRead.status());
+  }
 
   const uninvited = await context.request.post(`${base}/api/projects/${walkId}/tasks`, {
     headers: { origin: base }, data: { title: "Sneaked in", estimatedHours: 1, priority: "low" },

@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { api } from "@/lib/api";
-import type { StaffDeliverableDto } from "@/lib/domain";
+import type { ClientWorkDto } from "@/lib/domain";
 
 type Action =
   | "submit"
@@ -26,13 +26,13 @@ const SAID: Record<Action, string> = {
 };
 
 /** Sends a review or client-decision step for the version on screen. */
-export function useReview(deliverable: StaffDeliverableDto, onDone?: () => void) {
+export function useReview(work: ClientWorkDto, onDone?: () => void) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: { action: Action } & Record<string, unknown>) =>
-      api(`/deliverables/${deliverable.id}/review`, {
+      api(`/tasks/${work.id}/review`, {
         method: "POST",
-        body: { ...body, version: deliverable.version },
+        body: { ...body, version: work.version },
       }),
     onSuccess: async (_data, body) => {
       await queryClient.invalidateQueries({ queryKey: ["projects"] });

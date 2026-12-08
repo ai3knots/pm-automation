@@ -8,14 +8,15 @@ import { TransactionRollbackError } from "drizzle-orm";
 import type { Pool } from "pg";
 import { afterAll, beforeAll } from "vitest";
 
+import { addClientWork } from "../scripts/client-work";
 import { createDb, createPool, type Db } from "../src/db/client";
 import { handoffs } from "../src/db/schema";
 import { COVER_CHECKS, type StaffDto, type StaffRole } from "../src/lib/domain";
 import { needsDepartment } from "../src/lib/roles";
-import { createDeliverable, getDeliverable } from "../src/server/deliverables";
+import { getClientWork } from "../src/server/client-tasks";
 import { createLead } from "../src/server/leads";
 import { createProject, updateProject } from "../src/server/projects";
-import { reviewDeliverable } from "../src/server/reviews";
+import { reviewClientWork } from "../src/server/reviews";
 import { insertStaff } from "../src/server/staff";
 
 if (existsSync(".env.local")) process.loadEnvFile(".env.local");
@@ -64,11 +65,11 @@ export function addStaff(db: Db, as: StaffRole | keyof typeof SHORT, extra: obje
 }
 
 /** Takes a deliverable's current version through internal review and marks it sent. */
-export async function sendToClient(db: Db, deliverableId: string, sent: object = {}) {
+export async function sendToClient(db: Db, taskId: string, sent: object = {}) {
   const admin = await addStaff(db, "admin");
-  const { version, type } = await getDeliverable(db, deliverableId);
+  const { version, type } = await getClientWork(db, taskId);
   const step = (values: object) =>
-    reviewDeliverable(db, admin, deliverableId, { version, ...values });
+    reviewClientWork(db, admin, taskId, { version, ...values });
   const checks = Object.fromEntries(COVER_CHECKS.map((c) => [c.key, true]));
   await step({ action: "submit" });
   await step({ action: "approve", ...(type === "cover" ? { checks } : {}) });
@@ -76,10 +77,10 @@ export async function sendToClient(db: Db, deliverableId: string, sent: object =
 }
 
 /** Records the client's approval of a deliverable that is with them. */
-export async function approveByClient(db: Db, deliverableId: string) {
+export async function approveByClient(db: Db, taskId: string) {
   const staff = await addStaff(db, "am");
-  const { version } = await getDeliverable(db, deliverableId);
-  return reviewDeliverable(db, staff, deliverableId, {
+  const { version } = await getClientWork(db, taskId);
+  return reviewClientWork(db, staff, taskId, {
     action: "client_approve",
     version,
     channel: "email",
@@ -105,7 +106,7 @@ export async function readyForWelcome(db: Db, pm: StaffDto, projectId: string) {
   await db
     .insert(handoffs)
     .values({ projectId, status: "confirmed", confirmedById: pm.id, confirmedAt: new Date() });
-  for (const type of ["editorial_review", "cover"]) {
-    await createDeliverable(db, pm, projectId, { type, waitingOn: "team", dueDate: "2031-03-01" });
+  for (const type of ["editorial_review", "cover"] as const) {
+    await addClientWork(db, pm, projectId, { type, dueDate: "2031-03-01" });
   }
 }

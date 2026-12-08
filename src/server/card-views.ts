@@ -17,9 +17,9 @@ import { FLOW_LABELS } from "../lib/agent";
 import { dateIn } from "../lib/dates";
 import {
   type ActivityDto,
-  type CardDeliverableDto,
+  type CardWorkDto,
   type CardPageDto,
-  deliverableTitle,
+  workTitle,
   type MyBoardDto,
   type StaffDto,
   type TaskBoardDto,
@@ -31,7 +31,7 @@ import { CLOSED_STAGES } from "../lib/task-board";
 import { AppError } from "./errors";
 import { listAttachments } from "./attachments";
 import { listComments } from "./comments";
-import { asDeliverable, isClientWork } from "./deliverables";
+import { asClientWork, isClientWork } from "./client-tasks";
 import { requireProjectView } from "./project-access";
 import { currentVersionEvents } from "./review-state";
 import { getCardOptions, listProjectTasks, readableBy, readersOf, requireCard, selectTasks } from "./tasks";
@@ -39,11 +39,11 @@ import { businessTimeZone } from "./time-zone";
 import { isOverdue } from "./urgency";
 import { parseId } from "./validation";
 
-async function cardDeliverables(
+async function cardWork(
   db: Db,
   where: ReturnType<typeof and>,
   now: Date,
-): Promise<CardDeliverableDto[]> {
+): Promise<CardWorkDto[]> {
   const rows = await db
     .select()
     .from(tasks)
@@ -55,9 +55,9 @@ async function cardDeliverables(
   );
   const today = dateIn(businessTimeZone(), now);
   // Picked field by field: the task holds staff notes and the client's next step.
-  return rows.map((row) => asDeliverable(row, events.get(row.id))).map((d) => ({
+  return rows.map((row) => asClientWork(row, events.get(row.id))).map((d) => ({
     id: d.id,
-    title: deliverableTitle(d),
+    title: workTitle(d),
     status: d.status,
     dueDate: d.dueDate,
     overdue: d.archivedAt === null && isOverdue(d, today),
@@ -97,7 +97,7 @@ async function taskProject(db: Db, id: string, now: Date): Promise<TaskProjectDt
   return {
     ...project,
     amNames: [...(amName ? [amName] : []), ...others.map((o) => o.name)],
-    clientWork: await cardDeliverables(
+    clientWork: await cardWork(
       db,
       and(eq(tasks.projectId, id), ne(tasks.stage, "cancelled")),
       now,
@@ -177,7 +177,7 @@ export async function getCardPage(
   );
   if (!task) throw new AppError(404, "Task not found");
   const related = task.relatedTaskId
-    ? await cardDeliverables(db, eq(tasks.id, task.relatedTaskId), now)
+    ? await cardWork(db, eq(tasks.id, task.relatedTaskId), now)
     : [];
   const readers = await readersOf(db, await requireCard(db, actor, task.id));
   return {

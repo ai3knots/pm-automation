@@ -5,7 +5,7 @@ import { alias } from "drizzle-orm/pg-core";
 
 import type { Db } from "../db/client";
 import {
-  deliverableVersions,
+  taskVersions,
   projectMembers,
   projects,
   type RecordChange,
@@ -18,8 +18,8 @@ import { dateIn, formatDate } from "../lib/dates";
 import {
   type CardOptionsDto,
   type ClientCardDto,
-  DELIVERABLE_TYPE_LABELS,
-  deliverableTitle,
+  CLIENT_WORK_TYPE_LABELS,
+  workTitle,
   describeRounds,
   type PersonRef,
   type StaffDto,
@@ -43,17 +43,18 @@ import {
 } from "../lib/task-board";
 import { requireActiveStaff } from "./assignees";
 import {
-  asDeliverable,
+  asClientWork,
   checkName,
   checkPlan,
   describeChanges,
   isClientWork,
   nameIn,
-} from "./deliverables";
+} from "./client-tasks";
 import { AppError } from "./errors";
 import { isProjectMember, joined, joinProject, requireProjectView } from "./project-access";
+import { hasReachedClient } from "./reached-client";
 import { currentVersionEvents, reviewState } from "./review-state";
-import { reviewDeliverable } from "./reviews";
+import { reviewClientWork } from "./reviews";
 import { roundSummaries } from "./round-state";
 import { businessTimeZone } from "./time-zone";
 import { diff, recordChange } from "./timeline";
@@ -286,7 +287,7 @@ export async function getCardOptions(
     canCreate: canCreateCard(actor, await isProjectMember(db, id, actor.id)),
     owners: staff.filter((s) => everyone || (head && s.id === actor.id)).map(ref),
     members: staff.filter((s) => everyone || (head && s.reportsToId === actor.id)).map(ref),
-    clientTasks: related.map((t) => ({ id: t.id, title: deliverableTitle(asDeliverable(t)) })),
+    clientTasks: related.map((t) => ({ id: t.id, title: workTitle(asClientWork(t)) })),
     canAddClientWork: everyone,
   };
 }
@@ -371,8 +372,8 @@ export async function createTask(db: Db, actor: StaffDto, projectId: string, inp
       .returning();
     if (clientType) {
       await tx
-        .insert(deliverableVersions)
-        .values({ deliverableId: task.id, number: 1, createdById: actor.id });
+        .insert(taskVersions)
+        .values({ taskId: task.id, number: 1, createdById: actor.id });
     }
     if (members.length > 0) {
       await tx.insert(taskMembers).values(members.map((staffId) => ({ taskId: task.id, staffId })));
@@ -437,7 +438,7 @@ async function describe(db: Db, changes: RecordChange[]) {
     .flatMap((c) => [c.from, c.to])
     .filter((v): v is string => typeof v === "string");
   const found = related.length
-    ? (await db.select().from(tasks).where(inArray(tasks.id, related))).map((t) => asDeliverable(t))
+    ? (await db.select().from(tasks).where(inArray(tasks.id, related))).map((t) => asClientWork(t))
     : [];
   const named = (ids: string) =>
     ids
@@ -453,7 +454,7 @@ async function describe(db: Db, changes: RecordChange[]) {
     if (field === "startDate" || field === "dueDate") return formatDate(String(value));
     if (field === "relatedTaskId") {
       const match = found.find((d) => d.id === value);
-      return match ? deliverableTitle(match) : "unknown";
+      return match ? workTitle(match) : "unknown";
     }
     return typeof value === "number" ? String(value) : `"${value}"`;
   };
@@ -505,6 +506,7 @@ export async function updateTask(db: Db, actor: StaffDto, id: string, input: unk
     clientType,
     clientNextStep,
     planId,
+    revisionPath,
     ...values
   } = parse(taskUpdate, input);
   return db.transaction(async (tx) => {
@@ -519,7 +521,7 @@ export async function updateTask(db: Db, actor: StaffDto, id: string, input: unk
     const card = { ownerId: current.assigneeId, members, stage: current.stage };
 
     const isClient = current.clientType !== null;
-    if (!isClient && (clientType || clientNextStep || planId)) {
+    if (!isClient && (clientType || clientNextStep || planId || revisionPath)) {
       throw new AppError(400, NOT_CLIENT_WORK);
     }
     if (isClient && values.relatedTaskId) throw new AppError(400, NOT_A_PART);
@@ -528,9 +530,9 @@ export async function updateTask(db: Db, actor: StaffDto, id: string, input: unk
     if (
       clientType &&
       values.title === undefined &&
-      current.title === DELIVERABLE_TYPE_LABELS[current.clientType!]
+      current.title === CLIENT_WORK_TYPE_LABELS[current.clientType!]
     ) {
-      values.title = DELIVERABLE_TYPE_LABELS[clientType];
+      values.title = CLIENT_WORK_TYPE_LABELS[clientType];
     }
 
     const next = { ...values, assigneeId: ownerId };
@@ -545,9 +547,14 @@ export async function updateTask(db: Db, actor: StaffDto, id: string, input: unk
       ? diff(
           "deliverable",
           current.id,
-          { type: current.clientType, clientNextStep: current.clientNextStep, planId: current.planId },
-          { type: clientType, clientNextStep, planId },
-          ["type", "clientNextStep", "planId"],
+          {
+            type: current.clientType,
+            clientNextStep: current.clientNextStep,
+            planId: current.planId,
+            revisionPath: current.revisionPath,
+          },
+          { type: clientType, clientNextStep, planId, revisionPath },
+          ["type", "clientNextStep", "planId", "revisionPath"],
         )
       : [];
     const change = (field: string, from: string | null, to: string | null) =>
@@ -626,11 +633,20 @@ export async function updateTask(db: Db, actor: StaffDto, id: string, input: unk
         checkName(type!, nameIn(type!, values.title ?? current.title));
       }
       if (planId && planId !== current.planId) await checkPlan(tx, current.projectId, planId);
+      if (revisionPath && revisionPath !== current.revisionPath) {
+        if (type !== "editorial_review") {
+          throw new AppError(400, "Only an editorial review has a revision path");
+        }
+        const events = (await currentVersionEvents(tx, [current.id])).get(current.id);
+        if (!(await hasReachedClient(tx, asClientWork(current, events)))) {
+          throw new AppError(400, "The client chooses a path after receiving the editorial review");
+        }
+      }
     }
 
     // Through the review itself, so that it is recorded like any other submission.
     if (submits) {
-      await reviewDeliverable(tx, actor, current.id, {
+      await reviewClientWork(tx, actor, current.id, {
         action: "submit",
         version: current.version,
       });
@@ -648,6 +664,7 @@ export async function updateTask(db: Db, actor: StaffDto, id: string, input: unk
           clientType: clientType ?? undefined,
           clientNextStep: clientNextStep === undefined && answered ? null : clientNextStep,
           planId,
+          revisionPath,
           ...(type !== "editorial_review" && { revisionPath: null }),
           // A submission has already moved it.
           ...(to &&
@@ -683,7 +700,7 @@ export async function updateTask(db: Db, actor: StaffDto, id: string, input: unk
         tx,
         actor,
         current.projectId,
-        `${deliverableTitle(asDeliverable(current))}: ${await describeChanges(tx, told)}`,
+        `${workTitle(asClientWork(current))}: ${await describeChanges(tx, told)}`,
         told,
       );
     }

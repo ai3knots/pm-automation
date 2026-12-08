@@ -53,8 +53,7 @@ import {
   TRIM_SIZES,
 } from "../lib/intake";
 import {
-  STORED_DELIVERABLE_STATUSES,
-  DELIVERABLE_TYPES,
+  CLIENT_WORK_TYPES,
   PROJECT_COLORS,
   PROJECT_ICONS,
   PROJECT_STAGES,
@@ -68,7 +67,6 @@ import {
   STAFF_ROLES,
   REVISION_ITEM_STATUSES,
   TIMELINE_KINDS,
-  WAITING_ON,
 } from "../lib/domain";
 import { DEPARTMENTS } from "../lib/roles";
 
@@ -82,11 +80,7 @@ export const projectState = pgEnum("project_state", PROJECT_STATES);
 export const projectIcon = pgEnum("project_icon", PROJECT_ICONS);
 export const projectColor = pgEnum("project_color", PROJECT_COLORS);
 
-export const deliverableType = pgEnum("deliverable_type", DELIVERABLE_TYPES);
-
-export const deliverableStatus = pgEnum("deliverable_status", STORED_DELIVERABLE_STATUSES);
-
-export const waitingOn = pgEnum("waiting_on", WAITING_ON);
+export const clientWorkType = pgEnum("client_work_type", CLIENT_WORK_TYPES);
 
 export const timelineKind = pgEnum("timeline_kind", TIMELINE_KINDS);
 
@@ -377,51 +371,12 @@ export const projectAccountManagers = pgTable(
   ],
 );
 
-export const deliverables = pgTable(
-  "deliverables",
-  {
-    id: id(),
-    projectId: uuid("project_id")
-      .notNull()
-      .references(() => projects.id, { onDelete: "restrict" }),
-    type: deliverableType("type").notNull(),
-    name: text("name"),
-    version: integer("version").notNull().default(1),
-    status: deliverableStatus("status").notNull().default("not_started"),
-    // No default: someone has to say who has the next move.
-    waitingOn: waitingOn("waiting_on").notNull(),
-    // Null means "not confirmed". Overdue is calculated, never stored.
-    dueDate: date("due_date", { mode: "string" }),
-    // Two separate fields, so internal notes are never read out to a client.
-    clientNextStep: text("client_next_step"),
-    internalNextStep: text("internal_next_step"),
-    // Who follows up when the team has the next move. Null means the project's PM.
-    ownerId: uuid("owner_id").references(() => staffUsers.id, { onDelete: "restrict" }),
-    // The purchase that covers it, where there is more than one to choose from.
-    planId: uuid("plan_id").references((): AnyPgColumn => projectPlans.id, {
-      onDelete: "restrict",
-    }),
-    // For an editorial review: how the client chose to handle the revisions.
-    revisionPath: revisionPath("revision_path"),
-    waitingSince: date("waiting_since", { mode: "string" }),
-    // Mistakes are archived rather than deleted, so the history still makes sense.
-    archivedAt: timestamp("archived_at", { withTimezone: true }),
-    ...timestamps,
-  },
-  (t) => [
-    index("deliverables_project_idx").on(t.projectId),
-    index("deliverables_owner_idx").on(t.ownerId),
-    check("deliverables_version_positive", sql`${t.version} >= 1`),
-  ],
-);
-
 // One record per version of a client-facing task. `tasks.version` is the current number.
-export const deliverableVersions = pgTable(
-  "deliverable_versions",
+export const taskVersions = pgTable(
+  "task_versions",
   {
     id: id(),
-    // The client-facing task. The column is renamed when the old table goes.
-    deliverableId: uuid("deliverable_id")
+    taskId: uuid("task_id")
       .notNull()
       .references((): AnyPgColumn => tasks.id, { onDelete: "restrict" }),
     number: integer("number").notNull(),
@@ -433,8 +388,8 @@ export const deliverableVersions = pgTable(
     ...timestamps,
   },
   (t) => [
-    uniqueIndex("deliverable_versions_number_unique").on(t.deliverableId, t.number),
-    check("deliverable_versions_number_positive", sql`${t.number} >= 1`),
+    uniqueIndex("task_versions_number_unique").on(t.taskId, t.number),
+    check("task_versions_number_positive", sql`${t.number} >= 1`),
   ],
 );
 
@@ -449,7 +404,7 @@ export const versionEvents = pgTable(
     sequence: integer("sequence").generatedAlwaysAsIdentity(),
     versionId: uuid("version_id")
       .notNull()
-      .references(() => deliverableVersions.id, { onDelete: "restrict" }),
+      .references(() => taskVersions.id, { onDelete: "restrict" }),
     kind: reviewKind("kind").notNull(),
     actorId: uuid("actor_id")
       .notNull()
@@ -490,7 +445,7 @@ export const complimentaryEvents = pgTable(
   {
     id: id(),
     sequence: integer("sequence").generatedAlwaysAsIdentity(),
-    deliverableId: uuid("deliverable_id")
+    taskId: uuid("task_id")
       .notNull()
       .references((): AnyPgColumn => tasks.id, { onDelete: "restrict" }),
     // The revision round it covers, if it covers one.
@@ -509,7 +464,7 @@ export const complimentaryEvents = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    index("complimentary_events_deliverable_idx").on(t.deliverableId),
+    index("complimentary_events_task_idx").on(t.taskId),
     uniqueIndex("complimentary_events_one_withdrawal").on(t.withdrawsId),
   ],
 );
@@ -535,17 +490,13 @@ export const tasks = pgTable(
     priority: taskPriority("priority").notNull(),
     estimatedHours: numeric("estimated_hours", { precision: 7, scale: 2, mode: "number" }).notNull(),
     startDate: date("start_date", { mode: "string" }),
-    // No longer used. Dropped with the deliverables table.
-    deliverableId: uuid("deliverable_id").references(() => deliverables.id, {
-      onDelete: "restrict",
-    }),
     // On an internal card: the client-facing task it is part of.
     relatedTaskId: uuid("related_task_id").references((): AnyPgColumn => tasks.id, {
       onDelete: "restrict",
     }),
     // Set on a client-facing task: what kind of work the client is getting. The
     // fields below it are for those tasks only.
-    clientType: deliverableType("client_type"),
+    clientType: clientWorkType("client_type"),
     clientNextStep: text("client_next_step"),
     version: integer("version"),
     // The purchase that covers it, where there is more than one to choose from.
@@ -667,7 +618,7 @@ export const attachments = pgTable(
 );
 
 /**
- * People brought onto a project by being given a card or a deliverable on it.
+ * People brought onto a project by being given a card on it.
  * Someone limited to task work sees a project only if they are here.
  */
 export const projectMembers = pgTable(

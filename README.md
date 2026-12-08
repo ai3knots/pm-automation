@@ -1,6 +1,6 @@
 # PM CRM
 
-Leads, clients and book projects for a publishing house: deliverables with approvals, a task board per project, and a guarded layer for voice agents.
+Leads, clients and book projects for a publishing house: a task board per project, client work with approvals and revision rounds, and a guarded layer for voice agents.
 
 The `docs/` and `draft/` folders hold confidential source material and scope notes. They are kept locally and **never committed**.
 
@@ -71,7 +71,7 @@ The folder is on the same disk as the project, so copy it to another drive or ma
 | Project Manager - (Sales), Upsale Head, Upseller | See and edit all leads (clients) and projects |
 | Front Sale Head | All open leads, and closed ones brought in by front sales; may say whose each is |
 | Front Seller | Their own leads; may edit one while it is open, and mark it closed (paid) |
-| All other roles, and front sales beyond their leads | See My work, and the boards and cards of projects they are on. On those, only the book’s title, picture, description, tags, dates, estimated hours, stage, state, PM and AM names, and deliverable names with status and due date. Never money, client details, health, briefs, handoff, the timeline or agent screens |
+| All other roles, and front sales beyond their leads | See My work, and the boards and cards of projects they are on. On those, only the book’s title, picture, description, tags, dates, estimated hours, stage, state, PM and AM names, and the names of client work with its status and due date. Never money, client details, health, briefs, handoff, the timeline or agent screens |
 
 - A lead and a client are one record (table `clients`): open while being talked to, a client once marked closed (paid). Only closed ones can be given new projects, only an admin reopens one, and its history (`lead_events`) cannot be edited. Lead notes never reach a voice agent.
 - A project’s PM may be a Project Manager - (Sales), the CEO or the VP; its AM any of those or an Upsale Head or Upseller.
@@ -81,10 +81,13 @@ The folder is on the same disk as the project, so copy it to another drive or ma
 
 ## Task cards
 
-- A card is internal work, separate from deliverables. It may name a related deliverable, and nothing done to a card changes that deliverable: completing one is never the client’s approval.
+- There is one kind of work item, the card. It is either internal work or **client work**, which the client hears about and approves: a card with a client work type (`tasks.client_type`). Its name is what the client hears; its description is for staff.
+- Client work moves only as `src/lib/client-task.ts` allows, and the server enforces it however the card is moved: it is sent only after the project’s PM or an admin approves it, and reaches Completed only with the client’s approval on record. Who has the next move follows from the stage.
+- A client card’s page holds its versions, approvals, revision rounds and complimentary approvals, which only account management is sent. `/client-work` shows client work across live projects. Changing a project’s PM hands the old PM’s open client work to the new one.
+- An internal card may be **Part of** client work. Nothing done to it changes that work: completing it is never the client’s approval.
 - Who may add, edit, move and share cards is decided in `src/lib/task-board.ts`; the server and the screens use the same rules.
 - Each project has a board (`/projects/[id]/tasks`) and each card a page of its own with its activity. `src/server/card-views.ts` builds what those pages are sent, field by field: add a field there only after deciding that everyone on a project may read it.
-- Being given a card or a deliverable puts someone on that project. There is no screen yet for taking someone off one.
+- Being given a card puts someone on that project. There is no screen yet for taking someone off one.
 - Cards are cancelled, never deleted. Adding one and every change to it are entries on the project timeline linked to the card. A description’s text is not copied there, so a mistake in it can be removed.
 - A card a voice agent makes may quote the client, so outside account management only its owner and members see it.
 

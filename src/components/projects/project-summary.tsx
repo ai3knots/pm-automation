@@ -10,10 +10,10 @@ import { PurchaseStatusBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { WaitingOn } from "@/components/waiting-on";
 import {
-  type DeliverableDto,
-  deliverableTitle,
+  type ClientSafeWorkDto,
+  workTitle,
   describeRevisions,
-  type StaffDeliverableDto,
+  type ClientWorkDto,
   type StatusProjectDto,
 } from "@/lib/domain";
 import type { PackagePlanDto } from "@/lib/intake-types";
@@ -25,8 +25,8 @@ export function Bottleneck({
   others,
   className,
 }: {
-  bottleneck: DeliverableDto | null;
-  internalNextStep: StaffDeliverableDto["internalNextStep"];
+  bottleneck: ClientSafeWorkDto | null;
+  internalNextStep: ClientWorkDto["internalNextStep"];
   others: number;
   className?: string;
 }) {
@@ -44,12 +44,12 @@ export function Bottleneck({
         <>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="min-w-0 font-heading text-xl font-semibold wrap-anywhere">
-              {deliverableTitle(bottleneck)}
+              {workTitle(bottleneck)}
             </p>
             <Button asChild size="sm">
               <Link
                 href={`/projects/${bottleneck.projectId}/tasks/${bottleneck.id}`}
-                aria-label={`Open ${deliverableTitle(bottleneck)}`}
+                aria-label={`Open ${workTitle(bottleneck)}`}
               >
                 Open
               </Link>

@@ -8,13 +8,13 @@ import { SensitiveWarning } from "@/components/sensitive-warning";
 import { Checkbox } from "@/components/ui/checkbox";
 import { FieldGroup, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Label } from "@/components/ui/label";
-import { COVER_CHECKS, type CoverChecks, type StaffDeliverableDto, type VersionDto } from "@/lib/domain";
+import { COVER_CHECKS, type CoverChecks, type ClientWorkDto, type VersionDto } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 
 import { FileLink } from "./file-link";
 import { useReview } from "./use-review";
 
-type FormProps = { deliverable: StaffDeliverableDto; onDone: () => void };
+type FormProps = { work: ClientWorkDto; onDone: () => void };
 
 /** What is being judged, kept in view while judging it. */
 function UnderReview({ version }: { version?: VersionDto }) {
@@ -79,7 +79,7 @@ function CoverCheckList({
 
 /** The internal review: approve the version or send it back, in one place. */
 export function ReviewForm({
-  deliverable,
+  work,
   version,
   start,
   only,
@@ -90,7 +90,7 @@ export function ReviewForm({
   /** Leave out the choice of decision, where one has already been made. */
   only?: boolean;
 }) {
-  const isCover = deliverable.type === "cover";
+  const isCover = work.type === "cover";
   const [decision, setDecision] = useState<string>(start);
   // Nothing is ticked in advance: each check is a deliberate answer.
   const [checks, setChecks] = useState(
@@ -99,7 +99,7 @@ export function ReviewForm({
   const [overrideReason, setOverrideReason] = useState("");
   const [comment, setComment] = useState("");
   const [fix, setFix] = useState("");
-  const save = useReview(deliverable, onDone);
+  const save = useReview(work, onDone);
   const approving = decision === "approve";
   const unticked = COVER_CHECKS.filter((c) => !checks[c.key]).length;
 
@@ -183,9 +183,9 @@ export function ReviewForm({
 }
 
 /** Takes back an internal approval before anything has been sent. */
-export function WithdrawApprovalForm({ deliverable, onDone }: FormProps) {
+export function WithdrawApprovalForm({ work, onDone }: FormProps) {
   const [comment, setComment] = useState("");
-  const save = useReview(deliverable, onDone);
+  const save = useReview(work, onDone);
   return (
     <form
       onSubmit={(event) => {
@@ -212,10 +212,10 @@ export function WithdrawApprovalForm({ deliverable, onDone }: FormProps) {
   );
 }
 
-export function SendForm({ deliverable, onDone }: FormProps) {
+export function SendForm({ work, onDone }: FormProps) {
   const [dueDate, setDueDate] = useState("");
   const [clientNextStep, setClientNextStep] = useState("");
-  const save = useReview(deliverable, onDone);
+  const save = useReview(work, onDone);
   return (
     <form
       onSubmit={(event) => {

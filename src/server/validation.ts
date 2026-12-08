@@ -4,8 +4,7 @@ import {
   COVER_CHECKS,
   type CoverCheckKey,
   DECISION_CHANNELS,
-  DELIVERABLE_STATUSES,
-  DELIVERABLE_TYPES,
+  CLIENT_WORK_TYPES,
   LOGGABLE_KINDS,
   MAX_TAG_LENGTH,
   MAX_TAGS,
@@ -19,7 +18,6 @@ import {
   STAFF_ROLES,
   REVISION_ITEM_STATUSES,
   uniqueTags,
-  WAITING_ON,
 } from "../lib/domain";
 import { AGENT_FLOWS, DISCOVERY_KINDS, DISCOVERY_TOPICS } from "../lib/agent";
 import { CHECKPOINTS, CONCERN_SEVERITIES, CONCERN_STATUSES, HEALTH_RATINGS } from "../lib/health";
@@ -131,39 +129,6 @@ export const projectCreate = z.strictObject({ clientId: z.uuid("Choose a client"
 // A project cannot be moved to another client.
 export const projectUpdate = z.strictObject(projectFields).partial();
 
-const deliverableFields = {
-  type: z.enum(DELIVERABLE_TYPES, "Choose a type"),
-  name: optionalText,
-  version: z
-    .number("Version must be a number")
-    .int("Version must be a whole number")
-    .min(1, "Version starts at 1")
-    .max(999, "Version is too large"),
-  status: z.enum(DELIVERABLE_STATUSES),
-  // Required: someone has to say who has the next move.
-  waitingOn: z.enum(WAITING_ON, "Choose who we are waiting on"),
-  dueDate: optionalDate,
-  waitingSince: optionalDate,
-  ownerId: optionalId,
-  clientNextStep: optionalText,
-  internalNextStep: optionalTextUpTo(2000),
-  planId: optionalId,
-};
-export const deliverableCreate = z.strictObject({
-  ...deliverableFields,
-  version: deliverableFields.version.optional(),
-  status: deliverableFields.status.optional(),
-});
-// The version number moves only by starting a new version.
-export const deliverableUpdate = z
-  .strictObject({
-    ...deliverableFields,
-    // Chosen only once the editorial review has reached the client.
-    revisionPath: z.enum(REVISION_PATHS).nullable(),
-  })
-  .omit({ version: true })
-  .partial();
-
 export const revisionItemCreate = z.strictObject({
   description: z
     .string("Say what they asked for")
@@ -259,7 +224,6 @@ export const reviewAction = z.discriminatedUnion("action", [
     comment: reason("Say why it is being withdrawn"),
   }),
 ]);
-export const deliverableArchive = z.strictObject({ archived: z.boolean() });
 
 const people = z.array(z.uuid()).max(30, "That is too many people").optional();
 const taskFields = {
@@ -278,7 +242,7 @@ const taskFields = {
   ownerId: z.uuid("Choose an owner").optional(),
   relatedTaskId: optionalId,
   // The rest is for client work only. Giving a type makes the card client-facing.
-  clientType: z.enum(DELIVERABLE_TYPES, "Choose a type").optional(),
+  clientType: z.enum(CLIENT_WORK_TYPES, "Choose a type").optional(),
   clientNextStep: optionalText,
   planId: optionalId,
 };
@@ -288,6 +252,8 @@ export const taskUpdate = z
   .partial()
   .extend({
     stage: z.enum(TASK_STAGES).optional(),
+    // Chosen only once an editorial review has reached the client.
+    revisionPath: z.enum(REVISION_PATHS).nullable().optional(),
     // Said as additions and removals, so that one save cannot undo another's.
     addMemberIds: people,
     removeMemberIds: people,

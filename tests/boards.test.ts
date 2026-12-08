@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { eq } from "drizzle-orm";
 
+import { addClientWork } from "../scripts/client-work";
 import type { Db } from "../src/db/client";
 import { tasks } from "../src/db/schema";
 import type { BoardForm } from "../src/lib/board";
@@ -12,13 +13,9 @@ import { clientMove, clientViewer } from "../src/lib/client-task";
 import { COVER_CHECKS, type StaffDto, type TaskDto } from "../src/lib/domain";
 import { TASK_STAGES, type TaskStage } from "../src/lib/task-board";
 import { listBoardProjects, listClientTasks } from "../src/server/boards";
-import {
-  createDeliverable,
-  getDeliverable,
-  setDeliverableArchived,
-} from "../src/server/deliverables";
+import { getClientWork } from "../src/server/client-tasks";
 import { updateProject } from "../src/server/projects";
-import { reviewDeliverable } from "../src/server/reviews";
+import { reviewClientWork } from "../src/server/reviews";
 import { listProjectTasks, updateTask } from "../src/server/tasks";
 import { createVersion } from "../src/server/versions";
 import { addProject, addStaff, setupTestDb } from "./helpers";
@@ -90,10 +87,10 @@ const SITUATIONS: Record<string, (db: Db, pm: StaffDto, id: string, act: Act) =>
 async function setUp(db: Db, situation: string) {
   const made = await addProject(db);
   const project = await updateProject(db, made.pm, made.project.id, { pmId: made.pm.id });
-  const item = await createDeliverable(db, made.pm, project.id, { type: "cover", waitingOn: "team" });
+  const item = await addClientWork(db, made.pm, project.id, { type: "cover" });
   const act: Act = async (action, extra = {}) => {
-    const { version } = await getDeliverable(db, item.id);
-    return reviewDeliverable(db, made.pm, item.id, { action, version, ...extra });
+    const { version } = await getClientWork(db, item.id);
+    return reviewClientWork(db, made.pm, item.id, { action, version, ...extra });
   };
   await SITUATIONS[situation](db, made.pm, item.id, act);
   const card = async (staff: StaffDto = made.pm) =>
@@ -183,7 +180,7 @@ describe("what the boards show", () => {
       expect(await here(pm, true)).toHaveLength(1);
       expect(await here(other, true)).toHaveLength(0);
       expect(await here(other, false)).toHaveLength(1);
-      await setDeliverableArchived(db, pm, item.id, { archived: true });
+      await updateTask(db, pm, item.id, { stage: "cancelled" });
       expect(await here(pm, false)).toMatchObject([{ stage: "cancelled" }]);
     }));
 

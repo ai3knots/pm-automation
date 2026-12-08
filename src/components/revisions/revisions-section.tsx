@@ -18,7 +18,7 @@ import {
   REVISION_PATH_LABELS,
   type RevisionRoundDto,
   type RevisionsDto,
-  type StaffDeliverableDto,
+  type ClientWorkDto,
 } from "@/lib/domain";
 
 import { ApproveComplimentaryForm, WithdrawComplimentaryForm } from "./complimentary-forms";
@@ -51,12 +51,12 @@ function Complimentary({
 
 function Round({
   round,
-  deliverableId,
+  taskId,
   canApprove,
   timeZone,
 }: {
   round: RevisionRoundDto;
-  deliverableId: string;
+  taskId: string;
   canApprove: boolean;
   timeZone: string;
 }) {
@@ -81,7 +81,7 @@ function Round({
             >
               {(close) => (
                 <ApproveComplimentaryForm
-                  deliverableId={deliverableId}
+                  taskId={taskId}
                   roundEventId={round.eventId}
                   onDone={close}
                 />
@@ -103,24 +103,24 @@ function Round({
 }
 
 export function RevisionsSection({
-  deliverable,
+  work,
   initialRevisions,
   timeZone,
 }: {
-  deliverable: StaffDeliverableDto;
+  work: ClientWorkDto;
   initialRevisions: RevisionsDto;
   timeZone: string;
 }) {
-  const { id, projectId } = deliverable;
+  const { id, projectId } = work;
   const queryClient = useQueryClient();
   const revisions = useQuery({
     queryKey: ["projects", projectId, "revisions", id],
-    queryFn: () => api<RevisionsDto>(`/deliverables/${id}/revisions`),
+    queryFn: () => api<RevisionsDto>(`/tasks/${id}/revisions`),
     initialData: initialRevisions,
   });
   const choosePath = useMutation({
     mutationFn: (revisionPath: string) =>
-      api(`/deliverables/${id}`, {
+      api(`/tasks/${id}`, {
         method: "PATCH",
         body: { revisionPath: revisionPath || null },
       }),
@@ -137,7 +137,7 @@ export function RevisionsSection({
       actions={
         canApproveComplimentary && (
           <FormDialog title="Record complimentary work" variant="outline" size="sm">
-            {(close) => <ApproveComplimentaryForm deliverableId={id} onDone={close} />}
+            {(close) => <ApproveComplimentaryForm taskId={id} onDone={close} />}
           </FormDialog>
         )
       }
@@ -176,7 +176,7 @@ export function RevisionsSection({
             <Round
               key={round.eventId}
               round={round}
-              deliverableId={id}
+              taskId={id}
               canApprove={canApproveComplimentary}
               timeZone={timeZone}
             />

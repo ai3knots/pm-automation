@@ -5,7 +5,7 @@ import { alias } from "drizzle-orm/pg-core";
 import type { Db } from "../db/client";
 import { tasks, timelineEntries } from "../db/schema";
 import type { ProjectDto, ProjectStatusDto, StatusProjectDto } from "../lib/domain";
-import { blockers, clientSafe, isClientWork, listDeliverables } from "./deliverables";
+import { blockers, clientSafe, isClientWork, listClientWork } from "./client-tasks";
 import { listPackagePlans } from "./plans";
 import { getProject } from "./projects";
 import { businessTimeZone } from "./time-zone";
@@ -72,7 +72,7 @@ export async function getProjectStatus(
   const project = await getProject(db, projectId);
   const recent = await listClientSafeEntries(db, project.id);
 
-  // The latest of any change to the project, its deliverables or its timeline.
+  // The latest of any change to the project, its client work or its timeline.
   const {
     rows: [latest],
   } = await db.execute<{ at: string | null }>(sql`
@@ -87,7 +87,7 @@ export async function getProjectStatus(
     Math.max(Date.parse(project.updatedAt), latest.at ? new Date(latest.at).getTime() : 0),
   );
 
-  const current = await listDeliverables(db, project.id, { now });
+  const current = await listClientWork(db, project.id, { now });
   const [bottleneck] = blockers(current);
 
   const plans = await listPackagePlans(db, project.id);

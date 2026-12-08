@@ -14,7 +14,7 @@ import { ReviewForm, SendForm } from "@/components/versions/review-forms";
 import { NewVersionForm } from "@/components/versions/version-forms";
 import { api } from "@/lib/api";
 import type { ClientForm } from "@/lib/client-task";
-import type { StaffDeliverableDto, VersionDto } from "@/lib/domain";
+import type { ClientWorkDto, VersionDto } from "@/lib/domain";
 
 export type CardForm = ClientForm | "review";
 
@@ -74,19 +74,19 @@ export function AskClientForm({ taskId, onDone }: { taskId: string; onDone: () =
   );
 }
 
-type Props = { deliverable: StaffDeliverableDto; onDone: () => void };
+type Props = { work: ClientWorkDto; onDone: () => void };
 
 /** The review needs the version's note and file link, which cards do not carry. */
-function Review({ deliverable, start, onDone }: Props & { start: "approve" | "return" }) {
+function Review({ work, start, onDone }: Props & { start: "approve" | "return" }) {
   const versions = useQuery({
-    queryKey: ["projects", deliverable.projectId, "versions", deliverable.id],
-    queryFn: () => api<VersionDto[]>(`/deliverables/${deliverable.id}/versions`),
+    queryKey: ["projects", work.projectId, "versions", work.id],
+    queryFn: () => api<VersionDto[]>(`/tasks/${work.id}/versions`),
   });
   if (versions.error) return <FormError error={versions.error} />;
   if (!versions.data) return <Skeleton className="h-64" />;
   return (
     <ReviewForm
-      deliverable={deliverable}
+      work={work}
       version={versions.data.find((v) => v.current)}
       start={start}
       only={start === "return"}
@@ -95,28 +95,28 @@ function Review({ deliverable, start, onDone }: Props & { start: "approve" | "re
   );
 }
 
-function Form({ form, deliverable, onDone }: Props & { form: Exclude<CardForm, "ask_client"> }) {
+function Form({ form, work, onDone }: Props & { form: Exclude<CardForm, "ask_client"> }) {
   switch (form) {
     case "review":
-      return <Review deliverable={deliverable} start="approve" onDone={onDone} />;
+      return <Review work={work} start="approve" onDone={onDone} />;
     case "return":
-      return <Review deliverable={deliverable} start="return" onDone={onDone} />;
+      return <Review work={work} start="return" onDone={onDone} />;
     case "send":
-      return <SendForm deliverable={deliverable} onDone={onDone} />;
+      return <SendForm work={work} onDone={onDone} />;
     case "client_approve":
     case "client_changes":
-      return <ClientDecisionForm deliverable={deliverable} decision={form} onDone={onDone} />;
+      return <ClientDecisionForm work={work} decision={form} onDone={onDone} />;
     case "new_version":
       return (
         <NewVersionForm
-          deliverableId={deliverable.id}
-          number={deliverable.version + 1}
-          keep={deliverable.review === "returned" ? deliverable : undefined}
+          taskId={work.id}
+          number={work.version + 1}
+          keep={work.review === "returned" ? work : undefined}
           onSaved={onDone}
         />
       );
     case "withdraw_decision":
-      return <WithdrawForm deliverable={deliverable} onDone={onDone} />;
+      return <WithdrawForm work={work} onDone={onDone} />;
   }
 }
 
@@ -132,13 +132,13 @@ export function MoveForm({
   projectId: string;
   onDone: () => void;
 }) {
-  const deliverable = useQuery({
-    queryKey: ["projects", projectId, "deliverable", taskId],
-    queryFn: () => api<StaffDeliverableDto>(`/deliverables/${taskId}`),
+  const work = useQuery({
+    queryKey: ["projects", projectId, "client", taskId],
+    queryFn: () => api<ClientWorkDto>(`/tasks/${taskId}/client`),
     enabled: form !== "ask_client",
   });
   if (form === "ask_client") return <AskClientForm taskId={taskId} onDone={onDone} />;
-  if (deliverable.error) return <FormError error={deliverable.error} />;
-  if (!deliverable.data) return <Skeleton className="h-64" />;
-  return <Form form={form} deliverable={deliverable.data} onDone={onDone} />;
+  if (work.error) return <FormError error={work.error} />;
+  if (!work.data) return <Skeleton className="h-64" />;
+  return <Form form={form} work={work.data} onDone={onDone} />;
 }

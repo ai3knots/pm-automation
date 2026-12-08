@@ -3,7 +3,7 @@ import type { Db } from "../db/client";
 import { dateIn } from "../lib/dates";
 import {
   type AttentionItem,
-  deliverableTitle,
+  workTitle,
   isOnAccountTeam,
   type MyTaskDto,
   type MyWorkDto,
@@ -15,7 +15,7 @@ import { moveRefusal } from "../lib/task-board";
 import { listProposalAlerts } from "./agent/proposals";
 import { listMyBoards } from "./card-views";
 import { listMyMentions } from "./comments";
-import { blockers, listDeliverables } from "./deliverables";
+import { blockers, listClientWork } from "./client-tasks";
 import { listConcernAlerts } from "./health";
 import { listProjects } from "./projects";
 import { listReviewQueue } from "./reviews";
@@ -45,7 +45,7 @@ async function myCards(db: Db, staff: StaffDto, now: Date): Promise<MyTaskDto[]>
 
 /**
  * For someone limited to task work: their own cards, the names of the projects
- * they are on, and nothing else. Deliverable notes, concerns and prices are never
+ * they are on, and nothing else. Client work notes, concerns and prices are never
  * gathered, so cannot be sent.
  */
 async function getTaskWork(db: Db, staff: StaffDto, now: Date): Promise<MyWorkDto> {
@@ -68,7 +68,7 @@ export async function getMyWork(db: Db, staff: StaffDto, now = new Date()): Prom
   const projects = (await listProjects(db, { mineFor: staff.id })).filter(
     (p) => p.state === "active" || p.state === "on_hold",
   );
-  const deliverables = await listDeliverables(
+  const clientWork = await listClientWork(
     db,
     projects.map((p) => p.id),
     { now },
@@ -78,19 +78,19 @@ export async function getMyWork(db: Db, staff: StaffDto, now = new Date()): Prom
   const today = dateIn(businessTimeZone(), now);
 
   // Client work I answer for: on projects I manage, or on cards I own.
-  const dueDeliverables: AttentionItem[] = projects.flatMap((project) => {
+  const dueWork: AttentionItem[] = projects.flatMap((project) => {
     const manages = isOnAccountTeam(project, staff.id);
-    return blockers(deliverables.filter((d) => d.projectId === project.id))
+    return blockers(clientWork.filter((d) => d.projectId === project.id))
       .filter((d) => manages || d.ownerId === staff.id)
       .flatMap((d) =>
         d.dueDate && d.dueDate <= today
           ? [
               {
-                kind: "deliverable" as const,
+                kind: "client" as const,
                 id: d.id,
                 projectId: project.id,
                 bookTitle: project.bookTitle,
-                title: deliverableTitle(d),
+                title: workTitle(d),
                 who: d.ownerName,
                 dueDate: d.dueDate,
                 overdue: d.overdue,
@@ -124,10 +124,10 @@ export async function getMyWork(db: Db, staff: StaffDto, now = new Date()): Prom
     proposals: await listProposalAlerts(db, staff),
     overAllowance: await listOverAllowance(db, staff),
     reviews: await listReviewQueue(db, staff),
-    attention: [...dueDeliverables, ...dueTasks].sort(compareUrgency),
+    attention: [...dueWork, ...dueTasks].sort(compareUrgency),
     projects: projects
       .map((project) => {
-        const blocking = blockers(deliverables.filter((d) => d.projectId === project.id));
+        const blocking = blockers(clientWork.filter((d) => d.projectId === project.id));
         return {
           project,
           bottleneck: blocking[0] ?? null,

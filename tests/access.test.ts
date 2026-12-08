@@ -59,7 +59,7 @@ describe("signed-in pages", () => {
 
   it("each check who is asking", () => {
     for (const { path, source } of pages) {
-      expect(source, path).toMatch(/requireStaff\(|load(Project|Lead|Deliverable)\(/);
+      expect(source, path).toMatch(/requireStaff\(|load(Project|Lead)\(/);
     }
   });
 

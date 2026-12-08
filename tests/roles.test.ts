@@ -14,7 +14,7 @@ import {
   type StaffRole,
   worksLeads,
 } from "../src/lib/roles";
-import { createDeliverable } from "../src/server/deliverables";
+import { addClientWork } from "../scripts/client-work";
 import { raiseConcern } from "../src/server/health";
 import { getMyWork } from "../src/server/my-work";
 import { updateProject } from "../src/server/projects";
@@ -189,13 +189,12 @@ describe("My work for someone limited to task work", () => {
     rolledBack(async (db) => {
       const { pm, project } = await addManagedProject(db);
       const worker = await addStaff(db, "employee");
-      await createDeliverable(db, pm, project.id, {
+      await addClientWork(db, pm, project.id, {
         type: "cover",
-        waitingOn: "team",
         ownerId: worker.id,
         dueDate: "2020-01-01",
         clientNextStep: "PLANTED client step",
-        internalNextStep: "Use the blue",
+        description: "Use the blue",
       });
       await raiseConcern(db, pm, project.id, { summary: "PLANTED concern", severity: "major" });
       const card = { estimatedHours: 1, priority: "medium" };

@@ -2,10 +2,10 @@
 // primary one: what they gain, and what stays with the primary.
 import { describe, expect, it } from "vitest";
 
+import { addClientWork } from "../scripts/client-work";
 import { parseTags } from "../src/lib/domain";
 import { listClientTasks } from "../src/server/boards";
 import { createLead } from "../src/server/leads";
-import { createDeliverable } from "../src/server/deliverables";
 import { raiseConcern } from "../src/server/health";
 import { getMyWork } from "../src/server/my-work";
 import { createProject, listProjects, updateProject } from "../src/server/projects";
@@ -177,9 +177,8 @@ describe("additional account managers", () => {
   it("have the project in their work, but do not approve complimentary work", () =>
     rolledBack(async (db) => {
       const { pm, project, primary, second } = await team(db);
-      await createDeliverable(db, pm, project.id, {
+      await addClientWork(db, pm, project.id, {
         type: "cover",
-        waitingOn: "team",
         dueDate: "2020-01-01",
       });
       await raiseConcern(db, pm, project.id, { summary: "Late", severity: "major" });
@@ -190,7 +189,7 @@ describe("additional account managers", () => {
       const work = await getMyWork(db, second);
       expect(work.projects).toHaveLength(1);
       expect(work.concerns).toHaveLength(1);
-      expect(work.attention.map((item) => item.kind)).toContain("deliverable");
+      expect(work.attention.map((item) => item.kind)).toContain("client");
       expect((await listClientTasks(db, second, { mine: true })).tasks.length).toBeGreaterThan(0);
       expect((await listClientTasks(db, outsider, { mine: true })).tasks).toHaveLength(0);
       expect(await listOverAllowance(db, second)).toEqual([]);

@@ -20,7 +20,7 @@ import {
   type ProjectStatusDto,
   STAGE_LABELS,
   STATE_LABELS,
-  type StaffDeliverableDto,
+  type ClientWorkDto,
   type TaskDto,
   type TimelineEntryDto,
   TIMELINE_KIND_LABELS,
@@ -48,7 +48,7 @@ export function ProjectDetail(props: {
   selfId: string;
   initialProject: ProjectDto;
   initialStatus: ProjectStatusDto;
-  initialDeliverables: StaffDeliverableDto[];
+  initialWork: ClientWorkDto[];
   initialTasks: TaskDto[];
   cardOptions: CardOptionsDto;
   initialTimeline: TimelineEntryDto[];
@@ -66,10 +66,10 @@ export function ProjectDetail(props: {
     queryFn: () => api<ProjectStatusDto>(`/projects/${id}/status`),
     initialData: props.initialStatus,
   });
-  const deliverables = useQuery({
-    queryKey: ["projects", id, "deliverables"],
-    queryFn: () => api<StaffDeliverableDto[]>(`/projects/${id}/deliverables`),
-    initialData: props.initialDeliverables,
+  const work = useQuery({
+    queryKey: ["projects", id, "client-work"],
+    queryFn: () => api<ClientWorkDto[]>(`/projects/${id}/client-work`),
+    initialData: props.initialWork,
   });
   const tasks = useQuery({
     queryKey: ["projects", id, "tasks"],
@@ -114,7 +114,7 @@ export function ProjectDetail(props: {
         error={
           record.error ??
           status.error ??
-          deliverables.error ??
+          work.error ??
           tasks.error ??
           timeline.error ??
           health.error
@@ -147,7 +147,7 @@ export function ProjectDetail(props: {
         </dl>
       </div>
 
-      {deliverables.data.length === 0 && (
+      {work.data.length === 0 && (
         <SetupChecklist
           project={project}
           hasPackage={plans.length > 0 || project.package !== null}
@@ -160,7 +160,7 @@ export function ProjectDetail(props: {
         <Bottleneck
           bottleneck={bottleneck}
           internalNextStep={
-            deliverables.data.find((d) => d.id === bottleneck?.id)?.internalNextStep ?? null
+            work.data.find((d) => d.id === bottleneck?.id)?.internalNextStep ?? null
           }
           others={Math.max(waiting - 1, 0)}
           className="lg:col-start-1"
@@ -170,7 +170,7 @@ export function ProjectDetail(props: {
             projectId={id}
             selfId={props.selfId}
             options={cardOptions.data}
-            items={deliverables.data}
+            items={work.data}
             tasks={tasks.data}
           />
         </div>

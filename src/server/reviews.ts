@@ -5,7 +5,7 @@ import { and, asc, eq, inArray } from "drizzle-orm";
 import type { Db } from "../db/client";
 import {
   type BeforeDecision,
-  deliverableVersions,
+  taskVersions,
   projects,
   revisionItems,
   tasks,
@@ -18,7 +18,7 @@ import {
   type CoverChecks,
   DECISION_CHANNEL_LABELS,
   type DecisionChannel,
-  deliverableTitle,
+  workTitle,
   REVIEW_KIND_LABELS,
   type ReviewKind,
   type ReviewQueueItem,
@@ -26,13 +26,13 @@ import {
 } from "../lib/domain";
 import type { TaskStage } from "../lib/task-board";
 import {
-  asDeliverable,
-  type DeliverableRow,
+  asClientWork,
+  type ClientWorkRow,
   describeChanges,
-  getDeliverable,
+  getClientWork,
   isClientWork,
-  lockDeliverable,
-} from "./deliverables";
+  lockClientWork,
+} from "./client-tasks";
 import { AppError } from "./errors";
 import { currentVersionEvents, effective, isClientDecision, reviewState } from "./review-state";
 import { businessTimeZone } from "./time-zone";
@@ -53,27 +53,27 @@ function coverVerdict(checks: CoverChecks | undefined, overrideReason: string | 
   return { checks, failed: failed.length, overrideReason: failed.length ? overrideReason : null };
 }
 
-export async function reviewDeliverable(
+export async function reviewClientWork(
   db: Db,
   actor: StaffDto,
-  deliverableId: string,
+  taskId: string,
   input: unknown,
 ) {
   const values = parse(reviewAction, input);
   return db.transaction(async (tx) => {
-    const current = await lockDeliverable(tx, deliverableId);
+    const current = await lockClientWork(tx, taskId);
     if (current.archivedAt) throw new AppError(409, "It is cancelled. Restore it first");
     if (current.status === "on_hold") throw new AppError(409, "Take it off hold first");
     if (values.version !== current.version) {
       throw new AppError(409, "This is no longer the current version. Reload and look again");
     }
     const [version] = await tx
-      .select({ id: deliverableVersions.id })
-      .from(deliverableVersions)
+      .select({ id: taskVersions.id })
+      .from(taskVersions)
       .where(
         and(
-          eq(deliverableVersions.deliverableId, current.id),
-          eq(deliverableVersions.number, current.version),
+          eq(taskVersions.taskId, current.id),
+          eq(taskVersions.number, current.version),
         ),
       );
     const events = (await currentVersionEvents(tx, [current.id])).get(current.id) ?? [];
@@ -92,7 +92,7 @@ export async function reviewDeliverable(
     let kind: ReviewKind;
     // Where the task goes, and what else about it changes.
     let stage: TaskStage | undefined;
-    let next: Partial<Pick<DeliverableRow, "waitingSince" | "dueDate" | "clientNextStep">> = {};
+    let next: Partial<Pick<ClientWorkRow, "waitingSince" | "dueDate" | "clientNextStep">> = {};
     let decision: {
       comment?: string | null;
       checks?: CoverChecks;
@@ -156,7 +156,7 @@ export async function reviewDeliverable(
         break;
       case "client_approve":
       case "client_changes": {
-        // Includes deliverables that were with the client before review existed.
+        // Includes work that was with the client before review existed.
         if (current.status !== "with_client") {
           throw new AppError(409, "A client decision can be recorded only while it is with them");
         }
@@ -215,15 +215,15 @@ export async function reviewDeliverable(
         .values(lines.map((description) => ({ eventId: event.id, description })));
     }
     // The record says what the task now reads as, with this event counted.
-    const after: Partial<DeliverableRow> = {
+    const after: Partial<ClientWorkRow> = {
       ...(stage && {
         status: clientStatus(stage, [...events, kind]),
         waitingOn: whoseMove(stage),
       }),
       ...next,
     };
-    const fields = Object.keys(after) as (keyof DeliverableRow)[];
-    const changes = diff<DeliverableRow>("deliverable", current.id, current, after, fields);
+    const fields = Object.keys(after) as (keyof ClientWorkRow)[];
+    const changes = diff<ClientWorkRow>("deliverable", current.id, current, after, fields);
     if (stage) {
       await tx
         .update(tasks)
@@ -235,10 +235,10 @@ export async function reviewDeliverable(
       tx,
       actor,
       current.projectId,
-      `${deliverableTitle(current)}: ${REVIEW_KIND_LABELS[kind]}${remark}${moved}`,
+      `${workTitle(current)}: ${REVIEW_KIND_LABELS[kind]}${remark}${moved}`,
       changes.length > 0 ? changes : undefined,
     );
-    return getDeliverable(tx, current.id);
+    return getClientWork(tx, current.id);
   });
 }
 
@@ -255,22 +255,22 @@ export async function listReviewQueue(db: Db, staff: StaffDto): Promise<ReviewQu
         inArray(projects.state, ["active", "on_hold"]),
       ),
     );
-  const rows = found.map(({ task, ...rest }) => ({ deliverable: asDeliverable(task), ...rest }));
+  const rows = found.map(({ task, ...rest }) => ({ work: asClientWork(task), ...rest }));
   const mine = rows.filter((row) => canReview(staff, row.pmId));
   const events = await currentVersionEvents(
     db,
-    mine.map((row) => row.deliverable.id),
+    mine.map((row) => row.work.id),
   );
   return mine
-    .flatMap(({ deliverable: d, bookTitle }) => {
+    .flatMap(({ work: d, bookTitle }) => {
       const state = reviewState(d.status, events.get(d.id));
       if (state !== "awaiting_review" && state !== "ready_to_send") return [];
       return [
         {
-          deliverableId: d.id,
+          taskId: d.id,
           projectId: d.projectId,
           bookTitle,
-          title: deliverableTitle(d),
+          title: workTitle(d),
           state,
           dueDate: d.dueDate,
         },

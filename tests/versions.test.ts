@@ -1,24 +1,20 @@
-// Step 3.1: deliverable version history.
+// Step 3.1: version history.
 import { describe, expect, it } from "vitest";
 
-import {
-  createDeliverable,
-  setDeliverableArchived,
-  updateDeliverable,
-} from "../src/server/deliverables";
+import { addClientWork, type NewClientWork } from "../scripts/client-work";
 import { getProjectStatus } from "../src/server/status";
 import { listTimeline } from "../src/server/timeline";
 import { createVersion, listVersions, updateVersion } from "../src/server/versions";
 import type { Db } from "../src/db/client";
+import { updateTask } from "../src/server/tasks";
 import { addProject, setupTestDb } from "./helpers";
 
 const rolledBack = setupTestDb();
 
-async function addCover(db: Db, values: object = {}) {
+async function addCover(db: Db, values: Partial<NewClientWork> = {}) {
   const { pm, project } = await addProject(db);
-  const cover = await createDeliverable(db, pm, project.id, {
+  const cover = await addClientWork(db, pm, project.id, {
     type: "cover",
-    waitingOn: "team",
     ...values,
   });
   return { pm, project, cover };
@@ -39,8 +35,7 @@ describe("version history", () => {
   it("starts the next version fresh, keeping the earlier one and the old values", () =>
     rolledBack(async (db) => {
       const { pm, project, cover } = await addCover(db, {
-        status: "in_progress",
-        waitingOn: "client",
+        stage: "waiting",
         dueDate: "2026-11-20",
         clientNextStep: "Old step",
       });
@@ -64,7 +59,7 @@ describe("version history", () => {
   it("cannot have its number edited by hand", () =>
     rolledBack(async (db) => {
       const { pm, cover } = await addCover(db);
-      await expect(updateDeliverable(db, pm, cover.id, { version: 5 })).rejects.toThrow(
+      await expect(updateTask(db, pm, cover.id, { version: 5 })).rejects.toThrow(
         /Unrecognized key/,
       );
     }));
@@ -94,10 +89,10 @@ describe("version history", () => {
       expect(status).not.toContain("PRIVATE");
     }));
 
-  it("cannot be added to an archived deliverable", () =>
+  it("cannot be added to cancelled work", () =>
     rolledBack(async (db) => {
       const { pm, cover } = await addCover(db);
-      await setDeliverableArchived(db, pm, cover.id, { archived: true });
+      await updateTask(db, pm, cover.id, { stage: "cancelled" });
       await expect(createVersion(db, pm, cover.id, {})).rejects.toThrow(/Restore/);
     }));
 });

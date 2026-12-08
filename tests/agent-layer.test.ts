@@ -3,6 +3,7 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
+import { addClientWork } from "../scripts/client-work";
 import type { Db } from "../src/db/client";
 import {
   agentEvents,
@@ -33,7 +34,7 @@ import {
 } from "../src/server/agent/sessions";
 import { setFlowSwitch } from "../src/server/agent/settings";
 import { listBriefs, saveBrief } from "../src/server/briefs";
-import { createDeliverable, getDeliverable } from "../src/server/deliverables";
+import { getClientWork } from "../src/server/client-tasks";
 import { getDoNotCall, setDoNotCall } from "../src/server/do-not-call";
 import { approveSpokenPromises, saveHandoff } from "../src/server/handoff";
 import { getProjectHealth, raiseConcern } from "../src/server/health";
@@ -482,17 +483,16 @@ describe("what a call learns", () => {
   it("takes revision feedback for a person, without counting a round", () =>
     rolledBack(async (db) => {
       const { pm, project, call } = await setUp(db, "status_update");
-      const map = await createDeliverable(db, pm, project.id, {
+      const map = await addClientWork(db, pm, project.id, {
         type: "illustrations",
         name: "Harbor map",
-        waitingOn: "team",
       });
       await expect(
         call("capture_revision_feedback", { work: "The sequel", feedback: "Bigger" }),
       ).rejects.toMatchObject({ status: 400 });
       await call("capture_revision_feedback", { work: "harbor map", feedback: "Larger lettering" });
       // As the status names it, too.
-      await createDeliverable(db, pm, project.id, { type: "cover", waitingOn: "team" });
+      await addClientWork(db, pm, project.id, { type: "cover" });
       await expect(
         call("capture_revision_feedback", { work: "Cover design", feedback: "Warmer" }),
       ).resolves.toEqual({ waitingForApproval: true });
@@ -502,7 +502,7 @@ describe("what a call learns", () => {
       expect(await tasksOf(db, project.id)).toMatchObject([
         { description: "Larger lettering", priority: "high", relatedTaskId: map.id },
       ]);
-      const after = await getDeliverable(db, map.id);
+      const after = await getClientWork(db, map.id);
       expect([after.status, after.version]).toEqual([map.status, map.version]);
     }));
 });

@@ -2,7 +2,7 @@
 // means. Internal tasks follow task-board.ts alone. The server and the screens
 // use the same rules, so that no way of moving a card gets round a gate.
 import type { BoardForm } from "./board";
-import type { DeliverableStatus, ReviewKind, ReviewState, WaitingOn } from "./domain";
+import type { ClientStatus, ReviewKind, ReviewState, WaitingOn } from "./domain";
 import { isAdmin, managesAccounts, type StaffRole } from "./roles";
 import { TASK_STAGE_LABELS, type TaskStage } from "./task-board";
 
@@ -23,7 +23,7 @@ export function effective<T>(events: T[], kindOf: (event: T) => ReviewKind) {
   return standing;
 }
 
-export type ClientStatus = DeliverableStatus;
+export type { ClientStatus };
 
 /** Paused or dropped. The task remembers the stage it left, to go back to. */
 const isSetAside = (stage: TaskStage) => stage === "on_hold" || stage === "cancelled";

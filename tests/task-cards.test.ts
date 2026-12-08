@@ -3,6 +3,7 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
+import { addClientWork } from "../scripts/client-work";
 import type { Db } from "../src/db/client";
 import { projectMembers, tasks, timelineEntries } from "../src/db/schema";
 import type { StaffRole } from "../src/lib/roles";
@@ -10,7 +11,7 @@ import { canCreateCard, canEditCard, moveRefusal, TASK_STAGES } from "../src/lib
 import { callTool } from "../src/server/agent/dispatch";
 import { startSimulatedSession } from "../src/server/agent/sessions";
 import { setFlowSwitch } from "../src/server/agent/settings";
-import { createDeliverable, getDeliverable, updateDeliverable } from "../src/server/deliverables";
+import { getClientWork } from "../src/server/client-tasks";
 import { getMyWork } from "../src/server/my-work";
 import { getCardOptions, createTask, listProjectTasks, updateTask } from "../src/server/tasks";
 import { listTimeline } from "../src/server/timeline";
@@ -209,10 +210,10 @@ describe("changing a card", () => {
   it("leaves the deliverable it is about exactly as it was", () =>
     rolledBack(async (db) => {
       const { pm, project } = await team(db);
-      const cover = await createDeliverable(db, pm, project.id, { type: "cover", waitingOn: "team" });
+      const cover = await addClientWork(db, pm, project.id, { type: "cover" });
       await sendToClient(db, cover.id);
       const state = async () => ({
-        deliverable: await getDeliverable(db, cover.id),
+        deliverable: await getClientWork(db, cover.id),
         versions: await listVersions(db, cover.id),
       });
       const before = await state();
@@ -229,9 +230,8 @@ describe("changing a card", () => {
     rolledBack(async (db) => {
       const { pm, project } = await team(db);
       const other = await addManagedProject(db, "Another");
-      const theirs = await createDeliverable(db, other.pm, other.project.id, {
+      const theirs = await addClientWork(db, other.pm, other.project.id, {
         type: "cover",
-        waitingOn: "team",
       });
       await expect(
         createTask(db, pm, project.id, { ...card, relatedTaskId: theirs.id }),
@@ -243,12 +243,11 @@ describe("who ends up on a project", () => {
   it("includes whoever is given a deliverable there", () =>
     rolledBack(async (db) => {
       const { pm, project, ivy, jon } = await team(db);
-      const cover = await createDeliverable(db, pm, project.id, {
+      const cover = await addClientWork(db, pm, project.id, {
         type: "cover",
-        waitingOn: "team",
         ownerId: ivy.id,
       });
-      await updateDeliverable(db, pm, cover.id, { ownerId: jon.id });
+      await updateTask(db, pm, cover.id, { ownerId: jon.id });
       expect(await onProject(db, project.id)).toEqual([ivy.id, jon.id].sort());
       expect(await summaries(db, project.id)).toEqual(
         expect.arrayContaining(["Ivy joined the project", "Jon joined the project"]),

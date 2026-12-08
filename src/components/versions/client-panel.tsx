@@ -8,13 +8,13 @@ import { Section } from "@/components/layout/section";
 import { Stepper } from "@/components/layout/stepper";
 import { Facts } from "@/components/plans/plan-facts";
 import { RevisionsSection } from "@/components/revisions/revisions-section";
-import { DeliverableStatusBadge } from "@/components/status";
+import { ClientStatusBadge } from "@/components/status";
 import { WaitingOn } from "@/components/waiting-on";
 import { api } from "@/lib/api";
 import type {
   ProjectDto,
   RevisionsDto,
-  StaffDeliverableDto,
+  ClientWorkDto,
   TaskDto,
   VersionDto,
 } from "@/lib/domain";
@@ -25,7 +25,7 @@ import { VersionHistory } from "./version-history";
 
 export type ClientPanelData = {
   project: ProjectDto;
-  deliverable: StaffDeliverableDto;
+  work: ClientWorkDto;
   versions: VersionDto[];
   revisions: RevisionsDto;
   canReview: boolean;
@@ -35,26 +35,26 @@ export type ClientPanelData = {
 /** What a client-facing card adds: the next action, its versions and its revision rounds. */
 export function ClientPanel({ task, initial }: { task: TaskDto; initial: ClientPanelData }) {
   const { id, projectId } = task;
-  const deliverable = useQuery({
-    queryKey: ["projects", projectId, "deliverable", id],
-    queryFn: () => api<StaffDeliverableDto>(`/deliverables/${id}`),
-    initialData: initial.deliverable,
+  const work = useQuery({
+    queryKey: ["projects", projectId, "client", id],
+    queryFn: () => api<ClientWorkDto>(`/tasks/${id}/client`),
+    initialData: initial.work,
   });
   const versions = useQuery({
     queryKey: ["projects", projectId, "versions", id],
-    queryFn: () => api<VersionDto[]>(`/deliverables/${id}/versions`),
+    queryFn: () => api<VersionDto[]>(`/tasks/${id}/versions`),
     initialData: initial.versions,
   });
-  const d = deliverable.data;
+  const d = work.data;
   const current = versions.data.find((v) => v.current);
 
   return (
     <div role="group" aria-label="Client work" className="flex flex-col gap-4">
-      <FormError error={deliverable.error ?? versions.error} />
+      <FormError error={work.error ?? versions.error} />
       {!d.archived && <Stepper label={`Progress of version ${d.version}`} {...versionPath(d)} />}
 
       <NextPanel
-        deliverable={d}
+        work={d}
         project={initial.project}
         version={current}
         canReview={initial.canReview}
@@ -66,7 +66,7 @@ export function ClientPanel({ task, initial }: { task: TaskDto; initial: ClientP
         <div className="flex min-w-0 flex-col gap-6">
           {!d.archived && (
             <RevisionsSection
-              deliverable={d}
+              work={d}
               initialRevisions={initial.revisions}
               timeZone={initial.timeZone}
             />
@@ -78,12 +78,12 @@ export function ClientPanel({ task, initial }: { task: TaskDto; initial: ClientP
           // Where it is the next step, the panel above offers it instead.
           actions={
             !d.archived &&
-            !startsNewVersionHere(d, current) && <StartVersionButton deliverable={d} />
+            !startsNewVersionHere(d, current) && <StartVersionButton work={d} />
           }
         >
           <Facts
             items={[
-              ["Status", <DeliverableStatusBadge key="s" status={d.status} />],
+              ["Status", <ClientStatusBadge key="s" status={d.status} />],
               ["Waiting on", <WaitingOn key="w" item={d} />],
               ["Due", <DueDate key="d" date={d.dueDate} overdue={d.overdue} />],
               [

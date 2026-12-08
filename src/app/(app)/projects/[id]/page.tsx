@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { requireStaff } from "@/auth/session";
 import { ProjectDetail } from "@/components/projects/project-detail";
 import { getDb } from "@/db";
-import { listDeliverables } from "@/server/deliverables";
+import { listClientWork } from "@/server/client-tasks";
 import { getProjectHealth } from "@/server/health";
 import { orNotFound } from "@/server/or-not-found";
 import { loadProject } from "@/server/page-data";
@@ -22,8 +22,8 @@ export default async function ProjectPage({ params }: PageProps<"/projects/[id]"
   const project = await loadProject(id);
   const status = await orNotFound(getProjectStatus(db, id));
   const projectId = project.id;
-  const [deliverables, tasks, cardOptions, timeline, health] = await Promise.all([
-    listDeliverables(db, projectId, { includeArchived: true }),
+  const [work, tasks, cardOptions, timeline, health] = await Promise.all([
+    listClientWork(db, projectId, { includeArchived: true }),
     listProjectTasks(db, staff, projectId),
     getCardOptions(db, staff, projectId),
     listTimeline(db, projectId),
@@ -36,7 +36,7 @@ export default async function ProjectPage({ params }: PageProps<"/projects/[id]"
       selfId={staff.id}
       initialProject={project}
       initialStatus={status}
-      initialDeliverables={deliverables}
+      initialWork={work}
       initialTasks={tasks}
       cardOptions={cardOptions}
       initialTimeline={timeline}

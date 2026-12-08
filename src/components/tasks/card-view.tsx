@@ -14,7 +14,7 @@ import { FormDialog, FormPanel } from "@/components/form-dialog";
 import { FormError, SelectField } from "@/components/form-fields";
 import { type Crumb, PageHeader } from "@/components/layout/page-header";
 import { Section } from "@/components/layout/section";
-import { DeliverableStatusBadge, PriorityBadge, TaskStageBadge } from "@/components/status";
+import { ClientStatusBadge, PriorityBadge, TaskStageBadge } from "@/components/status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
@@ -22,7 +22,7 @@ import { ClientPanel, type ClientPanelData } from "@/components/versions/client-
 import { api } from "@/lib/api";
 import { clientMove, clientViewer } from "@/lib/client-task";
 import { formatDate, formatDateTime } from "@/lib/dates";
-import { type CardPageDto, DELIVERABLE_TYPE_LABELS } from "@/lib/domain";
+import { type CardPageDto, CLIENT_WORK_TYPE_LABELS } from "@/lib/domain";
 import { managesAccounts, type StaffRole } from "@/lib/roles";
 import {
   canChangeMembers,
@@ -315,7 +315,7 @@ export function CardView({
                 ) : (
                   <span className="font-semibold wrap-anywhere">{partOf.title}</span>
                 )}
-                <DeliverableStatusBadge status={partOf.status} />
+                <ClientStatusBadge status={partOf.status} />
                 {partOf.archived && <Badge variant="outline">Cancelled</Badge>}
                 {partOf.dueDate && (
                   <span className="inline-flex items-center gap-1.5 text-sm">
@@ -330,7 +330,7 @@ export function CardView({
           <Section title="Details">
             <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-3">
               {task.client && (
-                <Fact term="Client work">{DELIVERABLE_TYPE_LABELS[task.client.type]}</Fact>
+                <Fact term="Client work">{CLIENT_WORK_TYPE_LABELS[task.client.type]}</Fact>
               )}
               <Fact term="Owner">{task.ownerName}</Fact>
               <Fact term="Members">

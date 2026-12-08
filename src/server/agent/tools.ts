@@ -19,12 +19,12 @@ import {
   VOICEMAIL_RETRY,
 } from "../../lib/agent";
 import { BRIEF_FIELDS } from "../../lib/brief-fields";
-import { deliverableTitle, spokenTitle } from "../../lib/domain";
+import { workTitle, spokenTitle } from "../../lib/domain";
 import { CONCERN_SEVERITIES, HEALTH_RATINGS, SEVERITY_LABELS } from "../../lib/health";
 import { BRIEF_TYPES } from "../../lib/intake";
 import { sensitiveIn } from "../../lib/screen";
 import { BRIEF_ANSWERS } from "../brief-schemas";
-import { clientSafe, listDeliverables } from "../deliverables";
+import { clientSafe, listClientWork } from "../client-tasks";
 import { AppError } from "../errors";
 import { pitchBlocks } from "../health";
 import { leadUpdate, projectUpdate } from "../validation";
@@ -94,9 +94,9 @@ async function requireCalm({ db, session }: Call) {
 /** The one piece of work on this project that goes by that name. */
 async function namedWork(db: Db, projectId: string, said: string) {
   const wanted = said.toLowerCase();
-  const work = (await listDeliverables(db, projectId)).map((full) => {
+  const work = (await listClientWork(db, projectId)).map((full) => {
     const d = clientSafe(full);
-    const title = deliverableTitle(d);
+    const title = workTitle(d);
     return {
       id: full.id,
       title,
@@ -107,7 +107,7 @@ async function namedWork(db: Db, projectId: string, said: string) {
         title,
         title.replace(/ v\d+$/, ""),
         d.name ?? "",
-        deliverableTitle({ ...d, name: null }),
+        workTitle({ ...d, name: null }),
       ],
     };
   });

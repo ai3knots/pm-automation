@@ -1,15 +1,11 @@
 // Step 2: bottlenecks, package inclusions, tasks, archiving and My work.
 import { describe, expect, it } from "vitest";
 
+import { addClientWork, type NewClientWork } from "../scripts/client-work";
 import type { Db } from "../src/db/client";
 import { dateIn } from "../src/lib/dates";
 import type { StaffDto } from "../src/lib/domain";
-import {
-  createDeliverable,
-  listDeliverables,
-  setDeliverableArchived,
-  updateDeliverable,
-} from "../src/server/deliverables";
+import { getClientWork, listClientWork } from "../src/server/client-tasks";
 import { getMyWork } from "../src/server/my-work";
 import { createProject, updateProject } from "../src/server/projects";
 import { updateStaff } from "../src/server/staff";
@@ -24,8 +20,8 @@ const rolledBack = setupTestDb();
 const NOW = new Date("2026-12-02T12:00:00Z");
 const today = () => dateIn(businessTimeZone(), new Date());
 
-const add = (db: Db, pm: StaffDto, projectId: string, values: object = {}) =>
-  createDeliverable(db, pm, projectId, { type: "cover", waitingOn: "team", ...values });
+const add = (db: Db, pm: StaffDto, projectId: string, values: Partial<NewClientWork> = {}) =>
+  addClientWork(db, pm, projectId, { type: "cover", ...values });
 
 /** A project that the given staff member manages. */
 async function managedProject(db: Db) {
@@ -40,9 +36,9 @@ describe("internal notes", () => {
       const { pm, project } = await managedProject(db);
       const { id } = await add(db, pm, project.id, {
         clientNextStep: "We will send the concept",
-        internalNextStep: "SECRET-ONE",
+        description: "SECRET-ONE",
       });
-      await updateDeliverable(db, pm, id, { internalNextStep: "SECRET-TWO" });
+      await updateTask(db, pm, id, { description: "SECRET-TWO" });
       await createTask(db, pm, project.id, { title: "SECRET-TASK", estimatedHours: 1, priority: "medium" });
       const status = JSON.stringify(await getProjectStatus(db, project.id, NOW));
       expect(status).toContain("We will send the concept");
@@ -51,33 +47,30 @@ describe("internal notes", () => {
 });
 
 describe("who has the next move", () => {
-  it("is the client, the follow-up owner, or else the PM", () =>
+  it("is the client, or the owner of the work, who starts as the PM", () =>
     rolledBack(async (db) => {
       const { pm, client, project } = await managedProject(db);
       const am = await addStaff(db, "am");
       const created = await add(db, pm, project.id);
       expect(created.ownerName).toBe(pm.name);
-      expect(await updateDeliverable(db, pm, created.id, { ownerId: am.id })).toMatchObject({
-        ownerName: am.name,
-      });
-      expect(await updateDeliverable(db, pm, created.id, { waitingOn: "client" })).toMatchObject({
-        ownerName: client.name,
-      });
+      await updateTask(db, pm, created.id, { ownerId: am.id });
+      expect(await getClientWork(db, created.id)).toMatchObject({ ownerName: am.name });
+      await updateTask(db, pm, created.id, { stage: "waiting", clientNextStep: "Send your photo" });
+      expect(await getClientWork(db, created.id)).toMatchObject({ ownerName: client.name });
     }));
 
-  it("records since when, and lets it be corrected", () =>
+  it("records since when, starting again when it changes hands", () =>
     rolledBack(async (db) => {
       const { pm, project } = await managedProject(db);
       const { id, waitingSince } = await add(db, pm, project.id, { waitingSince: "2026-11-01" });
       expect(waitingSince).toBe("2026-11-01");
-      const edit = (values: object) => updateDeliverable(db, pm, id, values);
-      expect((await edit({ status: "in_progress" })).waitingSince).toBe("2026-11-01");
-      expect((await edit({ waitingOn: "client" })).waitingSince).toBe(today());
-      expect((await edit({ waitingSince: "2026-11-15" })).waitingSince).toBe("2026-11-15");
-      expect((await edit({ waitingOn: "nobody" })).waitingSince).toBeNull();
-      await expect(edit({ waitingOn: "team", waitingSince: "2999-01-01" })).rejects.toThrow(
-        /future/,
-      );
+      const since = async (change: object) => {
+        await updateTask(db, pm, id, change);
+        return (await getClientWork(db, id)).waitingSince;
+      };
+      expect(await since({ stage: "in_progress" })).toBe("2026-11-01");
+      expect(await since({ stage: "waiting", clientNextStep: "Send your photo" })).toBe(today());
+      expect(await since({ stage: "on_hold" })).toBeNull();
     }));
 });
 
@@ -92,32 +85,35 @@ describe("current bottleneck", () => {
       await sendToClient(db, done.id, { dueDate: "2026-11-01" });
       await approveByClient(db, done.id);
       // On hold, so nobody is waiting on it.
-      await add(db, pm, project.id, { version: 5, dueDate: "2026-11-01", status: "on_hold", waitingOn: "nobody" });
+      await add(db, pm, project.id, { version: 5, dueDate: "2026-11-01", stage: "on_hold" });
       const { bottleneck } = await getProjectStatus(db, project.id, NOW);
       expect(bottleneck).toMatchObject({ version: 3, overdue: true });
     }));
 });
 
-describe("archiving", () => {
+describe("cancelling", () => {
   it("removes a mistake from status, keeps it for staff, and can be undone", () =>
     rolledBack(async (db) => {
       const { pm, project } = await managedProject(db);
       const { id } = await add(db, pm, project.id);
-      await setDeliverableArchived(db, pm, id, { archived: true });
+      await updateTask(db, pm, id, { stage: "cancelled" });
       expect(await getProjectStatus(db, project.id, NOW)).toMatchObject({
         deliverables: [],
         bottleneck: null,
       });
-      expect(await listDeliverables(db, project.id, { includeArchived: true })).toMatchObject([
+      expect(await listClientWork(db, project.id, { includeArchived: true })).toMatchObject([
         { id, archived: true },
       ]);
-      await expect(updateDeliverable(db, pm, id, { dueDate: "2026-12-20" })).rejects.toThrow(
-        /Restore/,
-      );
-      await setDeliverableArchived(db, pm, id, { archived: false });
+      await expect(updateTask(db, pm, id, { stage: "completed" })).rejects.toThrow(/first/);
+      await updateTask(db, pm, id, { stage: "todo" });
       expect((await getProjectStatus(db, project.id, NOW)).deliverables).toHaveLength(1);
       const summaries = (await listTimeline(db, project.id)).map((e) => e.summary);
-      expect(summaries).toEqual(expect.arrayContaining(["Cover v1 archived", "Cover v1 restored"]));
+      expect(summaries).toEqual(
+        expect.arrayContaining([
+          'Task "Cover": Stage changed from To Do to Cancelled',
+          'Task "Cover": Stage changed from Cancelled to To Do',
+        ]),
+      );
     }));
 });
 
@@ -155,18 +151,18 @@ describe("package inclusions", () => {
     }));
 });
 
-describe("deliverable names and types", () => {
-  it("tells deliverables of one type apart", () =>
+describe("client work names and types", () => {
+  it("tells work of one type apart", () =>
     rolledBack(async (db) => {
       const { pm, project } = await managedProject(db);
-      for (const type of ["proofreading", "formatting", "illustrations"]) {
+      for (const type of ["proofreading", "formatting", "illustrations"] as const) {
         await add(db, pm, project.id, { type });
       }
       await add(db, pm, project.id, { type: "other", name: "Copyright registration" });
       await add(db, pm, project.id, { type: "illustrations", name: "Chapter art" });
       const summaries = (await listTimeline(db, project.id)).map((e) => e.summary).join("\n");
-      expect(summaries).toContain("Copyright registration v1 added");
-      expect(summaries).toContain("Illustrations: Chapter art v1 added");
+      expect(summaries).toMatch(/Client work added for [^:]+: "Copyright registration"/);
+      expect(summaries).toMatch(/Client work added for [^:]+: "Chapter art"/);
     }));
 
   it("requires a name for other", () =>
@@ -174,7 +170,7 @@ describe("deliverable names and types", () => {
       const { pm, project } = await managedProject(db);
       await expect(add(db, pm, project.id, { type: "other" })).rejects.toThrow(/name/);
       const { id } = await add(db, pm, project.id, { type: "other", name: "ISBN" });
-      await expect(updateDeliverable(db, pm, id, { name: "" })).rejects.toThrow(/name/);
+      await expect(updateTask(db, pm, id, { title: "Other" })).rejects.toThrow(/name/);
     }));
 });
 
@@ -236,7 +232,7 @@ describe("My work", () => {
       ]);
       expect(work.projects[2].openTasks).toBe(1);
       expect(work.attention).toMatchObject([
-        { kind: "deliverable", overdue: true, dueDate: "2026-11-20" },
+        { kind: "client", overdue: true, dueDate: "2026-11-20" },
         { kind: "task", overdue: false, title: "Due today" },
       ]);
     }));

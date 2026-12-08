@@ -69,10 +69,27 @@ describe("timeline entries", () => {
   });
 });
 
-describe("deliverables", () => {
-  it("must say who has the next move", async () => {
-    await expect(
-      db.query("insert into deliverables (project_id, type) values ($1, 'cover')", [projectId]),
-    ).rejects.toThrow(/waiting_on/);
+describe("tasks", () => {
+  const addTask = async (columns = "", values = "") => {
+    const staff = await db.query(
+      "insert into staff_users (name, email, role) values ('T', 'schema-test@example.com', 'ceo') returning id",
+    );
+    return db.query(
+      `insert into tasks (project_id, assignee_id, title, priority, estimated_hours${columns})
+       values ($1, $2, 'Card', 'medium', 1${values})`,
+      [projectId, staff.rows[0].id],
+    );
+  };
+
+  it.each([
+    [", client_next_step", ", 'Reply to us'"],
+    [", version", ", 1"],
+    [", waiting_since", ", current_date"],
+  ])("keep what the client is told off internal cards (%s)", async (column, value) => {
+    await expect(addTask(column, value)).rejects.toThrow(/tasks_client_fields_on_client_work_only/);
+  });
+
+  it("must give client work a version", async () => {
+    await expect(addTask(", client_type", ", 'cover'")).rejects.toThrow(/tasks_client_work_shape/);
   });
 });

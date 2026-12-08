@@ -1,5 +1,5 @@
 // Who is on a project. Account management sees every project; everyone else only
-// those they have been brought onto by being given a card or a deliverable there.
+// those they have been brought onto by being given a card there.
 import { and, asc, eq, inArray } from "drizzle-orm";
 
 import type { Db } from "../db/client";

@@ -12,6 +12,7 @@ import {
   comments,
   concerns,
   healthEvents,
+  tasks,
 } from "../src/db/schema";
 import { type InlineNode, textComment } from "../src/lib/comment-doc";
 import { dateIn } from "../src/lib/dates";
@@ -31,19 +32,16 @@ import { addComment } from "../src/server/comments";
 import { isProjectMember } from "../src/server/project-access";
 import { addDiscoveryNote, getCallPrep, saveCallPrep } from "../src/server/call-prep";
 import {
-  createDeliverable,
-  getDeliverable,
-  listDeliverables,
-  setDeliverableArchived,
-  updateDeliverable,
-} from "../src/server/deliverables";
+  getClientWork,
+  listClientWork,
+} from "../src/server/client-tasks";
 import { setDoNotCall } from "../src/server/do-not-call";
 import { approveSpokenPromises, confirmHandoff, getHandoff, saveHandoff } from "../src/server/handoff";
 import { raiseConcern, recordHealth, updateConcern } from "../src/server/health";
 import { closeLead, createLead, listLeads, reopenLead, updateLead } from "../src/server/leads";
 import { addPlan, updatePlan } from "../src/server/plans";
 import { createProject, listProjects, updateProject } from "../src/server/projects";
-import { reviewDeliverable } from "../src/server/reviews";
+import { reviewClientWork } from "../src/server/reviews";
 import {
   addRevisionItem,
   approveComplimentary,
@@ -52,6 +50,7 @@ import {
   withdrawComplimentary,
 } from "../src/server/revision-work";
 import { findStaffByEmail, insertStaff, listStaff, updateStaff } from "../src/server/staff";
+import { addClientWork, type NewClientWork } from "./client-work";
 import { createTask, getCardOptions, listProjectTasks, updateTask } from "../src/server/tasks";
 import { businessTimeZone } from "../src/server/time-zone";
 import { logInteraction } from "../src/server/timeline";
@@ -139,7 +138,7 @@ const EVERYDAY: Record<string, [TaskPriority, number, number | null]> = {
 const allPassed = Object.fromEntries(COVER_CHECKS.map((c) => [c.key, true])) as CoverChecks;
 
 type Ref = { id: string };
-type Deliverable = Awaited<ReturnType<typeof createDeliverable>>;
+type Work = Awaited<ReturnType<typeof addClientWork>>;
 
 /** Short forms of the services, for telling each project's story. */
 function tools(db: Db) {
@@ -160,8 +159,12 @@ function tools(db: Db) {
     new Date(Math.min(moment(-daysAgo, hour).getTime(), Date.now() - 3_600_000)).toISOString();
   const ahead = (days: number, hour = 14) => moment(days, hour).toISOString();
 
-  const add = (by: StaffDto, project: Ref, input: object) =>
-    createDeliverable(db, by, project.id, input);
+  const add = (by: StaffDto, project: Ref, work: NewClientWork) =>
+    addClientWork(db, by, project.id, work);
+
+  /** Backdates how long it has been someone's move. */
+  const waitingSince = (d: Ref, date: string) =>
+    db.update(tasks).set({ waitingSince: date }).where(eq(tasks.id, d.id));
 
   /** The note and file link on the current version. */
   async function describe(by: StaffDto, d: Ref, details: { note?: string; fileUrl?: string }) {
@@ -170,14 +173,14 @@ function tools(db: Db) {
   }
 
   async function review(by: StaffDto, d: Ref, action: string, extra: object = {}) {
-    const { version } = await getDeliverable(db, d.id);
-    return reviewDeliverable(db, by, d.id, { action, version, ...extra });
+    const { version } = await getClientWork(db, d.id);
+    return reviewClientWork(db, by, d.id, { action, version, ...extra });
   }
-  const approve = (by: StaffDto, d: Deliverable, extra: object = {}) =>
+  const approve = (by: StaffDto, d: Work, extra: object = {}) =>
     review(by, d, "approve", { ...(d.type === "cover" ? { checks: allPassed } : {}), ...extra });
 
   /** Submitted, approved internally and sent. */
-  async function send(team: StaffDto, reviewer: StaffDto, d: Deliverable, sent: object = {}) {
+  async function send(team: StaffDto, reviewer: StaffDto, d: Work, sent: object = {}) {
     await review(team, d, "submit");
     await approve(reviewer, d);
     return review(team, d, "send", sent);
@@ -187,7 +190,7 @@ function tools(db: Db) {
   async function changesRound(
     team: StaffDto,
     reviewer: StaffDto,
-    d: Deliverable,
+    d: Work,
     changes: string[],
     channel: "call" | "email" | "message" | "meeting",
     next: object = {},
@@ -258,6 +261,7 @@ function tools(db: Db) {
     past,
     ahead,
     add,
+    waitingSince,
     describe,
     review,
     approve,
@@ -342,7 +346,7 @@ const editingAnswers = (author: string, email: string, words: number, focus: str
 });
 
 async function build(db: Db, you: StaffDto, password: string) {
-  const { day, past, ahead, add, describe, review, approve, send, changesRound, tick, log, task } =
+  const { day, past, ahead, add, waitingSince, describe, review, approve, send, changesRound, tick, log, task } =
     tools(db);
 
   const staff = {} as Record<keyof typeof DEMO_STAFF, StaffDto>;
@@ -412,15 +416,14 @@ async function build(db: Db, you: StaffDto, password: string) {
   await add(marcus, lighthouse, {
     type: "manuscript",
     name: "Final manuscript file",
-    waitingOn: "client",
+    stage: "waiting",
     waitingSince: day(-6),
     dueDate: day(-2),
     clientNextStep: "Send the final manuscript with chapter 14",
-    internalNextStep: "Chase on Friday if nothing has arrived",
+    description: "Chase on Friday if nothing has arrived",
   });
   await add(you, lighthouse, {
     type: "editorial_review",
-    waitingOn: "team",
     dueDate: day(12),
     clientNextStep: "We start the editorial review once the manuscript is complete",
   });
@@ -471,13 +474,12 @@ async function build(db: Db, you: StaffDto, password: string) {
   });
   await add(you, cedar, {
     type: "editorial_review",
-    status: "in_progress",
-    waitingOn: "team",
+    stage: "in_progress",
     waitingSince: day(-7),
     dueDate: day(6),
     clientNextStep: "Editor’s report on its way",
   });
-  await add(you, cedar, { type: "cover", waitingOn: "team", dueDate: day(18), clientNextStep: "Cover concepts follow the accepted brief" });
+  await add(you, cedar, { type: "cover", dueDate: day(18), clientNextStep: "Cover concepts follow the accepted brief" });
   await task(you, cedar, "Check the handoff and confirm it", you, day(0));
   await task(you, cedar, "Ask for the missing editing brief answers", you, day(-1));
   await task(priya, cedar, "Assign an editor", priya, day(3));
@@ -562,12 +564,11 @@ async function build(db: Db, you: StaffDto, password: string) {
 
   const banyanCover = await add(marcus, banyan, {
     type: "cover",
-    status: "in_progress",
-    waitingOn: "team",
+    stage: "in_progress",
     dueDate: day(1),
     planId: banyanPlan.id,
     clientNextStep: "Cover concept coming for your approval",
-    internalNextStep: "Check spine width against the final page count",
+    description: "Check spine width against the final page count",
   });
   await describe(marcus, banyanCover, {
     note: "First concept: banyan roots around a lit window. Back cover uses placeholder quotes.",
@@ -575,15 +576,15 @@ async function build(db: Db, you: StaffDto, password: string) {
   });
   await review(marcus, banyanCover, "submit");
 
-  const banyanEdit = await add(priya, banyan, { type: "editorial_review", status: "in_progress", waitingOn: "team", planId: banyanPlan.id });
+  const banyanEdit = await add(priya, banyan, { type: "editorial_review", stage: "in_progress", planId: banyanPlan.id });
   await describe(priya, banyanEdit, { note: "Report with 14 pages of notes.", fileUrl: file("banyan/editorial-v1.docx") });
   await send(priya, you, banyanEdit, { dueDate: day(-4), clientNextStep: "Read the report and tell us which revision route you prefer" });
-  await updateDeliverable(db, you, banyanEdit.id, { waitingSince: day(-11) });
+  await waitingSince(banyanEdit, day(-11));
 
-  await add(marcus, banyan, { type: "formatting", status: "in_progress", waitingOn: "team", waitingSince: day(-12), dueDate: day(14), ownerId: dana.id, clientNextStep: "Interior sample pages" });
-  await add(you, banyan, { type: "proofreading", waitingOn: "nobody", dueDate: day(30) });
-  const duplicate = await add(marcus, banyan, { type: "cover", name: "Duplicate entry", waitingOn: "team" });
-  await setDeliverableArchived(db, marcus, duplicate.id, { archived: true });
+  await add(marcus, banyan, { type: "formatting", stage: "in_progress", waitingSince: day(-12), dueDate: day(14), ownerId: dana.id, clientNextStep: "Interior sample pages" });
+  await add(you, banyan, { type: "proofreading", dueDate: day(30) });
+  const duplicate = await add(marcus, banyan, { type: "cover", name: "Duplicate entry" });
+  await updateTask(db, marcus, duplicate.id, { stage: "cancelled" });
 
   await task(you, banyan, "Review the cover concept", you, day(1));
   await task(you, banyan, "Follow up on the editorial report", marcus, day(-3));
@@ -643,26 +644,26 @@ async function build(db: Db, you: StaffDto, password: string) {
   });
   await confirmHandoff(db, marcus, harbor.id);
 
-  const harborCover = await add(marcus, harbor, { type: "cover", status: "in_progress", waitingOn: "team", dueDate: day(0), clientNextStep: "Approved cover on its way to you" });
+  const harborCover = await add(marcus, harbor, { type: "cover", stage: "in_progress", dueDate: day(0), clientNextStep: "Approved cover on its way to you" });
   await describe(marcus, harborCover, { note: "Full wrap with spine.", fileUrl: file("harbor/cover-v1.pdf") });
   await review(marcus, harborCover, "submit");
   await approve(you, harborCover, { comment: "Lovely. Ready to send." });
 
-  const openers = await add(marcus, harbor, { type: "illustrations", name: "Chapter openers", status: "in_progress", waitingOn: "team", waitingSince: day(-8), dueDate: day(-1), ownerId: priya.id, clientNextStep: "Chapter opener samples" });
+  const openers = await add(marcus, harbor, { type: "illustrations", name: "Chapter openers", stage: "in_progress", waitingSince: day(-8), dueDate: day(-1), ownerId: priya.id, clientNextStep: "Chapter opener samples" });
   await describe(marcus, openers, { note: "First six openers.", fileUrl: file("harbor/openers-v1.pdf") });
   await review(marcus, openers, "submit");
   await review(you, openers, "return", { comment: "Line weight changes between chapters 2 and 5. The gull in chapter 4 has three legs." });
 
-  const map = await add(marcus, harbor, { type: "illustrations", name: "Harbor map", status: "in_progress", waitingOn: "team", dueDate: day(3) });
+  const map = await add(marcus, harbor, { type: "illustrations", name: "Harbor map", stage: "in_progress", dueDate: day(3) });
   await review(marcus, map, "submit");
   await review(you, map, "return", { comment: "Street names are unreadable at print size." });
   await createVersion(db, marcus, map.id, { note: "Larger lettering and a simpler compass rose.", fileUrl: file("harbor/map-v2.pdf"), dueDate: day(3), clientNextStep: "The fold-out map for your approval" });
   await review(marcus, map, "submit");
 
-  const harborEdit = await add(marcus, harbor, { type: "editorial_review", status: "in_progress", waitingOn: "team" });
+  const harborEdit = await add(marcus, harbor, { type: "editorial_review", stage: "in_progress" });
   await send(marcus, you, harborEdit, { dueDate: day(-15) });
   await review(marcus, harborEdit, "client_approve", { channel: "email", comment: "Happy with the report. Will make the changes myself." });
-  await updateDeliverable(db, you, harborEdit.id, { revisionPath: "author" });
+  await updateTask(db, you, harborEdit.id, { revisionPath: "author" });
 
   await task(you, harbor, "Send the approved cover to Theo", you, day(0));
   await task(you, harbor, "Brief the illustrator on the returned openers", priya, day(1));
@@ -686,11 +687,11 @@ async function build(db: Db, you: StaffDto, password: string) {
   // Changed after confirmation, so it has to be confirmed again.
   await handoff(marcus, cartographer, { manuscriptWordCount: 31_000, promises: ["Outline within two business days", "A second pass on the ending"] });
 
-  const early = await add(you, cartographer, { type: "manuscript", name: "Chapters 1–6", status: "in_progress", waitingOn: "team" });
+  const early = await add(you, cartographer, { type: "manuscript", name: "Chapters 1–6", stage: "in_progress" });
   await describe(you, early, { note: "First six chapters, line edited.", fileUrl: file("cartographer/ch1-6-v1.docx") });
   await send(you, you, early, { dueDate: day(5), clientNextStep: "Read chapters 1–6 and send your notes" });
 
-  const late = await add(you, cartographer, { type: "manuscript", name: "Chapters 7–12", status: "in_progress", waitingOn: "team" });
+  const late = await add(you, cartographer, { type: "manuscript", name: "Chapters 7–12", stage: "in_progress" });
   await changesRound(you, you, late, [
     "Give the apprentice a stronger reason to leave home",
     "Chapter 9 drags before the river crossing",
@@ -701,7 +702,7 @@ async function build(db: Db, you: StaffDto, password: string) {
   const lateRounds = await getRevisions(db, you, late.id);
   await addRevisionItem(db, you, lateRounds.rounds[0].eventId, { description: "Mention the sister again before chapter 11" });
 
-  await add(marcus, cartographer, { type: "cover", status: "in_progress", waitingOn: "team", dueDate: day(9), ownerId: priya.id, internalNextStep: "Waiting on the rest of the cover brief" });
+  await add(marcus, cartographer, { type: "cover", stage: "in_progress", dueDate: day(9), ownerId: priya.id, description: "Waiting on the rest of the cover brief" });
   await task(you, cartographer, "Revise chapter 9 pacing", you, day(2));
   await task(you, cartographer, "Collect the missing cover answers", marcus, day(-2));
   await log(you, cartographer, "call", 14, "Storyline discussion: agreed the ending moves to the coast.", { clientSafe: true });
@@ -710,10 +711,10 @@ async function build(db: Db, you: StaffDto, password: string) {
   // ── Production, on hold ───────────────────────────────────────────────────
   const ledger = await project(society, "The Winter Ledger", "Local history", priya, you, { stage: "production", state: "on_hold" });
   await buy(you, ledger, "publishing_nationwide", 899, 75);
-  const ledgerCover = await add(priya, ledger, { type: "cover", status: "in_progress", waitingOn: "team" });
+  const ledgerCover = await add(priya, ledger, { type: "cover", stage: "in_progress" });
   await send(priya, priya, ledgerCover, { dueDate: day(-18), clientNextStep: "Committee to approve the cover" });
-  await updateDeliverable(db, priya, ledgerCover.id, { waitingSince: day(-26) });
-  await add(priya, ledger, { type: "formatting", status: "on_hold", waitingOn: "nobody" });
+  await waitingSince(ledgerCover, day(-26));
+  await add(priya, ledger, { type: "formatting", stage: "on_hold" });
   await task(you, ledger, "Ask whether the committee has met", you, day(7));
   await log(you, ledger, "email", 20, "The committee asked to pause until its next meeting.", { clientSafe: true });
   await log(you, ledger, "note", 19, "Do not schedule further work until they confirm funding.");
@@ -734,7 +735,7 @@ async function build(db: Db, you: StaffDto, password: string) {
     promises: [],
     welcomeCallAt: past(40, 13),
   });
-  const morningsCover = await add(you, mornings, { type: "cover", status: "in_progress", waitingOn: "team" });
+  const morningsCover = await add(you, mornings, { type: "cover", stage: "in_progress" });
   await describe(you, morningsCover, { note: "Sunrise wash with hand lettering.", fileUrl: file("mornings/cover-v1.pdf") });
   await changesRound(you, dana, morningsCover, ["Warmer colours", "Larger author name"], "email");
   await createVersion(db, you, morningsCover.id, { note: "Warmer palette, larger name.", fileUrl: file("mornings/cover-v2.pdf") });
@@ -743,7 +744,7 @@ async function build(db: Db, you: StaffDto, password: string) {
   await createVersion(db, you, morningsCover.id, { note: "Third direction in progress.", dueDate: day(2), clientNextStep: "A revised cover", internalNextStep: "Account manager to decide whether round 2 is charged" });
   await tick(you, morningsCover, 2, 1);
 
-  const interior = await add(you, mornings, { type: "formatting", name: "Interior", status: "in_progress", waitingOn: "team" });
+  const interior = await add(you, mornings, { type: "formatting", name: "Interior", stage: "in_progress" });
   await describe(you, interior, { note: "Full interior, 6 × 9.", fileUrl: file("mornings/interior-v1.pdf") });
   await changesRound(you, dana, interior, ["More space above chapter titles", "Page numbers at the outer edge", "Fix the widow on page 41"], "email", { dueDate: day(-3), clientNextStep: "Updated interior pages" });
   await tick(you, interior, 1, 1);
@@ -753,15 +754,15 @@ async function build(db: Db, you: StaffDto, password: string) {
   await log(you, mornings, "call", 5, "Video call: client wants a third cover direction.", { clientSafe: true });
   await log(you, mornings, "note", 4, "This is beyond the single round in the package. Discuss pricing before sending v3.");
 
-  // ── Finalization: your deliverable on someone else's project ──────────────
+  // ── Finalization: your client work on someone else's project ──────────────
   const smallHours = await project(owen, "Small Hours", "Poetry", priya, marcus, { stage: "finalization" });
   await buy(marcus, smallHours, "publishing_kickstarter", 699, 61);
-  await add(priya, smallHours, { type: "proofreading", status: "in_progress", waitingOn: "team", waitingSince: day(-5), ownerId: you.id, dueDate: day(2), clientNextStep: "Proofread pages for sign-off", internalNextStep: "Second reader on the line breaks" });
-  const poems = await add(priya, smallHours, { type: "formatting", status: "in_progress", waitingOn: "team", dueDate: day(8) });
+  await add(priya, smallHours, { type: "proofreading", stage: "in_progress", waitingSince: day(-5), ownerId: you.id, dueDate: day(2), clientNextStep: "Proofread pages for sign-off", description: "Second reader on the line breaks" });
+  const poems = await add(priya, smallHours, { type: "formatting", stage: "in_progress", dueDate: day(8) });
   await review(priya, poems, "submit");
   await review(you, poems, "return", { comment: "Wait for the new section order, then redo the layout." });
-  await updateDeliverable(db, priya, poems.id, { internalNextStep: "Resubmit once the new section order is in" });
-  const poemsCover = await add(priya, smallHours, { type: "cover", status: "in_progress", waitingOn: "team" });
+  await updateTask(db, priya, poems.id, { description: "Resubmit once the new section order is in" });
+  const poemsCover = await add(priya, smallHours, { type: "cover", stage: "in_progress" });
   await send(priya, priya, poemsCover);
   await review(marcus, poemsCover, "client_approve", { channel: "message" });
   await task(priya, smallHours, "Second proofreading pass", you, day(2));
@@ -771,7 +772,7 @@ async function build(db: Db, you: StaffDto, password: string) {
   const marigold = await project(beatrice, "Letters to Marigold", "Epistolary romance", priya, marcus, { stage: "assessment" });
   const marigoldPlan = await buy(marcus, marigold, "publishing_kickstarter", 699, 96);
   await updatePlan(db, marcus, marigoldPlan.id, { revisionPolicy: "limited", revisionRounds: 2 });
-  const letters = await add(priya, marigold, { type: "formatting", status: "in_progress", waitingOn: "team" });
+  const letters = await add(priya, marigold, { type: "formatting", stage: "in_progress" });
   await describe(priya, letters, { note: "Letters set in a typewriter face.", fileUrl: file("marigold/interior-v1.pdf") });
   await changesRound(priya, priya, letters, ["Less typewriter, more handwriting", "Dates aligned right"], "email");
   await tick(priya, letters, 1, 2);
@@ -785,7 +786,7 @@ async function build(db: Db, you: StaffDto, password: string) {
   await createVersion(db, priya, letters.id, { note: "New ornaments.", fileUrl: file("marigold/interior-v4.pdf") });
   await send(priya, priya, letters, { dueDate: day(3), clientNextStep: "Final approval of the interior" });
 
-  const marigoldCover = await add(priya, marigold, { type: "cover", status: "in_progress", waitingOn: "team" });
+  const marigoldCover = await add(priya, marigold, { type: "cover", stage: "in_progress" });
   await describe(priya, marigoldCover, { note: "Pressed flower on cream stock.", fileUrl: file("marigold/cover-v1.pdf") });
   await review(priya, marigoldCover, "submit");
   await approve(priya, marigoldCover, {
@@ -795,7 +796,7 @@ async function build(db: Db, you: StaffDto, password: string) {
   await review(priya, marigoldCover, "send", { dueDate: day(-6) });
   await review(marcus, marigoldCover, "client_approve", { channel: "email" });
 
-  const proof = await add(priya, marigold, { type: "proofreading", status: "in_progress", waitingOn: "team" });
+  const proof = await add(priya, marigold, { type: "proofreading", stage: "in_progress" });
   await send(priya, priya, proof, { dueDate: day(4), clientNextStep: "Check the proofread letters" });
   await review(marcus, proof, "client_approve", { channel: "call" });
   await review(priya, proof, "client_withdraw", { comment: "Recorded on the wrong book. She has not answered about the proof yet." });
@@ -865,17 +866,17 @@ async function build(db: Db, you: StaffDto, password: string) {
     welcomeCallAt: past(110, 10),
   });
   await confirmHandoff(db, you, cookbook.id);
-  const cookCover = await add(marcus, cookbook, { type: "cover", status: "in_progress", waitingOn: "team", planId: included.id });
+  const cookCover = await add(marcus, cookbook, { type: "cover", stage: "in_progress", planId: included.id });
   await send(marcus, you, cookCover);
   await review(marcus, cookCover, "client_approve", { channel: "meeting", comment: "Approved on the spot." });
-  const cookInterior = await add(marcus, cookbook, { type: "formatting", status: "in_progress", waitingOn: "team", planId: included.id });
+  const cookInterior = await add(marcus, cookbook, { type: "formatting", stage: "in_progress", planId: included.id });
   await send(marcus, you, cookInterior);
   await review(marcus, cookInterior, "client_approve", { channel: "email" });
-  await add(marcus, cookbook, { type: "other", name: "Author Central page", status: "in_progress", waitingOn: "team", dueDate: day(0), clientNextStep: "Your Author Central page goes live" });
-  const trailer = await add(marcus, cookbook, { type: "other", name: "Video trailer script", status: "in_progress", waitingOn: "team" });
+  await add(marcus, cookbook, { type: "other", name: "Author Central page", stage: "in_progress", dueDate: day(0), clientNextStep: "Your Author Central page goes live" });
+  const trailer = await add(marcus, cookbook, { type: "other", name: "Video trailer script", stage: "in_progress" });
   await send(marcus, you, trailer, { dueDate: day(7), clientNextStep: "Approve the trailer script" });
   // A cover through every step: returned, redone, passed all six checks, sent, changes asked for.
-  const jacket = await add(marcus, cookbook, { type: "cover", name: "Hardcover jacket", status: "in_progress", waitingOn: "team", planId: included.id });
+  const jacket = await add(marcus, cookbook, { type: "cover", name: "Hardcover jacket", stage: "in_progress", planId: included.id });
   await describe(marcus, jacket, { note: "Jacket with flaps, first pass.", fileUrl: file("northern/jacket-v1.pdf") });
   await review(marcus, jacket, "submit");
   await review(you, jacket, "return", { comment: "The spine title does not match the title page, and the back flap is still a draft." });
@@ -883,7 +884,7 @@ async function build(db: Db, you: StaffDto, password: string) {
   await changesRound(marcus, you, jacket, ["Warmer snow on the back panel", "Author name one size up"], "email", { dueDate: day(5), clientNextStep: "A revised jacket" });
   await createVersion(db, marcus, jacket.id, { note: "Warmer back panel.", fileUrl: file("northern/jacket-v3.pdf") });
   await tick(marcus, jacket, 1, 1);
-  await add(marcus, cookbook, { type: "other", name: "Press release", waitingOn: "team", dueDate: day(21), ownerId: dana.id });
+  await add(marcus, cookbook, { type: "other", name: "Press release", dueDate: day(21), ownerId: dana.id });
   await task(marcus, cookbook, "Upload files to the retail platforms", you, day(4));
   await task(marcus, cookbook, "Draft the launch calendar", marcus, day(10));
   await log(marcus, cookbook, "call", 15, "Planned the launch for early spring.", { clientSafe: true });
@@ -893,11 +894,11 @@ async function build(db: Db, you: StaffDto, password: string) {
   const river = await project(hannah, "Where the River Remembers", "Literary fiction", dana, marcus, { stage: "published" });
   const gold = await buy(marcus, river, "marketing_gold_12m", 7200, 150);
   await addPlan(db, marcus, river.id, { planCode: "publishing_nationwide", includedWithId: gold.id, startsOn: day(-150) });
-  const launch = await add(dana, river, { type: "other", name: "Launch announcement", status: "in_progress", waitingOn: "team" });
+  const launch = await add(dana, river, { type: "other", name: "Launch announcement", stage: "in_progress" });
   await send(dana, dana, launch);
   await review(marcus, launch, "client_approve", { channel: "email" });
-  await add(dana, river, { type: "other", name: "Monthly sales report", status: "in_progress", waitingOn: "team", dueDate: day(20), clientNextStep: "Next sales report" });
-  const campaign = await add(dana, river, { type: "other", name: "Bestseller campaign plan", status: "in_progress", waitingOn: "team", dueDate: day(11) });
+  await add(dana, river, { type: "other", name: "Monthly sales report", stage: "in_progress", dueDate: day(20), clientNextStep: "Next sales report" });
+  const campaign = await add(dana, river, { type: "other", name: "Bestseller campaign plan", stage: "in_progress", dueDate: day(11) });
   await review(dana, campaign, "submit");
   await task(dana, river, "Pull last month’s sales figures", dana, day(5));
   await log(marcus, river, "email", 6, "Sent the monthly sales report.", { clientSafe: true });
@@ -942,7 +943,7 @@ async function build(db: Db, you: StaffDto, password: string) {
     ownsPublishingRights: true,
   });
   for (const type of ["cover", "formatting", "proofreading"] as const) {
-    const d = await add(marcus, orbit, { type, status: "in_progress", waitingOn: "team" });
+    const d = await add(marcus, orbit, { type, stage: "in_progress" });
     await send(marcus, you, d);
     await review(marcus, d, "client_approve", { channel: "email" });
   }
@@ -952,8 +953,8 @@ async function build(db: Db, you: StaffDto, password: string) {
   // ── Cancelled ─────────────────────────────────────────────────────────────
   const boats = await project(eleanor, "Paper Boats at Dusk", "Children’s picture book", dana, marcus);
   const boatsPlan = await buy(marcus, boats, "publishing_kickstarter", 699, 44);
-  const dropped = await add(dana, boats, { type: "illustrations", waitingOn: "nobody" });
-  await setDeliverableArchived(db, dana, dropped.id, { archived: true });
+  const dropped = await add(dana, boats, { type: "illustrations" });
+  await updateTask(db, dana, dropped.id, { stage: "cancelled" });
   await log(marcus, boats, "call", 30, "Author decided to postpone this book indefinitely.", { clientSafe: true });
   await log(marcus, boats, "note", 29, "Refund of the unused balance is with accounts.");
 
@@ -1016,7 +1017,7 @@ export async function seedDemoTeam(db: Db, you: StaffDto, password: string) {
 
 /**
  * A full board on one book and a few cards on another: every stage, descriptions,
- * members and related deliverables. Separate, so that older demo data can be
+ * members and the client work they are part of. Separate, so that older demo data can be
  * given them. Returns false, having done nothing, if there are no demo books or
  * departments, or the cards are already there.
  */
@@ -1113,7 +1114,7 @@ type BoardCard = {
   /** Start and end, in days from today. */
   dates: [number | null, number | null];
   members?: Who[];
-  /** A word from the related deliverable's name. */
+  /** A word from the name of the client work it is part of. */
   about?: string;
   description?: string;
 };
@@ -1828,14 +1829,14 @@ export async function seedDemoCallPrep(db: Db, you: StaffDto) {
     if (prepared) return false;
     const { day, add } = tools(tx);
 
-    const types = (await listDeliverables(tx, almanac.id)).map((d) => d.type);
+    const types = (await listClientWork(tx, almanac.id)).map((d) => d.type);
     const first = [
       ["cover", 11, "A first cover concept for you to look at"],
       ["editorial_review", 14, "Our editorial review of your manuscript"],
     ] as const;
     for (const [type, due, clientNextStep] of first) {
       if (!types.includes(type)) {
-        await add(priya, almanac, { type, waitingOn: "team", dueDate: day(due), clientNextStep });
+        await add(priya, almanac, { type, dueDate: day(due), clientNextStep });
       }
     }
     const { details } = await getHandoff(tx, almanac.id);

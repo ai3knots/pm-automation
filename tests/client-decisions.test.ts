@@ -1,16 +1,18 @@
 // Step 3.3: what the client decided, recorded by staff.
 import { describe, expect, it } from "vitest";
 
+import { addClientWork } from "../scripts/client-work";
 import type { Db } from "../src/db/client";
 import { dateIn } from "../src/lib/dates";
 import type { StaffDto } from "../src/lib/domain";
-import { createDeliverable, getDeliverable, updateDeliverable } from "../src/server/deliverables";
+import { getClientWork } from "../src/server/client-tasks";
 import { updateProject } from "../src/server/projects";
-import { reviewDeliverable } from "../src/server/reviews";
+import { reviewClientWork } from "../src/server/reviews";
 import { getProjectStatus } from "../src/server/status";
 import { businessTimeZone } from "../src/server/time-zone";
 import { listTimeline } from "../src/server/timeline";
 import { createVersion, listVersions } from "../src/server/versions";
+import { updateTask } from "../src/server/tasks";
 import { addProject, addStaff, sendToClient, setupTestDb } from "./helpers";
 
 const rolledBack = setupTestDb();
@@ -20,14 +22,13 @@ const today = () => dateIn(businessTimeZone(), new Date());
 async function withClient(db: Db) {
   const made = await addProject(db);
   const project = await updateProject(db, made.pm, made.project.id, { pmId: made.pm.id });
-  const item = await createDeliverable(db, made.pm, project.id, {
+  const item = await addClientWork(db, made.pm, project.id, {
     type: "cover",
-    waitingOn: "team",
   });
   await sendToClient(db, item.id, { dueDate: "2026-12-20", clientNextStep: "Reply by the 20th" });
   const am = await addStaff(db, "am");
   const act = (action: string, extra: object = {}, actor: StaffDto = am) =>
-    reviewDeliverable(db, actor, item.id, { action, version: 1, ...extra });
+    reviewClientWork(db, actor, item.id, { action, version: 1, ...extra });
   const history = async () => (await listVersions(db, item.id)).at(-1)!.events;
   return { pm: made.pm, am, project, item, act, history };
 }
@@ -88,44 +89,45 @@ describe("change requests", () => {
   it("cannot be recorded while we only wait for something and nothing was sent", () =>
     rolledBack(async (db) => {
       const { pm, project } = await addProject(db);
-      const waiting = await createDeliverable(db, pm, project.id, {
+      const waiting = await addClientWork(db, pm, project.id, {
         type: "cover",
-        waitingOn: "client",
+        stage: "waiting",
       });
       expect(waiting).toMatchObject({ status: "in_progress", waitingOn: "client" });
       await expect(
-        reviewDeliverable(db, pm, waiting.id, { action: "client_changes", version: 1, ...changes }),
+        reviewClientWork(db, pm, waiting.id, { action: "client_changes", version: 1, ...changes }),
       ).rejects.toThrow(/only while it is with them/);
     }));
 });
 
-describe("status and waiting on", () => {
+describe("moving the card by hand", () => {
   it.each([
     ["while with the client", null],
     ["once approved", "client_approve"],
-  ])("cannot be edited by hand %s", (_, decision) =>
+  ])("is not possible %s", (_, decision) =>
     rolledBack(async (db) => {
       const { pm, item, act } = await withClient(db);
       if (decision) await act(decision, byEmail);
-      for (const edit of [{ status: "in_progress" }, { waitingOn: "team" }]) {
-        await expect(updateDeliverable(db, pm, item.id, edit)).rejects.toThrow(
-          /follows the client's decision/,
-        );
+      for (const stage of ["todo", "in_progress", "review", "on_hold"]) {
+        if (stage === "on_hold" && !decision) continue;
+        await expect(updateTask(db, pm, item.id, { stage })).rejects.toMatchObject({ status: 409 });
       }
       await expect(
-        updateDeliverable(db, pm, item.id, { internalNextStep: "Still editable" }),
+        updateTask(db, pm, item.id, { description: "Still editable" }),
       ).resolves.toBeTruthy();
     }));
 
-  it("keeps the status after a change request until there is a new version", () =>
+  it("cannot go back to review after a change request until there is a new version", () =>
     rolledBack(async (db) => {
       const { pm, item, act } = await withClient(db);
       await act("client_changes", changes);
-      await expect(updateDeliverable(db, pm, item.id, { status: "in_progress" })).rejects.toThrow(
-        /start a new version/,
+      await expect(updateTask(db, pm, item.id, { stage: "review" })).rejects.toThrow(
+        /Start a new version/,
       );
-      // Who has the next move can still change, such as waiting for the client's photos.
-      await expect(updateDeliverable(db, pm, item.id, { waitingOn: "client" })).resolves.toBeTruthy();
+      // It can still wait on them, such as for photos they promised.
+      await expect(
+        updateTask(db, pm, item.id, { stage: "waiting", clientNextStep: "Send your photo" }),
+      ).resolves.toBeTruthy();
     }));
 });
 
@@ -133,7 +135,7 @@ describe("withdrawing a decision", () => {
   it("restores what was there, keeps the mistake, and lets it be recorded again", () =>
     rolledBack(async (db) => {
       const { pm, item, act, history } = await withClient(db);
-      const before = await getDeliverable(db, item.id);
+      const before = await getClientWork(db, item.id);
       await act("client_approve", byEmail);
       expect(await act("client_withdraw", { comment: "Wrong project" }, pm)).toMatchObject({
         status: "with_client",

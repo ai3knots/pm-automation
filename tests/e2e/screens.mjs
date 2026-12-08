@@ -80,8 +80,8 @@ try {
 
   const projects = await list("/projects");
   const book = projects.find((p) => p.bookTitle === "End To End Book") ?? projects[0];
-  const deliverables = await list(`/projects/${book.id}/deliverables`);
-  const cover = deliverables.find((d) => d.type === "cover" && d.version > 1) ?? deliverables[0];
+  const clientWork = await list(`/projects/${book.id}/client-work`);
+  const cover = clientWork.find((d) => d.type === "cover" && d.version > 1) ?? clientWork[0];
 
   const signedIn = [
     ["my-work", "/my-work"],
@@ -112,15 +112,16 @@ try {
     return response.json();
   }
   const long = "Unbroken".repeat(20);
-  const add = (extra) => post(`/projects/${book.id}/deliverables`, { type: "cover", waitingOn: "team", ...extra });
-  const toReview = await add({ name: long, internalNextStep: long, clientNextStep: long });
-  await post(`/deliverables/${toReview.id}/review`, { action: "submit", version: 1 });
-  const withClient = await add({ name: "With the client" });
+  const add = (extra) =>
+    post(`/projects/${book.id}/tasks`, { clientType: "cover", estimatedHours: 1, priority: "medium", ...extra });
+  const toReview = await add({ title: long, description: long, clientNextStep: long });
+  await post(`/tasks/${toReview.id}/review`, { action: "submit", version: 1 });
+  const withClient = await add({ title: "With the client" });
   for (const action of ["submit", "approve", "send"]) {
     const checks = Object.fromEntries(
       ["instructionsFollowed", "fitsGenre", "spellingCorrect", "authorAndTitleAccurate", "frontAndBackConsistent", "professionallyPublishable"].map((k) => [k, true]),
     );
-    await post(`/deliverables/${withClient.id}/review`, { action, version: 1, ...(action === "approve" ? { checks } : {}) });
+    await post(`/tasks/${withClient.id}/review`, { action, version: 1, ...(action === "approve" ? { checks } : {}) });
   }
   // A book in trouble: the hold banner, a long concern and a cleared promise.
   await post(`/projects/${book.id}/health`, { rating: "yellow", reason: long });

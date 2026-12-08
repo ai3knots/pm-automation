@@ -8,7 +8,7 @@ import { NextSteps } from "@/components/next-steps";
 import { ProjectStateBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { WaitingOn } from "@/components/waiting-on";
-import { deliverableTitle, STAGE_LABELS, type WorkProjectDto } from "@/lib/domain";
+import { workTitle, STAGE_LABELS, type WorkProjectDto } from "@/lib/domain";
 
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -48,7 +48,7 @@ function Project({ item, today }: { item: WorkProjectDto; today: string }) {
               href={`/projects/${project.id}/tasks/${bottleneck.id}`}
               className="font-semibold text-primary hover:underline"
             >
-              {deliverableTitle(bottleneck)}
+              {workTitle(bottleneck)}
             </Link>
             {otherBlockers > 0 && (
               <span className="block text-xs text-muted-foreground">+{otherBlockers} more</span>

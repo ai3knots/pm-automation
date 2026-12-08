@@ -11,7 +11,7 @@ import { HealthBadge, ProjectStateBadge } from "@/components/status";
 import { WaitingOn } from "@/components/waiting-on";
 import { api } from "@/lib/api";
 import type { BoardProjectDto } from "@/lib/board";
-import { deliverableTitle, PROJECT_STAGES, type ProjectStage, STAGE_LABELS } from "@/lib/domain";
+import { workTitle, PROJECT_STAGES, type ProjectStage, STAGE_LABELS } from "@/lib/domain";
 
 import { BoardSkeleton } from "./board-skeleton";
 import { type Column, Kanban } from "./kanban";
@@ -42,10 +42,10 @@ function Card({ card }: { card: BoardProjectDto }) {
       {bottleneck ? (
         <div className="flex flex-col gap-1.5 border-t pt-2">
           <Link
-            href={`/projects/${project.id}/deliverables/${bottleneck.id}`}
+            href={`/projects/${project.id}/tasks/${bottleneck.id}`}
             className="font-semibold wrap-anywhere text-primary hover:underline"
           >
-            {deliverableTitle(bottleneck)}
+            {workTitle(bottleneck)}
           </Link>
           <WaitingOn item={bottleneck} />
           {bottleneck.dueDate && <DueDate date={bottleneck.dueDate} overdue={bottleneck.overdue} />}

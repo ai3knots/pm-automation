@@ -1,13 +1,14 @@
 // Step 3.4: revision rounds, allowances, requested changes, complimentary work.
 import { describe, expect, it } from "vitest";
 
+import { addClientWork } from "../scripts/client-work";
 import type { Db } from "../src/db/client";
-import { COVER_CHECKS, type StaffDto } from "../src/lib/domain";
-import { createDeliverable, getDeliverable, updateDeliverable } from "../src/server/deliverables";
+import { type ClientWorkType, COVER_CHECKS, type StaffDto } from "../src/lib/domain";
+import { getClientWork } from "../src/server/client-tasks";
 import { getMyWork } from "../src/server/my-work";
 import { addPlan, updatePlan } from "../src/server/plans";
 import { updateProject } from "../src/server/projects";
-import { reviewDeliverable } from "../src/server/reviews";
+import { reviewClientWork } from "../src/server/reviews";
 import {
   addRevisionItem,
   approveComplimentary,
@@ -19,6 +20,7 @@ import { allowanceFor } from "../src/server/round-state";
 import { getProjectStatus } from "../src/server/status";
 import { listTimeline } from "../src/server/timeline";
 import { createVersion } from "../src/server/versions";
+import { updateTask } from "../src/server/tasks";
 import { addProject, addStaff, sendToClient, setupTestDb } from "./helpers";
 
 const rolledBack = setupTestDb();
@@ -26,7 +28,7 @@ const rolledBack = setupTestDb();
 const checks = Object.fromEntries(COVER_CHECKS.map((c) => [c.key, true]));
 
 /** A project with a PM and an AM, a number of rounds typed in, and one cover. */
-async function setUp(db: Db, rounds: number | null = 1, type = "cover") {
+async function setUp(db: Db, rounds: number | null = 1, type: ClientWorkType = "cover") {
   const made = await addProject(db);
   const am = await addStaff(db, "am");
   const project = await updateProject(db, made.pm, made.project.id, {
@@ -34,14 +36,14 @@ async function setUp(db: Db, rounds: number | null = 1, type = "cover") {
     amId: am.id,
     ...(rounds === null ? {} : { revisionRounds: rounds }),
   });
-  const item = await createDeliverable(db, made.pm, project.id, { type, waitingOn: "team" });
+  const item = await addClientWork(db, made.pm, project.id, { type });
   const act = async (values: object, actor: StaffDto = made.pm) => {
-    const { version } = await getDeliverable(db, item.id);
-    return reviewDeliverable(db, actor, item.id, { version, ...values });
+    const { version } = await getClientWork(db, item.id);
+    return reviewClientWork(db, actor, item.id, { version, ...values });
   };
   /** The client asks for changes, then the team starts and sends the next version. */
   const askForChanges = async (comment = "Change it") => {
-    if ((await getDeliverable(db, item.id)).status !== "with_client") await sendToClient(db, item.id);
+    if ((await getClientWork(db, item.id)).status !== "with_client") await sendToClient(db, item.id);
     await act({ action: "client_changes", channel: "email", comment });
     await createVersion(db, made.pm, item.id, {});
   };
@@ -130,19 +132,20 @@ describe("which allowance applies", () => {
     expect(allowanceFor(plans, byHand, chosen)).toMatchObject(expected);
   });
 
-  it("lets a deliverable point to a purchase on its own project only", () =>
+  it("lets work point to a purchase on its own project only", () =>
     rolledBack(async (db) => {
       const { pm, project, item } = await setUp(db);
       const elsewhere = await addProject(db);
       const other = await addPlan(db, elsewhere.pm, elsewhere.project.id, {
         planCode: "publishing_global",
       });
-      await expect(updateDeliverable(db, pm, item.id, { planId: other.id })).rejects.toThrow(
+      await expect(updateTask(db, pm, item.id, { planId: other.id })).rejects.toThrow(
         /not a current purchase/,
       );
       const bought = await addPlan(db, pm, project.id, { planCode: "marketing_starter" });
       await updatePlan(db, pm, bought.id, { revisionRounds: 4 });
-      expect(await updateDeliverable(db, pm, item.id, { planId: bought.id })).toMatchObject({
+      await updateTask(db, pm, item.id, { planId: bought.id });
+      expect(await getClientWork(db, item.id)).toMatchObject({
         rounds: { allowed: 4, source: bought.name },
       });
       expect(JSON.stringify(await listTimeline(db, project.id))).toContain(
@@ -224,8 +227,10 @@ describe("editorial revision path", () => {
   it("is chosen only on an editorial review the client has received", () =>
     rolledBack(async (db) => {
       const { pm, project, item, revisions } = await setUp(db, 1, "editorial_review");
-      const choose = (revisionPath: string, id = item.id) =>
-        updateDeliverable(db, pm, id, { revisionPath });
+      const choose = async (revisionPath: string, id = item.id) => {
+        await updateTask(db, pm, id, { revisionPath });
+        return getClientWork(db, id);
+      };
       await expect(choose("team_assisted")).rejects.toThrow(/after receiving/);
       await sendToClient(db, item.id);
       expect((await revisions()).canChoosePath).toBe(true);
@@ -233,7 +238,7 @@ describe("editorial revision path", () => {
       expect(JSON.stringify(await listTimeline(db, project.id))).toContain(
         "Revision path changed from none to Team-assisted revisions",
       );
-      const cover = await createDeliverable(db, pm, project.id, { type: "cover", waitingOn: "team" });
+      const cover = await addClientWork(db, pm, project.id, { type: "cover" });
       await expect(choose("author", cover.id)).rejects.toThrow(/Only an editorial review/);
     }));
 });

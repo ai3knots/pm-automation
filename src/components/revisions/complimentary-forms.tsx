@@ -52,17 +52,17 @@ function NoteForm({
 }
 
 export function ApproveComplimentaryForm({
-  deliverableId,
+  taskId,
   roundEventId,
   onDone,
 }: {
-  deliverableId: string;
+  taskId: string;
   roundEventId?: string;
   onDone: () => void;
 }) {
   return (
     <NoteForm
-      path={`/deliverables/${deliverableId}/complimentary`}
+      path={`/tasks/${taskId}/complimentary`}
       extra={{ roundEventId }}
       label="What is being given at no charge, and why"
       submit="Approve as complimentary"

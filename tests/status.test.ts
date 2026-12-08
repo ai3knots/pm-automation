@@ -2,12 +2,13 @@
 // from docs/step-1-record.md.
 import { describe, expect, it } from "vitest";
 
+import { addClientWork, type NewClientWork } from "../scripts/client-work";
 import type { Db } from "../src/db/client";
 import type { StaffDto } from "../src/lib/domain";
-import { createDeliverable, updateDeliverable } from "../src/server/deliverables";
 import { getProjectStatus } from "../src/server/status";
 import { listTimeline, logInteraction } from "../src/server/timeline";
 import { isOverdue } from "../src/server/urgency";
+import { updateTask } from "../src/server/tasks";
 import { addProject, sendToClient, setupTestDb } from "./helpers";
 
 const rolledBack = setupTestDb();
@@ -15,10 +16,8 @@ const rolledBack = setupTestDb();
 /** The date the samples are written for. */
 const NOW = new Date("2026-12-02T12:00:00Z");
 
-const cover = { type: "cover", waitingOn: "team" };
-
-const add = (db: Db, pm: StaffDto, projectId: string, values: object) =>
-  createDeliverable(db, pm, projectId, { ...cover, ...values });
+const add = (db: Db, pm: StaffDto, projectId: string, values: Partial<NewClientWork>) =>
+  addClientWork(db, pm, projectId, { type: "cover", ...values });
 
 const log = (db: Db, pm: StaffDto, projectId: string, values: object) =>
   logInteraction(db, pm, projectId, { kind: "note", summary: "Note", ...values });
@@ -30,7 +29,7 @@ describe("the three sample questions", () => {
   it('A, on track: "When will I see my cover?"', () =>
     rolledBack(async (db) => {
       const { pm, project } = await addProject(db, "The Salt Road");
-      await add(db, pm, project.id, { status: "in_progress", dueDate: "2026-12-08" });
+      await add(db, pm, project.id, { stage: "in_progress", dueDate: "2026-12-08" });
       const { deliverables } = await getProjectStatus(db, project.id, NOW);
       expect(deliverables).toMatchObject([{ type: "cover", dueDate: "2026-12-08", overdue: false }]);
     }));
@@ -51,7 +50,7 @@ describe("the three sample questions", () => {
       const { pm, project } = await addProject(db, "Northbound");
       await add(db, pm, project.id, {
         type: "editorial_review",
-        status: "in_progress",
+        stage: "in_progress",
         dueDate: "2026-11-20",
         clientNextStep: "PM confirms a new date",
       });
@@ -87,15 +86,15 @@ describe("overdue", () => {
   });
 });
 
-describe("deliverables", () => {
+describe("due dates", () => {
   it("keeps the old due date on the timeline", () =>
     rolledBack(async (db) => {
       const { pm, project } = await addProject(db);
       const { id } = await add(db, pm, project.id, { dueDate: "2026-11-20" });
-      await updateDeliverable(db, pm, id, { dueDate: "2026-12-15" });
+      await updateTask(db, pm, id, { dueDate: "2026-12-15" });
       const change = (await listTimeline(db, project.id)).find((e) => /changed/.test(e.summary));
       expect(change).toMatchObject({
-        summary: "Cover v1: Due date changed from 20 Nov 2026 to 15 Dec 2026",
+        summary: 'Task "Cover": End date changed from 20 Nov 2026 to 15 Dec 2026',
         clientSafe: false,
       });
     }));
@@ -104,18 +103,10 @@ describe("deliverables", () => {
     rolledBack(async (db) => {
       const { pm, project } = await addProject(db);
       const { id } = await add(db, pm, project.id, { dueDate: "2026-11-20" });
-      expect(await updateDeliverable(db, pm, id, { dueDate: "" })).toMatchObject({ dueDate: null });
+      expect(await updateTask(db, pm, id, { dueDate: "" })).toMatchObject({ dueDate: null });
       const count = (await listTimeline(db, project.id)).length;
-      await updateDeliverable(db, pm, id, { dueDate: null, waitingOn: "team" });
+      await updateTask(db, pm, id, { dueDate: null });
       expect(await listTimeline(db, project.id)).toHaveLength(count);
-    }));
-
-  it("requires saying who has the next move", () =>
-    rolledBack(async (db) => {
-      const { pm, project } = await addProject(db);
-      await expect(createDeliverable(db, pm, project.id, { type: "cover" })).rejects.toThrow(
-        /waiting on/,
-      );
     }));
 });
 

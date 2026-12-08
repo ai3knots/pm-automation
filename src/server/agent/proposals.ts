@@ -268,7 +268,7 @@ async function apply(db: Db, actor: StaffDto, projectId: string, payload: Propos
       return;
     case "revision_feedback": {
       // A card for the team. Whether it is a revision round is decided when
-      // someone records the client's answer on the deliverable.
+      // someone records the client's answer on the client work.
       const [owner] = await db
         .select({ id: staffUsers.id })
         .from(tasks)

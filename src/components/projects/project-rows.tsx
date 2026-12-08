@@ -5,7 +5,7 @@ import { HealthBadge, ProjectStateBadge } from "@/components/status";
 import { Badge } from "@/components/ui/badge";
 import { WaitingOn } from "@/components/waiting-on";
 import type { BoardProjectDto } from "@/lib/board";
-import { deliverableTitle, STAGE_LABELS } from "@/lib/domain";
+import { workTitle, STAGE_LABELS } from "@/lib/domain";
 
 import { ProjectMark } from "./project-mark";
 
@@ -66,7 +66,7 @@ export function ProjectRows({ projects }: { projects: BoardProjectDto[] }) {
                   href={`/projects/${project.id}/tasks/${bottleneck.id}`}
                   className="font-semibold wrap-anywhere text-primary hover:underline"
                 >
-                  {deliverableTitle(bottleneck)}
+                  {workTitle(bottleneck)}
                 </Link>
                 <WaitingOn item={bottleneck} />
               </div>

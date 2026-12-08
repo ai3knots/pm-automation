@@ -1,23 +1,23 @@
 import { and, eq } from "drizzle-orm";
 
 import type { Db } from "../db/client";
-import { deliverableVersions, versionEvents } from "../db/schema";
-import type { DeliverableStatus } from "../lib/domain";
+import { taskVersions, versionEvents } from "../db/schema";
+import type { ClientStatus } from "../lib/domain";
 
-/** Whether the client has ever had any version of a deliverable. */
+/** Whether the client has ever had any version of this work. */
 export async function hasReachedClient(
   db: Db,
-  deliverable: { id: string; status: DeliverableStatus },
+  work: { id: string; status: ClientStatus },
 ) {
-  // The statuses cover deliverables that were with the client before review existed.
-  if (["with_client", "changes_requested", "approved"].includes(deliverable.status)) return true;
+  // The statuses cover work that was with the client before review existed.
+  if (["with_client", "changes_requested", "approved"].includes(work.status)) return true;
   const sent = await db
     .select({ id: versionEvents.id })
     .from(versionEvents)
-    .innerJoin(deliverableVersions, eq(versionEvents.versionId, deliverableVersions.id))
+    .innerJoin(taskVersions, eq(versionEvents.versionId, taskVersions.id))
     .where(
       and(
-        eq(deliverableVersions.deliverableId, deliverable.id),
+        eq(taskVersions.taskId, work.id),
         eq(versionEvents.kind, "sent_to_client"),
       ),
     )

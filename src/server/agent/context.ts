@@ -23,8 +23,8 @@ import { callbackSlots } from "../../lib/call-slots";
 import { PLAN_CATALOG, type PlanCode } from "../../lib/catalog";
 import { dateIn } from "../../lib/dates";
 import {
-  DELIVERABLE_STATUS_LABELS,
-  deliverableTitle,
+  CLIENT_STATUS_LABELS,
+  workTitle,
   spokenTitle,
   STAGE_LABELS,
   STATE_LABELS,
@@ -37,7 +37,7 @@ import {
   PUBLISHING_PLATFORM_LABELS,
 } from "../../lib/intake";
 import { screenText } from "../../lib/screen";
-import { clientSafe, listDeliverables } from "../deliverables";
+import { clientSafe, listClientWork } from "../client-tasks";
 import { healthSummaries, pitchBlocks } from "../health";
 import { listPlans } from "../plans";
 import { getProject } from "../projects";
@@ -94,20 +94,20 @@ export async function buildAgentContext(
   const screenedList = (where: string, lines: string[]) =>
     lines.flatMap((line) => screened(where, line) ?? []);
 
-  const found = await listDeliverables(db, project.id, { now });
+  const found = await listClientWork(db, project.id, { now });
   const items = found.map((full) => {
     const d = clientSafe(full);
-    const plain = deliverableTitle({ ...d, name: null });
+    const plain = workTitle({ ...d, name: null });
     const name = screened(`Name of ${plain}`, d.name);
     // Work on hold has no date we can promise, or say has been missed.
     const paused = d.status === "on_hold";
     const view: Item = {
       title: spokenTitle({ ...d, name }),
-      status: DELIVERABLE_STATUS_LABELS[d.status],
+      status: CLIENT_STATUS_LABELS[d.status],
       nextMove: d.waitingOn,
       dueDate: paused ? null : d.dueDate,
       overdue: !paused && d.overdue,
-      clientNextStep: screened(`Client next step on ${deliverableTitle({ ...d, name })}`, d.clientNextStep),
+      clientNextStep: screened(`Client next step on ${workTitle({ ...d, name })}`, d.clientNextStep),
     };
     const { policy, allowed, used } = full.rounds;
     if (policy === "unlimited" || (policy === "limited" && allowed !== null)) {
@@ -116,7 +116,7 @@ export async function buildAgentContext(
     return { id: full.id, type: d.type, view };
   });
 
-  /** The date we still expect to meet for the first deliverable of a kind. */
+  /** The date we still expect to meet for the first work of a kind. */
   const eta = (type: "editorial_review" | "cover") =>
     items.find(
       ({ type: own, view }) =>

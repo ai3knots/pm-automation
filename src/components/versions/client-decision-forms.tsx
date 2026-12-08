@@ -10,13 +10,13 @@ import {
   DECISION_CHANNELS,
   DECISION_CHANNEL_LABELS,
   type RoundSummary,
-  type StaffDeliverableDto,
+  type ClientWorkDto,
 } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 
 import { useReview } from "./use-review";
 
-type FormProps = { deliverable: StaffDeliverableDto; onDone: () => void };
+type FormProps = { work: ClientWorkDto; onDone: () => void };
 
 /** Says where this request would land against the allowance, before it is recorded. */
 function NextRoundNotice({ rounds }: { rounds: RoundSummary }) {
@@ -69,7 +69,7 @@ function ChangePreview({ text }: { text: string }) {
 
 /** Staff record what the client said, since there is no client portal. */
 export function ClientDecisionForm({
-  deliverable,
+  work,
   decision,
   onDone,
 }: FormProps & { decision: "client_approve" | "client_changes" }) {
@@ -81,7 +81,7 @@ export function ClientDecisionForm({
     dueDate: "",
     clientNextStep: "",
   });
-  const save = useReview(deliverable, onDone);
+  const save = useReview(work, onDone);
   const field = (name: keyof typeof values) => ({
     value: values[name],
     onChange: (value: string) => {
@@ -107,7 +107,7 @@ export function ClientDecisionForm({
     >
       <FieldGroup>
         <SensitiveWarning />
-        {changes && <NextRoundNotice rounds={deliverable.rounds} />}
+        {changes && <NextRoundNotice rounds={work.rounds} />}
         <ToggleField
           label="How they told you"
           options={DECISION_CHANNELS.map((value) => ({
@@ -156,9 +156,9 @@ export function ClientDecisionForm({
   );
 }
 
-export function WithdrawForm({ deliverable, onDone }: FormProps) {
+export function WithdrawForm({ work, onDone }: FormProps) {
   const [comment, setComment] = useState("");
-  const save = useReview(deliverable, onDone);
+  const save = useReview(work, onDone);
   return (
     <form
       onSubmit={(event) => {

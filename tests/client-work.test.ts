@@ -2,13 +2,14 @@
 // without account duties get of it, and what June says about it, stay narrow.
 import { describe, expect, it } from "vitest";
 
+import { addClientWork } from "../scripts/client-work";
 import { buildAgentContext } from "../src/server/agent/context";
 import { getCardPage, getTaskBoard } from "../src/server/card-views";
 import { addComment } from "../src/server/comments";
-import { createDeliverable, getDeliverable } from "../src/server/deliverables";
+import { getClientWork } from "../src/server/client-tasks";
 import { getMyWork } from "../src/server/my-work";
 import { updateProject } from "../src/server/projects";
-import { reviewDeliverable } from "../src/server/reviews";
+import { reviewClientWork } from "../src/server/reviews";
 import { createTask, updateTask } from "../src/server/tasks";
 import { listVersions } from "../src/server/versions";
 import {
@@ -40,7 +41,7 @@ describe("a client-facing task", () => {
         told: { nextStep: "We are drawing it" },
       });
       expect(await listVersions(db, made.id)).toMatchObject([{ number: 1, current: true }]);
-      expect(await getDeliverable(db, made.id)).toMatchObject({
+      expect(await getClientWork(db, made.id)).toMatchObject({
         name: null,
         status: "not_started",
         waitingOn: "team",
@@ -84,9 +85,9 @@ describe("a client-facing task", () => {
         /internal approval/,
       );
       await expect(
-        reviewDeliverable(db, pm, cover.id, { action: "send", version: 1 }),
+        reviewClientWork(db, pm, cover.id, { action: "send", version: 1 }),
       ).rejects.toMatchObject({ status: 409 });
-      expect((await getDeliverable(db, cover.id)).status).toBe("internal_review");
+      expect((await getClientWork(db, cover.id)).status).toBe("internal_review");
     }));
 
   it("is worked by its owner and members, who get nothing the client is told", () =>
@@ -163,20 +164,19 @@ describe("a client-facing task", () => {
   it("stops asking for something once it is here", () =>
     rolledBack(async (db) => {
       const { pm, project } = await addManagedProject(db);
-      const cover = await createDeliverable(db, pm, project.id, {
+      const cover = await addClientWork(db, pm, project.id, {
         type: "cover",
-        waitingOn: "team",
         dueDate: "2031-01-01",
       });
       await updateTask(db, pm, cover.id, { stage: "waiting", clientNextStep: "Send your photo" });
-      expect(await getDeliverable(db, cover.id)).toMatchObject({
+      expect(await getClientWork(db, cover.id)).toMatchObject({
         status: "in_progress",
         waitingOn: "client",
         clientNextStep: "Send your photo",
         dueDate: "2031-01-01",
       });
       await updateTask(db, pm, cover.id, { stage: "in_progress" });
-      expect(await getDeliverable(db, cover.id)).toMatchObject({
+      expect(await getClientWork(db, cover.id)).toMatchObject({
         waitingOn: "team",
         clientNextStep: null,
       });
@@ -185,9 +185,8 @@ describe("a client-facing task", () => {
   it("can have internal cards as parts of it, and no card as part of an internal one", () =>
     rolledBack(async (db) => {
       const { pm, project } = await addProject(db);
-      const cover = await createDeliverable(db, pm, project.id, {
+      const cover = await addClientWork(db, pm, project.id, {
         type: "cover",
-        waitingOn: "team",
       });
       const card = { estimatedHours: 1, priority: "medium" };
       const part = await createTask(db, pm, project.id, {
@@ -205,24 +204,23 @@ describe("a client-facing task", () => {
     rolledBack(async (db) => {
       const { pm, project } = await addManagedProject(db);
       const add = () =>
-        createDeliverable(db, pm, project.id, { type: "formatting", waitingOn: "team" });
+        addClientWork(db, pm, project.id, { type: "formatting" });
       const open = await add();
       const done = await add();
       await sendToClient(db, done.id);
       await approveByClient(db, done.id);
       const next = await addStaff(db, "pm");
       await updateProject(db, pm, project.id, { pmId: next.id });
-      expect((await getDeliverable(db, open.id)).ownerId).toBe(next.id);
-      expect((await getDeliverable(db, done.id)).ownerId).toBe(pm.id);
+      expect((await getClientWork(db, open.id)).ownerId).toBe(next.id);
+      expect((await getClientWork(db, done.id)).ownerId).toBe(pm.id);
     }));
 
   it("gives June no date while it is on hold", () =>
     rolledBack(async (db) => {
       const { pm, project } = await addProject(db);
-      await createDeliverable(db, pm, project.id, {
+      await addClientWork(db, pm, project.id, {
         type: "cover",
-        status: "on_hold",
-        waitingOn: "nobody",
+        stage: "on_hold",
         dueDate: "2026-01-05",
       });
       const { context } = await buildAgentContext(db, project.id);

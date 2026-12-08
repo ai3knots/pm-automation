@@ -136,14 +136,14 @@ Success is `{"result": …}`; a refusal is `{"error": "…"}` with 400 (bad or s
 | `mph_propose_correction` | `propose_correction` | `target` `client`\|`project`, `field`, `value` ≤200 | `{waitingForApproval}` | Suggestion, including the client's target date. A later one on the same call for the same field replaces it, as does a later health rating or brief answer |
 | `mph_propose_checkpoint` | `propose_checkpoint` | `rating` `green`\|`yellow`\|`red`, `reason` ≤500 | `{waitingForApproval}` | Suggestion |
 | `mph_propose_client_update` | `propose_client_update` | `summary` ≤1000 | `{waitingForApproval}` | Suggestion |
-| `mph_capture_revision_feedback` | `capture_revision_feedback` | `work` ≤250, `feedback` ≤2000 | `{waitingForApproval}` | Suggestion; approving makes a card, no round is counted |
+| `mph_capture_revision_feedback` | `capture_revision_feedback` | `work` ≤250, `feedback` ≤2000 | `{waitingForApproval}` | Suggestion; approving makes an internal card, part of the client work named, and no round is counted |
 | `mph_log_discovery` | `log_discovery` | `kind` `answer`\|`interest`, `topic`, `text` ≤500 | `{logged}` | Discovery note |
 | `mph_flag_do_not_call` | `flag_do_not_call` | `{}` | `{doNotCall}` | Switches on Do not call, card for the PM |
 | `mph_log_voicemail` | `log_voicemail` | `{}` | `{logged}` | Retry card, then a person; closes the session |
 
 Each question from `mph_get_missing_questions` is `{briefType, brief, field, question, answer, options?, required}`. Answers are sent as text: option labels, `;` between several, digits for numbers.
 
-The safe view is `AgentContext` in `src/lib/agent.ts`, built field by field by `src/server/agent/context.ts`: today and time zone; client name and preferred channel; title, genre, platforms and the client's target date; the PM and primary AM; stage and state; plan names with cleared inclusion lines; dates for the first deliverables; work in progress (revision rounds where a policy is recorded); what waits on the client; what they have told us; worries to raise; client-safe updates; cleared promises; two callback times; and `rules.needsPerson`. When `needsPerson` is true only today, client name, title, team, callback times and rules are sent.
+The safe view is `AgentContext` in `src/lib/agent.ts`, built field by field by `src/server/agent/context.ts`: today and time zone; client name and preferred channel; title, genre, platforms and the client's target date; the PM and primary AM; stage and state; plan names with cleared inclusion lines; dates for the editorial review and the cover; client work in progress (revision rounds where a policy is recorded); what waits on the client; what they have told us; worries to raise; client-safe updates; cleared promises; two callback times; and `rules.needsPerson`. When `needsPerson` is true only today, client name, title, team, callback times and rules are sent. Client work is sent under the key `deliverables`, the name the agents’ instructions use. It is read only from client-facing tasks: never internal ones, and never a task’s description, comments or files.
 
 The code: [tools.ts](tools.ts) (what ElevenLabs is told), `src/server/agent/tools.ts` (what the CRM accepts), `src/server/agent/dispatch.ts` (who may call what).
 
