@@ -741,7 +741,7 @@ async function build(db: Db, you: StaffDto, password: string) {
   await createVersion(db, you, morningsCover.id, { note: "Warmer palette, larger name.", fileUrl: file("mornings/cover-v2.pdf") });
   await tick(you, morningsCover, 1, 2);
   await changesRound(you, dana, morningsCover, ["Go back to the first lettering", "Try the cup without steam", "Subtitle on one line"], "meeting");
-  await createVersion(db, you, morningsCover.id, { note: "Third direction in progress.", dueDate: day(2), clientNextStep: "A revised cover", internalNextStep: "Account manager to decide whether round 2 is charged" });
+  await createVersion(db, you, morningsCover.id, { note: "Third direction in progress.", dueDate: day(2), clientNextStep: "A revised cover" });
   await tick(you, morningsCover, 2, 1);
 
   const interior = await add(you, mornings, { type: "formatting", name: "Interior", stage: "in_progress" });

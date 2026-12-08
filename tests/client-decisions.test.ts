@@ -37,7 +37,7 @@ const byEmail = { channel: "email" };
 const changes = { ...byEmail, comment: "Bigger title" };
 
 describe("client approval", () => {
-  it("records who said so, how and when, and closes the deliverable", () =>
+  it("records who said so, how and when, and closes the work", () =>
     rolledBack(async (db) => {
       const { am, project, act, history } = await withClient(db);
       const saidAt = "2026-11-30T09:30:00+00:00";
@@ -172,7 +172,7 @@ describe("visibility", () => {
       const { project, act } = await withClient(db);
       await act("client_approve", { ...byEmail, comment: "PRIVATE-WORDS" });
       const status = await getProjectStatus(db, project.id);
-      expect(status.deliverables).toMatchObject([{ status: "approved" }]);
+      expect(status.clientWork).toMatchObject([{ status: "approved" }]);
       expect(JSON.stringify(status)).not.toContain("PRIVATE");
     }));
 });

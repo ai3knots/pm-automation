@@ -1,5 +1,5 @@
 // Task cards: who may add, change and move them, who is brought onto a project by
-// them, what the timeline keeps, and that no card ever changes a deliverable.
+// them, what the timeline keeps, and that no internal card ever changes client work.
 import { and, eq, isNull } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
@@ -207,13 +207,13 @@ describe("changing a card", () => {
       ).toHaveLength(before);
     }));
 
-  it("leaves the deliverable it is about exactly as it was", () =>
+  it("leaves the client work it is part of exactly as it was", () =>
     rolledBack(async (db) => {
       const { pm, project } = await team(db);
       const cover = await addClientWork(db, pm, project.id, { type: "cover" });
       await sendToClient(db, cover.id);
       const state = async () => ({
-        deliverable: await getClientWork(db, cover.id),
+        work: await getClientWork(db, cover.id),
         versions: await listVersions(db, cover.id),
       });
       const before = await state();
@@ -223,10 +223,10 @@ describe("changing a card", () => {
         await updateTask(db, pm, made.id, { stage });
       }
       expect(await state()).toEqual(before);
-      expect(before.deliverable.review).toBe("sent");
+      expect(before.work.review).toBe("sent");
     }));
 
-  it("refuses a deliverable from another project", () =>
+  it("refuses client work from another project", () =>
     rolledBack(async (db) => {
       const { pm, project } = await team(db);
       const other = await addManagedProject(db, "Another");
@@ -240,7 +240,7 @@ describe("changing a card", () => {
 });
 
 describe("who ends up on a project", () => {
-  it("includes whoever is given a deliverable there", () =>
+  it("includes whoever is given client work there", () =>
     rolledBack(async (db) => {
       const { pm, project, ivy, jon } = await team(db);
       const cover = await addClientWork(db, pm, project.id, {

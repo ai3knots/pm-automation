@@ -67,7 +67,7 @@ export async function createVersion(db: Db, actor: StaffDto, taskId: string, inp
   const values = parse(versionCreate, input);
   return db.transaction(async (tx) => {
     const current = await lockClientWork(tx, taskId);
-    if (current.archivedAt) throw new AppError(409, "Restore this card before changing it");
+    if (current.stage === "cancelled") throw new AppError(409, "Restore this card before changing it");
 
     const number = current.version + 1;
     await tx.insert(taskVersions).values({
@@ -87,19 +87,12 @@ export async function createVersion(db: Db, actor: StaffDto, taskId: string, inp
       ...next,
       status: "in_progress",
       waitingOn: "team",
-      // The internal note is the task's description, so it stays unless a new one is given.
-      ...(values.internalNextStep && { internalNextStep: values.internalNextStep }),
     };
     const fields = Object.keys(after) as (keyof ClientWorkRow)[];
-    const changes = diff<ClientWorkRow>("deliverable", current.id, current, after, fields);
+    const changes = diff<ClientWorkRow>("task", current.id, current, after, fields);
     await tx
       .update(tasks)
-      .set({
-        ...next,
-        description: after.internalNextStep,
-        stage: "in_progress",
-        resumeStage: null,
-      })
+      .set({ ...next, stage: "in_progress", resumeStage: null })
       .where(eq(tasks.id, current.id));
     await recordChange(
       tx,
@@ -122,7 +115,7 @@ export async function updateVersion(db: Db, actor: StaffDto, versionId: string, 
       .for("update");
     if (!version) throw new AppError(404, "Version not found");
     const work = await lockClientWork(tx, version.taskId);
-    if (work.archivedAt) {
+    if (work.stage === "cancelled") {
       throw new AppError(409, "Restore this card before changing it");
     }
     const events = await tx

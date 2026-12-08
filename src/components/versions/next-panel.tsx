@@ -173,7 +173,7 @@ export function NextPanel({ work, project, version, canReview, stage, resumeStag
   const submit = useReview(work);
   const { review, status, version: number } = work;
   const back = resumeStage ?? "in_progress";
-  if (work.archived) return <Cancelled taskId={work.id} back={back} />;
+  if (work.cancelled) return <Cancelled taskId={work.id} back={back} />;
   if (status === "on_hold") return <OnHold taskId={work.id} back={back} />;
   if (stage === "waiting" && status !== "with_client") return <Asked work={work} />;
 

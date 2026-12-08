@@ -23,7 +23,7 @@ export default async function ProjectPage({ params }: PageProps<"/projects/[id]"
   const status = await orNotFound(getProjectStatus(db, id));
   const projectId = project.id;
   const [work, tasks, cardOptions, timeline, health] = await Promise.all([
-    listClientWork(db, projectId, { includeArchived: true }),
+    listClientWork(db, projectId, { includeCancelled: true }),
     listProjectTasks(db, staff, projectId),
     getCardOptions(db, staff, projectId),
     listTimeline(db, projectId),

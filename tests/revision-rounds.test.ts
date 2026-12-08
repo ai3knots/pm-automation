@@ -250,7 +250,7 @@ describe("project status", () => {
       await askForChanges("PRIVATE-CHANGE");
       await approveComplimentary(db, am, item.id, { note: "PRIVATE-NOTE" });
       const status = await getProjectStatus(db, project.id);
-      expect(status.deliverables[0]).not.toHaveProperty("rounds");
+      expect(status.clientWork[0]).not.toHaveProperty("rounds");
       expect(JSON.stringify(status)).not.toMatch(/PRIVATE|complimentary/i);
     }));
 });

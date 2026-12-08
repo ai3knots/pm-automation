@@ -123,10 +123,6 @@ export const END_REASON_LABELS: Record<AgentEndReason, string> = {
   stopped: "Stopped by staff",
   voicemail: "Left a voicemail",
 };
-export const CONTACT_LABELS: Record<Contact, string> = {
-  project_manager: "Project Manager",
-  account_manager: "Account Manager",
-};
 export const DISCOVERY_TOPIC_LABELS: Record<DiscoveryTopic, string> = {
   success: "What success looks like",
   series: "More books or a series",

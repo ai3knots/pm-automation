@@ -545,7 +545,7 @@ export async function updateTask(db: Db, actor: StaffDto, id: string, input: unk
     );
     const told = isClient
       ? diff(
-          "deliverable",
+          "task",
           current.id,
           {
             type: current.clientType,

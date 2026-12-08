@@ -103,7 +103,7 @@ export async function getProjectStatus(
   return {
     project: { ...statusProject(project), ...(plans.length > 0 ? manualCleared : {}) },
     plans,
-    deliverables: current.map(clientSafe),
+    clientWork: current.map(clientSafe),
     bottleneck: bottleneck ? clientSafe(bottleneck) : null,
     recentClientSafeEntries: recent,
     lastUpdatedAt: lastUpdatedAt.toISOString(),

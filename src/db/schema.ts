@@ -101,8 +101,6 @@ export type BeforeDecision = {
   waitingSince: string | null;
   dueDate: string | null;
   clientNextStep: string | null;
-  // Kept on decisions recorded before an internal note stayed with the task.
-  internalNextStep?: string | null;
 };
 
 export const bookCategory = pgEnum("book_category", BOOK_CATEGORIES);
@@ -134,7 +132,6 @@ export const proposalStatus = pgEnum("proposal_status", PROPOSAL_STATUSES);
 export type RecordChange = {
   entity:
     | "project"
-    | "deliverable"
     | "version"
     | "revision"
     | "task"

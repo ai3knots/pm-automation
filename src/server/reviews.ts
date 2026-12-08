@@ -62,7 +62,7 @@ export async function reviewClientWork(
   const values = parse(reviewAction, input);
   return db.transaction(async (tx) => {
     const current = await lockClientWork(tx, taskId);
-    if (current.archivedAt) throw new AppError(409, "It is cancelled. Restore it first");
+    if (current.stage === "cancelled") throw new AppError(409, "It is cancelled. Restore it first");
     if (current.status === "on_hold") throw new AppError(409, "Take it off hold first");
     if (values.version !== current.version) {
       throw new AppError(409, "This is no longer the current version. Reload and look again");
@@ -223,7 +223,7 @@ export async function reviewClientWork(
       ...next,
     };
     const fields = Object.keys(after) as (keyof ClientWorkRow)[];
-    const changes = diff<ClientWorkRow>("deliverable", current.id, current, after, fields);
+    const changes = diff<ClientWorkRow>("task", current.id, current, after, fields);
     if (stage) {
       await tx
         .update(tasks)

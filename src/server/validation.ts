@@ -166,7 +166,6 @@ export const versionCreate = z.strictObject({
   fileUrl,
   dueDate: optionalDate,
   clientNextStep: optionalText,
-  internalNextStep: optionalTextUpTo(2000),
 });
 export const versionUpdate = z.strictObject({ note: optionalTextUpTo(2000), fileUrl });
 

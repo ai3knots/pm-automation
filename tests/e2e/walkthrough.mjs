@@ -309,14 +309,14 @@ try {
     await form.getByLabel("Description (staff only)").fill("PRIVATE designer is behind");
   });
   await openProject(bookUrl);
-  await bottleneck.getByText("PRIVATE designer is behind").waitFor();
+  await bottleneck.getByText("We will send the concept").waitFor();
   const card = await bottleneck.innerText();
-  check("bottleneck shows owner, dates and both next steps",
+  check("bottleneck shows owner, dates and the client next step",
     /Cover v1/.test(card) && /Team: Nadia PM/.test(card) && /since \d+ \w{3} \d{4}/.test(card) &&
-    card.includes(shown(LATER)) && /We will send the concept/.test(card), card.replace(/\s+/g, " "));
+    card.includes(shown(LATER)) && /We will send the concept/.test(card) && !card.includes("PRIVATE"), card.replace(/\s+/g, " "));
   const walkId = page.url().split("/").pop();
   const walkStatus = await (await context.request.get(`${base}/api/projects/${walkId}/status`)).text();
-  check("internal next step is not in project status",
+  check("the description is not in project status",
     walkStatus.includes("We will send the concept") && !walkStatus.includes("PRIVATE"));
 
   await openProject(coverUrl);
@@ -1165,9 +1165,7 @@ try {
     });
     check(`approved work cannot be moved to ${stage} by the stage alone`, forced.status() === 409, forced.status());
   }
-  await openProject(`${base}/projects/${boardBook.id}/deliverables/${edit2.id}`);
-  check("an old link to a piece of work arrives at its card",
-    page.url().endsWith(`/tasks/${edit2.id}`), page.url());
+  await openProject(`${base}/projects/${boardBook.id}/tasks/${edit2.id}`);
   await panel.getByRole("button", { name: "Mark sent to client" }).waitFor();
 
   // ---- Voice agents: the walk-through plays the platform ----

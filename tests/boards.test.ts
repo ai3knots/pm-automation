@@ -8,8 +8,7 @@ import { eq } from "drizzle-orm";
 import { addClientWork } from "../scripts/client-work";
 import type { Db } from "../src/db/client";
 import { tasks } from "../src/db/schema";
-import type { BoardForm } from "../src/lib/board";
-import { clientMove, clientViewer } from "../src/lib/client-task";
+import { type ClientForm, clientMove, clientViewer } from "../src/lib/client-task";
 import { COVER_CHECKS, type StaffDto, type TaskDto } from "../src/lib/domain";
 import { TASK_STAGES, type TaskStage } from "../src/lib/task-board";
 import { listBoardProjects, listClientTasks } from "../src/server/boards";
@@ -107,7 +106,7 @@ async function setUp(db: Db, situation: string) {
   return { pm: made.pm, project, item, act, card, move };
 }
 
-const FORMS: Record<BoardForm, (db: Db, pm: StaffDto, card: TaskDto, act: Act) => Promise<unknown>> = {
+const FORMS: Record<Exclude<ClientForm, "ask_client">, (db: Db, pm: StaffDto, card: TaskDto, act: Act) => Promise<unknown>> = {
   return: (db, pm, card, act) => act("return", { comment: "Fix it" }),
   send: (db, pm, card, act) => act("send"),
   client_approve: (db, pm, card, act) => act("client_approve", { channel: "call" }),

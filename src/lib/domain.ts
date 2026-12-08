@@ -438,8 +438,7 @@ export type ClientSafeWorkDto = {
 /** For signed-in staff only. */
 export type ClientWorkDto = ClientSafeWorkDto & {
   ownerId: string | null;
-  internalNextStep: string | null;
-  archived: boolean;
+  cancelled: boolean;
   review: ReviewState | null;
   /** The purchase chosen to cover it. Null: worked out from the project. */
   planId: string | null;
@@ -621,7 +620,7 @@ export type CardWorkDto = {
   status: ClientStatus;
   dueDate: string | null;
   overdue: boolean;
-  archived: boolean;
+  cancelled: boolean;
 };
 
 export type TaskBoardDto = {
@@ -760,7 +759,7 @@ export type TimelineEntryDto = {
 /** The answer to "where is this book, and what happens next?" */
 export type ProjectStatusDto = {
   project: StatusProjectDto;
-  deliverables: ClientSafeWorkDto[];
+  clientWork: ClientSafeWorkDto[];
   /**
    * Current purchases. When there are any, they are the package, and the
    * hand-entered package fields on `project` are left empty.

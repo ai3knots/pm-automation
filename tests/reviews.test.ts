@@ -18,7 +18,7 @@ const rolledBack = setupTestDb();
 
 const allPassed = Object.fromEntries(COVER_CHECKS.map((c) => [c.key, true]));
 
-/** A project with a PM, and one deliverable on it. */
+/** A project with a PM, and one piece of client work on it. */
 async function setUp(db: Db, values: Partial<NewClientWork> = {}) {
   const made = await addProject(db);
   const project = await updateProject(db, made.pm, made.project.id, { pmId: made.pm.id });

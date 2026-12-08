@@ -1,7 +1,6 @@
 // A client-facing task: how its stage and review history read, and what moving it
 // means. Internal tasks follow task-board.ts alone. The server and the screens
 // use the same rules, so that no way of moving a card gets round a gate.
-import type { BoardForm } from "./board";
 import type { ClientStatus, ReviewKind, ReviewState, WaitingOn } from "./domain";
 import { isAdmin, managesAccounts, type StaffRole } from "./roles";
 import { TASK_STAGE_LABELS, type TaskStage } from "./task-board";
@@ -108,7 +107,14 @@ export function clientViewer(
   };
 }
 
-export type ClientForm = BoardForm | "ask_client";
+export type ClientForm =
+  | "return"
+  | "send"
+  | "client_approve"
+  | "client_changes"
+  | "new_version"
+  | "withdraw_decision"
+  | "ask_client";
 
 export type ClientMove =
   /** A stage change with nothing else to record. */

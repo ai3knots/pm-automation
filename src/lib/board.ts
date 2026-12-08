@@ -1,5 +1,4 @@
-// What the projects board carries, and the forms a move on a client-facing card
-// can open. The gates themselves are in client-task.ts.
+// What the projects board carries.
 import type { ProjectDto, ClientWorkDto } from "./domain";
 import type { ProjectHealthSummary } from "./health";
 
@@ -12,11 +11,3 @@ export type BoardProjectDto = {
   overdue: number;
   health: ProjectHealthSummary;
 };
-
-export type BoardForm =
-  | "return"
-  | "send"
-  | "client_approve"
-  | "client_changes"
-  | "new_version"
-  | "withdraw_decision";

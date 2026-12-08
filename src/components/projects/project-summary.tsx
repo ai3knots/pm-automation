@@ -4,7 +4,6 @@ import Link from "next/link";
 
 import { DueDate } from "@/components/due-date";
 import { Section } from "@/components/layout/section";
-import { NextSteps } from "@/components/next-steps";
 import { describePlatforms, describeTerm, Facts, Inclusions } from "@/components/plans/plan-facts";
 import { PurchaseStatusBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
@@ -13,7 +12,6 @@ import {
   type ClientSafeWorkDto,
   workTitle,
   describeRevisions,
-  type ClientWorkDto,
   type StatusProjectDto,
 } from "@/lib/domain";
 import type { PackagePlanDto } from "@/lib/intake-types";
@@ -21,12 +19,10 @@ import { cn } from "@/lib/utils";
 
 export function Bottleneck({
   bottleneck,
-  internalNextStep,
   others,
   className,
 }: {
   bottleneck: ClientSafeWorkDto | null;
-  internalNextStep: ClientWorkDto["internalNextStep"];
   others: number;
   className?: string;
 }) {
@@ -59,10 +55,7 @@ export function Bottleneck({
             items={[
               ["Waiting on", <WaitingOn key="w" item={bottleneck} />],
               ["Due", <DueDate key="d" date={bottleneck.dueDate} overdue={bottleneck.overdue} />],
-              [
-                "Next step",
-                <NextSteps key="n" client={bottleneck.clientNextStep} internal={internalNextStep} />,
-              ],
+              ["Client next step", bottleneck.clientNextStep ?? "Not set"],
             ]}
           />
           {others > 0 && (

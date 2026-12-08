@@ -223,7 +223,7 @@ describe("demo data", () => {
   );
 
   it(
-    "has a board with a card in every stage, some about deliverables",
+    "has a board with a card in every stage, some part of client work",
     () =>
       rolledBack(async (db) => {
         const owner = await seeded(db);
@@ -232,11 +232,11 @@ describe("demo data", () => {
         for (const stage of TASK_STAGES) expect(cards.map((c) => c.stage)).toContain(stage);
         expect(cards.some((c) => c.members.length > 0 && c.description)).toBe(true);
 
-        // A finished card about a deliverable the client has not approved.
+        // A finished card about work the client has not approved.
         const cover = cards.find((c) => c.title === "Prepare the print-ready cover file")!;
         expect(cover.stage).toBe("completed");
-        const deliverable = (await liveClientWork(db)).find((d) => d.id === cover.relatedTaskId)!;
-        expect(deliverable.review).not.toBe("client_approved");
+        const work = (await liveClientWork(db)).find((d) => d.id === cover.relatedTaskId)!;
+        expect(work.review).not.toBe("client_approved");
       }),
     slow,
   );

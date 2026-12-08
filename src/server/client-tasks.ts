@@ -50,13 +50,10 @@ export type ClientWorkRow = {
   waitingOn: WaitingOn;
   dueDate: string | null;
   clientNextStep: string | null;
-  /** The task's description. Staff only. */
-  internalNextStep: string | null;
   ownerId: string | null;
   planId: string | null;
   revisionPath: RevisionPath | null;
   waitingSince: string | null;
-  archivedAt: Date | null;
   stage: TaskStage;
   resumeStage: TaskStage | null;
   createdAt: Date;
@@ -80,12 +77,10 @@ export function asClientWork(
     waitingOn: whoseMove(shown),
     dueDate: task.dueDate,
     clientNextStep: task.clientNextStep,
-    internalNextStep: task.description,
     ownerId: task.assigneeId,
     planId: task.planId,
     revisionPath: task.revisionPath,
     waitingSince: task.waitingSince,
-    archivedAt: task.stage === "cancelled" ? task.updatedAt : null,
     stage: task.stage,
     resumeStage: task.resumeStage,
     createdAt: task.createdAt,
@@ -118,6 +113,7 @@ function toDto(
   rounds: Awaited<ReturnType<typeof roundSummaries>>,
 ): ClientWorkDto {
   const d = asClientWork(task, events.get(task.id));
+  const cancelled = d.stage === "cancelled";
   // Who has the next move: the client, or on the team side the task's owner.
   const ownerName = {
     client: names.clientName,
@@ -136,10 +132,9 @@ function toDto(
     waitingSince: d.waitingSince,
     dueDate: d.dueDate,
     clientNextStep: d.clientNextStep,
-    overdue: isOverdue(d, today),
+    overdue: !cancelled && isOverdue(d, today),
     ownerId: d.ownerId,
-    internalNextStep: d.internalNextStep,
-    archived: d.archivedAt !== null,
+    cancelled,
     review: reviewState(d.status, events.get(d.id)),
     planId: d.planId,
     revisionPath: d.revisionPath,
@@ -171,7 +166,7 @@ const todayAt = (now: Date) => dateIn(businessTimeZone(), now);
 export async function listClientWork(
   db: Db,
   projectIds: string | string[],
-  { now = new Date(), includeArchived = false } = {},
+  { now = new Date(), includeCancelled = false } = {},
 ) {
   const ids = [projectIds].flat().map(parseId);
   if (ids.length === 0) return [];
@@ -180,7 +175,7 @@ export async function listClientWork(
       and(
         inArray(tasks.projectId, ids),
         isClientWork,
-        includeArchived ? undefined : ne(tasks.stage, "cancelled"),
+        includeCancelled ? undefined : ne(tasks.stage, "cancelled"),
       ),
     )
     .orderBy(asc(tasks.clientType), asc(tasks.version), asc(tasks.createdAt));
@@ -210,7 +205,7 @@ export async function checkPlan(db: Db, projectId: string, planId: string) {
 /** Unapproved client work someone is waiting on, most urgent first. */
 export function blockers<T extends ClientWorkDto>(list: T[]) {
   return list
-    .filter((d) => !d.archived && d.status !== "approved" && d.waitingOn !== "nobody")
+    .filter((d) => !d.cancelled && d.status !== "approved" && d.waitingOn !== "nobody")
     .sort(compareUrgency);
 }
 
@@ -228,7 +223,6 @@ const FIELD_LABELS = {
   waitingSince: "Waiting since",
   dueDate: "Due date",
   clientNextStep: "Client next step",
-  internalNextStep: "Internal next step",
   planId: "Covered by purchase",
   revisionPath: "Revision path",
 } as const;
@@ -258,7 +252,6 @@ export async function describeChanges(db: Db, changes: RecordChange[]) {
       case "waitingSince":
         return formatDate(String(value));
       case "clientNextStep":
-      case "internalNextStep":
         return `"${value}"`;
       default:
         return String(value);

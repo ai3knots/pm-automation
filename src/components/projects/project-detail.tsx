@@ -89,7 +89,7 @@ export function ProjectDetail(props: {
   const health = useHealth(id, props.initialHealth);
   const { plans, bottleneck, recentClientSafeEntries, lastUpdatedAt, timeZone } = status.data;
   const project = record.data;
-  const waiting = status.data.deliverables.filter(
+  const waiting = status.data.clientWork.filter(
     (d) => d.status !== "approved" && d.waitingOn !== "nobody",
   ).length;
 
@@ -159,9 +159,6 @@ export function ProjectDetail(props: {
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:grid-rows-[auto_auto_1fr]">
         <Bottleneck
           bottleneck={bottleneck}
-          internalNextStep={
-            work.data.find((d) => d.id === bottleneck?.id)?.internalNextStep ?? null
-          }
           others={Math.max(waiting - 1, 0)}
           className="lg:col-start-1"
         />

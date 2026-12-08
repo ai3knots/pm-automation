@@ -64,7 +64,7 @@ export function addStaff(db: Db, as: StaffRole | keyof typeof SHORT, extra: obje
   });
 }
 
-/** Takes a deliverable's current version through internal review and marks it sent. */
+/** Takes client work's current version through internal review and marks it sent. */
 export async function sendToClient(db: Db, taskId: string, sent: object = {}) {
   const admin = await addStaff(db, "admin");
   const { version, type } = await getClientWork(db, taskId);
@@ -76,7 +76,7 @@ export async function sendToClient(db: Db, taskId: string, sent: object = {}) {
   return step({ action: "send", ...sent });
 }
 
-/** Records the client's approval of a deliverable that is with them. */
+/** Records the client's approval of client work that is with them. */
 export async function approveByClient(db: Db, taskId: string) {
   const staff = await addStaff(db, "am");
   const { version } = await getClientWork(db, taskId);

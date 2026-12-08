@@ -139,7 +139,7 @@ Three ElevenLabs agents can be set up and test-called from the dashboard: see [v
 
 - Colour says whose move it is: grey for nobody yet, blue for ours, amber for the client’s, green for finished. Red is only for problems. Use the badges in `src/components/status.tsx`.
 - Colour tokens are in `src/app/globals.css`; `tests/design-tokens.test.ts` checks their contrast.
-- Boards: what a drag may do is decided in `src/lib/board.ts`. A drop saves an allowed change, opens the same form as the button, or is refused. The server still decides.
+- Boards: what a drag on a card may do is decided in `src/lib/task-board.ts`, and for client work in `src/lib/client-task.ts`. A drop saves an allowed change, opens the same form as the button, or is refused. The server still decides.
 - A long form on a page uses `useDraft`, `useUnsavedWarning` and `SaveBar`. Links away from such a page use `GuardedLink`.
 - Text that people type is shown with `wrap-anywhere`, so a long unbroken string cannot widen a page.
 

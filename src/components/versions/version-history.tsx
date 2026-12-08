@@ -54,11 +54,11 @@ function ReviewEvent({ event, timeZone }: { event: ReviewEventDto; timeZone: str
 
 function Version({
   version,
-  archived,
+  cancelled,
   timeZone,
 }: {
   version: VersionDto;
-  archived: boolean;
+  cancelled: boolean;
   timeZone: string;
 }) {
   const last = latestStanding(version.events);
@@ -79,7 +79,7 @@ function Version({
             {outcome[2]}
           </ToneBadge>
         )}
-        {!archived && !version.fixed && (
+        {!cancelled && !version.fixed && (
           <span className="ml-auto">
             <FormDialog
               title={`Version ${version.number}`}
@@ -114,18 +114,18 @@ function Version({
 
 export function VersionHistory({
   versions,
-  archived,
+  cancelled,
   timeZone,
 }: {
   versions: VersionDto[];
-  archived: boolean;
+  cancelled: boolean;
   timeZone: string;
 }) {
   return (
     <Section title="Version history" description={`Staff only. Times are shown in ${timeZone}.`}>
       <ol className="flex flex-col gap-3">
         {versions.map((version) => (
-          <Version key={version.id} version={version} archived={archived} timeZone={timeZone} />
+          <Version key={version.id} version={version} cancelled={cancelled} timeZone={timeZone} />
         ))}
       </ol>
     </Section>

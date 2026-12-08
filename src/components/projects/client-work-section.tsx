@@ -7,7 +7,6 @@ import { DueDate } from "@/components/due-date";
 import { FormDialog } from "@/components/form-dialog";
 import { EmptyState } from "@/components/layout/empty-state";
 import { Section } from "@/components/layout/section";
-import { NextSteps } from "@/components/next-steps";
 import { ProblemBadge, TaskStageBadge } from "@/components/status";
 import { ClientBadges } from "@/components/tasks/client-badges";
 import { TaskForm } from "@/components/tasks/task-form";
@@ -24,7 +23,7 @@ function Fact({ term, children }: { term: string; children: React.ReactNode }) {
   return (
     <div className="flex min-w-0 flex-col items-start gap-0.5">
       <dt className="text-xs text-muted-foreground">{term}</dt>
-      <dd className="min-w-0">{children}</dd>
+      <dd className="min-w-0 wrap-anywhere">{children}</dd>
     </div>
   );
 }
@@ -52,9 +51,7 @@ function Row({ item, card }: { item: ClientWorkDto; card?: TaskDto }) {
         <Fact term="Due">
           <DueDate date={item.dueDate} overdue={item.overdue} />
         </Fact>
-        <Fact term="Next step">
-          <NextSteps client={item.clientNextStep} internal={item.internalNextStep} />
-        </Fact>
+        <Fact term="Client next step">{item.clientNextStep ?? "Not set"}</Fact>
       </dl>
     </li>
   );
@@ -75,8 +72,8 @@ export function ClientWorkSection({
   tasks: TaskDto[];
 }) {
   const cards = new Map(tasks.map((task) => [task.id, task]));
-  const current = items.filter((item) => !item.archived);
-  const cancelled = items.filter((item) => item.archived);
+  const current = items.filter((item) => !item.cancelled);
+  const cancelled = items.filter((item) => item.cancelled);
 
   return (
     <Section

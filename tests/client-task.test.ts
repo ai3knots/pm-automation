@@ -142,7 +142,7 @@ describe("the gates on a client-facing task", () => {
 describe("what a client-facing task reads as", () => {
   const sent = ["submitted", "approved", "sent_to_client"] as const;
 
-  it("keeps the words used for deliverables", () => {
+  it("reads the stage as the status a client would be told", () => {
     expect(clientStatus("todo")).toBe("not_started");
     expect(clientStatus("in_progress")).toBe("in_progress");
     expect(clientStatus("review", ["submitted"])).toBe("internal_review");

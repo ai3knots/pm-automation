@@ -42,7 +42,7 @@ describe("internal notes", () => {
       await createTask(db, pm, project.id, { title: "SECRET-TASK", estimatedHours: 1, priority: "medium" });
       const status = JSON.stringify(await getProjectStatus(db, project.id, NOW));
       expect(status).toContain("We will send the concept");
-      expect(status).not.toMatch(/SECRET|internalNextStep/);
+      expect(status).not.toContain("SECRET");
     }));
 });
 
@@ -98,15 +98,15 @@ describe("cancelling", () => {
       const { id } = await add(db, pm, project.id);
       await updateTask(db, pm, id, { stage: "cancelled" });
       expect(await getProjectStatus(db, project.id, NOW)).toMatchObject({
-        deliverables: [],
+        clientWork: [],
         bottleneck: null,
       });
-      expect(await listClientWork(db, project.id, { includeArchived: true })).toMatchObject([
-        { id, archived: true },
+      expect(await listClientWork(db, project.id, { includeCancelled: true })).toMatchObject([
+        { id, cancelled: true },
       ]);
       await expect(updateTask(db, pm, id, { stage: "completed" })).rejects.toThrow(/first/);
       await updateTask(db, pm, id, { stage: "todo" });
-      expect((await getProjectStatus(db, project.id, NOW)).deliverables).toHaveLength(1);
+      expect((await getProjectStatus(db, project.id, NOW)).clientWork).toHaveLength(1);
       const summaries = (await listTimeline(db, project.id)).map((e) => e.summary);
       expect(summaries).toEqual(
         expect.arrayContaining([
@@ -237,7 +237,7 @@ describe("My work", () => {
       ]);
     }));
 
-  it("includes a project where I only own a deliverable, showing only my part", () =>
+  it("includes a project where I only own some client work, showing only my part", () =>
     rolledBack(async (db) => {
       const { pm, project } = await managedProject(db);
       const helper = await addStaff(db, "am");

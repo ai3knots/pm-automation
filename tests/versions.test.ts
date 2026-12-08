@@ -82,7 +82,6 @@ describe("version history", () => {
       await createVersion(db, pm, cover.id, {
         note: "PRIVATE-NOTE",
         fileUrl: "https://example.com/PRIVATE-LINK",
-        internalNextStep: "PRIVATE-STEP",
       });
       const status = JSON.stringify(await getProjectStatus(db, project.id));
       expect(status).toContain('"version":2');

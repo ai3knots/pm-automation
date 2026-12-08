@@ -1,4 +1,4 @@
-// Deliverables, the timeline and project status, including the three samples
+// Client work, the timeline and project status, including the three samples
 // from docs/step-1-record.md.
 import { describe, expect, it } from "vitest";
 
@@ -30,8 +30,8 @@ describe("the three sample questions", () => {
     rolledBack(async (db) => {
       const { pm, project } = await addProject(db, "The Salt Road");
       await add(db, pm, project.id, { stage: "in_progress", dueDate: "2026-12-08" });
-      const { deliverables } = await getProjectStatus(db, project.id, NOW);
-      expect(deliverables).toMatchObject([{ type: "cover", dueDate: "2026-12-08", overdue: false }]);
+      const { clientWork } = await getProjectStatus(db, project.id, NOW);
+      expect(clientWork).toMatchObject([{ type: "cover", dueDate: "2026-12-08", overdue: false }]);
     }));
 
   it('B, waiting on the client: "Why has nothing happened lately?"', () =>
@@ -39,8 +39,8 @@ describe("the three sample questions", () => {
       const { pm, project } = await addProject(db, "Quiet Orchard");
       const cover = await add(db, pm, project.id, { version: 2 });
       await sendToClient(db, cover.id, { dueDate: "2026-11-25" });
-      const { deliverables } = await getProjectStatus(db, project.id, NOW);
-      expect(deliverables).toMatchObject([
+      const { clientWork } = await getProjectStatus(db, project.id, NOW);
+      expect(clientWork).toMatchObject([
         { version: 2, status: "with_client", waitingOn: "client", overdue: true },
       ]);
     }));
@@ -65,7 +65,7 @@ describe("the three sample questions", () => {
         clientSafe: true,
       });
       const status = await getProjectStatus(db, project.id, NOW);
-      expect(status.deliverables).toMatchObject([
+      expect(status.clientWork).toMatchObject([
         { overdue: true, clientNextStep: "PM confirms a new date" },
       ]);
       expect(await clientSafe(db, project.id)).toEqual([

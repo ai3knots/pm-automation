@@ -20,7 +20,7 @@ const empty: MyWorkDto = {
 };
 
 describe("what needs this person now", () => {
-  it("shows a deliverable once, with every reason it is asking", () => {
+  it("shows a piece of client work once, with every reason it is asking", () => {
     const list = needsYou({
       ...empty,
       attention: [

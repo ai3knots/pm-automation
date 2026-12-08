@@ -316,7 +316,7 @@ export function CardView({
                   <span className="font-semibold wrap-anywhere">{partOf.title}</span>
                 )}
                 <ClientStatusBadge status={partOf.status} />
-                {partOf.archived && <Badge variant="outline">Cancelled</Badge>}
+                {partOf.cancelled && <Badge variant="outline">Cancelled</Badge>}
                 {partOf.dueDate && (
                   <span className="inline-flex items-center gap-1.5 text-sm">
                     Due <DueDate date={partOf.dueDate} overdue={partOf.overdue} />

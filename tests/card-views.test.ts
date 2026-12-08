@@ -117,7 +117,7 @@ describe("a card’s page", () => {
       const { pm, worker, made } = await loaded(db);
       await updateTask(db, pm, made.id, { stage: "completed" });
       const page = await getCardPage(db, worker, made.id);
-      expect(page.partOf).toMatchObject({ status: "not_started", archived: false });
+      expect(page.partOf).toMatchObject({ status: "not_started", cancelled: false });
       expect(page.activity.map((a) => a.summary)).toEqual([
         'Task "Set the type": Stage changed from To Do to Completed',
         "Worker joined the project",

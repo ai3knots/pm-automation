@@ -4,7 +4,6 @@ import Link from "next/link";
 import { DueDate } from "@/components/due-date";
 import { EmptyState } from "@/components/layout/empty-state";
 import { Section } from "@/components/layout/section";
-import { NextSteps } from "@/components/next-steps";
 import { ProjectStateBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { WaitingOn } from "@/components/waiting-on";
@@ -64,8 +63,8 @@ function Project({ item, today }: { item: WorkProjectDto; today: string }) {
               dueToday={bottleneck.dueDate === today}
             />
           </Fact>
-          <Fact label="Next step">
-            <NextSteps client={bottleneck.clientNextStep} internal={bottleneck.internalNextStep} />
+          <Fact label="Client next step">
+            <span className="wrap-anywhere">{bottleneck.clientNextStep ?? "Not set"}</span>
           </Fact>
         </div>
       ) : (

@@ -39,7 +39,6 @@ export function NewVersionForm({
     fileUrl: "",
     dueDate: keep?.dueDate ?? "",
     clientNextStep: keep?.clientNextStep ?? "",
-    internalNextStep: "",
   });
   const save = useSave(
     () =>
@@ -68,18 +67,13 @@ export function NewVersionForm({
       <FieldGroup>
         <SensitiveWarning />
         <p className="text-sm text-muted-foreground">
-          Version {number} starts as in progress with the team. The current due date and next steps
+          Version {number} starts as in progress with the team. The current due date and client next step
           are replaced by what you enter here, and stay on the timeline.
         </p>
         <TextAreaField label="What is changing (staff only)" maxLength={2000} {...field("note")} />
         <TextField label="File link (optional)" type="url" placeholder="https://…" {...field("fileUrl")} />
         <TextField label="Due date (blank if not confirmed)" type="date" {...field("dueDate")} />
         <TextField label="Client next step (may be told to the client)" {...field("clientNextStep")} />
-        <TextAreaField
-          label="New description (staff only, blank keeps the current one)"
-          maxLength={2000}
-          {...field("internalNextStep")}
-        />
         <FormError error={save.error} />
         <SubmitButton pending={save.isPending}>Start version {number}</SubmitButton>
       </FieldGroup>

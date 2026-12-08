@@ -60,8 +60,8 @@ async function cardWork(
     title: workTitle(d),
     status: d.status,
     dueDate: d.dueDate,
-    overdue: d.archivedAt === null && isOverdue(d, today),
-    archived: d.archivedAt !== null,
+    overdue: d.stage !== "cancelled" && isOverdue(d, today),
+    cancelled: d.stage === "cancelled",
   }));
 }
 
