@@ -66,11 +66,11 @@ function AboutProject({ project }: { project: TaskProjectDto }) {
           </div>
         ))}
       </dl>
-      {project.deliverables.length > 0 && (
+      {project.clientWork.length > 0 && (
         <div className="flex flex-col gap-1">
-          <h3 className="font-heading font-semibold">Deliverables</h3>
+          <h3 className="font-heading font-semibold">Client work</h3>
           <ul className="max-w-3xl divide-y text-sm">
-            {project.deliverables.map((d) => (
+            {project.clientWork.map((d) => (
               <li key={d.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2">
                 <span className="wrap-anywhere">{d.title}</span>
                 <span className="flex flex-wrap items-center gap-3">
@@ -109,6 +109,7 @@ export function TaskBoardView({
   const params = useSearchParams();
   const filters = {
     mine: params.get("mine") ?? "",
+    show: params.get("show") ?? "",
     owner: params.get("owner") ?? "",
     department: params.get("department") ?? "",
     priority: params.get("priority") ?? "",
@@ -127,6 +128,7 @@ export function TaskBoardView({
   const shown = tasks.filter(
     (task) =>
       (!filters.mine || involved(task).includes(viewer.id)) &&
+      (!filters.show || (filters.show === "client") === (task.client !== null)) &&
       (!filters.owner || task.ownerId === filters.owner) &&
       (!filters.department || involved(task).some((person) => inDepartment.has(person))) &&
       (!filters.priority || task.priority === filters.priority),
@@ -161,7 +163,8 @@ export function TaskBoardView({
       <FormError error={error} />
       <h2 className="sr-only">Board</h2>
       <p className="text-sm text-muted-foreground">
-        Internal. Moving a card never changes a deliverable or counts as the client’s approval.
+        Cards marked Client are work the client hears about. They move only as review and the
+        client’s answers allow.
       </p>
       <div className="grid grid-cols-2 items-end gap-3 sm:flex sm:flex-wrap">
         <div className="col-span-2 pb-2 sm:w-fit">
@@ -169,6 +172,17 @@ export function TaskBoardView({
             label="Only my cards"
             checked={filters.mine === "1"}
             onChange={(checked) => setAddress({ mine: checked ? "1" : "" })}
+          />
+        </div>
+        <div className="col-span-2 sm:w-44">
+          <SelectField
+            label="Show"
+            noneLabel="All cards"
+            options={[
+              { value: "client", label: "Client work" },
+              { value: "internal", label: "Internal work" },
+            ]}
+            {...field("show")}
           />
         </div>
         <div className="sm:w-52">

@@ -17,10 +17,9 @@ import type { QueueItem } from "@/lib/queue";
 /** The page where this can be dealt with. */
 const placeOf = (item: QueueItem) => {
   if (item.kind === "proposals") return "/agent-inbox";
-  if (item.kind === "task") return `/projects/${item.projectId}/tasks/${item.id}`;
-  return item.kind === "deliverable"
-    ? `/projects/${item.projectId}/deliverables/${item.id}`
-    : `/projects/${item.projectId}`;
+  return item.kind === "concern"
+    ? `/projects/${item.projectId}`
+    : `/projects/${item.projectId}/tasks/${item.id}`;
 };
 
 const actionOf = (item: QueueItem) =>

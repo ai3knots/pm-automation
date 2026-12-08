@@ -26,7 +26,7 @@ type Item = { label: string; href: string; icon: LucideIcon; access: Access };
 
 const ITEMS: Item[] = [
   { label: "My work", href: "/my-work", icon: Inbox, access: "anyone" },
-  { label: "Deliverables", href: "/deliverables", icon: Layers, access: "accounts" },
+  { label: "Client work", href: "/client-work", icon: Layers, access: "accounts" },
   { label: "Projects", href: "/projects", icon: BookOpen, access: "accounts" },
   { label: "Leads", href: "/leads", icon: Users, access: "leads" },
   { label: "Agent inbox", href: "/agent-inbox", icon: Bot, access: "accounts" },

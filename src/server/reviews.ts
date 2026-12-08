@@ -11,7 +11,7 @@ import {
   tasks,
   versionEvents,
 } from "../db/schema";
-import { clientStatus, whoseMove } from "../lib/client-task";
+import { canReview, clientStatus, whoseMove } from "../lib/client-task";
 import { dateIn, formatDate } from "../lib/dates";
 import {
   COVER_CHECKS,
@@ -24,7 +24,6 @@ import {
   type ReviewQueueItem,
   type StaffDto,
 } from "../lib/domain";
-import { isAdmin, managesAccounts } from "../lib/roles";
 import type { TaskStage } from "../lib/task-board";
 import {
   asDeliverable,
@@ -41,10 +40,7 @@ import { diff, recordChange } from "./timeline";
 import { compareUrgency } from "./urgency";
 import { parse, reviewAction } from "./validation";
 
-/** Internal approval comes from the project's PM or an admin. */
-export function canReview(actor: Pick<StaffDto, "id" | "role">, pmId: string | null) {
-  return isAdmin(actor.role) || (actor.id === pmId && managesAccounts(actor.role));
-}
+export { canReview };
 
 /** A cover needs all six checks passed, or a written reason for going ahead anyway. */
 function coverVerdict(checks: CoverChecks | undefined, overrideReason: string | null | undefined) {
@@ -66,7 +62,7 @@ export async function reviewDeliverable(
   const values = parse(reviewAction, input);
   return db.transaction(async (tx) => {
     const current = await lockDeliverable(tx, deliverableId);
-    if (current.archivedAt) throw new AppError(409, "Restore this deliverable first");
+    if (current.archivedAt) throw new AppError(409, "It is cancelled. Restore it first");
     if (current.status === "on_hold") throw new AppError(409, "Take it off hold first");
     if (values.version !== current.version) {
       throw new AppError(409, "This is no longer the current version. Reload and look again");

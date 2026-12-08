@@ -45,7 +45,7 @@ function Project({ item, today }: { item: WorkProjectDto; today: string }) {
         <div className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2 lg:grid-cols-[1.2fr_1.2fr_0.9fr_1.4fr]">
           <Fact label="Current bottleneck">
             <Link
-              href={`/projects/${project.id}/deliverables/${bottleneck.id}`}
+              href={`/projects/${project.id}/tasks/${bottleneck.id}`}
               className="font-semibold text-primary hover:underline"
             >
               {deliverableTitle(bottleneck)}
@@ -69,7 +69,7 @@ function Project({ item, today }: { item: WorkProjectDto; today: string }) {
           </Fact>
         </div>
       ) : (
-        <p className="text-sm text-muted-foreground">No deliverable is waiting on anyone.</p>
+        <p className="text-sm text-muted-foreground">No client work is waiting on anyone.</p>
       )}
     </li>
   );

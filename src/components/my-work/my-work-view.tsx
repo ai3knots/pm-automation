@@ -100,7 +100,10 @@ export function MyWorkView({ initialWork }: { initialWork: MyWorkDto }) {
     initialData: initialWork,
   });
   const items = needsYou(data);
-  const queuedTasks = new Set(items.filter((i) => i.kind === "task").map((i) => i.id));
+  // Client work is queued as such, but is also one of my cards.
+  const queuedTasks = new Set(
+    items.filter((i) => i.kind === "task" || i.kind === "deliverable").map((i) => i.id),
+  );
 
   return (
     <div className="flex flex-col gap-6">

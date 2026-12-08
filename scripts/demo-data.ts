@@ -237,7 +237,7 @@ function tools(db: Db) {
       estimatedHours?: number;
       startDate?: string;
       memberIds?: string[];
-      deliverableId?: string;
+      relatedTaskId?: string;
     } = {},
   ) {
     const [priority, estimatedHours, start] = EVERYDAY[title] ?? ["medium", 1, null];
@@ -952,7 +952,8 @@ async function build(db: Db, you: StaffDto, password: string) {
   // ── Cancelled ─────────────────────────────────────────────────────────────
   const boats = await project(eleanor, "Paper Boats at Dusk", "Children’s picture book", dana, marcus);
   const boatsPlan = await buy(marcus, boats, "publishing_kickstarter", 699, 44);
-  await add(dana, boats, { type: "illustrations", waitingOn: "nobody" });
+  const dropped = await add(dana, boats, { type: "illustrations", waitingOn: "nobody" });
+  await setDeliverableArchived(db, dana, dropped.id, { archived: true });
   await log(marcus, boats, "call", 30, "Author decided to postpone this book indefinitely.", { clientSafe: true });
   await log(marcus, boats, "note", 29, "Refund of the unused balance is with accounts.");
 
@@ -1039,7 +1040,7 @@ export async function seedDemoTaskCards(db: Db) {
     if ((await listProjectTasks(tx, priya, banyan.id)).some((t) => t.title === first)) return false;
 
     const { day, task } = tools(tx);
-    const related = (await getCardOptions(tx, priya, banyan.id)).deliverables;
+    const related = (await getCardOptions(tx, priya, banyan.id)).clientTasks;
     const about = (word: string) =>
       related.find((d) => d.title.toLowerCase().includes(word))?.id;
 
@@ -1055,14 +1056,14 @@ export async function seedDemoTaskCards(db: Db) {
       description: "Two short paragraphs and a one-line biography. The author has the final say.",
       estimatedHours: 3,
       memberIds: [leo.id],
-      deliverableId: about("cover"),
+      relatedTaskId: about("cover"),
     });
     await task(priya, banyan, "Proofread the revised chapter openers", nora, day(0), "review", {
       priority: "urgent",
       estimatedHours: 2.5,
       startDate: day(-3),
       memberIds: [leo.id],
-      deliverableId: about("editorial"),
+      relatedTaskId: about("editorial"),
     });
     await task(marcus, banyan, "Confirm the author photo choice", marcus, day(-1), "waiting", {
       description: "Three photos were sent. Waiting to hear which one the author prefers.",
@@ -1076,7 +1077,7 @@ export async function seedDemoTaskCards(db: Db) {
       estimatedHours: 4,
       startDate: day(-8),
       memberIds: [felix.id],
-      deliverableId: about("cover"),
+      relatedTaskId: about("cover"),
     });
     await task(priya, banyan, "Mock up a gift box edition", felix, null, "on_hold", {
       description: "Paused until the author decides whether to order one.",
@@ -1279,7 +1280,7 @@ export async function seedDemoBoards(db: Db) {
     const { day, task } = tools(tx);
     const on = (offset: number | null) => (offset === null ? null : day(offset));
     for (const { project, cards } of books) {
-      const related = (await getCardOptions(tx, priya, project.id)).deliverables;
+      const related = (await getCardOptions(tx, priya, project.id)).clientTasks;
       for (const c of cards) {
         const [start, end] = c.dates;
         await task(priya, project, c.title, find(c.owner)!, on(end), c.stage, {
@@ -1287,7 +1288,7 @@ export async function seedDemoBoards(db: Db) {
           estimatedHours: c.hours,
           ...(start === null ? {} : { startDate: day(start) }),
           memberIds: (c.members ?? []).map((who) => find(who)!.id),
-          deliverableId: c.about
+          relatedTaskId: c.about
             ? related.find((d) => d.title.toLowerCase().includes(c.about!))?.id
             : undefined,
           description: c.description,
@@ -2019,10 +2020,10 @@ export async function seedDemoAgent(db: Db, you: StaffDto) {
         (t) => t.fromCall && t.title.endsWith(question),
       );
       if (asked && ivy?.isActive) {
-        const { deliverables } = await getCardOptions(tx, priya, harbor.id);
+        const { clientTasks } = await getCardOptions(tx, priya, harbor.id);
         await updateTask(tx, priya, asked.id, {
           addMemberIds: [ivy.id],
-          deliverableId: deliverables.find((d) => d.title.toLowerCase().includes("map"))?.id,
+          relatedTaskId: clientTasks.find((d) => d.title.toLowerCase().includes("map"))?.id,
         });
       }
     }

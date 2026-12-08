@@ -1,10 +1,11 @@
-// Task cards for staff work. Client-facing tasks are kept out of here and are
-// worked through deliverables.ts until the two screens become one.
+// Task cards: staff work, and client-facing cards, which are the client work
+// itself. A client-facing card moves only as client-task.ts allows, whoever asks.
 import { and, asc, eq, exists, inArray, isNull, ne, notInArray, or, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import type { Db } from "../db/client";
 import {
+  deliverableVersions,
   projectMembers,
   projects,
   type RecordChange,
@@ -12,10 +13,14 @@ import {
   taskMembers,
   tasks,
 } from "../db/schema";
+import { clientMove, clientStatus, clientViewer, resumeStageAfter, whoseMove } from "../lib/client-task";
 import { dateIn, formatDate } from "../lib/dates";
 import {
   type CardOptionsDto,
+  type ClientCardDto,
+  DELIVERABLE_TYPE_LABELS,
   deliverableTitle,
+  describeRounds,
   type PersonRef,
   type StaffDto,
   type TaskDto,
@@ -37,9 +42,19 @@ import {
   type TaskStage,
 } from "../lib/task-board";
 import { requireActiveStaff } from "./assignees";
-import { asDeliverable, isClientWork } from "./deliverables";
+import {
+  asDeliverable,
+  checkName,
+  checkPlan,
+  describeChanges,
+  isClientWork,
+  nameIn,
+} from "./deliverables";
 import { AppError } from "./errors";
 import { isProjectMember, joined, joinProject, requireProjectView } from "./project-access";
+import { currentVersionEvents, reviewState } from "./review-state";
+import { reviewDeliverable } from "./reviews";
+import { roundSummaries } from "./round-state";
 import { businessTimeZone } from "./time-zone";
 import { diff, recordChange } from "./timeline";
 import { compareUrgency, isOverdue } from "./urgency";
@@ -47,7 +62,6 @@ import { parse, parseId, taskCreate, taskUpdate } from "./validation";
 
 const owner = alias(staffUsers, "card_owner");
 const maker = alias(staffUsers, "card_maker");
-const internal = isNull(tasks.clientType);
 
 /** The owner or one of the members. */
 function isTheirs(db: Db, staffId: string) {
@@ -65,12 +79,11 @@ function isTheirs(db: Db, staffId: string) {
 /**
  * The cards someone may read: all of them for account management. Others see the
  * cards of their projects, apart from those a voice agent made, which may quote
- * the client, unless the card is theirs.
+ * the client, and client work, unless the card is theirs.
  */
 export function readableBy(db: Db, staff: StaffDto): SQL | undefined {
-  if (managesAccounts(staff.role)) return internal;
+  if (managesAccounts(staff.role)) return undefined;
   return and(
-    internal,
     exists(
       db
         .select({ id: projectMembers.staffId })
@@ -79,7 +92,7 @@ export function readableBy(db: Db, staff: StaffDto): SQL | undefined {
           and(eq(projectMembers.projectId, tasks.projectId), eq(projectMembers.staffId, staff.id)),
         ),
     ),
-    or(isNull(tasks.agentSessionId), isTheirs(db, staff.id)),
+    or(and(isNull(tasks.agentSessionId), isNull(tasks.clientType)), isTheirs(db, staff.id)),
   );
 }
 
@@ -99,10 +112,46 @@ async function membersOf(db: Db, taskIds: string[]) {
   return result;
 }
 
+type Row = typeof tasks.$inferSelect;
+
+/** Where each client-facing card among these stands. */
+async function clientCards(db: Db, rows: { task: Row; pmId: string | null }[], manages: boolean) {
+  const client = rows.filter((row) => row.task.clientType !== null);
+  const ids = client.map((row) => row.task.id);
+  const events = await currentVersionEvents(db, ids);
+  const used = manages && ids.length > 0 ? await roundSummaries(db, ids) : null;
+  return new Map<string, ClientCardDto>(
+    client.map(({ task, pmId }) => {
+      const found = events.get(task.id) ?? [];
+      const status = clientStatus(task.stage, found, task.resumeStage);
+      const review = reviewState(status, found);
+      const summary = used?.get(task.id);
+      return [
+        task.id,
+        {
+          type: task.clientType!,
+          version: task.version!,
+          review,
+          // The same test the review service applies to a submission.
+          canSubmit:
+            status !== "with_client" &&
+            status !== "approved" &&
+            review !== "awaiting_review" &&
+            found.every((kind) => kind === "submitted"),
+          resumeStage: task.resumeStage,
+          pmId,
+          overAllowance: summary && summary.over > 0 ? describeRounds(summary) : null,
+          told: manages ? { nextStep: task.clientNextStep, planId: task.planId } : null,
+        },
+      ];
+    }),
+  );
+}
+
 export async function selectTasks(
   db: Db,
   where: SQL | undefined,
-  now = new Date(),
+  { actor, now = new Date() }: { actor?: StaffDto; now?: Date } = {},
 ): Promise<TaskDto[]> {
   const rows = await db
     .select({
@@ -110,18 +159,20 @@ export async function selectTasks(
       bookTitle: projects.bookTitle,
       ownerName: owner.name,
       createdByName: maker.name,
+      pmId: projects.pmId,
     })
     .from(tasks)
     .innerJoin(projects, eq(tasks.projectId, projects.id))
     .innerJoin(owner, eq(tasks.assigneeId, owner.id))
     .leftJoin(maker, eq(tasks.createdById, maker.id))
-    .where(and(where, internal))
+    .where(where)
     .orderBy(asc(tasks.createdAt));
   const members = await membersOf(
     db,
     rows.map((row) => row.task.id),
   );
   const today = dateIn(businessTimeZone(), now);
+  const client = await clientCards(db, rows, actor !== undefined && managesAccounts(actor.role));
   return rows.map(({ task, bookTitle, ownerName, createdByName }) => ({
     id: task.id,
     projectId: task.projectId,
@@ -136,7 +187,8 @@ export async function selectTasks(
     ownerId: task.assigneeId,
     ownerName,
     members: members.get(task.id) ?? [],
-    deliverableId: task.relatedTaskId,
+    relatedTaskId: task.relatedTaskId,
+    client: client.get(task.id) ?? null,
     createdByName,
     fromCall: task.agentSessionId !== null,
     createdAt: task.createdAt.toISOString(),
@@ -152,7 +204,7 @@ export const compareCards = (a: TaskDto, b: TaskDto) =>
 
 export async function listProjectTasks(db: Db, actor: StaffDto, projectId: string) {
   const id = await requireProjectView(db, actor, projectId);
-  const found = await selectTasks(db, and(eq(tasks.projectId, id), readableBy(db, actor)));
+  const found = await selectTasks(db, and(eq(tasks.projectId, id), readableBy(db, actor)), { actor });
   return found.sort(compareCards);
 }
 
@@ -190,16 +242,17 @@ export async function readersOf(db: Db, card: typeof tasks.$inferSelect): Promis
       (s) =>
         managesAccounts(s.role) ||
         // The same rule as readableBy, asked about someone else.
-        (onProject.has(s.id) && (card.agentSessionId === null || onCard.has(s.id))),
+        (onProject.has(s.id) &&
+          ((card.agentSessionId === null && card.clientType === null) || onCard.has(s.id))),
     )
     .map(({ id, name }) => ({ id, name }));
 }
 
-const unfinished = and(notInArray(tasks.stage, [...CLOSED_STAGES]), internal);
+const unfinished = notInArray(tasks.stage, [...CLOSED_STAGES]);
 
 /** Unfinished cards this person owns or is a member of. */
 export async function listOpenTasksFor(db: Db, staffId: string, now = new Date()) {
-  return (await selectTasks(db, and(isTheirs(db, staffId), unfinished), now)).sort(compareCards);
+  return (await selectTasks(db, and(isTheirs(db, staffId), unfinished), { now })).sort(compareCards);
 }
 
 /** Unfinished cards by project, whoever they belong to. */
@@ -233,7 +286,8 @@ export async function getCardOptions(
     canCreate: canCreateCard(actor, await isProjectMember(db, id, actor.id)),
     owners: staff.filter((s) => everyone || (head && s.id === actor.id)).map(ref),
     members: staff.filter((s) => everyone || (head && s.reportsToId === actor.id)).map(ref),
-    deliverables: related.map((t) => ({ id: t.id, title: deliverableTitle(asDeliverable(t)) })),
+    clientTasks: related.map((t) => ({ id: t.id, title: deliverableTitle(asDeliverable(t)) })),
+    canAddClientWork: everyone,
   };
 }
 
@@ -243,21 +297,32 @@ function checkDates(startDate: string | null, dueDate: string | null) {
   }
 }
 
-async function checkDeliverable(db: Db, projectId: string, deliverableId: string | null) {
-  if (!deliverableId) return;
+async function checkRelated(db: Db, projectId: string, relatedTaskId: string | null) {
+  if (!relatedTaskId) return;
   const [found] = await db
     .select({ projectId: tasks.projectId })
     .from(tasks)
-    .where(and(eq(tasks.id, deliverableId), isClientWork));
+    .where(and(eq(tasks.id, relatedTaskId), isClientWork));
   if (found?.projectId !== projectId) {
-    throw new AppError(400, "That deliverable is not on this project");
+    throw new AppError(400, "That client work is not on this project");
   }
 }
+
+const NOT_CLIENT_WORK = "Only client work has a type, a next step for the client or a purchase";
+const NOT_A_PART = "Client work cannot be part of other client work";
 
 const NOT_YOURS_TO_ADD = "You can only add or remove people who report to you, on your own cards";
 
 export async function createTask(db: Db, actor: StaffDto, projectId: string, input: unknown) {
-  const { ownerId = actor.id, memberIds = [], deliverableId, ...values } = parse(taskCreate, input);
+  const {
+    ownerId = actor.id,
+    memberIds = [],
+    relatedTaskId,
+    clientType,
+    clientNextStep,
+    planId,
+    ...values
+  } = parse(taskCreate, input);
   return db.transaction(async (tx) => {
     const id = await requireProjectView(tx, actor, projectId);
     if (!canCreateCard(actor, await isProjectMember(tx, id, actor.id))) {
@@ -275,7 +340,17 @@ export async function createTask(db: Db, actor: StaffDto, projectId: string, inp
       names.push(person.name);
     }
     checkDates(values.startDate ?? null, values.dueDate ?? null);
-    await checkDeliverable(tx, id, deliverableId ?? null);
+    if (clientType) {
+      if (!managesAccounts(actor.role)) {
+        throw new AppError(403, "Only account management can add client work");
+      }
+      if (relatedTaskId) throw new AppError(400, NOT_A_PART);
+      checkName(clientType, nameIn(clientType, values.title));
+      if (planId) await checkPlan(tx, id, planId);
+    } else if (clientNextStep || planId) {
+      throw new AppError(400, NOT_CLIENT_WORK);
+    }
+    await checkRelated(tx, id, relatedTaskId ?? null);
 
     const [task] = await tx
       .insert(tasks)
@@ -284,9 +359,21 @@ export async function createTask(db: Db, actor: StaffDto, projectId: string, inp
         projectId: id,
         assigneeId: ownerId,
         createdById: actor.id,
-        relatedTaskId: deliverableId,
+        relatedTaskId,
+        ...(clientType && {
+          clientType,
+          clientNextStep,
+          planId,
+          version: 1,
+          waitingSince: dateIn(businessTimeZone(), new Date()),
+        }),
       })
       .returning();
+    if (clientType) {
+      await tx
+        .insert(deliverableVersions)
+        .values({ deliverableId: task.id, number: 1, createdById: actor.id });
+    }
     if (members.length > 0) {
       await tx.insert(taskMembers).values(members.map((staffId) => ({ taskId: task.id, staffId })));
     }
@@ -296,13 +383,13 @@ export async function createTask(db: Db, actor: StaffDto, projectId: string, inp
       tx,
       actor,
       id,
-      `Task added for ${cardOwner.name}: "${task.title}"${due}${along}`,
+      `${clientType ? "Client work" : "Task"} added for ${cardOwner.name}: "${task.title}"${due}${along}`,
       undefined,
       task.id,
     );
     const news = await joinProject(tx, id, [ownerId, ...members]);
     if (news.length > 0) await recordChange(tx, actor, id, joined(news), undefined, task.id);
-    const [dto] = await selectTasks(tx, eq(tasks.id, task.id));
+    const [dto] = await selectTasks(tx, eq(tasks.id, task.id), { actor });
     return dto;
   });
 }
@@ -315,7 +402,7 @@ const FIELD_LABELS = {
   estimatedHours: "Estimated hours",
   startDate: "Start date",
   dueDate: "End date",
-  deliverableId: "Related deliverable",
+  relatedTaskId: "Part of",
 } as const;
 type Field = keyof typeof FIELD_LABELS;
 /** What editing a card means, as opposed to moving it or changing who is on it. */
@@ -326,14 +413,27 @@ const DETAILS: string[] = [
   "estimatedHours",
   "startDate",
   "dueDate",
-  "deliverableId",
+  "relatedTaskId",
 ];
+/** On client work, what the client is told. Account management only. */
+const TOLD: string[] = ["title", "dueDate"];
+const ACCOUNTS_ONLY = "Only account management can change what the client is told";
+
+/** Why a move that needs a form cannot be made by changing the stage alone. */
+const NEEDS = {
+  return: "Return it with a note of what needs fixing",
+  send: "Record it with Send to client",
+  client_approve: "Record the client’s approval, with how and when they gave it",
+  client_changes: "Record what the client asked for",
+  new_version: "Start a new version instead",
+  withdraw_decision: "Withdraw the client’s decision, with the reason",
+} as const;
 
 async function describe(db: Db, changes: RecordChange[]) {
   const staff = await db.select({ id: staffUsers.id, name: staffUsers.name }).from(staffUsers);
   const people = new Map(staff.map((s) => [s.id, s.name]));
   const related = changes
-    .filter((c) => c.field === "deliverableId")
+    .filter((c) => c.field === "relatedTaskId")
     .flatMap((c) => [c.from, c.to])
     .filter((v): v is string => typeof v === "string");
   const found = related.length
@@ -351,7 +451,7 @@ async function describe(db: Db, changes: RecordChange[]) {
     if (field === "stage") return TASK_STAGE_LABELS[value as TaskStage];
     if (field === "priority") return TASK_PRIORITY_LABELS[value as TaskPriority];
     if (field === "startDate" || field === "dueDate") return formatDate(String(value));
-    if (field === "deliverableId") {
+    if (field === "relatedTaskId") {
       const match = found.find((d) => d.id === value);
       return match ? deliverableTitle(match) : "unknown";
     }
@@ -368,8 +468,45 @@ async function describe(db: Db, changes: RecordChange[]) {
     .join("; ");
 }
 
+/** What moving a client-facing card would do, decided from what is stored now. */
+async function plannedMove(
+  db: Db,
+  actor: StaffDto,
+  card: Row,
+  members: PersonRef[],
+  to: TaskStage,
+) {
+  const [{ pmId }] = await db
+    .select({ pmId: projects.pmId })
+    .from(projects)
+    .where(eq(projects.id, card.projectId));
+  const client = (await clientCards(db, [{ task: card, pmId }], false)).get(card.id)!;
+  return clientMove(
+    { stage: card.stage, ...client },
+    clientViewer(actor, { ownerId: card.assigneeId, members, client }),
+    to,
+  );
+}
+
+/** How long it has been someone's move, after a change of stage. */
+function waitingAfter(card: Row, to: TaskStage, today: string) {
+  // Cancelling leaves the date, so that restoring finds it again.
+  if (to === "cancelled") return card.waitingSince;
+  if (whoseMove(to) === "nobody") return null;
+  const same = card.stage === "cancelled" || whoseMove(card.stage) === whoseMove(to);
+  return same ? (card.waitingSince ?? today) : today;
+}
+
 export async function updateTask(db: Db, actor: StaffDto, id: string, input: unknown) {
-  const { ownerId, addMemberIds = [], removeMemberIds = [], ...values } = parse(taskUpdate, input);
+  const {
+    ownerId,
+    addMemberIds = [],
+    removeMemberIds = [],
+    clientType,
+    clientNextStep,
+    planId,
+    ...values
+  } = parse(taskUpdate, input);
   return db.transaction(async (tx) => {
     // Locked, so two people saving at once cannot record the wrong earlier value.
     const [current] = await tx
@@ -378,25 +515,52 @@ export async function updateTask(db: Db, actor: StaffDto, id: string, input: unk
       .where(and(eq(tasks.id, parseId(id)), readableBy(tx, actor)))
       .for("update");
     if (!current) throw new AppError(404, "Task not found");
-    // Named as the screens and the history name it.
-    const stored = { ...current, deliverableId: current.relatedTaskId };
     const members = (await membersOf(tx, [current.id])).get(current.id) ?? [];
     const card = { ownerId: current.assigneeId, members, stage: current.stage };
+
+    const isClient = current.clientType !== null;
+    if (!isClient && (clientType || clientNextStep || planId)) {
+      throw new AppError(400, NOT_CLIENT_WORK);
+    }
+    if (isClient && values.relatedTaskId) throw new AppError(400, NOT_A_PART);
+    const type = clientType ?? current.clientType;
+    // A name that only said the old type follows the new one.
+    if (
+      clientType &&
+      values.title === undefined &&
+      current.title === DELIVERABLE_TYPE_LABELS[current.clientType!]
+    ) {
+      values.title = DELIVERABLE_TYPE_LABELS[clientType];
+    }
 
     const next = { ...values, assigneeId: ownerId };
     const changes = diff<Record<Field, unknown>>(
       "task",
       current.id,
-      stored,
+      current,
       next,
       Object.keys(FIELD_LABELS) as Field[],
     );
+    const told = isClient
+      ? diff(
+          "deliverable",
+          current.id,
+          { type: current.clientType, clientNextStep: current.clientNextStep, planId: current.planId },
+          { type: clientType, clientNextStep, planId },
+          ["type", "clientNextStep", "planId"],
+        )
+      : [];
     const change = (field: string, from: string | null, to: string | null) =>
       changes.push({ entity: "task", entityId: current.id, field, from, to });
     if (values.description !== undefined && values.description !== current.description) {
       change("description", null, null);
     }
 
+    if (isClient && !managesAccounts(actor.role)) {
+      if (told.length > 0 || changes.some((c) => TOLD.includes(c.field))) {
+        throw new AppError(403, ACCOUNTS_ONLY);
+      }
+    }
     if (changes.some((c) => DETAILS.includes(c.field)) && !canEditCard(actor, card)) {
       throw new AppError(403, "Only account management, or a department head who owns it, can edit a card");
     }
@@ -407,9 +571,21 @@ export async function updateTask(db: Db, actor: StaffDto, id: string, input: unk
       }
       await requireActiveStaff(tx, newOwner);
     }
-    if (values.stage !== undefined && values.stage !== current.stage) {
-      const refusal = moveRefusal(actor, card, values.stage);
+    const to = values.stage !== undefined && values.stage !== current.stage ? values.stage : null;
+    let submits = false;
+    if (to && !isClient) {
+      const refusal = moveRefusal(actor, card, to);
       if (refusal) throw new AppError(403, refusal);
+    } else if (to) {
+      const move = await plannedMove(tx, actor, current, members, to);
+      if (move.kind === "refused") throw new AppError(409, move.reason);
+      if (move.kind === "form" && move.form !== "ask_client") {
+        throw new AppError(409, NEEDS[move.form]);
+      }
+      if (move.kind === "form" && !clientNextStep) {
+        throw new AppError(400, "Say what is needed from the client");
+      }
+      submits = move.kind === "submit";
     }
 
     const ownerAfter = newOwner ?? current.assigneeId;
@@ -426,8 +602,8 @@ export async function updateTask(db: Db, actor: StaffDto, id: string, input: unk
     if (newOwner && isMember(newOwner) && !removing.includes(newOwner)) removing.push(newOwner);
     if (adding.length > 0) change("membersAdded", null, adding.join(","));
     if (removing.length > 0) change("membersRemoved", removing.join(","), null);
-    if (changes.length === 0) {
-      const [dto] = await selectTasks(tx, eq(tasks.id, current.id));
+    if (changes.length === 0 && told.length === 0) {
+      const [dto] = await selectTasks(tx, eq(tasks.id, current.id), { actor });
       return dto;
     }
 
@@ -435,14 +611,53 @@ export async function updateTask(db: Db, actor: StaffDto, id: string, input: unk
       values.startDate === undefined ? current.startDate : values.startDate,
       values.dueDate === undefined ? current.dueDate : values.dueDate,
     );
-    const { deliverableId, ...columns } = next;
-    if (deliverableId !== undefined && deliverableId !== current.relatedTaskId) {
-      await checkDeliverable(tx, current.projectId, deliverableId);
+    if (next.relatedTaskId !== undefined && next.relatedTaskId !== current.relatedTaskId) {
+      await checkRelated(tx, current.projectId, next.relatedTaskId);
+    }
+    if (isClient) {
+      if (clientType && clientType !== current.clientType) {
+        const events = (await currentVersionEvents(tx, [current.id])).get(current.id);
+        if (events?.some((kind) => kind !== "submitted")) {
+          // Otherwise an approval given without the cover checks could become a cover.
+          throw new AppError(409, "The type cannot change once this version has a decision");
+        }
+      }
+      if (clientType || values.title !== undefined) {
+        checkName(type!, nameIn(type!, values.title ?? current.title));
+      }
+      if (planId && planId !== current.planId) await checkPlan(tx, current.projectId, planId);
     }
 
+    // Through the review itself, so that it is recorded like any other submission.
+    if (submits) {
+      await reviewDeliverable(tx, actor, current.id, {
+        action: "submit",
+        version: current.version,
+      });
+    }
+    // What we asked the client for is spent once the work is ours again.
+    const answered =
+      isClient &&
+      current.stage === "waiting" &&
+      (to === "todo" || to === "in_progress" || to === "review");
     await tx
       .update(tasks)
-      .set({ ...columns, relatedTaskId: deliverableId, updatedAt: new Date() })
+      .set({
+        ...next,
+        ...(isClient && {
+          clientType: clientType ?? undefined,
+          clientNextStep: clientNextStep === undefined && answered ? null : clientNextStep,
+          planId,
+          ...(type !== "editorial_review" && { revisionPath: null }),
+          // A submission has already moved it.
+          ...(to &&
+            !submits && {
+              resumeStage: resumeStageAfter(current.stage, to, current.resumeStage),
+              waitingSince: waitingAfter(current, to, dateIn(businessTimeZone(), new Date())),
+            }),
+        }),
+        updatedAt: new Date(),
+      })
       .where(eq(tasks.id, current.id));
     if (removing.length > 0) {
       await tx
@@ -452,19 +667,31 @@ export async function updateTask(db: Db, actor: StaffDto, id: string, input: unk
     if (adding.length > 0) {
       await tx.insert(taskMembers).values(adding.map((staffId) => ({ taskId: current.id, staffId })));
     }
-    await recordChange(
-      tx,
-      actor,
-      current.projectId,
-      `Task "${current.title}": ${await describe(tx, changes)}`,
-      changes,
-      current.id,
-    );
+    if (changes.length > 0) {
+      await recordChange(
+        tx,
+        actor,
+        current.projectId,
+        `Task "${current.title}": ${await describe(tx, changes)}`,
+        changes,
+        current.id,
+      );
+    }
+    // Kept off the card's own activity, which people working on it can read.
+    if (told.length > 0) {
+      await recordChange(
+        tx,
+        actor,
+        current.projectId,
+        `${deliverableTitle(asDeliverable(current))}: ${await describeChanges(tx, told)}`,
+        told,
+      );
+    }
     const news = await joinProject(tx, current.projectId, [...adding, ...(newOwner ? [newOwner] : [])]);
     if (news.length > 0) {
       await recordChange(tx, actor, current.projectId, joined(news), undefined, current.id);
     }
-    const [dto] = await selectTasks(tx, eq(tasks.id, current.id));
+    const [dto] = await selectTasks(tx, eq(tasks.id, current.id), { actor });
     return dto;
   });
 }

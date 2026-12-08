@@ -1,6 +1,7 @@
 // Task cards: their stages, and who may do what with one. The server decides with
 // these rules; the screens use the same ones, so as not to offer what it refuses.
-// A card is work for staff. Nothing done to it changes a deliverable.
+// A card is work for staff, or a piece of client work, whose moves follow the
+// stricter rules in client-task.ts.
 import { departmentsLedBy, managesAccounts, type StaffRole } from "./roles";
 
 export const TASK_STAGES = [
@@ -48,7 +49,7 @@ export function canCreateCard(viewer: Viewer, onProject: boolean) {
   return managesAccounts(viewer.role) || (isDepartmentHead(viewer.role) && onProject);
 }
 
-/** Name, description, estimate, priority, dates and the related deliverable. */
+/** Name, description, estimate, priority, dates and what it is part of. */
 export function canEditCard(viewer: Viewer, card: Pick<People, "ownerId">) {
   return (
     managesAccounts(viewer.role) || (isDepartmentHead(viewer.role) && card.ownerId === viewer.id)

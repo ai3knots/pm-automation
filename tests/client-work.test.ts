@@ -1,14 +1,16 @@
-// Client work is stored as client-facing tasks. The task screens do not reach it
-// yet, and what June says about it stays within what the stage allows.
-import { eq } from "drizzle-orm";
+// Client work is a client-facing task: one card, with stricter rules. What staff
+// without account duties get of it, and what June says about it, stay narrow.
 import { describe, expect, it } from "vitest";
 
-import { tasks } from "../src/db/schema";
 import { buildAgentContext } from "../src/server/agent/context";
 import { getCardPage, getTaskBoard } from "../src/server/card-views";
+import { addComment } from "../src/server/comments";
 import { createDeliverable, getDeliverable } from "../src/server/deliverables";
+import { getMyWork } from "../src/server/my-work";
 import { updateProject } from "../src/server/projects";
-import { createTask, listOpenTasksFor, updateTask } from "../src/server/tasks";
+import { reviewDeliverable } from "../src/server/reviews";
+import { createTask, updateTask } from "../src/server/tasks";
+import { listVersions } from "../src/server/versions";
 import {
   addManagedProject,
   addProject,
@@ -21,28 +23,162 @@ import {
 const rolledBack = setupTestDb();
 
 describe("a client-facing task", () => {
-  it("is stored as a task, and the task screens leave it alone for now", () =>
+  it("is added from the task form, with its first version", () =>
     rolledBack(async (db) => {
       const { pm, project } = await addProject(db);
+      const made = await createTask(db, pm, project.id, {
+        title: "Cover",
+        clientType: "cover",
+        clientNextStep: "We are drawing it",
+        priority: "medium",
+        estimatedHours: 1,
+      });
+      expect(made.client).toMatchObject({
+        type: "cover",
+        version: 1,
+        review: null,
+        told: { nextStep: "We are drawing it" },
+      });
+      expect(await listVersions(db, made.id)).toMatchObject([{ number: 1, current: true }]);
+      expect(await getDeliverable(db, made.id)).toMatchObject({
+        name: null,
+        status: "not_started",
+        waitingOn: "team",
+      });
+    }));
+
+  it("refuses what only client work has on an internal card, and the other way round", () =>
+    rolledBack(async (db) => {
+      const { pm, project } = await addProject(db);
+      const card = { title: "Sketches", estimatedHours: 1, priority: "medium" };
+      const internal = await createTask(db, pm, project.id, card);
+      for (const input of [{ clientType: "cover" }, { clientNextStep: "Soon" }]) {
+        await expect(updateTask(db, pm, internal.id, input)).rejects.toMatchObject({ status: 400 });
+      }
+      await expect(
+        createTask(db, pm, project.id, { ...card, title: "Other", clientType: "other" }),
+      ).rejects.toThrow(/name the client would recognise/);
+    }));
+
+  it("lets internal cards move freely while client work cannot skip its gates", () =>
+    rolledBack(async (db) => {
+      const { pm, project } = await addManagedProject(db);
+      const card = { estimatedHours: 1, priority: "medium" };
+      const internal = await createTask(db, pm, project.id, { ...card, title: "Sketches" });
+      const cover = await createTask(db, pm, project.id, {
+        ...card,
+        title: "Cover",
+        clientType: "cover",
+      });
+      for (const stage of ["completed", "waiting", "review", "todo"]) {
+        expect((await updateTask(db, pm, internal.id, { stage })).stage).toBe(stage);
+      }
+      await expect(updateTask(db, pm, cover.id, { stage: "completed" })).rejects.toMatchObject({
+        status: 409,
+      });
+      await expect(updateTask(db, pm, cover.id, { stage: "waiting" })).rejects.toThrow(
+        /needed from the client/,
+      );
+      await updateTask(db, pm, cover.id, { stage: "review" });
+      await expect(updateTask(db, pm, cover.id, { stage: "waiting" })).rejects.toThrow(
+        /internal approval/,
+      );
+      await expect(
+        reviewDeliverable(db, pm, cover.id, { action: "send", version: 1 }),
+      ).rejects.toMatchObject({ status: 409 });
+      expect((await getDeliverable(db, cover.id)).status).toBe("internal_review");
+    }));
+
+  it("is worked by its owner and members, who get nothing the client is told", () =>
+    rolledBack(async (db) => {
+      const { pm, project } = await addManagedProject(db);
+      const owner = await addStaff(db, "employee");
+      const bystander = await addStaff(db, "employee");
+      const card = { estimatedHours: 1, priority: "medium" };
+      // On the project through a card of their own, but not on the client work.
+      await createTask(db, pm, project.id, { ...card, title: "Index", ownerId: bystander.id });
+      const cover = await createTask(db, pm, project.id, {
+        ...card,
+        title: "Cover",
+        clientType: "cover",
+        clientNextStep: "PLANTED step",
+        description: "Use the blue",
+        ownerId: owner.id,
+        dueDate: "2031-01-01",
+      });
+
+      const board = await getTaskBoard(db, bystander, project.id);
+      expect(board.tasks.map((t) => t.title)).toEqual(["Index"]);
+      expect(board.project.clientWork).toMatchObject([{ title: "Cover v1", dueDate: "2031-01-01" }]);
+      expect(JSON.stringify(board)).not.toMatch(/PLANTED|Use the blue/);
+      await expect(getCardPage(db, bystander, cover.id)).rejects.toMatchObject({ status: 404 });
+      await expect(
+        updateTask(db, bystander, cover.id, { stage: "in_progress" }),
+      ).rejects.toMatchObject({ status: 404 });
+      await expect(
+        addComment(db, bystander, cover.id, { body: {} }),
+      ).rejects.toThrow();
+
+      const page = await getCardPage(db, owner, cover.id);
+      expect(page.task).toMatchObject({
+        description: "Use the blue",
+        client: { type: "cover", told: null, overAllowance: null },
+      });
+      expect(JSON.stringify(page)).not.toMatch(/PLANTED/);
+      expect(JSON.stringify(await getMyWork(db, owner))).not.toMatch(/PLANTED/);
+
+      await updateTask(db, owner, cover.id, { stage: "in_progress" });
+      expect((await updateTask(db, owner, cover.id, { stage: "review" })).client).toMatchObject({
+        review: "awaiting_review",
+        told: null,
+      });
+      for (const input of [{ title: "Jacket" }, { dueDate: "2031-02-01" }, { clientNextStep: "x" }]) {
+        await expect(updateTask(db, owner, cover.id, input)).rejects.toMatchObject({ status: 403 });
+      }
+      for (const stage of ["waiting", "completed", "cancelled", "in_progress"]) {
+        await expect(updateTask(db, owner, cover.id, { stage })).rejects.toMatchObject({
+          status: 409,
+        });
+      }
+    }));
+
+  it("keeps client details and decisions off the card’s activity", () =>
+    rolledBack(async (db) => {
+      const { pm, project } = await addManagedProject(db);
+      const owner = await addStaff(db, "employee");
+      const cover = await createTask(db, pm, project.id, {
+        title: "Cover",
+        clientType: "cover",
+        estimatedHours: 1,
+        priority: "medium",
+        ownerId: owner.id,
+      });
+      await updateTask(db, pm, cover.id, { clientNextStep: "PLANTED step" });
+      await sendToClient(db, cover.id);
+      await approveByClient(db, cover.id);
+      const page = await getCardPage(db, owner, cover.id);
+      expect(JSON.stringify(page)).not.toMatch(/PLANTED|Sent to the client|by email/);
+    }));
+
+  it("stops asking for something once it is here", () =>
+    rolledBack(async (db) => {
+      const { pm, project } = await addManagedProject(db);
       const cover = await createDeliverable(db, pm, project.id, {
         type: "cover",
         waitingOn: "team",
-        internalNextStep: "Chase the illustrator",
+        dueDate: "2031-01-01",
       });
-      const [stored] = await db.select().from(tasks).where(eq(tasks.id, cover.id));
-      expect(stored).toMatchObject({
-        title: "Cover",
-        description: "Chase the illustrator",
-        clientType: "cover",
-        stage: "todo",
-        version: 1,
+      await updateTask(db, pm, cover.id, { stage: "waiting", clientNextStep: "Send your photo" });
+      expect(await getDeliverable(db, cover.id)).toMatchObject({
+        status: "in_progress",
+        waitingOn: "client",
+        clientNextStep: "Send your photo",
+        dueDate: "2031-01-01",
       });
-
-      expect((await getTaskBoard(db, pm, project.id)).tasks).toEqual([]);
-      expect(await listOpenTasksFor(db, stored.assigneeId)).toEqual([]);
-      await expect(getCardPage(db, pm, cover.id)).rejects.toMatchObject({ status: 404 });
-      await expect(updateTask(db, pm, cover.id, { stage: "completed" })).rejects.toMatchObject({
-        status: 404,
+      await updateTask(db, pm, cover.id, { stage: "in_progress" });
+      expect(await getDeliverable(db, cover.id)).toMatchObject({
+        waitingOn: "team",
+        clientNextStep: null,
       });
     }));
 
@@ -57,11 +193,11 @@ describe("a client-facing task", () => {
       const part = await createTask(db, pm, project.id, {
         ...card,
         title: "Sketches",
-        deliverableId: cover.id,
+        relatedTaskId: cover.id,
       });
-      expect(part.deliverableId).toBe(cover.id);
+      expect(part.relatedTaskId).toBe(cover.id);
       await expect(
-        createTask(db, pm, project.id, { ...card, title: "Inks", deliverableId: part.id }),
+        createTask(db, pm, project.id, { ...card, title: "Inks", relatedTaskId: part.id }),
       ).rejects.toMatchObject({ status: 400 });
     }));
 

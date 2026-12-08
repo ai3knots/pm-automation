@@ -3,6 +3,7 @@
 // use the same rules, so that no way of moving a card gets round a gate.
 import type { BoardForm } from "./board";
 import type { DeliverableStatus, ReviewKind, ReviewState, WaitingOn } from "./domain";
+import { isAdmin, managesAccounts, type StaffRole } from "./roles";
 import { TASK_STAGE_LABELS, type TaskStage } from "./task-board";
 
 export const isClientDecision = (kind: ReviewKind) =>
@@ -89,6 +90,23 @@ export type ClientViewer = {
   /** The task's owner or one of its members. */
   works: boolean;
 };
+
+/** Internal approval comes from the project's PM or an admin. */
+export function canReview(viewer: { id: string; role: StaffRole }, pmId: string | null) {
+  return isAdmin(viewer.role) || (viewer.id === pmId && managesAccounts(viewer.role));
+}
+
+/** What this person is to one client-facing task. */
+export function clientViewer(
+  viewer: { id: string; role: StaffRole },
+  card: { ownerId: string; members: { id: string }[]; client: { pmId: string | null } },
+): ClientViewer {
+  return {
+    manages: managesAccounts(viewer.role),
+    reviews: canReview(viewer, card.client.pmId),
+    works: card.ownerId === viewer.id || card.members.some((member) => member.id === viewer.id),
+  };
+}
 
 export type ClientForm = BoardForm | "ask_client";
 

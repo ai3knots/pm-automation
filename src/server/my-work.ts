@@ -38,7 +38,8 @@ function compareWork(a: WorkProjectDto, b: WorkProjectDto) {
 async function myCards(db: Db, staff: StaffDto, now: Date): Promise<MyTaskDto[]> {
   return (await listOpenTasksFor(db, staff.id, now)).map((task) => ({
     ...task,
-    canFinish: moveRefusal(staff, task, "completed") === null,
+    // Client work is finished only by recording the client's approval.
+    canFinish: task.client === null && moveRefusal(staff, task, "completed") === null,
   }));
 }
 
@@ -76,7 +77,7 @@ export async function getMyWork(db: Db, staff: StaffDto, now = new Date()): Prom
   const myTasks = await myCards(db, staff, now);
   const today = dateIn(businessTimeZone(), now);
 
-  // Deliverables I answer for: on projects I manage, or where I am the follow-up owner.
+  // Client work I answer for: on projects I manage, or on cards I own.
   const dueDeliverables: AttentionItem[] = projects.flatMap((project) => {
     const manages = isOnAccountTeam(project, staff.id);
     return blockers(deliverables.filter((d) => d.projectId === project.id))
@@ -99,8 +100,9 @@ export async function getMyWork(db: Db, staff: StaffDto, now = new Date()): Prom
           : [],
       );
   });
+  // Client work is listed above, as what it is.
   const dueTasks: AttentionItem[] = myTasks.flatMap((t) =>
-    t.dueDate && t.dueDate <= today
+    !t.client && t.dueDate && t.dueDate <= today
       ? [
           {
             kind: "task" as const,

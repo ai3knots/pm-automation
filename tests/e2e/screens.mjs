@@ -90,14 +90,15 @@ try {
     ["plans", `/projects/${book.id}/plans`],
     ["briefs", `/projects/${book.id}/briefs`],
     ["handoff", `/projects/${book.id}/handoff`],
-    ["deliverable", `/projects/${book.id}/deliverables/${cover.id}`],
+    ["client-card", `/projects/${book.id}/tasks/${cover.id}`],
+    ["client-board", `/projects/${book.id}/tasks?show=client`],
     ["leads", "/leads"],
     ["lead", `/leads/${book.clientId}`],
     ["staff", "/staff"],
     ["account", "/account"],
     // Added by the overhaul; skipped while they do not exist.
     ["projects-board", "/projects?view=board"],
-    ["deliverables-board", "/deliverables"],
+    ["client-work-board", "/client-work"],
     ["brief-answers", `/projects/${book.id}/briefs/cover_design`],
     ["agent-inbox", "/agent-inbox"],
   ];
@@ -145,8 +146,8 @@ try {
   await opened("call-details", "/agent-inbox", () => press("Details"));
   await opened("approve-update", "/agent-inbox", () => page.getByRole("button", { name: /^Approve: An update/ }).first().click());
   await opened("turn-on-calls", "/agent-inbox", () => page.getByRole("button", { name: /^Turn on / }).first().click());
-  const at = (d) => `/projects/${book.id}/deliverables/${d.id}`;
-  await capture(["long-text-deliverable", at(toReview)]);
+  const at = (d) => `/projects/${book.id}/tasks/${d.id}`;
+  await capture(["long-text-client-card", at(toReview)]);
   await capture(["long-text-overview", `/projects/${book.id}`]);
   await capture(["long-text-my-work", "/my-work"]);
   await capture(["on-hold-plans", `/projects/${book.id}/plans`]);
@@ -155,12 +156,12 @@ try {
 
   const project = `/projects/${book.id}`;
   await opened("new-project", "/projects", () => press("New project"));
-  await opened("move-menu", "/deliverables", () => page.getByRole("button", { name: /^Move .* to…$/ }).first().click());
+  await opened("move-menu", "/client-work", () => page.getByRole("button", { name: /^Move .* to…$/ }).first().click());
   await opened("edit-project", project, () => press("Edit project"));
-  await opened("add-deliverable", project, () => press("Add deliverable"));
+  await opened("add-client-work", project, () => press("Add client work"));
   await opened("review", at(toReview), () => press("Approve"));
   await opened("client-changes", at(withClient), () => press("Client asked for changes"));
-  await opened("edit-deliverable", at(withClient), () => press("Edit"));
+  await opened("edit-client-work", at(withClient), () => press("Edit"));
   await opened("add-plan", `${project}/plans`, async () => {
     await press("Add purchased plan");
     await page.getByRole("dialog").getByLabel("Plan", { exact: true }).click();
@@ -191,7 +192,7 @@ try {
     estimatedHours: 2.5,
     priority: "urgent",
     dueDate: "2020-01-01",
-    deliverableId: toReview.id,
+    relatedTaskId: toReview.id,
   });
   await capture(["task-board", `${project}/tasks`]);
   await capture(["task-card", `${project}/tasks/${card.id}`]);

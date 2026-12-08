@@ -31,8 +31,8 @@ export function TasksSection({
 
   return (
     <Section
-      title="Tasks"
-      description="Internal. Never part of what a client hears."
+      title="Internal tasks"
+      description="Never part of what a client hears."
       actions={
         <>
           <Button asChild variant="ghost" size="sm">
@@ -52,7 +52,7 @@ export function TasksSection({
     >
       {/* Hidden rather than removed, so closing it keeps what was typed. */}
       <div hidden={!adding} className="rounded-lg border bg-background p-3">
-        <TaskForm projectId={projectId} selfId={selfId} options={options} />
+        <TaskForm projectId={projectId} selfId={selfId} options={options} clientWork={false} />
       </div>
       {open.length === 0 ? (
         <p className="text-sm text-muted-foreground">No open tasks.</p>

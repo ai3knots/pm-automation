@@ -26,7 +26,7 @@ export function SetupChecklist({
           text: "Record what the client bought",
           link: { href: `${base}/plans`, label: "Go to plans" },
         },
-    { done: false, text: "Add the first deliverable below" },
+    { done: false, text: "Add the first piece of client work below" },
     {
       done: false,
       text: "Fill in the handoff from front sales",
@@ -36,7 +36,7 @@ export function SetupChecklist({
   return (
     <Section
       title="Setting up this book"
-      description="This list goes away once there is a deliverable."
+      description="This list goes away once there is client work."
     >
       <ul className="flex flex-col gap-2.5">
         {steps.map(({ done, text, link }) => (

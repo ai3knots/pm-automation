@@ -105,7 +105,7 @@ function Preview({ projectId }: { projectId: string }) {
           ))}
         </ul>
       </Part>
-      <Part title="Deliverables">
+      <Part title="Client work">
         {context.deliverables.length === 0 && <Nothing>None yet.</Nothing>}
         <ul className="flex flex-col gap-2">
           {context.deliverables.map((d, index) => (

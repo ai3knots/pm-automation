@@ -20,7 +20,8 @@ INSERT INTO "tasks" (
 SELECT
   d."id",
   d."project_id",
-  COALESCE(d."name", CASE d."type"
+  -- Compared as text: a new database adds some of these types in the same transaction.
+  COALESCE(d."name", CASE d."type"::text
     WHEN 'editorial_review' THEN 'Editorial review'
     WHEN 'proofreading' THEN 'Proofreading'
     WHEN 'cover' THEN 'Cover'

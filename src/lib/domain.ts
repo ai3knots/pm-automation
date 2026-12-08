@@ -551,14 +551,35 @@ export type TaskDto = {
   ownerName: string;
   /** By name. The owner is not repeated here. */
   members: PersonRef[];
-  /** A deliverable this work goes towards. The card changes nothing about it. */
-  deliverableId: string | null;
+  /** A piece of client work this goes towards. The card changes nothing about it. */
+  relatedTaskId: string | null;
+  /** Set when the card itself is client work. */
+  client: ClientCardDto | null;
   /** Null for cards a voice agent made, and ones from before this was recorded. */
   createdByName: string | null;
   /** Made by a voice agent on a call, so it may carry what the client said. */
   fromCall: boolean;
   createdAt: string;
   overdue: boolean;
+};
+
+/**
+ * What a client-facing card shows on a board, and what its gates are decided
+ * from. Nothing the client or a reviewer said is here.
+ */
+export type ClientCardDto = {
+  type: DeliverableType;
+  version: number;
+  /** Where the current version stands. */
+  review: ReviewState | null;
+  canSubmit: boolean;
+  /** Where it goes back to from On Hold or Cancelled. */
+  resumeStage: TaskStage | null;
+  pmId: string | null;
+  /** Rounds against the allowance, when over it. Account management only. */
+  overAllowance: string | null;
+  /** What the client is told next, and the purchase covering it. Account management only. */
+  told: { nextStep: string | null; planId: string | null } | null;
 };
 
 /** What this person may choose from when writing a card on one project. */
@@ -568,7 +589,9 @@ export type CardOptionsDto = {
   owners: PersonRef[];
   /** Whom they may add to a card they own. */
   members: PersonRef[];
-  deliverables: { id: string; title: string }[];
+  /** Client work a card may be part of. */
+  clientTasks: { id: string; title: string }[];
+  canAddClientWork: boolean;
 };
 
 /**
@@ -591,10 +614,10 @@ export type TaskProjectDto = {
   pmName: string | null;
   /** The primary account manager first. */
   amNames: string[];
-  deliverables: CardDeliverableDto[];
+  clientWork: CardDeliverableDto[];
 };
 
-/** A deliverable as a board or card names it: what it is, how far it is, when it is due. */
+/** Client work as someone not working on it sees it: what, how far, and when it is due. */
 export type CardDeliverableDto = {
   id: string;
   title: string;
@@ -652,8 +675,8 @@ export type MentionDto = {
 export type CardPageDto = {
   task: TaskDto;
   project: { id: string; bookTitle: string };
-  /** The related deliverable as it really stands. */
-  deliverable: CardDeliverableDto | null;
+  /** The client work this card is part of, as it really stands. */
+  partOf: CardDeliverableDto | null;
   /** Newest first. */
   activity: ActivityDto[];
   /** Oldest first. */

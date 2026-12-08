@@ -97,7 +97,7 @@ async function taskProject(db: Db, id: string, now: Date): Promise<TaskProjectDt
   return {
     ...project,
     amNames: [...(amName ? [amName] : []), ...others.map((o) => o.name)],
-    deliverables: await cardDeliverables(
+    clientWork: await cardDeliverables(
       db,
       and(eq(tasks.projectId, id), ne(tasks.stage, "cancelled")),
       now,
@@ -173,17 +173,17 @@ export async function getCardPage(
   const [task] = await selectTasks(
     db,
     and(eq(tasks.id, parseId(taskId)), readableBy(db, actor)),
-    now,
+    { actor, now },
   );
   if (!task) throw new AppError(404, "Task not found");
-  const related = task.deliverableId
-    ? await cardDeliverables(db, eq(tasks.id, task.deliverableId), now)
+  const related = task.relatedTaskId
+    ? await cardDeliverables(db, eq(tasks.id, task.relatedTaskId), now)
     : [];
   const readers = await readersOf(db, await requireCard(db, actor, task.id));
   return {
     task,
     project: { id: task.projectId, bookTitle: task.bookTitle },
-    deliverable: related[0] ?? null,
+    partOf: related[0] ?? null,
     activity: await activityOf(db, task.id),
     comments: await listComments(db, actor, task.id),
     attachments: await listAttachments(db, actor, task.id),

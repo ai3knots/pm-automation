@@ -276,7 +276,11 @@ const taskFields = {
   dueDate: optionalDate,
   // Left out, the person adding the card owns it.
   ownerId: z.uuid("Choose an owner").optional(),
-  deliverableId: optionalId,
+  relatedTaskId: optionalId,
+  // The rest is for client work only. Giving a type makes the card client-facing.
+  clientType: z.enum(DELIVERABLE_TYPES, "Choose a type").optional(),
+  clientNextStep: optionalText,
+  planId: optionalId,
 };
 export const taskCreate = z.strictObject({ ...taskFields, memberIds: people });
 export const taskUpdate = z

@@ -67,7 +67,7 @@ export function ProjectList({
           title={mine ? "No projects are yours yet." : "No projects yet."}
           description={
             mine
-              ? "They appear here once you are the PM or AM, or own an open deliverable."
+              ? "They appear here once you are the PM or AM, or own an open piece of client work."
               : "Create the first one with New project."
           }
         />

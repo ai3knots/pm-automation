@@ -1,10 +1,11 @@
 "use client";
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import {
   CheckboxGroup,
+  CheckField,
   FormError,
   SelectField,
   SubmitButton,
@@ -14,25 +15,40 @@ import {
 import { SensitiveWarning } from "@/components/sensitive-warning";
 import { FieldGroup } from "@/components/ui/field";
 import { api } from "@/lib/api";
-import type { CardOptionsDto, PersonRef, TaskDto } from "@/lib/domain";
+import {
+  type CardOptionsDto,
+  DELIVERABLE_TYPE_LABELS,
+  DELIVERABLE_TYPES,
+  type DeliverableType,
+  type PersonRef,
+  type TaskDto,
+} from "@/lib/domain";
 import { changedFields } from "@/lib/forms";
+import type { PlanDto } from "@/lib/intake-types";
 import { TASK_PRIORITIES, TASK_PRIORITY_LABELS } from "@/lib/task-board";
 import { useUnsavedWarning } from "@/lib/unsaved";
 
 /** Ticked boxes are held as one value, so that an unchanged set compares as equal. */
 const listed = (ids: string) => ids.split(",").filter(Boolean);
 
+/** The name a type gives by itself. Other work has to be named. */
+const nameFor = (type: string) =>
+  type && type !== "other" ? DELIVERABLE_TYPE_LABELS[type as DeliverableType] : "";
+
 export function TaskForm({
   projectId,
   selfId,
   options,
   task,
+  clientWork,
   onSaved,
 }: {
   projectId: string;
   selfId: string;
   options: CardOptionsDto;
   task?: TaskDto;
+  /** For a new card, where the kind is already settled. Left out, the form asks. */
+  clientWork?: boolean;
   onSaved?: (saved: TaskDto) => void;
 }) {
   const queryClient = useQueryClient();
@@ -40,7 +56,7 @@ export function TaskForm({
   const [initial] = useState({
     title: task?.title ?? "",
     description: task?.description ?? "",
-    estimatedHours: String(task?.estimatedHours ?? ""),
+    estimatedHours: String(task?.estimatedHours ?? (clientWork ? 1 : "")),
     priority: task?.priority ?? "medium",
     startDate: task?.startDate ?? "",
     dueDate: task?.dueDate ?? "",
@@ -51,28 +67,51 @@ export function TaskForm({
       .filter((id) => addable.has(id))
       .sort()
       .join(","),
-    deliverableId: task?.deliverableId ?? "",
+    relatedTaskId: task?.relatedTaskId ?? "",
+    clientType: task?.client?.type ?? "",
+    clientNextStep: task?.client?.told?.nextStep ?? "",
+    planId: task?.client?.told?.planId ?? "",
   });
   const [values, setValues] = useState<Record<keyof typeof initial, string>>(initial);
+  const [chosen, setChosen] = useState(Boolean(clientWork));
+  const client = task ? task.client !== null : chosen;
   useUnsavedWarning(Object.keys(changedFields(values, initial)).length > 0);
+
+  // Only needed where there is more than one purchase to choose between.
+  const plans = useQuery({
+    queryKey: ["projects", projectId, "plans"],
+    queryFn: () => api<PlanDto[]>(`/projects/${projectId}/plans`),
+    enabled: client,
+  });
+  const current = plans.data?.filter(
+    (plan) => plan.status !== "cancelled" || plan.id === initial.planId,
+  );
 
   const save = useMutation({
     mutationFn: () => {
-      const { memberIds, estimatedHours, startDate, dueDate, deliverableId, ...rest } = task
-        ? changedFields(values, initial)
-        : values;
+      const {
+        memberIds,
+        estimatedHours,
+        startDate,
+        dueDate,
+        relatedTaskId,
+        clientType,
+        clientNextStep,
+        planId,
+        ...rest
+      }: Partial<typeof values> = task ? changedFields(values, initial) : values;
       const orNone = (value: string | undefined) =>
         value === undefined ? undefined : value || null;
-      const chosen = listed(values.memberIds).filter((id) => id !== values.ownerId);
+      const picked = listed(values.memberIds).filter((id) => id !== values.ownerId);
       const before = listed(initial.memberIds);
       const members = task
         ? memberIds === undefined
           ? {}
           : {
-              addMemberIds: chosen.filter((id) => !before.includes(id)),
-              removeMemberIds: before.filter((id) => !chosen.includes(id)),
+              addMemberIds: picked.filter((id) => !before.includes(id)),
+              removeMemberIds: before.filter((id) => !picked.includes(id)),
             }
-        : { memberIds: chosen };
+        : { memberIds: picked };
       return api<TaskDto>(task ? `/tasks/${task.id}` : `/projects/${projectId}/tasks`, {
         method: task ? "PATCH" : "POST",
         body: {
@@ -84,11 +123,13 @@ export function TaskForm({
               : Number(estimatedHours),
           startDate: orNone(startDate),
           dueDate: orNone(dueDate),
-          deliverableId: orNone(deliverableId),
+          ...(client
+            ? { clientType, clientNextStep, planId: orNone(planId) }
+            : { relatedTaskId: orNone(relatedTaskId) }),
         },
       });
     },
-    meta: { success: task ? "Task saved" : "Task added" },
+    meta: { success: task ? "Task saved" : client ? "Client work added" : "Task added" },
     onSuccess: async (saved) => {
       await queryClient.invalidateQueries({ queryKey: ["projects"] });
       if (!task) setValues(initial);
@@ -103,6 +144,16 @@ export function TaskForm({
       setValues((current) => ({ ...current, [name]: value }));
     },
   });
+
+  /** A name that only said the old type follows the new one. */
+  function chooseType(type: string) {
+    save.reset();
+    setValues((was) => ({
+      ...was,
+      clientType: type,
+      title: was.title === "" || was.title === nameFor(was.clientType) ? nameFor(type) : was.title,
+    }));
+  }
 
   /** The choices, plus whoever or whatever is already recorded. */
   const including = (choices: PersonRef[], current: PersonRef | null) =>
@@ -122,11 +173,54 @@ export function TaskForm({
     >
       <FieldGroup className="gap-4">
         <SensitiveWarning />
+        {!task && clientWork === undefined && options.canAddClientWork && (
+          <CheckField
+            label="Client-facing: the client hears about it and approves it"
+            checked={chosen}
+            onChange={(next) => {
+              save.reset();
+              setChosen(next);
+              if (next && !values.estimatedHours) {
+                setValues((was) => ({ ...was, estimatedHours: "1" }));
+              }
+            }}
+          />
+        )}
         <p className="text-sm text-muted-foreground">
-          Everyone on the project can read its cards. Never part of what a client hears.
+          {client
+            ? "The name, end date and client next step may be told to the client. The description is for staff."
+            : "Everyone on the project can read its cards. Never part of what a client hears."}
         </p>
-        <TextField label="Task name *" required maxLength={200} {...field("title")} />
-        <TextAreaField label="Description" maxLength={4000} {...field("description")} />
+        {client && (
+          <SelectField
+            label="Type of client work *"
+            placeholder="Choose a type"
+            options={DELIVERABLE_TYPES.map((value) => ({
+              value,
+              label: DELIVERABLE_TYPE_LABELS[value],
+            }))}
+            value={values.clientType}
+            onChange={chooseType}
+          />
+        )}
+        <TextField
+          label={client ? "Name the client hears *" : "Task name *"}
+          required
+          maxLength={200}
+          {...field("title")}
+        />
+        {client && (
+          <TextField
+            label="Client next step (may be told to the client)"
+            maxLength={200}
+            {...field("clientNextStep")}
+          />
+        )}
+        <TextAreaField
+          label={client ? "Description (staff only)" : "Description"}
+          maxLength={4000}
+          {...field("description")}
+        />
         <div className="grid gap-4 sm:grid-cols-2">
           <TextField
             label="Estimated hours *"
@@ -148,9 +242,18 @@ export function TaskForm({
             label="End date"
             type="date"
             min={values.startDate || undefined}
+            hint={client ? "Blank means not confirmed." : undefined}
             {...field("dueDate")}
           />
         </div>
+        {client && current && current.length > 0 && (
+          <SelectField
+            label="Covered by purchase (sets the revision allowance)"
+            noneLabel="Work it out from the project"
+            options={current.map((plan) => ({ value: plan.id, label: plan.name }))}
+            {...field("planId")}
+          />
+        )}
         <SelectField
           label="Owner"
           options={owners.map((person) => ({ value: person.id, label: person.name }))}
@@ -165,18 +268,18 @@ export function TaskForm({
             onChange={(ids) => field("memberIds").onChange(ids.toSorted().join(","))}
           />
         )}
-        {options.deliverables.length > 0 && (
+        {!client && options.clientTasks.length > 0 && (
           <SelectField
-            label="Related deliverable"
-            noneLabel="None"
-            hint="For reference. Completing the card does not change the deliverable."
-            options={options.deliverables.map((d) => ({ value: d.id, label: d.title }))}
-            {...field("deliverableId")}
+            label="Part of"
+            noneLabel="Nothing"
+            hint="For reference. Completing this card does not change the client work."
+            options={options.clientTasks.map((t) => ({ value: t.id, label: t.title }))}
+            {...field("relatedTaskId")}
           />
         )}
-        <FormError error={save.error} />
+        <FormError error={save.error ?? plans.error} />
         <SubmitButton pending={save.isPending} className="self-start">
-          {task ? "Save changes" : "Add task"}
+          {task ? "Save changes" : client ? "Add client work" : "Add task"}
         </SubmitButton>
       </FieldGroup>
     </form>

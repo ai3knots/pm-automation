@@ -57,7 +57,7 @@ async function loaded(db: Db) {
   const made = await createTask(db, pm, project.id, {
     ...card,
     ownerId: worker.id,
-    deliverableId: cover.id,
+    relatedTaskId: cover.id,
   });
   return { pm, worker, client, project, hidden, cover, made };
 }
@@ -67,7 +67,7 @@ const VALUES = /PLANTED|planted@example|555 0100|98765400|765400/;
 const WITHHELD = /PLANTED|planted@example|555 0100|98765400|765400|budget|clientName|health|concern/i;
 
 describe("a board, as someone limited to task work gets it", () => {
-  it("names the project, its team and its deliverables, and nothing private", () =>
+  it("names the project, its team and its client work, and nothing private", () =>
     rolledBack(async (db) => {
       const { worker, project } = await loaded(db);
       const board = await getTaskBoard(db, worker, project.id);
@@ -77,11 +77,11 @@ describe("a board, as someone limited to task work gets it", () => {
         tags: ["Memoir"],
         pmName: "Pat Manager",
         amNames: ["Zed Primary", "Ada Extra"],
-        deliverables: [{ status: "not_started", dueDate: "2020-01-01", overdue: true }],
+        clientWork: [{ status: "not_started", dueDate: "2020-01-01", overdue: true }],
       });
       expect(Object.keys(board.project).sort()).toEqual(
         [
-          "amNames", "bookTitle", "color", "deliverables", "description", "endDate",
+          "amNames", "bookTitle", "clientWork", "color", "description", "endDate",
           "estimatedHours", "icon", "id", "pmName", "stage", "startDate", "state", "tags",
         ],
       );
@@ -113,12 +113,12 @@ describe("a board, as someone limited to task work gets it", () => {
 });
 
 describe("a card’s page", () => {
-  it("shows the related deliverable as it stands, and only this card’s activity", () =>
+  it("shows the client work it is part of as it stands, and only this card’s activity", () =>
     rolledBack(async (db) => {
       const { pm, worker, made } = await loaded(db);
       await updateTask(db, pm, made.id, { stage: "completed" });
       const page = await getCardPage(db, worker, made.id);
-      expect(page.deliverable).toMatchObject({ status: "not_started", archived: false });
+      expect(page.partOf).toMatchObject({ status: "not_started", archived: false });
       expect(page.activity.map((a) => a.summary)).toEqual([
         'Task "Set the type": Stage changed from To Do to Completed',
         "Worker joined the project",

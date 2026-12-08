@@ -27,7 +27,8 @@ import { isClosedStage, TASK_PRIORITIES, TASK_STAGES } from "../src/lib/task-boa
 import { getInbox } from "../src/server/agent/inbox";
 import { callReadiness } from "../src/server/agent/readiness";
 import { getDoNotCall } from "../src/server/do-not-call";
-import { listBoardDeliverables, listBoardProjects } from "../src/server/boards";
+import { listBoardProjects } from "../src/server/boards";
+import { listDeliverables } from "../src/server/deliverables";
 import { getHandoff } from "../src/server/handoff";
 import { getProjectHealth } from "../src/server/health";
 import { listLeadHistory, listLeads } from "../src/server/leads";
@@ -48,6 +49,15 @@ async function seeded(db: Db) {
   return owner;
 }
 
+/** What the client hears about on the books still in hand. */
+async function liveClientWork(db: Db) {
+  const live = (await listProjects(db)).filter((p) => p.state === "active" || p.state === "on_hold");
+  return listDeliverables(
+    db,
+    live.map((p) => p.id),
+  );
+}
+
 describe("demo data", () => {
   it(
     "fills both boards and My work",
@@ -59,7 +69,7 @@ describe("demo data", () => {
         for (const stage of PROJECT_STAGES) expect(projects.map((p) => p.stage)).toContain(stage);
         for (const state of PROJECT_STATES) expect(projects.map((p) => p.state)).toContain(state);
 
-        const cards = (await listBoardDeliverables(db, owner)).map((c) => c.deliverable);
+        const cards = await liveClientWork(db);
         for (const status of DELIVERABLE_STATUSES) {
           expect(cards.map((d) => d.status)).toContain(status);
         }
@@ -225,9 +235,7 @@ describe("demo data", () => {
         // A finished card about a deliverable the client has not approved.
         const cover = cards.find((c) => c.title === "Prepare the print-ready cover file")!;
         expect(cover.stage).toBe("completed");
-        const { deliverable } = (await listBoardDeliverables(db, owner)).find(
-          (c) => c.deliverable.id === cover.deliverableId,
-        )!;
+        const deliverable = (await liveClientWork(db)).find((d) => d.id === cover.relatedTaskId)!;
         expect(deliverable.review).not.toBe("client_approved");
       }),
     slow,
@@ -260,7 +268,7 @@ describe("demo data", () => {
         for (const priority of TASK_PRIORITIES) expect(all.map((c) => c.priority)).toContain(priority);
         expect(new Set(all.map((c) => c.estimatedHours)).size).toBeGreaterThan(5);
         expect(all.filter((c) => c.startDate && c.dueDate).length).toBeGreaterThan(40);
-        expect(all.filter((c) => c.deliverableId).length).toBeGreaterThan(15);
+        expect(all.filter((c) => c.relatedTaskId).length).toBeGreaterThan(15);
 
         // Books that are over have nothing left open.
         for (const project of projects.filter((p) => p.state === "completed" || p.state === "cancelled")) {

@@ -194,7 +194,8 @@ describe("My work for someone limited to task work", () => {
         waitingOn: "team",
         ownerId: worker.id,
         dueDate: "2020-01-01",
-        internalNextStep: "PLANTED internal note",
+        clientNextStep: "PLANTED client step",
+        internalNextStep: "Use the blue",
       });
       await raiseConcern(db, pm, project.id, { summary: "PLANTED concern", severity: "major" });
       const card = { estimatedHours: 1, priority: "medium" };
@@ -202,7 +203,12 @@ describe("My work for someone limited to task work", () => {
       await createTask(db, pm, project.id, { ...card, title: "PLANTED other task" });
 
       const work = await getMyWork(db, worker);
-      expect(work.tasks.map((t) => t.title)).toEqual(["Their task"]);
+      // Client work they own is one of their cards, without what the client is told,
+      // and cannot be ticked off from here.
+      expect(work.tasks).toMatchObject([
+        { title: "Cover", canFinish: false, client: { told: null } },
+        { title: "Their task", canFinish: true, client: null },
+      ]);
       expect(work).toMatchObject({
         concerns: [],
         proposals: [],

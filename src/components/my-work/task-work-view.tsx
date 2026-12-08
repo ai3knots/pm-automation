@@ -9,6 +9,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { Section } from "@/components/layout/section";
 import { ProjectMark } from "@/components/projects/project-mark";
 import { PriorityBadge, ProjectStateBadge, TaskStageBadge } from "@/components/status";
+import { ClientBadges } from "@/components/tasks/client-badges";
 import { TaskStageButton } from "@/components/tasks/task-stage-button";
 import { api } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
@@ -56,6 +57,7 @@ export function TaskWorkView({ initialWork }: { initialWork: MyWorkDto }) {
                   </span>
                   <span className="flex flex-wrap gap-1.5">
                     <TaskStageBadge stage={task.stage} />
+                    <ClientBadges card={task} />
                     <PriorityBadge priority={task.priority} />
                   </span>
                 </div>
@@ -75,7 +77,7 @@ export function TaskWorkView({ initialWork }: { initialWork: MyWorkDto }) {
       <Section title="My projects">
         {data.boards.length === 0 ? (
           <p className="text-muted-foreground">
-            You are not on a project yet. You join one when you are given a card or a deliverable.
+            You are not on a project yet. You join one when you are given a card.
           </p>
         ) : (
           <ul className="divide-y">

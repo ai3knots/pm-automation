@@ -217,7 +217,7 @@ describe("changing a card", () => {
       });
       const before = await state();
 
-      const made = await createTask(db, pm, project.id, { ...card, deliverableId: cover.id });
+      const made = await createTask(db, pm, project.id, { ...card, relatedTaskId: cover.id });
       for (const stage of ["completed", "todo", "cancelled"]) {
         await updateTask(db, pm, made.id, { stage });
       }
@@ -234,7 +234,7 @@ describe("changing a card", () => {
         waitingOn: "team",
       });
       await expect(
-        createTask(db, pm, project.id, { ...card, deliverableId: theirs.id }),
+        createTask(db, pm, project.id, { ...card, relatedTaskId: theirs.id }),
       ).rejects.toThrow(/not on this project/);
     }));
 });

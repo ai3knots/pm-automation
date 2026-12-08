@@ -76,7 +76,7 @@ export function NewVersionForm({
         <TextField label="Due date (blank if not confirmed)" type="date" {...field("dueDate")} />
         <TextField label="Client next step (may be told to the client)" {...field("clientNextStep")} />
         <TextAreaField
-          label="Internal next step (staff only)"
+          label="New description (staff only, blank keeps the current one)"
           maxLength={2000}
           {...field("internalNextStep")}
         />

@@ -72,7 +72,7 @@ export function TimelineSection({
                   <Link
                     href={`/projects/${projectId}/tasks/${entry.taskId}`}
                     className="text-primary hover:underline"
-                    aria-label={`Open the card for: ${entry.summary}`}
+                    aria-label={`Open card: ${entry.summary}`}
                   >
                     Open card
                   </Link>

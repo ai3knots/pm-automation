@@ -280,7 +280,7 @@ async function apply(db: Db, actor: StaffDto, projectId: string, payload: Propos
         estimatedHours: 1,
         priority: "high",
         ownerId: owner?.id,
-        deliverableId: payload.taskId,
+        relatedTaskId: payload.taskId,
       });
     }
   }

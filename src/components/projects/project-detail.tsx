@@ -27,7 +27,7 @@ import {
 } from "@/lib/domain";
 import type { HealthDto } from "@/lib/health";
 
-import { DeliverablesSection } from "./deliverables-section";
+import { ClientWorkSection } from "./client-work-section";
 import { ProjectForm } from "./project-form";
 import { ProjectHeading } from "./project-heading";
 import { ProjectRecord } from "./project-record";
@@ -155,7 +155,7 @@ export function ProjectDetail(props: {
       )}
 
       {/* The work on the left, what surrounds it on the right. On a phone it all
-          stacks in this order: bottleneck, deliverables, the rest, timeline. */}
+          stacks in this order: bottleneck, client work, the rest, timeline. */}
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:grid-rows-[auto_auto_1fr]">
         <Bottleneck
           bottleneck={bottleneck}
@@ -166,7 +166,13 @@ export function ProjectDetail(props: {
           className="lg:col-start-1"
         />
         <div className="min-w-0 lg:col-start-1">
-          <DeliverablesSection projectId={id} deliverables={deliverables.data} />
+          <ClientWorkSection
+            projectId={id}
+            selfId={props.selfId}
+            options={cardOptions.data}
+            items={deliverables.data}
+            tasks={tasks.data}
+          />
         </div>
         <div className="flex min-w-0 flex-col gap-6 lg:col-start-2 lg:row-span-3 lg:row-start-1">
           <HealthSection projectId={id} health={health.data!} timeZone={timeZone} />
@@ -176,7 +182,8 @@ export function ProjectDetail(props: {
             projectId={id}
             selfId={props.selfId}
             options={cardOptions.data}
-            tasks={tasks.data}
+            // Client work has its own list.
+            tasks={tasks.data.filter((task) => !task.client)}
           />
           <Section title="Safe to tell the client">
             {recentClientSafeEntries.length === 0 ? (

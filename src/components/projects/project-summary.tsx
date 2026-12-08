@@ -48,7 +48,7 @@ export function Bottleneck({
             </p>
             <Button asChild size="sm">
               <Link
-                href={`/projects/${bottleneck.projectId}/deliverables/${bottleneck.id}`}
+                href={`/projects/${bottleneck.projectId}/tasks/${bottleneck.id}`}
                 aria-label={`Open ${deliverableTitle(bottleneck)}`}
               >
                 Open
@@ -67,12 +67,12 @@ export function Bottleneck({
           />
           {others > 0 && (
             <p className="text-sm text-muted-foreground">
-              {others} more waiting, listed under Deliverables.
+              {others} more waiting, listed under Client work.
             </p>
           )}
         </>
       ) : (
-        <p className="text-muted-foreground">No deliverable is waiting on anyone.</p>
+        <p className="text-muted-foreground">No client work is waiting on anyone.</p>
       )}
     </Section>
   );

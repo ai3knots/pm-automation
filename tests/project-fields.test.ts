@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 
 import { parseTags } from "../src/lib/domain";
-import { listBoardDeliverables } from "../src/server/boards";
+import { listClientTasks } from "../src/server/boards";
 import { createLead } from "../src/server/leads";
 import { createDeliverable } from "../src/server/deliverables";
 import { raiseConcern } from "../src/server/health";
@@ -191,10 +191,8 @@ describe("additional account managers", () => {
       expect(work.projects).toHaveLength(1);
       expect(work.concerns).toHaveLength(1);
       expect(work.attention.map((item) => item.kind)).toContain("deliverable");
-      expect(
-        (await listBoardDeliverables(db, second, { mine: true })).length,
-      ).toBeGreaterThan(0);
-      expect(await listBoardDeliverables(db, outsider, { mine: true })).toHaveLength(0);
+      expect((await listClientTasks(db, second, { mine: true })).tasks.length).toBeGreaterThan(0);
+      expect((await listClientTasks(db, outsider, { mine: true })).tasks).toHaveLength(0);
       expect(await listOverAllowance(db, second)).toEqual([]);
       expect(canApproveComplimentary(primary, project.amId)).toBe(true);
       expect(canApproveComplimentary(second, project.amId)).toBe(false);

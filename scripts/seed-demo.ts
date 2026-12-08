@@ -14,10 +14,11 @@ import { parseArgs } from "node:util";
 import { TransactionRollbackError } from "drizzle-orm";
 
 import { createDb, createPool, type Db } from "../src/db/client";
-import { DELIVERABLE_STATUS_LABELS, STAGE_LABELS, type StaffDto } from "../src/lib/domain";
+import { STAGE_LABELS, type StaffDto } from "../src/lib/domain";
 import { needsYou } from "../src/lib/queue";
 import { isAdmin, ROLE_LABELS } from "../src/lib/roles";
-import { listBoardDeliverables, listBoardProjects } from "../src/server/boards";
+import { TASK_STAGE_LABELS } from "../src/lib/task-board";
+import { listBoardProjects, listClientTasks } from "../src/server/boards";
 import { getMyWork } from "../src/server/my-work";
 import { findStaffByEmail, listStaff } from "../src/server/staff";
 import {
@@ -64,11 +65,11 @@ async function summary(db: Db, owner: StaffDto) {
   const projects = (await listBoardProjects(db, owner)).filter(
     ({ project }) => project.state === "active" || project.state === "on_hold",
   );
-  const deliverables = await listBoardDeliverables(db, owner);
+  const { tasks: clientWork } = await listClientTasks(db, owner);
   const work = await getMyWork(db, owner);
   return [
     `Live projects by stage: ${count(projects.map((p) => p.project.stage), STAGE_LABELS)}`,
-    `Live deliverables by status: ${count(deliverables.map((d) => d.deliverable.status), DELIVERABLE_STATUS_LABELS)}`,
+    `Live client work by stage: ${count(clientWork.map((t) => t.stage), TASK_STAGE_LABELS)}`,
     `My work for ${owner.name}: ${needsYou(work).length} in "Needs you", ${work.tasks.length} unfinished cards, ${work.projects.length} projects`,
   ].join("\n");
 }

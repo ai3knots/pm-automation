@@ -3,6 +3,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId } from "react";
 
+import { AskClientForm } from "@/components/board/move-form";
 import { FormDialog } from "@/components/form-dialog";
 import { FormError } from "@/components/form-fields";
 import { ReviewStateBadge, type Tone } from "@/components/status";
@@ -10,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/lib/api";
 import type { ProjectDto, StaffDeliverableDto, VersionDto } from "@/lib/domain";
+import type { TaskStage } from "@/lib/task-board";
 import { cn } from "@/lib/utils";
 
 import { ClientDecisionForm, WithdrawForm } from "./client-decision-forms";
@@ -94,12 +96,12 @@ function Archived({ deliverable }: { deliverable: StaffDeliverableDto }) {
   const restore = useMutation({
     mutationFn: () =>
       api(`/deliverables/${deliverable.id}/archive`, { method: "PATCH", body: { archived: false } }),
-    meta: { success: "Deliverable restored" },
+    meta: { success: "Restored" },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
   });
   return (
-    <Panel tone="idle" title="Restore this deliverable to work on it">
-      <p>It is archived, so it is out of use. Its history is kept.</p>
+    <Panel tone="idle" title="Restore this card to work on it">
+      <p>It is cancelled, so it is out of use. Its history is kept.</p>
       <Actions>
         <Button disabled={restore.isPending} onClick={() => restore.mutate()}>
           {restore.isPending && <Spinner data-icon="inline-start" role="presentation" aria-hidden="true" />}
@@ -111,14 +113,18 @@ function Archived({ deliverable }: { deliverable: StaffDeliverableDto }) {
   );
 }
 
-function OnHold({ deliverable }: { deliverable: StaffDeliverableDto }) {
+/** A plain move of this card, with nothing else to record. */
+function useMoveTo(taskId: string, stage: TaskStage, success: string) {
   const queryClient = useQueryClient();
-  const resume = useMutation({
-    mutationFn: () =>
-      api(`/deliverables/${deliverable.id}`, { method: "PATCH", body: { status: "in_progress" } }),
-    meta: { success: "Taken off hold" },
+  return useMutation({
+    mutationFn: () => api(`/tasks/${taskId}`, { method: "PATCH", body: { stage } }),
+    meta: { success },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
   });
+}
+
+function OnHold({ taskId, back }: { taskId: string; back: TaskStage }) {
+  const resume = useMoveTo(taskId, back, "Taken off hold");
   return (
     <Panel tone="idle" title="This work is on hold">
       <p>Nobody has the next move. Take it off hold to carry on.</p>
@@ -133,8 +139,35 @@ function OnHold({ deliverable }: { deliverable: StaffDeliverableDto }) {
   );
 }
 
+function AskClientButton({ taskId }: { taskId: string }) {
+  return (
+    <FormDialog title="Wait on the client" trigger="Ask the client for something" variant="ghost">
+      {(close) => <AskClientForm taskId={taskId} onDone={close} />}
+    </FormDialog>
+  );
+}
+
+/** Waiting on them for something we asked for, rather than for their answer. */
+function Asked({ deliverable }: { deliverable: StaffDeliverableDto }) {
+  const carryOn = useMoveTo(deliverable.id, "in_progress", "Back in progress");
+  return (
+    <Panel tone="theirs" title="Waiting for something from the client">
+      <p className="wrap-anywhere">{deliverable.clientNextStep ?? "What we need is not recorded."}</p>
+      <Actions>
+        <Button disabled={carryOn.isPending} onClick={() => carryOn.mutate()}>
+          {carryOn.isPending && <Spinner data-icon="inline-start" role="presentation" aria-hidden="true" />}
+          We have it, carry on
+        </Button>
+      </Actions>
+      <FormError error={carryOn.error} />
+    </Panel>
+  );
+}
+
 type Props = {
   deliverable: StaffDeliverableDto;
+  stage: TaskStage;
+  resumeStage: TaskStage | null;
   project: Pick<ProjectDto, "pmName">;
   /** The current version, with its review history. */
   version?: VersionDto;
@@ -142,11 +175,14 @@ type Props = {
 };
 
 /** What happens next to the current version, and who can do it. */
-export function NextPanel({ deliverable, project, version, canReview }: Props) {
+export function NextPanel({ deliverable, project, version, canReview, stage, resumeStage }: Props) {
   const submit = useReview(deliverable);
   const { review, status, version: number } = deliverable;
   if (deliverable.archived) return <Archived deliverable={deliverable} />;
-  if (status === "on_hold") return <OnHold deliverable={deliverable} />;
+  if (status === "on_hold") {
+    return <OnHold taskId={deliverable.id} back={resumeStage ?? "in_progress"} />;
+  }
+  if (stage === "waiting" && status !== "with_client") return <Asked deliverable={deliverable} />;
 
   const badge = review && <ReviewStateBadge state={review} />;
   const last = version && latestStanding(version.events);
@@ -250,6 +286,7 @@ export function NextPanel({ deliverable, project, version, canReview }: Props) {
           </p>
           <Actions>
             <StartVersionButton deliverable={deliverable} primary />
+            <AskClientButton taskId={deliverable.id} />
             {withdrawDecision}
           </Actions>
         </Panel>
@@ -333,6 +370,7 @@ export function NextPanel({ deliverable, project, version, canReview }: Props) {
       </p>
       <Actions>
         {submitButton}
+        <AskClientButton taskId={deliverable.id} />
         {version && !version.fixed && !version.fileUrl && (
           <FormDialog title={`Version ${number}`} trigger="Add a file link first" variant="ghost">
             {(close) => <EditVersionForm version={version} onSaved={close} />}

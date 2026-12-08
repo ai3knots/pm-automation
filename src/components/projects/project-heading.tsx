@@ -28,9 +28,8 @@ export function ProjectTabs({ projectId }: { projectId: string }) {
       {TABS.map(([label, path]) => {
         const href = `${base}${path}`;
         const page = pathname === href;
-        // A tab stays marked on the pages under it. Deliverables belong to the overview.
-        const within =
-          !page && pathname.startsWith(path === "" ? `${base}/deliverables/` : `${href}/`);
+        // A tab stays marked on the pages under it.
+        const within = !page && path !== "" && pathname.startsWith(`${href}/`);
         return (
           <GuardedLink
             key={label}

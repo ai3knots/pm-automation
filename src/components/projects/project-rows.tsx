@@ -63,7 +63,7 @@ export function ProjectRows({ projects }: { projects: BoardProjectDto[] }) {
             <div className="grid min-w-0 content-start gap-x-4 gap-y-1.5 sm:grid-cols-2">
               <div className="flex min-w-0 flex-col items-start gap-1">
                 <Link
-                  href={`/projects/${project.id}/deliverables/${bottleneck.id}`}
+                  href={`/projects/${project.id}/tasks/${bottleneck.id}`}
                   className="font-semibold wrap-anywhere text-primary hover:underline"
                 >
                   {deliverableTitle(bottleneck)}

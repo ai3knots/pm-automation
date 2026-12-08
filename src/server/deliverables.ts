@@ -51,7 +51,7 @@ import { compareUrgency, isOverdue } from "./urgency";
 export const isClientWork = isNotNull(tasks.clientType);
 
 /** A task keeps a name of its own only when it says more than its type does. */
-const nameIn = (type: DeliverableType, title: string) =>
+export const nameIn = (type: DeliverableType, title: string) =>
   title === DELIVERABLE_TYPE_LABELS[type] ? null : title;
 const titleFor = (type: DeliverableType, name: string | null) => name ?? DELIVERABLE_TYPE_LABELS[type];
 
@@ -214,8 +214,8 @@ export async function getDeliverable(db: Db, id: string) {
   return toDto(row, todayAt(new Date()), events, rounds);
 }
 
-/** A deliverable can only be covered by a purchase that stands, on its own project. */
-async function checkPlan(db: Db, projectId: string, planId: string) {
+/** Client work can only be covered by a purchase that stands, on its own project. */
+export async function checkPlan(db: Db, projectId: string, planId: string) {
   const [plan] = await db.select().from(projectPlans).where(eq(projectPlans.id, planId));
   if (plan?.projectId !== projectId || plan.status === "cancelled") {
     throw new AppError(400, "That is not a current purchase on this project");
@@ -223,7 +223,7 @@ async function checkPlan(db: Db, projectId: string, planId: string) {
 }
 
 const FOLLOWS_CLIENT =
-  "This follows the client's decision: record it on the deliverable's page, or start a new version";
+  "This follows the client's decision: record it on the card, or start a new version";
 
 /**
  * Review and the client's decisions move a deliverable, not typing. Once it is
@@ -283,8 +283,10 @@ export function blockers<T extends StaffDeliverableDto>(list: T[]) {
     .sort(compareUrgency);
 }
 
-function checkName(type: DeliverableType, name: string | null | undefined) {
-  if (type === "other" && !name) throw new AppError(400, "Give this deliverable a name");
+export function checkName(type: DeliverableType, name: string | null | undefined) {
+  if (type === "other" && !name) {
+    throw new AppError(400, "Give this work a name the client would recognise");
+  }
 }
 
 function checkSince(waitingSince: string | null | undefined, today: string) {
