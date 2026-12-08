@@ -826,7 +826,7 @@ async function build(db: Db, you: StaffDto, password: string) {
       email: "lucia@example.com",
       category: "non_fiction",
       keywords: cookbookKeywords,
-      categories: ["Cooking / Seasonal", "Cooking / Italian"],
+      categories: ["Cooking / Seasonal", "Cooking / Italian", "Cooking / Comfort Food"],
       description: "Eighty recipes for long evenings, from a kitchen that never quite cools.",
     }),
   });

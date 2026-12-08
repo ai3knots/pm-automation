@@ -31,9 +31,17 @@ export type BriefField = {
   options?: Option[];
   /** Needed before the brief can be accepted. */
   required?: boolean;
+  /** For a list: how many items make it a full answer. */
+  atLeast?: number;
   /** Collected in writing only. A voice agent never asks it. */
   writtenOnly?: boolean;
 };
+
+/** Whether a question has its answer, in full where it asks for several. */
+export function isAnswered(field: BriefField, answer: unknown) {
+  if (answer === undefined) return false;
+  return !field.atLeast || (Array.isArray(answer) && answer.length >= field.atLeast);
+}
 
 export const optionsFrom = <T extends string>(
   values: readonly T[],
@@ -199,7 +207,11 @@ export const BRIEF_FIELDS: Record<BriefType, BriefField[]> = {
     field("imprintName", "Imprint name"),
     field("ebookPrice", "eBook selling price", "text", needWritten),
     field("printPrice", "Print selling prices", "text", needWritten),
-    field("publishingCategories", "Publishing categories (up to 3, one per line)", "lines", need),
+    field("publishingCategories", "Publishing categories (3, one per line)", "lines", {
+      ...need,
+      // The live form requires all three.
+      atLeast: 3,
+    }),
     field("specialElements", "Special elements such as tables or graphs", "long"),
     field("spacingPreferences", "Margins and spacing", "long"),
     field("citationNeeds", "Quotations, citations and references", "long"),

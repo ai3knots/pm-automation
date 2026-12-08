@@ -706,6 +706,51 @@ export const briefs = pgTable(
   (t) => [uniqueIndex("briefs_project_type_unique").on(t.projectId, t.type)],
 );
 
+// What a client submitted on a Google Form, as typed. Account logins and personal
+// details are not here: they are in form_secrets, encrypted.
+export const formResponses = pgTable(
+  "form_responses",
+  {
+    id: id(),
+    form: briefType("form").notNull(),
+    // Google's own ID, so a submission is taken in once.
+    responseId: text("response_id").notNull().unique(),
+    submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull(),
+    email: text("email"),
+    // Null while the CRM cannot tell which book it is about.
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "restrict" }),
+    answers: jsonb("answers").$type<{ question: string; values: string[] }[]>().notNull(),
+    // Brief questions the answers could not be read into.
+    unread: text("unread").array().notNull().default(sql`'{}'`),
+    ...timestamps,
+  },
+  (t) => [index("form_responses_project_idx").on(t.projectId, t.submittedAt)],
+);
+
+export const formSecrets = pgTable("form_secrets", {
+  formResponseId: uuid("form_response_id")
+    .primaryKey()
+    .references(() => formResponses.id, { onDelete: "cascade" }),
+  // Which questions were answered. The answers themselves are only in `sealed`.
+  questions: text("questions").array().notNull(),
+  sealed: text("sealed").notNull(),
+  ...timestamps,
+});
+
+// Each sales handoff submission, and the project it became. `held` says why one
+// is waiting for a person instead.
+export const handoffResponses = pgTable("handoff_responses", {
+  id: id(),
+  responseId: text("response_id").notNull().unique(),
+  submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull(),
+  // Set only where Google vouches for the address.
+  submittedBy: text("submitted_by"),
+  answers: jsonb("answers").$type<{ question: string; values: string[] }[]>().notNull(),
+  held: text("held"),
+  projectId: uuid("project_id").references(() => projects.id, { onDelete: "restrict" }),
+  ...timestamps,
+});
+
 // What a client bought. Terms are copied from the catalog at the time of sale.
 export const projectPlans = pgTable(
   "project_plans",
@@ -950,6 +995,51 @@ export const agentProposals = pgTable(
       "agent_proposals_decision_complete",
       sql`(${t.status} <> 'pending') = (${t.decidedById} is not null and ${t.decidedAt} is not null)`,
     ),
+  ],
+);
+
+// Mail sent from and read from the company mailbox. What it says stays here, where
+// a mistake can be removed; the timeline only notes that it went or came.
+export const emailState = pgEnum("email_state", [
+  // Outgoing.
+  "sent",
+  "failed",
+  "bounced",
+  // Incoming.
+  "received",
+  "unmatched",
+  "bounce_notice",
+]);
+
+export const emails = pgTable(
+  "emails",
+  {
+    id: id(),
+    state: emailState("state").notNull(),
+    // The other party: who it went to, or who it came from.
+    address: text("address").notNull(),
+    subject: text("subject").notNull(),
+    // Empty for mail from strangers, and for mail carrying something never stored.
+    body: text("body"),
+    // Why the text was not kept, for staff to read it in the mailbox instead.
+    heldBack: text("held_back"),
+    messageId: text("message_id").notNull().unique(),
+    inReplyTo: text("in_reply_to"),
+    // Incoming only: whether the mail service could prove who sent it. Null: could not tell.
+    senderVerified: boolean("sender_verified"),
+    // An out-of-office or other reply that no person wrote.
+    automatic: boolean("automatic").notNull().default(false),
+    clientId: uuid("client_id").references(() => clients.id, { onDelete: "restrict" }),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "restrict" }),
+    // Where reading got to in the mailbox.
+    mailboxUid: integer("mailbox_uid"),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    index("emails_project_idx").on(t.projectId, t.occurredAt),
+    index("emails_client_idx").on(t.clientId, t.occurredAt),
+    index("emails_address_idx").on(t.address),
   ],
 );
 

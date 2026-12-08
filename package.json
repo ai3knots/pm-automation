@@ -17,7 +17,9 @@
     "db:seed:demo": "tsx scripts/seed-demo.ts",
     "db:studio": "drizzle-kit studio",
     "staff:create": "tsx scripts/create-staff.ts",
-    "test:e2e": "node tests/e2e/run.mjs"
+    "test:e2e": "node tests/e2e/run.mjs",
+    "mail": "tsx scripts/mail.ts",
+    "forms": "tsx scripts/forms.ts"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
@@ -33,10 +35,13 @@
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "drizzle-orm": "^0.45.4",
+    "imapflow": "^2.12.2",
     "lucide-react": "^1.86.0",
     "motion": "^14.14.0",
     "next": "16.4.6",
+    "nodemailer": "^10.6.4",
     "pg": "^8.23.1",
+    "postal-mime": "^4.2.1",
     "radix-ui": "^1.8.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
@@ -51,6 +56,7 @@
     "@tailwindcss/turbopack": "4.3.3",
     "@tanstack/react-query-devtools": "^5.108.4",
     "@types/node": "^24.19.4",
+    "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",

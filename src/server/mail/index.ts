@@ -1,0 +1,229 @@
+// Sending from the company mailbox, and taking in what arrives. How the mail
+// travels is passed in (see gmail.ts), so none of this needs a mail server.
+import { randomUUID } from "node:crypto";
+
+import { and, desc, eq, isNotNull, max, sql } from "drizzle-orm";
+
+import type { Db } from "../../db/client";
+import { clients, emails, projects, timelineEntries } from "../../db/schema";
+import { SCREEN_REASON_LABELS, sensitiveIn } from "../../lib/screen";
+import { AppError } from "../errors";
+import { type IncomingMail, parseMail } from "./parse";
+
+export type Outgoing = { messageId: string; to: string; subject: string; text: string };
+
+export type Mailbox = {
+  /** The address mail goes out from. */
+  address: string;
+  send(mail: Outgoing): Promise<void>;
+  /** Messages in the inbox after this one, oldest first. Without it, recent ones. */
+  fetchAfter(uid: number | null): Promise<{ uid: number; raw: Uint8Array }[]>;
+};
+
+type Env = Record<string, string | undefined>;
+
+const tidy = (address: string) => address.trim().toLowerCase();
+
+const allowlist = (env: Env) => (env.EMAIL_ALLOWLIST ?? "").split(",").map(tidy).filter(Boolean);
+
+/** On the list. "@example.com" is a whole domain, "*" is anyone. */
+function listed(address: string, entries: string[]) {
+  const to = tidy(address);
+  return entries.some(
+    (entry) => entry === "*" || (entry.startsWith("@") ? to.endsWith(entry) : to === entry),
+  );
+}
+
+/** For email a person sends. A blank list allows anyone. */
+export function mayEmail(address: string, env: Env = process.env) {
+  const entries = allowlist(env);
+  return entries.length === 0 || listed(address, entries);
+}
+
+/** For email nobody presses send on. A blank list allows no one. */
+export function mayAutoEmail(address: string, env: Env = process.env) {
+  return listed(address, allowlist(env));
+}
+
+/** The client whose address this is, and the book it is about if that is clear. */
+async function whose(db: Db, address: string, inReplyTo: string | null) {
+  const [replied] = inReplyTo
+    ? await db
+        .select({ clientId: emails.clientId, projectId: emails.projectId })
+        .from(emails)
+        .where(and(eq(emails.messageId, inReplyTo), eq(emails.address, address)))
+    : [];
+  if (replied?.projectId) return replied;
+  const [client] = await db
+    .select({ id: clients.id })
+    .from(clients)
+    .where(sql`lower(${clients.email}) = ${address}`);
+  if (!client) return { clientId: null, projectId: null };
+  const books = await db
+    .select({ id: projects.id })
+    .from(projects)
+    .where(eq(projects.clientId, client.id));
+  return { clientId: client.id, projectId: books.length === 1 ? books[0].id : null };
+}
+
+/** That mail went or came, without what it said. */
+async function note(db: Db, projectId: string, occurredAt: Date, summary: string) {
+  await db.insert(timelineEntries).values({
+    projectId,
+    occurredAt,
+    recordedByType: "system",
+    kind: "email",
+    summary,
+  });
+}
+
+export async function sendEmail(
+  db: Db,
+  mailbox: Mailbox,
+  input: { to: string; subject: string; text: string; projectId?: string },
+  { env = process.env, now = new Date() }: { env?: Env; now?: Date } = {},
+) {
+  const to = tidy(input.to);
+  const subject = input.subject.replace(/\s+/g, " ").trim();
+  const text = input.text.trim();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) throw new AppError(400, "That is not an email address");
+  if (!subject || !text) throw new AppError(400, "An email needs a subject and some text");
+  if (!mayEmail(to, env)) throw new AppError(409, "That address is not on EMAIL_ALLOWLIST");
+  const found = sensitiveIn(`${subject}\n${text}`);
+  if (found.length > 0) {
+    const named = found.map((reason) => SCREEN_REASON_LABELS[reason]).join(" and ");
+    throw new AppError(400, `Not sent: it reads like it contains ${named}`);
+  }
+
+  let clientId: string | null = null;
+  if (input.projectId) {
+    const [project] = await db
+      .select({ clientId: projects.clientId })
+      .from(projects)
+      .where(eq(projects.id, input.projectId));
+    if (!project) throw new AppError(404, "Project not found");
+    clientId = project.clientId;
+  } else {
+    clientId = (await whose(db, to, null)).clientId;
+  }
+
+  const messageId = `<${randomUUID()}@${mailbox.address.split("@")[1]}>`;
+  const row = {
+    address: to,
+    subject,
+    body: text,
+    messageId,
+    clientId,
+    projectId: input.projectId ?? null,
+    occurredAt: now,
+  };
+  try {
+    await mailbox.send({ messageId, to, subject, text });
+  } catch (error) {
+    await db.insert(emails).values({ ...row, state: "failed" });
+    throw new AppError(502, `The mail server did not take it: ${(error as Error).message}`);
+  }
+  const [sent] = await db
+    .insert(emails)
+    .values({ ...row, state: "sent" })
+    .returning();
+  if (input.projectId) await note(db, input.projectId, now, `Email sent: "${subject}"`);
+  return sent;
+}
+
+/** Takes in one message. Returns null if it has been read before. */
+export async function ingestEmail(db: Db, mail: IncomingMail, uid: number, now = new Date()) {
+  return db.transaction(async (tx) => {
+    const [seen] = await tx
+      .select({ id: emails.id })
+      .from(emails)
+      .where(eq(emails.messageId, mail.messageId));
+    if (seen) return null;
+
+    const row = {
+      address: mail.from,
+      messageId: mail.messageId,
+      inReplyTo: mail.inReplyTo,
+      senderVerified: mail.senderVerified,
+      automatic: mail.automatic,
+      mailboxUid: uid,
+      occurredAt: mail.date ?? now,
+    };
+
+    if (mail.bounce) {
+      const { failed, originalId } = mail.bounce;
+      const [original] = await tx
+        .select()
+        .from(emails)
+        .where(
+          and(
+            eq(emails.state, "sent"),
+            originalId ? eq(emails.messageId, originalId) : eq(emails.address, failed ?? ""),
+          ),
+        )
+        .orderBy(desc(emails.occurredAt))
+        .limit(1);
+      if (original) {
+        await tx
+          .update(emails)
+          .set({ state: "bounced", updatedAt: now })
+          .where(eq(emails.id, original.id));
+        if (original.projectId) {
+          await note(tx, original.projectId, row.occurredAt, `Email could not be delivered: "${original.subject}"`);
+        }
+      }
+      const [saved] = await tx
+        .insert(emails)
+        .values({
+          ...row,
+          state: "bounce_notice",
+          subject: "Delivery failed",
+          clientId: original?.clientId,
+          projectId: original?.projectId,
+        })
+        .returning();
+      return saved;
+    }
+
+    const { clientId, projectId } = await whose(tx, mail.from, mail.inReplyTo);
+    // Mail from strangers is listed for a person to place, without its text.
+    const found = sensitiveIn(`${mail.subject}\n${mail.text}`);
+    const heldBack =
+      found.length > 0 ? found.map((reason) => SCREEN_REASON_LABELS[reason]).join(" and ") : null;
+    const [saved] = await tx
+      .insert(emails)
+      .values({
+        ...row,
+        state: clientId ? "received" : "unmatched",
+        subject: heldBack ? "(held back)" : mail.subject,
+        body: clientId && !heldBack ? mail.text : null,
+        heldBack,
+        clientId,
+        projectId,
+      })
+      .returning();
+    if (projectId) {
+      const doubt = mail.senderVerified === false ? " (the sender could not be verified)" : "";
+      const what = mail.automatic ? "Automatic reply received" : "Email received from the client";
+      await note(tx, projectId, row.occurredAt, `${what}${doubt}`);
+    }
+    return saved;
+  });
+}
+
+/** Reads what has arrived since last time. */
+export async function checkMail(db: Db, mailbox: Mailbox, now = new Date()) {
+  const [{ last }] = await db
+    .select({ last: max(emails.mailboxUid) })
+    .from(emails)
+    .where(isNotNull(emails.mailboxUid));
+  const taken = [];
+  for (const { uid, raw } of await mailbox.fetchAfter(last)) {
+    const saved = await ingestEmail(db, await parseMail(raw), uid, now);
+    if (saved) taken.push(saved);
+  }
+  return taken;
+}
+
+export const listEmails = (db: Db, limit = 20) =>
+  db.select().from(emails).orderBy(desc(emails.occurredAt)).limit(limit);

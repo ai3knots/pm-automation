@@ -4,7 +4,7 @@ import { and, asc, eq, notInArray } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { agentProposals, briefs } from "../../db/schema";
 import type { AnswerValue, MissingQuestion } from "../../lib/agent";
-import { BRIEF_FIELDS, type BriefField } from "../../lib/brief-fields";
+import { BRIEF_FIELDS, type BriefField, isAnswered } from "../../lib/brief-fields";
 import { BRIEF_TYPE_LABELS } from "../../lib/intake";
 
 /** Enough for one stretch of conversation. The agent asks again for more. */
@@ -40,7 +40,7 @@ export async function missingQuestions(db: Db, projectId: string) {
   const all: MissingQuestion[] = open.flatMap(({ type, answers }) =>
     BRIEF_FIELDS[type]
       .filter(
-        (f) => !f.writtenOnly && answers?.[f.key] === undefined && !suggested.has(`${type}.${f.key}`),
+        (f) => !f.writtenOnly && !isAnswered(f, answers?.[f.key]) && !suggested.has(`${type}.${f.key}`),
       )
       .map((f) => ({
         briefType: type,

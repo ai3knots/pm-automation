@@ -6,6 +6,7 @@ import { and, asc, eq } from "drizzle-orm";
 
 import type { Db } from "../db/client";
 import { briefs } from "../db/schema";
+import { isAnswered } from "../lib/brief-fields";
 import { dateIn } from "../lib/dates";
 import type { StaffDto } from "../lib/domain";
 import { BRIEF_STATUS_LABELS, BRIEF_TYPES, BRIEF_TYPE_LABELS, type BriefType } from "../lib/intake";
@@ -68,7 +69,7 @@ export async function saveBrief(
 
     const nextAnswers = keep<Record<string, unknown> | null>(answers, current?.answers ?? null);
     if (status === "accepted") {
-      const missing = requiredAnswers(type).filter((f) => nextAnswers?.[f.key] === undefined);
+      const missing = requiredAnswers(type).filter((f) => !isAnswered(f, nextAnswers?.[f.key]));
       if (missing.length > 0) {
         const names = missing.map((f) => f.label).join("; ");
         throw new AppError(400, `Cannot accept yet. Missing: ${names}`);

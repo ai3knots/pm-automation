@@ -65,6 +65,15 @@ function hasCardNumber(text: string) {
   });
 }
 
+/**
+ * A secret actually written out, not only mentioned. For what a client writes
+ * about their book, where a passport or a birthday is usually just the story.
+ */
+export const holdsSecret = (text: string) =>
+  /\b(pass ?words?|passwd|pwd|pass ?codes?|log[ -]?in)\b\s*(is\b|are\b|:|=)\s*\S/i.test(text) ||
+  /\b\d{3}-\d{2}-\d{4}\b/.test(text) ||
+  hasCardNumber(text);
+
 /** Things that must never be stored, whoever says them. */
 const NEVER_STORED: readonly ScreenReason[] = [
   "credential",

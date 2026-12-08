@@ -1,6 +1,7 @@
 // The answers to each client brief, as submitted. Every schema is strict: a key that
 // is not listed is rejected. That is deliberate. The forms also ask for publishing
-// account logins, date of birth and home address, which must never be stored here.
+// account logins, date of birth and home address, which must never be stored here:
+// they are kept encrypted, apart (see src/server/forms/).
 import { z } from "zod";
 
 import { BRIEF_FIELDS } from "../lib/brief-fields";

@@ -1,12 +1,12 @@
 // How far a brief has got, and the one thing to do with it next. Pure, so it can be
 // checked against the rules on the server.
-import { BRIEF_FIELDS } from "./brief-fields";
+import { BRIEF_FIELDS, isAnswered } from "./brief-fields";
 import type { BriefType } from "./intake";
 import type { BriefDto } from "./intake-types";
 
 /** Questions that must be answered before the brief can be accepted, and are not. */
 export function missingAnswers(type: BriefType, answers: BriefDto["answers"] | undefined) {
-  return BRIEF_FIELDS[type].filter((f) => f.required && answers?.[f.key] === undefined);
+  return BRIEF_FIELDS[type].filter((f) => f.required && !isAnswered(f, answers?.[f.key]));
 }
 
 export const answeredCount = (type: BriefType, answers: BriefDto["answers"] | undefined) =>

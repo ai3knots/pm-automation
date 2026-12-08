@@ -13,6 +13,18 @@ import type {
   TrimSize,
 } from "./intake";
 
+/** A Google Form submission on a project. Locked answers are named, never included. */
+export type FormResponseDto = {
+  id: string;
+  type: BriefType;
+  submittedAt: string;
+  answers: { question: string; values: string[] }[];
+  unread: string[];
+  privateQuestions: string[];
+  /** Whether this person may open the locked answers. */
+  canOpen: boolean;
+};
+
 /** The part of a purchase a client may hear about. No prices. */
 export type PackagePlanDto = {
   id: string;
