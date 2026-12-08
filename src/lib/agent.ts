@@ -180,6 +180,7 @@ export const EVENT_LABELS: Record<string, string> = {
   record_consent: "Recorded the caller’s consent",
   start_session: "Call started",
   stop_session: "Call stopped",
+  save_transcript: "Transcript saved",
   delete_transcript: "Transcript deleted",
   flow_switch: "Switch changed",
   unknown: "A tool that does not exist",

@@ -31,11 +31,11 @@ Each time:
 
 One run of `test` gives one session: one book, one conversation, 30 minutes. Press Enter before every new call.
 
-What the command does: opens a temporary `trycloudflare.com` address to a small gate that passes only `POST /api/agent/tools/*`, points the tools at it, starts a session marked **Test call**, and fills the agent's test variables. While it runs it also collects how finished welcome calls were judged. On `q` it stops the session, resets the variables, points the tools back to `https://crm-not-connected.invalid` and closes the tunnel. If it is killed instead, running it again and quitting tidies up.
+What the command does: opens a temporary `trycloudflare.com` address to a small gate that passes only `POST /api/agent/tools/*`, points the tools at it, starts a session marked **Test call**, and fills the agent's test variables. While it runs it also collects finished calls' transcripts and how welcome calls were judged. On `q` it stops the session, resets the variables, points the tools back to `https://crm-not-connected.invalid` and closes the tunnel. If it is killed instead, running it again and quitting tidies up.
 
-Other commands: `npm run voice -- review` collects judgements not yet filed; `npm run voice -- tune` applies the voice settings in `SOUND` in [agents.ts](agents.ts) (push never touches them).
+Other commands: `npm run voice -- review` collects transcripts and judgements not yet filed; `npm run voice -- tune` applies the voice settings in `SOUND` in [agents.ts](agents.ts) (push never touches them).
 
-A call does not start for a client marked Do not call or with a Red or major-concern book; a welcome call also needs the handoff confirmed, every sales promise decided, and dates on the editorial review and cover.
+A call does not start for a client marked Do not call or with a Red or major-concern book; a welcome call also needs the handoff confirmed, every sales promise decided, dates on the editorial review and cover, and the cover form back where the book has one. When `CALL_ALLOWLIST` is set, only those numbers can be rung.
 
 Test calls write real records to your local database. Timeline entries cannot be removed.
 
@@ -164,7 +164,7 @@ What an agent says aloud rests on its prompt, so listen to test calls and read t
 
 ## Not built yet
 
-Callers are not verified by PIN, nobody can ring in, there is no live transfer, no reminders or messages are sent, and only welcome calls have their transcript brought into the CRM and judged.
+Callers are not verified by PIN, nobody can ring in, there is no live transfer, no reminders or messages are sent, and only welcome calls are judged. A transcript reaches the CRM while `connect` or `call` is running, or with `review`.
 
 ## Setting up by hand
 

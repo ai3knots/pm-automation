@@ -67,7 +67,7 @@ export const VOICE_TOOLS: Record<AgentToolName, VoiceTool> = {
     params: {
       question: text("The question in one sentence, for the team. At most 150 characters."),
       forClient: text(
-        "What is being checked, as it will read in a message to the client: say 'your', and start with Whether, How, When, What or Which. For example: Whether your pencil sketches will print clearly. At most 150 characters.",
+        "What is being checked, as it will read in a message to the client: say 'your', and start with Whether, How, When, What or Which. For example: Whether your pencil sketches will print clearly. It is what the team will check or sort out for them, never a question about their own plans. At most 150 characters.",
       ),
       for: optionalFor,
     },
@@ -111,7 +111,8 @@ export const VOICE_TOOLS: Record<AgentToolName, VoiceTool> = {
   },
   end_call: {
     name: "mph_close_record",
-    description: "Close the call record. Call last, then say goodbye and use end_call to hang up.",
+    description:
+      "Close the call record. Call last and on its own, after everything else has been saved, then say goodbye and use end_call to hang up.",
     params: {},
   },
   get_missing_questions: {

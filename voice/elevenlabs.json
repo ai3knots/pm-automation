@@ -12,8 +12,8 @@
     },
     "log_open_question": {
       "id": "tool_4401m8yks6qmecvbpxgy252231s6",
-      "local": "9c7417db51c55a4d",
-      "remote": "a330b5f1385ad2d2"
+      "local": "2973f16f65cc7f1e",
+      "remote": "594d9ee272f4c5e3"
     },
     "schedule_callback": {
       "id": "tool_7801m8yks8s4erka77kn5ngqps31",
@@ -32,8 +32,8 @@
     },
     "end_call": {
       "id": "tool_9101m8yksb1yfhb8z8yme847myt8",
-      "local": "4bb69c2517b8d74c",
-      "remote": "f3079a58494e1a6d"
+      "local": "b92e013c46c55182",
+      "remote": "6df65eb5d2144a0d"
     },
     "propose_client_update": {
       "id": "tool_4301m8ykscrnez697rnwdrw2vxmw",
@@ -84,18 +84,18 @@
   "agents": {
     "status_update": {
       "id": "agent_3501m8yksgfhebfatff4w96cfbp9",
-      "local": "3c47c286d6346302",
-      "remote": "3c47c286d6346302"
+      "local": "cc742c6a33625d2b",
+      "remote": "cc742c6a33625d2b"
     },
     "brief_gathering": {
       "id": "agent_7801m8ykskadfvebzmysjgcesv8m",
-      "local": "d26d60bf75f05b05",
-      "remote": "d26d60bf75f05b05"
+      "local": "162e34d1e58bd5c6",
+      "remote": "162e34d1e58bd5c6"
     },
     "welcome_call": {
       "id": "agent_8901m8yksnzafj98de0x1vp1bfpq",
-      "local": "0708b1dd26e374b7",
-      "remote": "0708b1dd26e374b7"
+      "local": "e332925cb5eb01c6",
+      "remote": "e332925cb5eb01c6"
     }
   },
   "secretId": "LwNKDwDXwNlS1HBr5nBF"

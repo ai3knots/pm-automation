@@ -127,11 +127,33 @@ describe("which project a call can reach", () => {
       await expect(call("get_status")).rejects.toMatchObject({ status: 401 });
     }));
 
+  it("still takes a note that arrives just after the agent closes the call, and no later", () =>
+    rolledBack(async (db) => {
+      const { pm, project, sessionId, token, call } = await setUp(db);
+      await call("end_call");
+      await call("log_call_note", { summary: "Asked about the cover" });
+      await call("propose_checkpoint", { rating: "green", reason: "Pleased" });
+
+      // The write-up and its card are made again with what came late.
+      const { report } = await getSessionDetail(db, pm, sessionId);
+      expect(report?.digest).toContain("Asked about the cover");
+      expect(report?.digest).not.toContain("Review the welcome call");
+      expect(report?.checks.find((c) => c.key === "checkpoint")?.result).toBe("pass");
+      const [card] = await tasksOf(db, project.id);
+      expect(card.description).toContain("Asked about the cover");
+
+      const later = new Date(Date.now() + 31_000);
+      await expect(
+        callTool(db, { token, tool: "log_call_note", input: { summary: "Too late" } }, { env, now: later }),
+      ).rejects.toMatchObject({ status: 401 });
+    }));
+
   it("is stopped at once by a staff member", () =>
     rolledBack(async (db) => {
       const { pm, sessionId, call } = await setUp(db);
       await changeSession(db, pm, sessionId, { action: "stop" });
       await expect(call("get_status")).rejects.toMatchObject({ status: 401 });
+      await expect(call("log_call_note", { summary: "After" })).rejects.toMatchObject({ status: 401 });
     }));
 });
 
@@ -261,6 +283,11 @@ describe("who may be called", () => {
       // Deciding that none may be repeated is a decision too.
       await approveSpokenPromises(db, pm, project.id, { promises: [] });
       expect(await missing()).not.toContain("Every sales promise decided");
+
+      await saveBrief(db, pm, project.id, "cover_design", { status: "sent" });
+      expect(await missing()).toContain("Cover form received");
+      await saveBrief(db, pm, project.id, "cover_design", { status: "submitted" });
+      expect(await missing()).not.toContain("Cover form received");
     }));
 
   it("is rung only on the number on their record, and only by an admin", () =>
@@ -282,6 +309,13 @@ describe("who may be called", () => {
       await expect(
         callTool(db, { token, tool: "get_status", input: {} }, { env }),
       ).resolves.toHaveProperty("book");
+
+      const listed = (CALL_ALLOWLIST: string) =>
+        startPhoneSession(db, admin, { projectId: project.id, flow: "status_update" }, "+12025550199", {
+          env: { ...env, CALL_ALLOWLIST },
+        });
+      await expect(listed("+12025550142")).rejects.toThrow("not on CALL_ALLOWLIST");
+      await expect(listed("+12025550142, +1 (202) 555-0199")).resolves.toHaveProperty("token");
 
       await setDoNotCall(db, pm, client.id, { on: true });
       await expect(ring("+12025550199")).rejects.toThrow("Do not call");
@@ -551,6 +585,32 @@ describe("after a welcome call", () => {
       expect(
         (await tasksOf(db, project.id)).filter((t) => t.title.startsWith("Check the welcome call")),
       ).toHaveLength(1);
+    }));
+});
+
+describe("the transcript of any other call", () => {
+  it("is brought in once, and does not come back after staff delete it", () =>
+    rolledBack(async (db) => {
+      const { pm, call, sessionId } = await setUp(db, "status_update");
+      await call("end_call");
+      await db
+        .update(agentSessions)
+        .set({ platformConversationId: "conv_status" })
+        .where(eq(agentSessions.id, sessionId));
+      expect(await awaitingAnalysis(db)).toEqual([{ id: sessionId, conversationId: "conv_status" }]);
+
+      const analysis = {
+        transcript: [{ speaker: "agent" as const, text: "Hi, is this Maya?" }],
+        judgements: [],
+      };
+      await recordAnalysis(db, sessionId, analysis);
+      expect((await getSessionDetail(db, pm, sessionId)).transcript).toHaveLength(1);
+      expect(await awaitingAnalysis(db)).toEqual([]);
+
+      await changeSession(db, pm, sessionId, { action: "delete_transcript" });
+      expect(await awaitingAnalysis(db)).toEqual([]);
+      await recordAnalysis(db, sessionId, analysis);
+      expect((await getSessionDetail(db, pm, sessionId)).transcript).toBeNull();
     }));
 });
 

@@ -3,7 +3,7 @@
 //   npm run voice -- push [--force]     create or update the agents in ElevenLabs
 //   npm run voice -- pull               bring prompts edited in ElevenLabs back here
 //   npm run voice -- books              which books suit each kind of test call
-//   npm run voice -- review             fetch how finished welcome calls were judged
+//   npm run voice -- review             fetch transcripts, and how welcome calls were judged
 //   npm run voice -- tune               apply the voice settings in voice/agents.ts
 //   npm run voice -- test <kind> --book "Title" [--url https://…] [--owner you@example.com]
 //
@@ -307,10 +307,10 @@ async function tune() {
   }
 }
 
-/** Fetches how finished welcome calls were judged, and files it with each call. */
+/** Files each finished call's transcript, and how a welcome call was judged. */
 async function review(db: Db, quiet = false) {
   const waiting = await awaitingAnalysis(db);
-  if (waiting.length === 0 && !quiet) console.log("No welcome call is waiting to be judged.");
+  if (waiting.length === 0 && !quiet) console.log("No call is waiting for its transcript.");
   for (const { id, conversationId } of waiting) {
     const analysis = await readAnalysis(conversationId!).catch(() => null);
     if (!analysis) {
@@ -319,6 +319,7 @@ async function review(db: Db, quiet = false) {
     }
     const report = await recordAnalysis(db, id, analysis);
     if (report) printChecks(report);
+    else if (!quiet) console.log(`${conversationId}: transcript saved`);
   }
 }
 
@@ -686,19 +687,26 @@ async function follow(
     console.log("No tool call from the conversation reached the CRM. Check it in ElevenLabs.");
     return;
   }
-  if (!session.report) return;
-  console.log("Waiting for ElevenLabs to judge the transcript (up to 3 minutes)…");
+  const judging = Boolean(session.report);
+  const saved = "Transcript saved. See Agent inbox.";
+  console.log(
+    judging
+      ? "Waiting for ElevenLabs to judge the transcript (up to 3 minutes)…"
+      : "Waiting for the transcript from ElevenLabs (up to 3 minutes)…",
+  );
   for (let attempt = 0; attempt < 18; attempt++) {
-    const { report } = await readSession(db, sessionId);
+    const { report, transcript } = await readSession(db, sessionId);
     if (report?.analysedAt) return printChecks(report);
+    if (!judging && transcript) return console.log(saved);
     const analysis = await readAnalysis(session.platformConversationId).catch(() => null);
     if (analysis) {
       const judged = await recordAnalysis(db, sessionId, analysis);
       if (judged) return printChecks(judged);
+      if (!judging) return console.log(saved);
     }
     await wait(10_000);
   }
-  console.log("Not judged yet. Later: npm run voice -- review");
+  console.log("Not in yet. Later: npm run voice -- review");
 }
 
 /** Readies one conversation started by hand in the ElevenLabs dashboard. */

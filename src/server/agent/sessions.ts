@@ -81,6 +81,12 @@ export async function startSimulatedSession(
 
 const dialled = (phone: string) => phone.replace(/[\s().-]/g, "");
 
+/** While testing, CALL_ALLOWLIST names the only numbers that may be rung. Blank: any. */
+function mayRing(number: string, env: AgentEnv = process.env as AgentEnv) {
+  const listed = (env.CALL_ALLOWLIST ?? "").split(",").map(dialled).filter(Boolean);
+  return listed.length === 0 || listed.includes(number);
+}
+
 /**
  * An admin has an agent ring a client. Only the number on the client's record can
  * be rung, and it has to be given again, so that nobody is called by a slip. The
@@ -107,6 +113,9 @@ export async function startPhoneSession(
   if (!client) throw new AppError(404, "Project not found");
   if (!client.phone || dialled(client.phone) !== number) {
     throw new AppError(409, `That is not the number on ${client.name}’s record`);
+  }
+  if (!mayRing(number, options.env)) {
+    throw new AppError(403, "That number is not on CALL_ALLOWLIST, so it cannot be rung");
   }
   return { ...(await startSession(db, actor, input, "phone", options)), number };
 }

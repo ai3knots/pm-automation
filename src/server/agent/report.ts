@@ -1,7 +1,7 @@
 // What is kept after a welcome call: a summary for the client that a person
 // checks and sends, a digest and a card for the PM and AM, and the quality
 // checks. Failures only ever put the call in front of a person.
-import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, gt, isNotNull, isNull, like, notExists, or, sql } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
 import {
@@ -28,7 +28,7 @@ import { redactTranscript, screenText } from "../../lib/screen";
 import { buildAgentContext } from "./context";
 import { proposalTitle } from "./proposal-titles";
 import { followUp } from "./records";
-import { saveTranscript, type SessionRow } from "./sessions";
+import { saveTranscript, type SessionRow, TRANSCRIPT_DAYS } from "./sessions";
 
 export const ANSWER_CARD = "Answer the client: ";
 /** On a question's card: how to word it to the client. The card's title is for the team. */
@@ -36,16 +36,19 @@ export const FOR_CLIENT = "In the summary to the client: ";
 export const CALLBACK_CARD = "Call back: ";
 export const TAKE_OVER_CARD = "Take over from the voice agent: ";
 export const SHORT_CARD = "Cover the rest of the welcome call (the short version was done)";
+const REVIEW_CARD = "Review the welcome call: ";
 
 type Facts = Awaited<ReturnType<typeof gather>>;
 
 async function gather(db: Db, session: SessionRow, now: Date) {
   const { context } = await buildAgentContext(db, session.projectId, { now });
-  const cards = await db
+  const made = await db
     .select({ title: tasks.title, description: tasks.description })
     .from(tasks)
     .where(eq(tasks.agentSessionId, session.id))
     .orderBy(asc(tasks.createdAt));
+  // The card for reviewing the write-up is not part of the write-up.
+  const cards = made.filter((c) => !c.title.startsWith(REVIEW_CARD));
   const raised = await db
     .select({ summary: concerns.summary, severity: concerns.severity })
     .from(concerns)
@@ -185,6 +188,19 @@ function checksFromRecord({ raised, cards, used }: Facts): QualityCheck[] {
   });
 }
 
+function writeUp(facts: Facts): CallReport {
+  return {
+    shortVersion: facts.shortVersion,
+    summaryDraft: summaryDraft(facts),
+    digest: digest(facts),
+    checks: checksFromRecord(facts),
+    analysedAt: null,
+  };
+}
+
+const reviewText = (report: CallReport) =>
+  `${report.digest}\n\nThe summary draft for the client and the quality checks are on the call, in the Agent inbox.`.slice(0, 4000);
+
 /** Called as a welcome call ends. Does nothing for other calls, or twice. */
 export async function buildReport(db: Db, session: SessionRow, now: Date) {
   if (session.flow !== "welcome_call") return;
@@ -194,18 +210,27 @@ export async function buildReport(db: Db, session: SessionRow, now: Date) {
     .where(eq(agentSessions.id, session.id));
   if (row.report) return;
   const facts = await gather(db, session, now);
-  const report: CallReport = {
-    shortVersion: facts.shortVersion,
-    summaryDraft: summaryDraft(facts),
-    digest: digest(facts),
-    checks: checksFromRecord(facts),
-    analysedAt: null,
-  };
+  const report = writeUp(facts);
   await db.update(agentSessions).set({ report }).where(eq(agentSessions.id, session.id));
-  await followUp(db, session, `Review the welcome call: ${facts.context.book.title}`, now, {
-    description: `${report.digest}\n\nThe summary draft for the client and the quality checks are on the call, in the Agent inbox.`.slice(0, 4000),
+  await followUp(db, session, `${REVIEW_CARD}${facts.context.book.title}`, now, {
+    description: reviewText(report),
     alsoFor: "account_manager",
   });
+}
+
+/** Writes it again after something arrived late. A judged call is left as it is. */
+export async function refreshReport(db: Db, session: SessionRow, now: Date) {
+  const [row] = await db
+    .select({ report: agentSessions.report })
+    .from(agentSessions)
+    .where(eq(agentSessions.id, session.id));
+  if (!row.report || row.report.analysedAt) return;
+  const report = writeUp(await gather(db, session, now));
+  await db.update(agentSessions).set({ report }).where(eq(agentSessions.id, session.id));
+  await db
+    .update(tasks)
+    .set({ description: reviewText(report), updatedAt: now })
+    .where(and(eq(tasks.agentSessionId, session.id), like(tasks.title, `${REVIEW_CARD}%`)));
 }
 
 export type Judgement = { id: string; result: "success" | "failure" | "unknown"; rationale: string };
@@ -248,7 +273,10 @@ function judge(check: QualityCheck, found: Map<string, Judgement>): QualityCheck
   return { ...check, result, detail: result === "pass" ? null : detail };
 }
 
-/** Takes in the transcript and what the voice platform judged from it. Once. */
+/**
+ * Takes in a call's transcript and, for a welcome call, what the voice platform
+ * judged from it. Each once, so a transcript staff deleted does not come back.
+ */
 export async function recordAnalysis(
   db: Db,
   sessionId: string,
@@ -261,8 +289,22 @@ export async function recordAnalysis(
       .from(agentSessions)
       .where(eq(agentSessions.id, sessionId))
       .for("update");
-    if (!session?.report || session.report.analysedAt) return null;
-    if (transcript.length > 0) await saveTranscript(tx, session.id, transcript);
+    if (!session || session.report?.analysedAt) return null;
+    const [taken] = await tx
+      .select({ id: agentEvents.id })
+      .from(agentEvents)
+      .where(and(eq(agentEvents.sessionId, session.id), eq(agentEvents.tool, "save_transcript")))
+      .limit(1);
+    if (!taken) {
+      if (transcript.length > 0) await saveTranscript(tx, session.id, transcript);
+      await tx.insert(agentEvents).values({
+        sessionId: session.id,
+        tool: "save_transcript",
+        outcome: "allowed",
+        detail: transcript.length > 0 ? null : "Nothing was said",
+      });
+    }
+    if (!session.report) return null;
     const found = new Map(judgements.map((j) => [j.id, j]));
     const checks = session.report.checks.map((check) => judge(check, found));
     const report: CallReport = { ...session.report, checks, analysedAt: now.toISOString() };
@@ -281,16 +323,30 @@ export async function recordAnalysis(
   });
 }
 
-/** Ended welcome calls whose transcript has not been judged yet. */
-export const awaitingAnalysis = (db: Db) =>
+/** Ended calls whose transcript is not in yet, and welcome calls not yet judged. */
+export const awaitingAnalysis = (db: Db, now = new Date()) =>
   db
     .select({ id: agentSessions.id, conversationId: agentSessions.platformConversationId })
     .from(agentSessions)
     .where(
       and(
-        inArray(agentSessions.flow, ["welcome_call"]),
         isNotNull(agentSessions.platformConversationId),
-        isNotNull(agentSessions.report),
-        isNull(sql`${agentSessions.report}->>'analysedAt'`),
+        isNotNull(agentSessions.endedAt),
+        or(
+          and(isNotNull(agentSessions.report), isNull(sql`${agentSessions.report}->>'analysedAt'`)),
+          and(
+            isNull(agentSessions.report),
+            isNull(agentSessions.transcript),
+            gt(agentSessions.createdAt, new Date(now.getTime() - TRANSCRIPT_DAYS * 24 * 60 * 60_000)),
+            notExists(
+              db
+                .select({ id: agentEvents.id })
+                .from(agentEvents)
+                .where(
+                  and(eq(agentEvents.sessionId, agentSessions.id), eq(agentEvents.tool, "save_transcript")),
+                ),
+            ),
+          ),
+        ),
       ),
     );

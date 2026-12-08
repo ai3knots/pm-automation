@@ -13,6 +13,7 @@ import { flowSwitch, parse } from "../validation";
 export type AgentEnv = {
   AGENTS_ENABLED?: string;
   AGENT_PLATFORM_SECRET?: string;
+  CALL_ALLOWLIST?: string;
 };
 
 export const agentsEnabled = (env: AgentEnv = process.env as AgentEnv) =>

@@ -6,6 +6,7 @@ import type { Db } from "../../db/client";
 import { agentEvents, agentSessions } from "../../db/schema";
 import { AGENT_TOOLS, type AgentToolName, FLOW_TOOLS } from "../../lib/agent";
 import { AppError } from "../errors";
+import { refreshReport } from "./report";
 import { hashToken, type SessionRow } from "./sessions";
 import { type AgentEnv, requireFlowOn } from "./settings";
 import { TOOLS } from "./tools";
@@ -19,6 +20,26 @@ const WAYS_OUT: readonly AgentToolName[] = [
   "flag_do_not_call",
   "log_voicemail",
 ];
+
+/**
+ * An agent often saves and closes in one go, and the close can arrive first. So
+ * what it wrote is still taken for a moment after it closed the record itself,
+ * but never after staff stopped the call.
+ */
+export const LATE_SECONDS = 30;
+const LATE: readonly string[] = [
+  "log_call_note",
+  "log_concern",
+  "log_open_question",
+  "schedule_callback",
+  "log_discovery",
+  "propose_checkpoint",
+] satisfies AgentToolName[];
+
+const stillWriting = (session: SessionRow, name: string, now: Date) =>
+  (session.endReason === "completed" || session.endReason === "handed_over") &&
+  LATE.includes(name) &&
+  now.getTime() - session.endedAt!.getTime() <= LATE_SECONDS * 1000;
 
 const isTool = (name: string): name is AgentToolName =>
   (AGENT_TOOLS as readonly string[]).includes(name);
@@ -38,7 +59,9 @@ export async function performTool(
 
 async function permit(db: Db, session: SessionRow, name: string, env: AgentEnv | undefined, now: Date) {
   if (session.expiresAt <= now) throw new AppError(401, "That session has run out of time");
-  if (session.endedAt) throw new AppError(401, "That call has ended");
+  if (session.endedAt && !stillWriting(session, name, now)) {
+    throw new AppError(401, "That call has ended");
+  }
   await requireFlowOn(db, session.flow, env);
   if (!isTool(name)) throw new AppError(404, "There is no such tool");
   if (!FLOW_TOOLS[session.flow].includes(name)) {
@@ -96,7 +119,10 @@ export async function callTool(
         .for("update");
       const name = await permit(tx, session, tool, env, now);
       await tie(tx, session, conversation);
-      return performTool(tx, session, name, input, now);
+      const result = await performTool(tx, session, name, input, now);
+      // The write-up was made as the call closed, so it is made again with this in it.
+      if (session.endedAt) await refreshReport(tx, session, now);
+      return result;
     });
   } catch (error) {
     // Written after the rollback, so a refusal is kept though nothing else is.

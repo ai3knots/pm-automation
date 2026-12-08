@@ -162,7 +162,7 @@ describe("what the agents send", () => {
     rolledBack(async (db) => {
       const { pm, project } = await addManagedProject(db);
       const admin = await addStaff(db, "admin");
-      await saveBrief(db, pm, project.id, "cover_design", {});
+      await saveBrief(db, pm, project.id, "cover_design", { status: "submitted" });
       await readyForWelcome(db, pm, project.id);
       await setFlowSwitch(db, admin, "welcome_call", { enabled: true });
       const start = () =>

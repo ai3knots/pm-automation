@@ -4,7 +4,7 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
-import { clients, deliverables, handoffs, projects } from "../../db/schema";
+import { briefs, clients, deliverables, handoffs, projects } from "../../db/schema";
 import type { AgentFlow } from "../../lib/agent";
 import type { Readiness, ReadinessCheck } from "../../lib/call-review";
 import { pitchBlocks } from "../health";
@@ -64,6 +64,12 @@ async function welcomeChecks(db: Db, projectId: string): Promise<ReadinessCheck[
     // Already with the client, or approved: there is nothing left to estimate.
     return !own.some((d) => d.dueDate || d.status === "with_client" || d.status === "approved");
   }).map((t) => t.label);
+  const [cover] = await db
+    .select({ status: briefs.status })
+    .from(briefs)
+    .where(and(eq(briefs.projectId, projectId), eq(briefs.type, "cover_design")));
+  // A book bought without a cover has no questionnaire to wait for.
+  const coverIn = !cover || (cover.status !== "not_sent" && cover.status !== "sent");
   return [
     {
       label: "Handoff confirmed",
@@ -79,6 +85,11 @@ async function welcomeChecks(db: Db, projectId: string): Promise<ReadinessCheck[
       label: "First dates set",
       ok: undated.length === 0,
       detail: undated.length === 0 ? null : `Add an expected date for the ${undated.join(" and ")}`,
+    },
+    {
+      label: "Cover form received",
+      ok: coverIn,
+      detail: coverIn ? null : "The client’s cover form is not in yet",
     },
   ];
 }

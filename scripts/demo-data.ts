@@ -488,7 +488,7 @@ async function build(db: Db, you: StaffDto, password: string) {
   // ── Onboarding: handoff confirmed, welcomed by a voice agent ──────────────
   const almanac = await project(colette, "The Orchard Almanac", "Nature writing", priya, marcus);
   await buy(marcus, almanac, "publishing_nationwide", 949, 4);
-  await brief(marcus, almanac, "cover_design", { status: "sent", sentOn: day(-3) });
+  await brief(marcus, almanac, "cover_design", { status: "submitted", sentOn: day(-3), submittedOn: day(-1) });
   await brief(marcus, almanac, "formatting_publishing", { status: "sent", sentOn: day(-3) });
   await handoff(marcus, almanac, {
     manuscriptStatus: "complete_unedited",

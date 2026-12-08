@@ -19,6 +19,9 @@ import { reviewDeliverable } from "../src/server/reviews";
 import { insertStaff } from "../src/server/staff";
 
 if (existsSync(".env.local")) process.loadEnvFile(".env.local");
+// Whoever may be emailed or rung on this machine has no say in what tests expect.
+delete process.env.EMAIL_ALLOWLIST;
+delete process.env.CALL_ALLOWLIST;
 // Files made by tests stay out of the folder holding real ones.
 process.env.ATTACHMENTS_DIR = join(tmpdir(), "pm-automation-test-files");
 
