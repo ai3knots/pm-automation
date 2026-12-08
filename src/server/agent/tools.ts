@@ -286,7 +286,7 @@ export const TOOLS: Record<AgentToolName, (call: Call, input: unknown) => Promis
       await addProposal(
         db,
         session,
-        { kind: "revision_feedback", deliverableId: work.id, work: work.title, feedback: values.feedback },
+        { kind: "revision_feedback", taskId: work.id, work: work.title, feedback: values.feedback },
         now,
       );
       // Nothing about the work changes until a person has read it.

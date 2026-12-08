@@ -48,6 +48,7 @@ export const DELIVERABLE_LOOK: Record<DeliverableStatus, Look> = {
   with_client: ["theirs", Send],
   changes_requested: ["ours", RotateCcw],
   approved: ["done", CircleCheck],
+  on_hold: ["idle", PauseCircle],
 };
 
 const REVIEW_LOOK: Record<ReviewState, Look> = {

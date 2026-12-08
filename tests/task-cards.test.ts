@@ -1,6 +1,6 @@
 // Task cards: who may add, change and move them, who is brought onto a project by
 // them, what the timeline keeps, and that no card ever changes a deliverable.
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import type { Db } from "../src/db/client";
@@ -289,7 +289,10 @@ describe("a card a voice agent makes", () => {
         { env },
       );
 
-      const [made] = await db.select().from(tasks).where(eq(tasks.projectId, project.id));
+      const [made] = await db
+        .select()
+        .from(tasks)
+        .where(and(eq(tasks.projectId, project.id), isNull(tasks.clientType)));
       expect(made).toMatchObject({
         stage: "todo",
         priority: "high",

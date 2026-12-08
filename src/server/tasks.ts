@@ -1,11 +1,10 @@
-// Task cards. Internal work for staff, never part of project status, and never a
-// way to change a deliverable: finishing a card is not the client's approval.
-import { and, asc, eq, exists, inArray, isNull, notInArray, or, type SQL } from "drizzle-orm";
+// Task cards for staff work. Client-facing tasks are kept out of here and are
+// worked through deliverables.ts until the two screens become one.
+import { and, asc, eq, exists, inArray, isNull, ne, notInArray, or, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import type { Db } from "../db/client";
 import {
-  deliverables,
   projectMembers,
   projects,
   type RecordChange,
@@ -38,6 +37,7 @@ import {
   type TaskStage,
 } from "../lib/task-board";
 import { requireActiveStaff } from "./assignees";
+import { asDeliverable, isClientWork } from "./deliverables";
 import { AppError } from "./errors";
 import { isProjectMember, joined, joinProject, requireProjectView } from "./project-access";
 import { businessTimeZone } from "./time-zone";
@@ -47,6 +47,7 @@ import { parse, parseId, taskCreate, taskUpdate } from "./validation";
 
 const owner = alias(staffUsers, "card_owner");
 const maker = alias(staffUsers, "card_maker");
+const internal = isNull(tasks.clientType);
 
 /** The owner or one of the members. */
 function isTheirs(db: Db, staffId: string) {
@@ -67,8 +68,9 @@ function isTheirs(db: Db, staffId: string) {
  * the client, unless the card is theirs.
  */
 export function readableBy(db: Db, staff: StaffDto): SQL | undefined {
-  if (managesAccounts(staff.role)) return undefined;
+  if (managesAccounts(staff.role)) return internal;
   return and(
+    internal,
     exists(
       db
         .select({ id: projectMembers.staffId })
@@ -113,7 +115,7 @@ export async function selectTasks(
     .innerJoin(projects, eq(tasks.projectId, projects.id))
     .innerJoin(owner, eq(tasks.assigneeId, owner.id))
     .leftJoin(maker, eq(tasks.createdById, maker.id))
-    .where(where)
+    .where(and(where, internal))
     .orderBy(asc(tasks.createdAt));
   const members = await membersOf(
     db,
@@ -134,7 +136,7 @@ export async function selectTasks(
     ownerId: task.assigneeId,
     ownerName,
     members: members.get(task.id) ?? [],
-    deliverableId: task.deliverableId,
+    deliverableId: task.relatedTaskId,
     createdByName,
     fromCall: task.agentSessionId !== null,
     createdAt: task.createdAt.toISOString(),
@@ -193,7 +195,7 @@ export async function readersOf(db: Db, card: typeof tasks.$inferSelect): Promis
     .map(({ id, name }) => ({ id, name }));
 }
 
-const unfinished = notInArray(tasks.stage, [...CLOSED_STAGES]);
+const unfinished = and(notInArray(tasks.stage, [...CLOSED_STAGES]), internal);
 
 /** Unfinished cards this person owns or is a member of. */
 export async function listOpenTasksFor(db: Db, staffId: string, now = new Date()) {
@@ -223,20 +225,15 @@ export async function getCardOptions(
   const staff = await activeStaff(db);
   const ref = ({ id, name }: PersonRef) => ({ id, name });
   const related = await db
-    .select({
-      id: deliverables.id,
-      type: deliverables.type,
-      name: deliverables.name,
-      version: deliverables.version,
-    })
-    .from(deliverables)
-    .where(and(eq(deliverables.projectId, id), isNull(deliverables.archivedAt)))
-    .orderBy(asc(deliverables.createdAt));
+    .select()
+    .from(tasks)
+    .where(and(eq(tasks.projectId, id), isClientWork, ne(tasks.stage, "cancelled")))
+    .orderBy(asc(tasks.createdAt));
   return {
     canCreate: canCreateCard(actor, await isProjectMember(db, id, actor.id)),
     owners: staff.filter((s) => everyone || (head && s.id === actor.id)).map(ref),
     members: staff.filter((s) => everyone || (head && s.reportsToId === actor.id)).map(ref),
-    deliverables: related.map((d) => ({ id: d.id, title: deliverableTitle(d) })),
+    deliverables: related.map((t) => ({ id: t.id, title: deliverableTitle(asDeliverable(t)) })),
   };
 }
 
@@ -249,9 +246,9 @@ function checkDates(startDate: string | null, dueDate: string | null) {
 async function checkDeliverable(db: Db, projectId: string, deliverableId: string | null) {
   if (!deliverableId) return;
   const [found] = await db
-    .select({ projectId: deliverables.projectId })
-    .from(deliverables)
-    .where(eq(deliverables.id, deliverableId));
+    .select({ projectId: tasks.projectId })
+    .from(tasks)
+    .where(and(eq(tasks.id, deliverableId), isClientWork));
   if (found?.projectId !== projectId) {
     throw new AppError(400, "That deliverable is not on this project");
   }
@@ -260,7 +257,7 @@ async function checkDeliverable(db: Db, projectId: string, deliverableId: string
 const NOT_YOURS_TO_ADD = "You can only add or remove people who report to you, on your own cards";
 
 export async function createTask(db: Db, actor: StaffDto, projectId: string, input: unknown) {
-  const { ownerId = actor.id, memberIds = [], ...values } = parse(taskCreate, input);
+  const { ownerId = actor.id, memberIds = [], deliverableId, ...values } = parse(taskCreate, input);
   return db.transaction(async (tx) => {
     const id = await requireProjectView(tx, actor, projectId);
     if (!canCreateCard(actor, await isProjectMember(tx, id, actor.id))) {
@@ -278,11 +275,17 @@ export async function createTask(db: Db, actor: StaffDto, projectId: string, inp
       names.push(person.name);
     }
     checkDates(values.startDate ?? null, values.dueDate ?? null);
-    await checkDeliverable(tx, id, values.deliverableId ?? null);
+    await checkDeliverable(tx, id, deliverableId ?? null);
 
     const [task] = await tx
       .insert(tasks)
-      .values({ ...values, projectId: id, assigneeId: ownerId, createdById: actor.id })
+      .values({
+        ...values,
+        projectId: id,
+        assigneeId: ownerId,
+        createdById: actor.id,
+        relatedTaskId: deliverableId,
+      })
       .returning();
     if (members.length > 0) {
       await tx.insert(taskMembers).values(members.map((staffId) => ({ taskId: task.id, staffId })));
@@ -334,7 +337,7 @@ async function describe(db: Db, changes: RecordChange[]) {
     .flatMap((c) => [c.from, c.to])
     .filter((v): v is string => typeof v === "string");
   const found = related.length
-    ? await db.select().from(deliverables).where(inArray(deliverables.id, related))
+    ? (await db.select().from(tasks).where(inArray(tasks.id, related))).map((t) => asDeliverable(t))
     : [];
   const named = (ids: string) =>
     ids
@@ -375,6 +378,8 @@ export async function updateTask(db: Db, actor: StaffDto, id: string, input: unk
       .where(and(eq(tasks.id, parseId(id)), readableBy(tx, actor)))
       .for("update");
     if (!current) throw new AppError(404, "Task not found");
+    // Named as the screens and the history name it.
+    const stored = { ...current, deliverableId: current.relatedTaskId };
     const members = (await membersOf(tx, [current.id])).get(current.id) ?? [];
     const card = { ownerId: current.assigneeId, members, stage: current.stage };
 
@@ -382,7 +387,7 @@ export async function updateTask(db: Db, actor: StaffDto, id: string, input: unk
     const changes = diff<Record<Field, unknown>>(
       "task",
       current.id,
-      current,
+      stored,
       next,
       Object.keys(FIELD_LABELS) as Field[],
     );
@@ -430,13 +435,14 @@ export async function updateTask(db: Db, actor: StaffDto, id: string, input: unk
       values.startDate === undefined ? current.startDate : values.startDate,
       values.dueDate === undefined ? current.dueDate : values.dueDate,
     );
-    if (values.deliverableId !== undefined && values.deliverableId !== current.deliverableId) {
-      await checkDeliverable(tx, current.projectId, values.deliverableId);
+    const { deliverableId, ...columns } = next;
+    if (deliverableId !== undefined && deliverableId !== current.relatedTaskId) {
+      await checkDeliverable(tx, current.projectId, deliverableId);
     }
 
     await tx
       .update(tasks)
-      .set({ ...next, updatedAt: new Date() })
+      .set({ ...columns, relatedTaskId: deliverableId, updatedAt: new Date() })
       .where(eq(tasks.id, current.id));
     if (removing.length > 0) {
       await tx

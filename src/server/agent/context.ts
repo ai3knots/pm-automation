@@ -99,12 +99,14 @@ export async function buildAgentContext(
     const d = clientSafe(full);
     const plain = deliverableTitle({ ...d, name: null });
     const name = screened(`Name of ${plain}`, d.name);
+    // Work on hold has no date we can promise, or say has been missed.
+    const paused = d.status === "on_hold";
     const view: Item = {
       title: spokenTitle({ ...d, name }),
       status: DELIVERABLE_STATUS_LABELS[d.status],
       nextMove: d.waitingOn,
-      dueDate: d.dueDate,
-      overdue: d.overdue,
+      dueDate: paused ? null : d.dueDate,
+      overdue: !paused && d.overdue,
       clientNextStep: screened(`Client next step on ${deliverableTitle({ ...d, name })}`, d.clientNextStep),
     };
     const { policy, allowed, used } = full.rounds;

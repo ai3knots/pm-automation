@@ -167,15 +167,17 @@ describe("returns and fixed versions", () => {
       await expect(act(pm, "send")).rejects.toThrow(/needs internal approval/);
     }));
 
-  it("lets an approval lapse if the status is moved away by hand", () =>
+  it("cannot be taken out of review by editing it", () =>
     rolledBack(async (db) => {
       const { pm, item, act } = await setUp(db);
       await act(pm, "submit");
       await act(pm, "approve", { checks: allPassed });
-      await updateDeliverable(db, pm, item.id, { status: "in_progress" });
-      expect((await getDeliverable(db, item.id)).review).toBe("lapsed");
-      await expect(act(pm, "send")).rejects.toThrow(/needs internal approval/);
-      await expect(act(pm, "submit")).rejects.toThrow(/Start a new version/);
+      for (const edit of [{ status: "in_progress" }, { waitingOn: "client" }]) {
+        await expect(updateDeliverable(db, pm, item.id, edit)).rejects.toThrow(
+          /returns it from there/,
+        );
+      }
+      expect((await getDeliverable(db, item.id)).review).toBe("ready_to_send");
     }));
 
   it("fixes a version's note and link once it has a decision", () =>

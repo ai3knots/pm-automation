@@ -1,10 +1,10 @@
-// Reading where each deliverable's current version stands, from its history.
+// Reading where each client-facing task's current version stands, from its history.
 import { and, asc, eq, inArray } from "drizzle-orm";
 
 import type { Db } from "../db/client";
-import { deliverables, deliverableVersions, versionEvents } from "../db/schema";
-import { effective, isClientDecision } from "../lib/client-task";
-import type { DeliverableStatus, ReviewKind, ReviewState } from "../lib/domain";
+import { deliverableVersions, tasks, versionEvents } from "../db/schema";
+import { type ClientStatus, effective, isClientDecision } from "../lib/client-task";
+import type { ReviewKind, ReviewState } from "../lib/domain";
 
 export { effective, isClientDecision };
 
@@ -13,17 +13,17 @@ export async function currentVersionEvents(db: Db, deliverableIds: string[]) {
   const byDeliverable = new Map<string, ReviewKind[]>();
   if (deliverableIds.length === 0) return byDeliverable;
   const rows = await db
-    .select({ deliverableId: deliverables.id, kind: versionEvents.kind })
+    .select({ deliverableId: tasks.id, kind: versionEvents.kind })
     .from(versionEvents)
     .innerJoin(deliverableVersions, eq(versionEvents.versionId, deliverableVersions.id))
     .innerJoin(
-      deliverables,
+      tasks,
       and(
-        eq(deliverableVersions.deliverableId, deliverables.id),
-        eq(deliverableVersions.number, deliverables.version),
+        eq(deliverableVersions.deliverableId, tasks.id),
+        eq(deliverableVersions.number, tasks.version),
       ),
     )
-    .where(inArray(deliverables.id, deliverableIds))
+    .where(inArray(tasks.id, deliverableIds))
     .orderBy(asc(versionEvents.sequence));
   for (const row of rows) {
     byDeliverable.set(row.deliverableId, [...(byDeliverable.get(row.deliverableId) ?? []), row.kind]);
@@ -31,7 +31,7 @@ export async function currentVersionEvents(db: Db, deliverableIds: string[]) {
   return byDeliverable;
 }
 
-export function reviewState(status: DeliverableStatus, events: ReviewKind[] = []): ReviewState | null {
+export function reviewState(status: ClientStatus, events: ReviewKind[] = []): ReviewState | null {
   const standing = effective(events, (kind) => kind);
   const last = standing.at(-1);
   if (!last) return null;

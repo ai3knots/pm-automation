@@ -1,15 +1,15 @@
 // What was asked for in each revision round, complimentary work, and what is
 // past its allowance. Staff only. A round beyond the allowance is flagged, never
 // refused: pricing it is a human decision.
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, ne } from "drizzle-orm";
 
 import type { Db } from "../db/client";
 import {
   complimentaryEvents,
-  deliverables,
   deliverableVersions,
   projects,
   revisionItems,
+  tasks,
   versionEvents,
 } from "../db/schema";
 import {
@@ -20,7 +20,7 @@ import {
   REVISION_ITEM_STATUS_LABELS,
 } from "../lib/domain";
 import { isAdmin, managesAccounts } from "../lib/roles";
-import { getDeliverable, lockDeliverable } from "./deliverables";
+import { asDeliverable, getDeliverable, isClientWork, lockDeliverable } from "./deliverables";
 import { AppError } from "./errors";
 import { onAccountTeam } from "./projects";
 import { hasReachedClient } from "./reached-client";
@@ -230,17 +230,19 @@ export async function withdrawComplimentary(db: Db, actor: StaffDto, id: string,
 
 /** Deliverables past their allowance on live projects, for the account team or an admin. */
 export async function listOverAllowance(db: Db, staff: StaffDto): Promise<OverAllowanceItem[]> {
-  const rows = await db
-    .select({ deliverable: deliverables, project: projects })
-    .from(deliverables)
-    .innerJoin(projects, eq(deliverables.projectId, projects.id))
+  const found = await db
+    .select({ task: tasks, project: projects })
+    .from(tasks)
+    .innerJoin(projects, eq(tasks.projectId, projects.id))
     .where(
       and(
-        isNull(deliverables.archivedAt),
+        isClientWork,
+        ne(tasks.stage, "cancelled"),
         inArray(projects.state, ["active", "on_hold"]),
         isAdmin(staff.role) ? undefined : onAccountTeam(db, staff.id),
       ),
     );
+  const rows = found.map(({ task, project }) => ({ deliverable: asDeliverable(task), project }));
   const summaries = await roundSummaries(
     db,
     rows.map((row) => row.deliverable.id),

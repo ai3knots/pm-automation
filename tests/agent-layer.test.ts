@@ -1,6 +1,6 @@
 // What a voice agent may and may not do: one project per call, switches, who may be
 // called, approval before anything changes, and a record of every attempt.
-import { eq, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import type { Db } from "../src/db/client";
@@ -72,8 +72,9 @@ const events = (db: Db, sessionId: string) =>
     .where(eq(agentEvents.sessionId, sessionId))
     .orderBy(agentEvents.sequence);
 
+/** The cards made for staff, leaving out client-facing tasks. */
 const tasksOf = (db: Db, projectId: string) =>
-  db.select().from(tasks).where(eq(tasks.projectId, projectId));
+  db.select().from(tasks).where(and(eq(tasks.projectId, projectId), isNull(tasks.clientType)));
 
 const pending = async (db: Db, staff: StaffDto) => (await getInbox(db, staff, { env })).proposals;
 
@@ -499,7 +500,7 @@ describe("what a call learns", () => {
       const proposal = (await pending(db, pm)).find((p) => p.proposed === "Larger lettering")!;
       await decideProposal(db, pm, proposal.id, { decision: "approve" });
       expect(await tasksOf(db, project.id)).toMatchObject([
-        { description: "Larger lettering", priority: "high", deliverableId: map.id },
+        { description: "Larger lettering", priority: "high", relatedTaskId: map.id },
       ]);
       const after = await getDeliverable(db, map.id);
       expect([after.status, after.version]).toEqual([map.status, map.version]);

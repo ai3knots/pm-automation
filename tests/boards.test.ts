@@ -2,7 +2,10 @@
 // card in the column it was dragged to.
 import { describe, expect, it } from "vitest";
 
+import { eq } from "drizzle-orm";
+
 import type { Db } from "../src/db/client";
+import { tasks } from "../src/db/schema";
 import { type BoardDeliverableDto, type BoardForm, deliverableMove } from "../src/lib/board";
 import { COVER_CHECKS, DELIVERABLE_STATUSES, type DeliverableStatus, type StaffDto } from "../src/lib/domain";
 import { listBoardDeliverables, listBoardProjects } from "../src/server/boards";
@@ -22,6 +25,10 @@ const allPassed = Object.fromEntries(COVER_CHECKS.map((c) => [c.key, true]));
 
 type Act = (action: string, extra?: object) => Promise<unknown>;
 
+/** Work taken out of review without a decision, as records from before could be. */
+const movedOutByHand = (db: Db, id: string) =>
+  db.update(tasks).set({ stage: "in_progress" }).where(eq(tasks.id, id));
+
 /** Every situation a card can be in, and how to get there. */
 const SITUATIONS: Record<string, (db: Db, pm: StaffDto, id: string, act: Act) => Promise<unknown>> = {
   "not started": async () => {},
@@ -37,12 +44,12 @@ const SITUATIONS: Record<string, (db: Db, pm: StaffDto, id: string, act: Act) =>
   },
   "submission lapsed": async (db, pm, id, act) => {
     await act("submit");
-    await updateDeliverable(db, pm, id, { status: "in_progress" });
+    await movedOutByHand(db, id);
   },
   "approval lapsed": async (db, pm, id, act) => {
     await act("submit");
     await act("approve", { checks: allPassed });
-    await updateDeliverable(db, pm, id, { status: "in_progress" });
+    await movedOutByHand(db, id);
   },
   "with client": async (db, pm, id, act) => {
     await act("submit");

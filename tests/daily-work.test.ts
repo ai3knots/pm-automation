@@ -91,7 +91,8 @@ describe("current bottleneck", () => {
       const done = await add(db, pm, project.id, { version: 4 });
       await sendToClient(db, done.id, { dueDate: "2026-11-01" });
       await approveByClient(db, done.id);
-      await add(db, pm, project.id, { version: 5, dueDate: "2026-11-01", waitingOn: "nobody" });
+      // On hold, so nobody is waiting on it.
+      await add(db, pm, project.id, { version: 5, dueDate: "2026-11-01", status: "on_hold", waitingOn: "nobody" });
       const { bottleneck } = await getProjectStatus(db, project.id, NOW);
       expect(bottleneck).toMatchObject({ version: 3, overdue: true });
     }));

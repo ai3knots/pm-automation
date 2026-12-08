@@ -7,11 +7,11 @@ import { asc, eq, inArray } from "drizzle-orm";
 import type { Db } from "../db/client";
 import {
   complimentaryEvents,
-  deliverables,
   deliverableVersions,
   projectPlans,
   projects,
   staffUsers,
+  tasks,
   versionEvents,
 } from "../db/schema";
 import type { ComplimentaryDto, RevisionPolicy, RoundSummary } from "../lib/domain";
@@ -129,15 +129,15 @@ export function summarize(
 export async function roundSummaries(db: Db, deliverableIds: string[]) {
   const items = await db
     .select({
-      id: deliverables.id,
-      projectId: deliverables.projectId,
-      planId: deliverables.planId,
+      id: tasks.id,
+      projectId: tasks.projectId,
+      planId: tasks.planId,
       revisionPolicy: projects.revisionPolicy,
       revisionRounds: projects.revisionRounds,
     })
-    .from(deliverables)
-    .innerJoin(projects, eq(deliverables.projectId, projects.id))
-    .where(inArray(deliverables.id, deliverableIds));
+    .from(tasks)
+    .innerJoin(projects, eq(tasks.projectId, projects.id))
+    .where(inArray(tasks.id, deliverableIds));
   const plans = await db
     .select()
     .from(projectPlans)

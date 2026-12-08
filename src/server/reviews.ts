@@ -1,16 +1,17 @@
 // Internal review, then the client's answer. Nothing reaches the client without
 // review (SOP slides 7 and 9), and every decision is only ever added to.
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 
 import type { Db } from "../db/client";
 import {
   type BeforeDecision,
-  deliverables,
   deliverableVersions,
   projects,
   revisionItems,
+  tasks,
   versionEvents,
 } from "../db/schema";
+import { clientStatus, whoseMove } from "../lib/client-task";
 import { dateIn, formatDate } from "../lib/dates";
 import {
   COVER_CHECKS,
@@ -24,7 +25,15 @@ import {
   type StaffDto,
 } from "../lib/domain";
 import { isAdmin, managesAccounts } from "../lib/roles";
-import { describeChanges, getDeliverable, lockDeliverable } from "./deliverables";
+import type { TaskStage } from "../lib/task-board";
+import {
+  asDeliverable,
+  type DeliverableRow,
+  describeChanges,
+  getDeliverable,
+  isClientWork,
+  lockDeliverable,
+} from "./deliverables";
 import { AppError } from "./errors";
 import { currentVersionEvents, effective, isClientDecision, reviewState } from "./review-state";
 import { businessTimeZone } from "./time-zone";
@@ -58,6 +67,7 @@ export async function reviewDeliverable(
   return db.transaction(async (tx) => {
     const current = await lockDeliverable(tx, deliverableId);
     if (current.archivedAt) throw new AppError(409, "Restore this deliverable first");
+    if (current.status === "on_hold") throw new AppError(409, "Take it off hold first");
     if (values.version !== current.version) {
       throw new AppError(409, "This is no longer the current version. Reload and look again");
     }
@@ -84,7 +94,9 @@ export async function reviewDeliverable(
     }
 
     let kind: ReviewKind;
-    let next: Partial<typeof current> = {};
+    // Where the task goes, and what else about it changes.
+    let stage: TaskStage | undefined;
+    let next: Partial<Pick<DeliverableRow, "waitingSince" | "dueDate" | "clientNextStep">> = {};
     let decision: {
       comment?: string | null;
       checks?: CoverChecks;
@@ -96,7 +108,6 @@ export async function reviewDeliverable(
     let remark = "";
     const today = dateIn(businessTimeZone(), new Date());
     const withTeam = {
-      waitingOn: "team" as const,
       waitingSince: current.waitingOn === "team" ? current.waitingSince : today,
     };
 
@@ -110,7 +121,8 @@ export async function reviewDeliverable(
           throw new AppError(409, "This version is already with the client or approved");
         }
         kind = "submitted";
-        next = { status: "internal_review", ...withTeam };
+        stage = "review";
+        next = withTeam;
         break;
       case "approve": {
         if (state !== "awaiting_review") throw new AppError(409, "It is not awaiting review");
@@ -130,21 +142,20 @@ export async function reviewDeliverable(
         }
         kind = "returned";
         decision = { comment: values.comment };
-        next = { status: "in_progress", ...withTeam };
+        stage = "in_progress";
+        next = withTeam;
         break;
       case "send":
         if (state !== "ready_to_send") {
           throw new AppError(409, "It needs internal approval before it can be sent");
         }
         kind = "sent_to_client";
-        // The date and next steps now describe the client's turn, not ours.
+        // The date and next step now describe the client's turn, not ours.
+        stage = "waiting";
         next = {
-          status: "with_client",
-          waitingOn: "client",
           waitingSince: today,
           dueDate: values.dueDate ?? null,
           clientNextStep: values.clientNextStep ?? null,
-          internalNextStep: null,
         };
         break;
       case "client_approve":
@@ -154,35 +165,27 @@ export async function reviewDeliverable(
           throw new AppError(409, "A client decision can be recorded only while it is with them");
         }
         const saidAt = values.saidAt ?? new Date();
-        const { waitingSince, dueDate, clientNextStep, internalNextStep } = current;
+        const { waitingSince, dueDate, clientNextStep } = current;
         decision = {
           comment: values.comment,
           channel: values.channel,
           saidAt,
-          before: { waitingSince, dueDate, clientNextStep, internalNextStep },
+          before: { waitingSince, dueDate, clientNextStep },
         };
         const channel = DECISION_CHANNEL_LABELS[values.channel].toLowerCase();
         remark = `, by ${channel} on ${formatDate(dateIn(businessTimeZone(), saidAt))}`;
         if (values.action === "client_approve") {
           kind = "client_approved";
-          // Nobody has a next move, and the old date and next steps are spent.
-          next = {
-            status: "approved",
-            waitingOn: "nobody",
-            waitingSince: null,
-            dueDate: null,
-            clientNextStep: null,
-            internalNextStep: null,
-          };
+          // Nobody has a next move, and the old date and next step are spent.
+          stage = "completed";
+          next = { waitingSince: null, dueDate: null, clientNextStep: null };
         } else {
           kind = "client_changes_requested";
+          stage = "in_progress";
           next = {
-            status: "changes_requested",
-            waitingOn: "team",
             waitingSince: today,
             dueDate: values.dueDate ?? null,
             clientNextStep: values.clientNextStep ?? null,
-            internalNextStep: null,
           };
         }
         break;
@@ -197,7 +200,9 @@ export async function reviewDeliverable(
         if (!standing?.before) throw new AppError(409, "There is no client decision to withdraw");
         kind = "client_decision_withdrawn";
         decision = { comment: values.comment };
-        next = { status: "with_client", waitingOn: "client", ...standing.before };
+        stage = "waiting";
+        const { waitingSince, dueDate, clientNextStep } = standing.before;
+        next = { waitingSince, dueDate, clientNextStep };
         break;
       }
     }
@@ -213,10 +218,21 @@ export async function reviewDeliverable(
         .insert(revisionItems)
         .values(lines.map((description) => ({ eventId: event.id, description })));
     }
-    const fields = Object.keys(next) as (keyof typeof current & string)[];
-    const changes = diff("deliverable", current.id, current, next, fields);
-    if (changes.length > 0) {
-      await tx.update(deliverables).set(next).where(eq(deliverables.id, current.id));
+    // The record says what the task now reads as, with this event counted.
+    const after: Partial<DeliverableRow> = {
+      ...(stage && {
+        status: clientStatus(stage, [...events, kind]),
+        waitingOn: whoseMove(stage),
+      }),
+      ...next,
+    };
+    const fields = Object.keys(after) as (keyof DeliverableRow)[];
+    const changes = diff<DeliverableRow>("deliverable", current.id, current, after, fields);
+    if (stage) {
+      await tx
+        .update(tasks)
+        .set({ ...next, stage, resumeStage: null })
+        .where(eq(tasks.id, current.id));
     }
     const moved = changes.length > 0 ? `. ${await describeChanges(tx, changes)}` : "";
     await recordChange(
@@ -232,17 +248,18 @@ export async function reviewDeliverable(
 
 /** What this person can act on: versions to approve, and approved ones still to send. */
 export async function listReviewQueue(db: Db, staff: StaffDto): Promise<ReviewQueueItem[]> {
-  const rows = await db
-    .select({ deliverable: deliverables, bookTitle: projects.bookTitle, pmId: projects.pmId })
-    .from(deliverables)
-    .innerJoin(projects, eq(deliverables.projectId, projects.id))
+  const found = await db
+    .select({ task: tasks, bookTitle: projects.bookTitle, pmId: projects.pmId })
+    .from(tasks)
+    .innerJoin(projects, eq(tasks.projectId, projects.id))
     .where(
       and(
-        eq(deliverables.status, "internal_review"),
-        isNull(deliverables.archivedAt),
+        eq(tasks.stage, "review"),
+        isClientWork,
         inArray(projects.state, ["active", "on_hold"]),
       ),
     );
+  const rows = found.map(({ task, ...rest }) => ({ deliverable: asDeliverable(task), ...rest }));
   const mine = rows.filter((row) => canReview(staff, row.pmId));
   const events = await currentVersionEvents(
     db,

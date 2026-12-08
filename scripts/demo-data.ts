@@ -713,7 +713,7 @@ async function build(db: Db, you: StaffDto, password: string) {
   const ledgerCover = await add(priya, ledger, { type: "cover", status: "in_progress", waitingOn: "team" });
   await send(priya, priya, ledgerCover, { dueDate: day(-18), clientNextStep: "Committee to approve the cover" });
   await updateDeliverable(db, priya, ledgerCover.id, { waitingSince: day(-26) });
-  await add(priya, ledger, { type: "formatting", waitingOn: "nobody" });
+  await add(priya, ledger, { type: "formatting", status: "on_hold", waitingOn: "nobody" });
   await task(you, ledger, "Ask whether the committee has met", you, day(7));
   await log(you, ledger, "email", 20, "The committee asked to pause until its next meeting.", { clientSafe: true });
   await log(you, ledger, "note", 19, "Do not schedule further work until they confirm funding.");
@@ -759,8 +759,8 @@ async function build(db: Db, you: StaffDto, password: string) {
   await add(priya, smallHours, { type: "proofreading", status: "in_progress", waitingOn: "team", waitingSince: day(-5), ownerId: you.id, dueDate: day(2), clientNextStep: "Proofread pages for sign-off", internalNextStep: "Second reader on the line breaks" });
   const poems = await add(priya, smallHours, { type: "formatting", status: "in_progress", waitingOn: "team", dueDate: day(8) });
   await review(priya, poems, "submit");
-  // Taken back out of review by hand, so the earlier submission no longer counts.
-  await updateDeliverable(db, priya, poems.id, { status: "in_progress", internalNextStep: "Resubmit once the new section order is in" });
+  await review(you, poems, "return", { comment: "Wait for the new section order, then redo the layout." });
+  await updateDeliverable(db, priya, poems.id, { internalNextStep: "Resubmit once the new section order is in" });
   const poemsCover = await add(priya, smallHours, { type: "cover", status: "in_progress", waitingOn: "team" });
   await send(priya, priya, poemsCover);
   await review(marcus, poemsCover, "client_approve", { channel: "message" });

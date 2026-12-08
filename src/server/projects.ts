@@ -1,14 +1,14 @@
-import { and, asc, eq, exists, inArray, isNull, ne, or, type SQL } from "drizzle-orm";
+import { and, asc, eq, exists, inArray, isNotNull, notInArray, or, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import type { Db } from "../db/client";
 import {
   clients,
-  deliverables,
   projectAccountManagers,
   projects,
   type RecordChange,
   staffUsers,
+  tasks,
 } from "../db/schema";
 import { formatDate } from "../lib/dates";
 import {
@@ -107,22 +107,21 @@ export function onAccountTeam(db: Db, staffId: string) {
   );
 }
 
-/** Mine: on its account team, or the follow-up owner of one of its open deliverables. */
+/** Client work that is neither approved nor dropped. */
+const openClientWork = and(
+  isNotNull(tasks.clientType),
+  notInArray(tasks.stage, ["completed", "cancelled"]),
+);
+
+/** Mine: on its account team, or the owner of one of its open client-facing tasks. */
 function isMine(db: Db, staffId: string) {
   return or(
     onAccountTeam(db, staffId),
     exists(
       db
-        .select({ id: deliverables.id })
-        .from(deliverables)
-        .where(
-          and(
-            eq(deliverables.projectId, projects.id),
-            eq(deliverables.ownerId, staffId),
-            ne(deliverables.status, "approved"),
-            isNull(deliverables.archivedAt),
-          ),
-        ),
+        .select({ id: tasks.id })
+        .from(tasks)
+        .where(and(eq(tasks.projectId, projects.id), eq(tasks.assigneeId, staffId), openClientWork)),
     ),
   );
 }
@@ -339,6 +338,15 @@ export async function updateProject(db: Db, actor: StaffDto, id: string, input: 
       await tx
         .insert(projectAccountManagers)
         .values(added.map((staffId) => ({ projectId: current.id, staffId })));
+    }
+    // The PM follows up client work they own, so it passes to whoever takes over.
+    if (current.pmId && next.pmId && next.pmId !== current.pmId) {
+      await tx
+        .update(tasks)
+        .set({ assigneeId: next.pmId })
+        .where(
+          and(eq(tasks.projectId, current.id), eq(tasks.assigneeId, current.pmId), openClientWork),
+        );
     }
     await recordChange(tx, actor, current.id, await describe(tx, changes), changes);
     return getProject(tx, current.id);

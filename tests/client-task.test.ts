@@ -105,6 +105,16 @@ describe("the gates on a client-facing task", () => {
     expect(clientMove(card("waiting"), am, "completed").kind).toBe("refused");
   });
 
+  it("can wait for something towards the client's changes, and carry on", () => {
+    const asked = { review: "client_changes", canSubmit: false } as const;
+    expect(clientMove(card("in_progress", asked), am, "waiting")).toEqual({
+      kind: "form",
+      form: "ask_client",
+    });
+    expect(clientMove(card("waiting", asked), am, "in_progress")).toEqual({ kind: "save" });
+    expect(clientMove(card("waiting", asked), am, "completed").kind).toBe("refused");
+  });
+
   it("records the client's answer once it has been sent", () => {
     const sent = card("waiting", { review: "sent", canSubmit: false });
     expect(clientMove(sent, am, "completed")).toEqual({ kind: "form", form: "client_approve" });
@@ -139,6 +149,9 @@ describe("what a client-facing task reads as", () => {
     expect(clientStatus("waiting", [...sent])).toBe("with_client");
     expect(clientStatus("waiting")).toBe("in_progress");
     expect(clientStatus("in_progress", [...sent, "client_changes_requested"])).toBe(
+      "changes_requested",
+    );
+    expect(clientStatus("waiting", [...sent, "client_changes_requested"])).toBe(
       "changes_requested",
     );
     expect(

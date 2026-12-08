@@ -2,7 +2,6 @@
 import { describe, expect, it } from "vitest";
 
 import type { Db } from "../src/db/client";
-import { deliverables, deliverableVersions } from "../src/db/schema";
 import { dateIn } from "../src/lib/dates";
 import type { StaffDto } from "../src/lib/domain";
 import { createDeliverable, getDeliverable, updateDeliverable } from "../src/server/deliverables";
@@ -86,17 +85,17 @@ describe("change requests", () => {
       expect(await createVersion(db, pm, item.id, {})).toMatchObject({ version: 2, review: null });
     }));
 
-  it("can be recorded for something that was with the client before review existed", () =>
+  it("cannot be recorded while we only wait for something and nothing was sent", () =>
     rolledBack(async (db) => {
       const { pm, project } = await addProject(db);
-      const [old] = await db
-        .insert(deliverables)
-        .values({ projectId: project.id, type: "cover", status: "with_client", waitingOn: "client" })
-        .returning();
-      await db.insert(deliverableVersions).values({ deliverableId: old.id, number: 1 });
+      const waiting = await createDeliverable(db, pm, project.id, {
+        type: "cover",
+        waitingOn: "client",
+      });
+      expect(waiting).toMatchObject({ status: "in_progress", waitingOn: "client" });
       await expect(
-        reviewDeliverable(db, pm, old.id, { action: "client_changes", version: 1, ...changes }),
-      ).resolves.toMatchObject({ status: "changes_requested" });
+        reviewDeliverable(db, pm, waiting.id, { action: "client_changes", version: 1, ...changes }),
+      ).rejects.toThrow(/only while it is with them/);
     }));
 });
 

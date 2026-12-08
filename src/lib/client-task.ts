@@ -22,7 +22,7 @@ export function effective<T>(events: T[], kindOf: (event: T) => ReviewKind) {
   return standing;
 }
 
-export type ClientStatus = DeliverableStatus | "on_hold";
+export type ClientStatus = DeliverableStatus;
 
 /** Paused or dropped. The task remembers the stage it left, to go back to. */
 const isSetAside = (stage: TaskStage) => stage === "on_hold" || stage === "cancelled";
@@ -51,6 +51,8 @@ export function clientStatus(
     case "review":
       return "internal_review";
     case "waiting":
+      // Waiting for something towards their changes, such as new photos.
+      if (standing.at(-1) === "client_changes_requested") return "changes_requested";
       // Without a send, we are waiting for something from them, such as a file.
       return standing.includes("sent_to_client") && !standing.some(isClientDecision)
         ? "with_client"
@@ -144,7 +146,8 @@ export function clientMove(card: ClientCard, viewer: ClientViewer, to: TaskStage
     case "todo":
     case "in_progress":
       if (review === "client_changes") {
-        if (to === "waiting") return byReviewer(form("withdraw_decision"));
+        // Such as photos they promised for the changes.
+        if (to === "waiting") return byManager(form("ask_client"));
         if (to === "completed") {
           return refused("Withdraw the change request, then record the approval");
         }
@@ -176,6 +179,13 @@ export function clientMove(card: ClientCard, viewer: ClientViewer, to: TaskStage
         return refused("It is with the client. Record their answer first");
       }
       // We asked for something; once it is here, work carries on.
+      if (review === "client_changes") {
+        if (to === "in_progress") return SAVE;
+        if (to === "completed") {
+          return refused("Withdraw the change request, then record the approval");
+        }
+        return refused("The client asked for changes. Start a new version");
+      }
       if (to === "todo" || to === "in_progress") return SAVE;
       if (to === "review") return submit();
       return refused(NOT_SENT);

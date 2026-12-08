@@ -292,7 +292,7 @@ export type ProposalPayload =
   | { kind: "project_correction"; field: ProjectField; value: string }
   | { kind: "health_checkpoint"; rating: HealthRating; reason: string }
   | { kind: "client_update"; summary: string }
-  | { kind: "revision_feedback"; deliverableId: string; work: string; feedback: string };
+  | { kind: "revision_feedback"; taskId: string; work: string; feedback: string };
 
 /** A change an agent suggested, as a staff member reads it before deciding. */
 export type ProposalDto = {

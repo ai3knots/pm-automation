@@ -1,12 +1,11 @@
 // What the board and card pages are made of. People limited to task work are sent
 // these, so everything here is picked field by field, never handed over whole.
-import { and, asc, desc, eq, inArray, isNull, notInArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne, notInArray } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import type { Db } from "../db/client";
 import {
   agentSessions,
-  deliverables,
   projectAccountManagers,
   projectMembers,
   projects,
@@ -32,7 +31,9 @@ import { CLOSED_STAGES } from "../lib/task-board";
 import { AppError } from "./errors";
 import { listAttachments } from "./attachments";
 import { listComments } from "./comments";
+import { asDeliverable, isClientWork } from "./deliverables";
 import { requireProjectView } from "./project-access";
+import { currentVersionEvents } from "./review-state";
 import { getCardOptions, listProjectTasks, readableBy, readersOf, requireCard, selectTasks } from "./tasks";
 import { businessTimeZone } from "./time-zone";
 import { isOverdue } from "./urgency";
@@ -44,20 +45,17 @@ async function cardDeliverables(
   now: Date,
 ): Promise<CardDeliverableDto[]> {
   const rows = await db
-    .select({
-      id: deliverables.id,
-      type: deliverables.type,
-      name: deliverables.name,
-      version: deliverables.version,
-      status: deliverables.status,
-      dueDate: deliverables.dueDate,
-      archivedAt: deliverables.archivedAt,
-    })
-    .from(deliverables)
-    .where(where)
-    .orderBy(asc(deliverables.createdAt));
+    .select()
+    .from(tasks)
+    .where(and(isClientWork, where))
+    .orderBy(asc(tasks.createdAt));
+  const events = await currentVersionEvents(
+    db,
+    rows.map((row) => row.id),
+  );
   const today = dateIn(businessTimeZone(), now);
-  return rows.map((d) => ({
+  // Picked field by field: the task holds staff notes and the client's next step.
+  return rows.map((row) => asDeliverable(row, events.get(row.id))).map((d) => ({
     id: d.id,
     title: deliverableTitle(d),
     status: d.status,
@@ -101,7 +99,7 @@ async function taskProject(db: Db, id: string, now: Date): Promise<TaskProjectDt
     amNames: [...(amName ? [amName] : []), ...others.map((o) => o.name)],
     deliverables: await cardDeliverables(
       db,
-      and(eq(deliverables.projectId, id), isNull(deliverables.archivedAt)),
+      and(eq(tasks.projectId, id), ne(tasks.stage, "cancelled")),
       now,
     ),
   };
@@ -179,7 +177,7 @@ export async function getCardPage(
   );
   if (!task) throw new AppError(404, "Task not found");
   const related = task.deliverableId
-    ? await cardDeliverables(db, and(eq(deliverables.id, task.deliverableId)), now)
+    ? await cardDeliverables(db, eq(tasks.id, task.deliverableId), now)
     : [];
   const readers = await readersOf(db, await requireCard(db, actor, task.id));
   return {

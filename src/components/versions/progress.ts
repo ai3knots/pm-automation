@@ -19,6 +19,7 @@ export function versionPath({ status, review }: Pick<StaffDeliverableDto, "statu
     case "in_progress":
       return at(0, "ours");
     case "not_started":
+    case "on_hold":
       return at(0, "idle");
   }
 }

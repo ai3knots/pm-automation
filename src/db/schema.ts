@@ -53,7 +53,7 @@ import {
   TRIM_SIZES,
 } from "../lib/intake";
 import {
-  DELIVERABLE_STATUSES,
+  STORED_DELIVERABLE_STATUSES,
   DELIVERABLE_TYPES,
   PROJECT_COLORS,
   PROJECT_ICONS,
@@ -84,7 +84,7 @@ export const projectColor = pgEnum("project_color", PROJECT_COLORS);
 
 export const deliverableType = pgEnum("deliverable_type", DELIVERABLE_TYPES);
 
-export const deliverableStatus = pgEnum("deliverable_status", DELIVERABLE_STATUSES);
+export const deliverableStatus = pgEnum("deliverable_status", STORED_DELIVERABLE_STATUSES);
 
 export const waitingOn = pgEnum("waiting_on", WAITING_ON);
 
@@ -107,7 +107,8 @@ export type BeforeDecision = {
   waitingSince: string | null;
   dueDate: string | null;
   clientNextStep: string | null;
-  internalNextStep: string | null;
+  // Kept on decisions recorded before an internal note stayed with the task.
+  internalNextStep?: string | null;
 };
 
 export const bookCategory = pgEnum("book_category", BOOK_CATEGORIES);
@@ -414,14 +415,15 @@ export const deliverables = pgTable(
   ],
 );
 
-// One record per version of a deliverable. `deliverables.version` is the current number.
+// One record per version of a client-facing task. `tasks.version` is the current number.
 export const deliverableVersions = pgTable(
   "deliverable_versions",
   {
     id: id(),
+    // The client-facing task. The column is renamed when the old table goes.
     deliverableId: uuid("deliverable_id")
       .notNull()
-      .references(() => deliverables.id, { onDelete: "restrict" }),
+      .references((): AnyPgColumn => tasks.id, { onDelete: "restrict" }),
     number: integer("number").notNull(),
     // Staff only.
     note: text("note"),
@@ -490,7 +492,7 @@ export const complimentaryEvents = pgTable(
     sequence: integer("sequence").generatedAlwaysAsIdentity(),
     deliverableId: uuid("deliverable_id")
       .notNull()
-      .references(() => deliverables.id, { onDelete: "restrict" }),
+      .references((): AnyPgColumn => tasks.id, { onDelete: "restrict" }),
     // The revision round it covers, if it covers one.
     roundEventId: uuid("round_event_id").references(() => versionEvents.id, {
       onDelete: "restrict",
@@ -533,9 +535,28 @@ export const tasks = pgTable(
     priority: taskPriority("priority").notNull(),
     estimatedHours: numeric("estimated_hours", { precision: 7, scale: 2, mode: "number" }).notNull(),
     startDate: date("start_date", { mode: "string" }),
+    // No longer used. Dropped with the deliverables table.
     deliverableId: uuid("deliverable_id").references(() => deliverables.id, {
       onDelete: "restrict",
     }),
+    // On an internal card: the client-facing task it is part of.
+    relatedTaskId: uuid("related_task_id").references((): AnyPgColumn => tasks.id, {
+      onDelete: "restrict",
+    }),
+    // Set on a client-facing task: what kind of work the client is getting. The
+    // fields below it are for those tasks only.
+    clientType: deliverableType("client_type"),
+    clientNextStep: text("client_next_step"),
+    version: integer("version"),
+    // The purchase that covers it, where there is more than one to choose from.
+    planId: uuid("plan_id").references((): AnyPgColumn => projectPlans.id, {
+      onDelete: "restrict",
+    }),
+    // For an editorial review: how the client chose to handle the revisions.
+    revisionPath: revisionPath("revision_path"),
+    waitingSince: date("waiting_since", { mode: "string" }),
+    // The stage to go back to from On Hold or Cancelled.
+    resumeStage: taskStage("resume_stage"),
     createdById: uuid("created_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
     // Set when a voice agent made the card on a call.
     agentSessionId: uuid("agent_session_id").references(() => agentSessions.id, {
@@ -548,6 +569,14 @@ export const tasks = pgTable(
     index("tasks_assignee_stage_idx").on(t.assigneeId, t.stage),
     check("tasks_dates_in_order", sql`${t.dueDate} >= ${t.startDate}`),
     check("tasks_estimated_hours_positive", sql`${t.estimatedHours} > 0`),
+    check(
+      "tasks_client_fields_on_client_work_only",
+      sql`${t.clientType} is not null or (${t.clientNextStep} is null and ${t.version} is null and ${t.planId} is null and ${t.revisionPath} is null and ${t.waitingSince} is null and ${t.resumeStage} is null)`,
+    ),
+    check(
+      "tasks_client_work_shape",
+      sql`${t.clientType} is null or (${t.version} is not null and ${t.version} >= 1 and ${t.relatedTaskId} is null)`,
+    ),
   ],
 );
 

@@ -70,7 +70,6 @@ describe("demo data", () => {
           "sent",
           "client_approved",
           "client_changes",
-          "lapsed",
         ]) {
           expect(cards.map((d) => d.review)).toContain(review);
         }

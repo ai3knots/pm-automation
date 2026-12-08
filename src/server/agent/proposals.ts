@@ -9,9 +9,9 @@ import {
   agentSessions,
   briefs,
   clients,
-  deliverables,
   projects,
   staffUsers,
+  tasks,
 } from "../../db/schema";
 import {
   type AnswerValue,
@@ -152,14 +152,14 @@ async function compare(db: Db, projectId: string, clientId: string, payload: Pro
     }
     case "revision_feedback": {
       const [work] = await db
-        .select({ waitingOn: deliverables.waitingOn })
-        .from(deliverables)
-        .where(eq(deliverables.id, payload.deliverableId));
+        .select({ stage: tasks.stage })
+        .from(tasks)
+        .where(eq(tasks.id, payload.taskId));
       return {
         current: null,
         proposed: payload.feedback,
         caution:
-          work?.waitingOn === "client"
+          work?.stage === "waiting"
             ? "Approving adds a card. It does not record the client’s decision or count a revision round."
             : "This work is not waiting on the client at the moment.",
       };
@@ -271,16 +271,16 @@ async function apply(db: Db, actor: StaffDto, projectId: string, payload: Propos
       // someone records the client's answer on the deliverable.
       const [owner] = await db
         .select({ id: staffUsers.id })
-        .from(deliverables)
-        .innerJoin(staffUsers, eq(deliverables.ownerId, staffUsers.id))
-        .where(and(eq(deliverables.id, payload.deliverableId), eq(staffUsers.isActive, true)));
+        .from(tasks)
+        .innerJoin(staffUsers, eq(tasks.assigneeId, staffUsers.id))
+        .where(and(eq(tasks.id, payload.taskId), eq(staffUsers.isActive, true)));
       await createTask(db, actor, projectId, {
         title: `Revision feedback from a call: ${payload.work}`.slice(0, 200),
         description: payload.feedback,
         estimatedHours: 1,
         priority: "high",
         ownerId: owner?.id,
-        deliverableId: payload.deliverableId,
+        deliverableId: payload.taskId,
       });
     }
   }

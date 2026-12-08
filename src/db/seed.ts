@@ -2,15 +2,16 @@
 // Safe to run again: rows that already exist are left as they are.
 import { existsSync } from "node:fs";
 
+import { COVER_CHECKS, type CoverChecks } from "../lib/domain";
 import { createDb, createPool } from "./client";
 import {
   clients,
-  deliverables,
   deliverableVersions,
   projects,
   staffUsers,
   tasks,
   timelineEntries,
+  versionEvents,
 } from "./schema";
 
 if (existsSync(".env.local")) process.loadEnvFile(".env.local");
@@ -68,50 +69,59 @@ async function main() {
         )
         .onConflictDoNothing();
 
+      // Client-facing tasks.
       await tx
-        .insert(deliverables)
-        .values([
-          {
-            id: uid(4, 1),
-            projectId: uid(3, 1),
-            type: "cover",
-            status: "in_progress",
-            waitingOn: "team",
-            dueDate: "2026-12-08",
-            clientNextStep: "PM reviews the concept",
-          },
-          {
-            id: uid(4, 2),
-            projectId: uid(3, 1),
-            type: "editorial_review",
-            status: "in_progress",
-            waitingOn: "team",
-            dueDate: "2026-12-11",
-            clientNextStep: "Editor finishes the report",
-          },
-          {
-            id: uid(4, 3),
-            projectId: uid(3, 2),
-            type: "cover",
-            version: 2,
-            status: "with_client",
-            waitingOn: "client",
-            waitingSince: "2026-11-18",
-            dueDate: "2026-11-25",
-            clientNextStep: "Client approves or requests changes",
-          },
-          {
-            id: uid(4, 4),
-            projectId: uid(3, 3),
-            type: "editorial_review",
-            status: "in_progress",
-            waitingOn: "team",
-            waitingSince: "2026-11-06",
-            dueDate: "2026-11-20",
-            clientNextStep: "PM confirms a new date",
-            internalNextStep: "Ask editorial for a replacement editor",
-          },
-        ])
+        .insert(tasks)
+        .values(
+          [
+            {
+              id: uid(4, 1),
+              projectId: uid(3, 1),
+              title: "Cover",
+              clientType: "cover" as const,
+              stage: "in_progress" as const,
+              dueDate: "2026-12-08",
+              clientNextStep: "PM reviews the concept",
+            },
+            {
+              id: uid(4, 2),
+              projectId: uid(3, 1),
+              title: "Editorial review",
+              clientType: "editorial_review" as const,
+              stage: "in_progress" as const,
+              dueDate: "2026-12-11",
+              clientNextStep: "Editor finishes the report",
+            },
+            {
+              id: uid(4, 3),
+              projectId: uid(3, 2),
+              title: "Cover",
+              clientType: "cover" as const,
+              version: 2,
+              stage: "waiting" as const,
+              waitingSince: "2026-11-18",
+              dueDate: "2026-11-25",
+              clientNextStep: "Client approves or requests changes",
+            },
+            {
+              id: uid(4, 4),
+              projectId: uid(3, 3),
+              title: "Editorial review",
+              description: "Ask editorial for a replacement editor",
+              clientType: "editorial_review" as const,
+              stage: "in_progress" as const,
+              waitingSince: "2026-11-06",
+              dueDate: "2026-11-20",
+              clientNextStep: "PM confirms a new date",
+            },
+          ].map((task) => ({
+            version: 1,
+            ...task,
+            assigneeId: pm,
+            priority: "medium" as const,
+            estimatedHours: 1,
+          })),
+        )
         .onConflictDoNothing();
 
       await tx
@@ -121,6 +131,23 @@ async function main() {
             id: uid(7, i + 1),
             deliverableId: uid(4, i + 1),
             number,
+          })),
+        )
+        .onConflictDoNothing();
+
+      // The second cover was reviewed and sent, which is why it is with the client.
+      await tx
+        .insert(versionEvents)
+        .values(
+          (["submitted", "approved", "sent_to_client"] as const).map((kind, i) => ({
+            id: uid(8, i + 1),
+            versionId: uid(7, 3),
+            kind,
+            actorId: pm,
+            checks:
+              kind === "approved"
+                ? (Object.fromEntries(COVER_CHECKS.map((c) => [c.key, true])) as CoverChecks)
+                : undefined,
           })),
         )
         .onConflictDoNothing();

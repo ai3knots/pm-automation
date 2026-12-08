@@ -3,9 +3,9 @@ import { and, desc, eq, notExists, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import type { Db } from "../db/client";
-import { deliverables, timelineEntries } from "../db/schema";
+import { tasks, timelineEntries } from "../db/schema";
 import type { ProjectDto, ProjectStatusDto, StatusProjectDto } from "../lib/domain";
-import { blockers, clientSafe, listDeliverables } from "./deliverables";
+import { blockers, clientSafe, isClientWork, listDeliverables } from "./deliverables";
 import { listPackagePlans } from "./plans";
 import { getProject } from "./projects";
 import { businessTimeZone } from "./time-zone";
@@ -77,8 +77,8 @@ export async function getProjectStatus(
     rows: [latest],
   } = await db.execute<{ at: string | null }>(sql`
     select greatest(
-      (select max(${deliverables.updatedAt}) from ${deliverables}
-        where ${deliverables.projectId} = ${project.id}),
+      (select max(${tasks.updatedAt}) from ${tasks}
+        where ${tasks.projectId} = ${project.id} and ${isClientWork}),
       (select max(${timelineEntries.recordedAt}) from ${timelineEntries}
         where ${timelineEntries.projectId} = ${project.id})
     ) as at`);

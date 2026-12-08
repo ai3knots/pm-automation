@@ -2,10 +2,10 @@
 import { asc, desc, eq, inArray } from "drizzle-orm";
 
 import type { Db } from "../db/client";
-import { deliverables, deliverableVersions, staffUsers, versionEvents } from "../db/schema";
+import { deliverableVersions, staffUsers, tasks, versionEvents } from "../db/schema";
 import { dateIn } from "../lib/dates";
 import { deliverableTitle, type StaffDto, type VersionDto } from "../lib/domain";
-import { describeChanges, getDeliverable, lockDeliverable } from "./deliverables";
+import { type DeliverableRow, describeChanges, getDeliverable, lockDeliverable } from "./deliverables";
 import { AppError } from "./errors";
 import { businessTimeZone } from "./time-zone";
 import { diff, recordChange } from "./timeline";
@@ -61,7 +61,7 @@ export async function listVersions(db: Db, deliverableId: string): Promise<Versi
 
 /**
  * Starts the next version: back in progress with the team. The old due date and
- * next steps described the old version, so they are replaced, not carried over.
+ * client next step described the old version, so they are replaced.
  */
 export async function createVersion(db: Db, actor: StaffDto, deliverableId: string, input: unknown) {
   const values = parse(versionCreate, input);
@@ -79,16 +79,28 @@ export async function createVersion(db: Db, actor: StaffDto, deliverableId: stri
     });
     const next = {
       version: number,
-      status: "in_progress" as const,
-      waitingOn: "team" as const,
       waitingSince: dateIn(businessTimeZone(), new Date()),
       dueDate: values.dueDate ?? null,
       clientNextStep: values.clientNextStep ?? null,
-      internalNextStep: values.internalNextStep ?? null,
     };
-    const fields = Object.keys(next) as (keyof typeof next)[];
-    const changes = diff("deliverable", current.id, current, next, fields);
-    await tx.update(deliverables).set(next).where(eq(deliverables.id, current.id));
+    const after: Partial<DeliverableRow> = {
+      ...next,
+      status: "in_progress",
+      waitingOn: "team",
+      // The internal note is the task's description, so it stays unless a new one is given.
+      ...(values.internalNextStep && { internalNextStep: values.internalNextStep }),
+    };
+    const fields = Object.keys(after) as (keyof DeliverableRow)[];
+    const changes = diff<DeliverableRow>("deliverable", current.id, current, after, fields);
+    await tx
+      .update(tasks)
+      .set({
+        ...next,
+        description: after.internalNextStep,
+        stage: "in_progress",
+        resumeStage: null,
+      })
+      .where(eq(tasks.id, current.id));
     await recordChange(
       tx,
       actor,

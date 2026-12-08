@@ -31,7 +31,8 @@ export const DELIVERABLE_TYPES = [
 ] as const;
 /** How revisions are limited. No value means not confirmed. */
 export const REVISION_POLICIES = ["unlimited", "limited"] as const;
-export const DELIVERABLE_STATUSES = [
+// What the old deliverables table can hold. Goes when that table does.
+export const STORED_DELIVERABLE_STATUSES = [
   "not_started",
   "in_progress",
   "internal_review",
@@ -39,6 +40,8 @@ export const DELIVERABLE_STATUSES = [
   "changes_requested",
   "approved",
 ] as const;
+/** Where client-facing work stands, as it is told. It follows from the task's stage. */
+export const DELIVERABLE_STATUSES = [...STORED_DELIVERABLE_STATUSES, "on_hold"] as const;
 export const WAITING_ON = ["team", "client", "nobody"] as const;
 export const REVISION_ITEM_STATUSES = ["open", "done", "cancelled"] as const;
 /** What happened to a version: internal review, then the client's answer. */
@@ -58,7 +61,7 @@ export const COMPLIMENTARY_KINDS = ["approved", "withdrawn"] as const;
 /** How the client told us. */
 export const DECISION_CHANNELS = ["call", "email", "message", "meeting"] as const;
 /** Statuses a person may set by hand. The others follow from review and client decisions. */
-export const HAND_SET_STATUSES = ["not_started", "in_progress"] as const;
+export const HAND_SET_STATUSES = ["not_started", "in_progress", "on_hold"] as const;
 
 /** The internal quality checks on a cover, from slide 9 of the SOP. */
 export const COVER_CHECKS = [
@@ -203,6 +206,7 @@ export const DELIVERABLE_STATUS_LABELS: Record<DeliverableStatus, string> = {
   with_client: "With client",
   changes_requested: "Changes requested",
   approved: "Approved",
+  on_hold: "On hold",
 };
 
 export const WAITING_ON_LABELS: Record<WaitingOn, string> = {

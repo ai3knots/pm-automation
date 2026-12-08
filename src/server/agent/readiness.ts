@@ -1,12 +1,13 @@
 // Whether a call may start. The voice agent does not ring somebody who asked it
 // not to or whose account needs a person, and it does not welcome a client until
 // the team has done its homework.
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
-import { briefs, clients, deliverables, handoffs, projects } from "../../db/schema";
+import { briefs, clients, handoffs, projects } from "../../db/schema";
 import type { AgentFlow } from "../../lib/agent";
 import type { Readiness, ReadinessCheck } from "../../lib/call-review";
+import { listDeliverables } from "../deliverables";
 import { pitchBlocks } from "../health";
 
 const ETA_TYPES = [
@@ -42,25 +43,10 @@ async function welcomeChecks(db: Db, projectId: string): Promise<ReadinessCheck[
   const [handoff] = await db.select().from(handoffs).where(eq(handoffs.projectId, projectId));
   const confirmed = handoff?.status === "confirmed";
   const decided = !handoff?.promises?.length || handoff.promisesReviewedAt !== null;
-  const items = await db
-    .select({
-      type: deliverables.type,
-      status: deliverables.status,
-      dueDate: deliverables.dueDate,
-    })
-    .from(deliverables)
-    .where(
-      and(
-        eq(deliverables.projectId, projectId),
-        isNull(deliverables.archivedAt),
-        inArray(
-          deliverables.type,
-          ETA_TYPES.map((t) => t.type),
-        ),
-      ),
-    );
+  const items = await listDeliverables(db, projectId);
   const undated = ETA_TYPES.filter(({ type }) => {
-    const own = items.filter((d) => d.type === type);
+    // June gives no date for work on hold, so it does not count.
+    const own = items.filter((d) => d.type === type && d.status !== "on_hold");
     // Already with the client, or approved: there is nothing left to estimate.
     return !own.some((d) => d.dueDate || d.status === "with_client" || d.status === "approved");
   }).map((t) => t.label);

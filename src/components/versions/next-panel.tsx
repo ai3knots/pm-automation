@@ -111,6 +111,28 @@ function Archived({ deliverable }: { deliverable: StaffDeliverableDto }) {
   );
 }
 
+function OnHold({ deliverable }: { deliverable: StaffDeliverableDto }) {
+  const queryClient = useQueryClient();
+  const resume = useMutation({
+    mutationFn: () =>
+      api(`/deliverables/${deliverable.id}`, { method: "PATCH", body: { status: "in_progress" } }),
+    meta: { success: "Taken off hold" },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
+  });
+  return (
+    <Panel tone="idle" title="This work is on hold">
+      <p>Nobody has the next move. Take it off hold to carry on.</p>
+      <Actions>
+        <Button disabled={resume.isPending} onClick={() => resume.mutate()}>
+          {resume.isPending && <Spinner data-icon="inline-start" role="presentation" aria-hidden="true" />}
+          Take off hold
+        </Button>
+      </Actions>
+      <FormError error={resume.error} />
+    </Panel>
+  );
+}
+
 type Props = {
   deliverable: StaffDeliverableDto;
   project: Pick<ProjectDto, "pmName">;
@@ -124,6 +146,7 @@ export function NextPanel({ deliverable, project, version, canReview }: Props) {
   const submit = useReview(deliverable);
   const { review, status, version: number } = deliverable;
   if (deliverable.archived) return <Archived deliverable={deliverable} />;
+  if (status === "on_hold") return <OnHold deliverable={deliverable} />;
 
   const badge = review && <ReviewStateBadge state={review} />;
   const last = version && latestStanding(version.events);

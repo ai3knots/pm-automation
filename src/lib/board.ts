@@ -38,7 +38,7 @@ export type BoardForm =
   | "withdraw_decision";
 
 export type Move =
-  | { kind: "save"; status: "not_started" | "in_progress" }
+  | { kind: "save"; status: "not_started" | "in_progress" | "on_hold" }
   | { kind: "submit" }
   | { kind: "form"; form: BoardForm }
   | { kind: "refused"; reason: string };
@@ -53,9 +53,15 @@ export function deliverableMove(card: BoardDeliverableDto, to: DeliverableStatus
   if (to === status) return refused(`Already in ${DELIVERABLE_STATUS_LABELS[to]}`);
 
   switch (status) {
+    case "on_hold":
+      if (to === "not_started" || to === "in_progress") return { kind: "save", status: to };
+      return refused("Take it off hold first");
+
     case "not_started":
     case "in_progress":
-      if (to === "not_started" || to === "in_progress") return { kind: "save", status: to };
+      if (to === "not_started" || to === "in_progress" || to === "on_hold") {
+        return { kind: "save", status: to };
+      }
       if (to === "internal_review") {
         if (card.canSubmit) return { kind: "submit" };
         return refused(
@@ -71,6 +77,7 @@ export function deliverableMove(card: BoardDeliverableDto, to: DeliverableStatus
       );
 
     case "internal_review":
+      if (to === "on_hold") return refused("Return it to In progress first");
       if (to === "in_progress") {
         // Records from before review existed have nothing to return.
         if (review === null) return { kind: "save", status: to };
@@ -83,6 +90,7 @@ export function deliverableMove(card: BoardDeliverableDto, to: DeliverableStatus
       return refused("The client has to have it first");
 
     case "with_client":
+      if (to === "on_hold") return refused("It is with the client. Record their answer first");
       if (to === "approved") return opens("client_approve");
       if (to === "changes_requested") return opens("client_changes");
       return refused("It is with the client. Record their answer first");
@@ -96,7 +104,7 @@ export function deliverableMove(card: BoardDeliverableDto, to: DeliverableStatus
         }
         return card.canReview ? opens("withdraw_decision") : refused(REVIEWER);
       }
-      if (to === "not_started" || to === "internal_review") {
+      if (to === "not_started" || to === "internal_review" || to === "on_hold") {
         return refused("Start a new version instead");
       }
       return refused(

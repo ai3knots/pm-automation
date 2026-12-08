@@ -1,28 +1,36 @@
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+// Client work. Each item is a client-facing task; this reads and writes it in the
+// shape the deliverable screens and June's information expect.
+import { and, asc, eq, inArray, isNotNull, ne } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import type { Db } from "../db/client";
 import {
   clients,
-  deliverables,
   deliverableVersions,
   projectPlans,
   projects,
   type RecordChange,
   staffUsers,
+  tasks,
 } from "../db/schema";
+import { type ClientStatus, clientStatus, resumeStageAfter, whoseMove } from "../lib/client-task";
 import { dateIn, formatDate } from "../lib/dates";
 import {
   type DeliverableDto,
   DELIVERABLE_STATUS_LABELS,
   DELIVERABLE_TYPE_LABELS,
+  type DeliverableType,
   deliverableTitle,
   HAND_SET_STATUSES,
+  type ReviewKind,
   REVISION_PATH_LABELS,
+  type RevisionPath,
   type StaffDeliverableDto,
   type StaffDto,
+  type WaitingOn,
   WAITING_ON_LABELS,
 } from "../lib/domain";
+import type { TaskStage } from "../lib/task-board";
 import { requireActiveStaff } from "./assignees";
 import { AppError } from "./errors";
 import { joined, joinProject } from "./project-access";
@@ -40,7 +48,64 @@ import {
 } from "./validation";
 import { compareUrgency, isOverdue } from "./urgency";
 
-type Row = typeof deliverables.$inferSelect;
+export const isClientWork = isNotNull(tasks.clientType);
+
+/** A task keeps a name of its own only when it says more than its type does. */
+const nameIn = (type: DeliverableType, title: string) =>
+  title === DELIVERABLE_TYPE_LABELS[type] ? null : title;
+const titleFor = (type: DeliverableType, name: string | null) => name ?? DELIVERABLE_TYPE_LABELS[type];
+
+export type DeliverableRow = {
+  id: string;
+  projectId: string;
+  type: DeliverableType;
+  name: string | null;
+  version: number;
+  status: ClientStatus;
+  waitingOn: WaitingOn;
+  dueDate: string | null;
+  clientNextStep: string | null;
+  /** The task's description. Staff only. */
+  internalNextStep: string | null;
+  ownerId: string | null;
+  planId: string | null;
+  revisionPath: RevisionPath | null;
+  waitingSince: string | null;
+  archivedAt: Date | null;
+  stage: TaskStage;
+  resumeStage: TaskStage | null;
+  createdAt: Date;
+};
+
+/** `events` are those on the task's current version. */
+export function asDeliverable(
+  task: typeof tasks.$inferSelect,
+  events: ReviewKind[] = [],
+): DeliverableRow {
+  const type = task.clientType!;
+  // A cancelled one reads as it did before.
+  const shown = task.stage === "cancelled" ? (task.resumeStage ?? "in_progress") : task.stage;
+  return {
+    id: task.id,
+    projectId: task.projectId,
+    type,
+    name: nameIn(type, task.title),
+    version: task.version!,
+    status: clientStatus(task.stage, events, task.resumeStage),
+    waitingOn: whoseMove(shown),
+    dueDate: task.dueDate,
+    clientNextStep: task.clientNextStep,
+    internalNextStep: task.description,
+    ownerId: task.assigneeId,
+    planId: task.planId,
+    revisionPath: task.revisionPath,
+    waitingSince: task.waitingSince,
+    archivedAt: task.stage === "cancelled" ? task.updatedAt : null,
+    stage: task.stage,
+    resumeStage: task.resumeStage,
+    createdAt: task.createdAt,
+  };
+}
 
 const owner = alias(staffUsers, "owner");
 const pm = alias(staffUsers, "pm");
@@ -48,29 +113,30 @@ const pm = alias(staffUsers, "pm");
 function selectDeliverables(db: Db) {
   return db
     .select({
-      deliverable: deliverables,
+      task: tasks,
       clientName: clients.name,
       ownerName: owner.name,
       pmName: pm.name,
     })
-    .from(deliverables)
-    .innerJoin(projects, eq(deliverables.projectId, projects.id))
+    .from(tasks)
+    .innerJoin(projects, eq(tasks.projectId, projects.id))
     .innerJoin(clients, eq(projects.clientId, clients.id))
-    .leftJoin(owner, eq(deliverables.ownerId, owner.id))
+    .innerJoin(owner, eq(tasks.assigneeId, owner.id))
     .leftJoin(pm, eq(projects.pmId, pm.id))
     .$dynamic();
 }
 
 function toDto(
-  { deliverable: d, ...names }: Awaited<ReturnType<typeof selectDeliverables>>[number],
+  { task, ...names }: Awaited<ReturnType<typeof selectDeliverables>>[number],
   today: string,
   events: Awaited<ReturnType<typeof currentVersionEvents>>,
   rounds: Awaited<ReturnType<typeof roundSummaries>>,
 ): StaffDeliverableDto {
-  // Who has the next move: the client, or on the team side the follow-up owner, else the PM.
+  const d = asDeliverable(task, events.get(task.id));
+  // Who has the next move: the client, or on the team side the task's owner.
   const ownerName = {
     client: names.clientName,
-    team: names.ownerName ?? names.pmName,
+    team: names.ownerName,
     nobody: null,
   }[d.waitingOn];
   return {
@@ -127,23 +193,24 @@ export async function listDeliverables(
   const rows = await selectDeliverables(db)
     .where(
       and(
-        inArray(deliverables.projectId, ids),
-        includeArchived ? undefined : isNull(deliverables.archivedAt),
+        inArray(tasks.projectId, ids),
+        isClientWork,
+        includeArchived ? undefined : ne(tasks.stage, "cancelled"),
       ),
     )
-    .orderBy(asc(deliverables.type), asc(deliverables.version), asc(deliverables.createdAt));
+    .orderBy(asc(tasks.clientType), asc(tasks.version), asc(tasks.createdAt));
   const today = todayAt(now);
-  const found = rows.map((row) => row.deliverable.id);
+  const found = rows.map((row) => row.task.id);
   const events = await currentVersionEvents(db, found);
   const rounds = await roundSummaries(db, found);
   return rows.map((row) => toDto(row, today, events, rounds));
 }
 
 export async function getDeliverable(db: Db, id: string) {
-  const [row] = await selectDeliverables(db).where(eq(deliverables.id, parseId(id)));
+  const [row] = await selectDeliverables(db).where(and(eq(tasks.id, parseId(id)), isClientWork));
   if (!row) throw new AppError(404, "Deliverable not found");
-  const events = await currentVersionEvents(db, [row.deliverable.id]);
-  const rounds = await roundSummaries(db, [row.deliverable.id]);
+  const events = await currentVersionEvents(db, [row.task.id]);
+  const rounds = await roundSummaries(db, [row.task.id]);
   return toDto(row, todayAt(new Date()), events, rounds);
 }
 
@@ -164,8 +231,8 @@ const FOLLOWS_CLIENT =
  */
 async function checkHandEdit(
   db: Db,
-  current: Row,
-  values: Partial<Pick<Row, "status" | "waitingOn">>,
+  current: DeliverableRow,
+  values: Partial<Pick<DeliverableRow, "status" | "waitingOn">>,
 ) {
   const status = values.status !== current.status ? values.status : undefined;
   const moves = values.waitingOn !== undefined && values.waitingOn !== current.waitingOn;
@@ -183,6 +250,32 @@ async function checkHandEdit(
   }
 }
 
+/** The stage that says what a typed status and "waiting on" say, or null for no move. */
+async function stageAfterEdit(
+  db: Db,
+  current: DeliverableRow,
+  values: Partial<Pick<DeliverableRow, "status" | "waitingOn">>,
+): Promise<TaskStage | null> {
+  let status = values.status ?? current.status;
+  let waitingOn = values.waitingOn ?? current.waitingOn;
+  const restated = status !== current.status;
+  if (!restated && waitingOn === current.waitingOn) return null;
+  if (current.stage === "review") {
+    // Only the review itself takes it out, apart from records made before there was one.
+    if (!restated && waitingOn !== "client") return null;
+    if ((await currentVersionEvents(db, [current.id])).has(current.id)) {
+      throw new AppError(409, "It is in internal review. The PM or an admin returns it from there");
+    }
+  }
+  if (restated && status === "on_hold") return "on_hold";
+  // Taken off hold, it is the team's again unless something else was said.
+  if (current.status === "on_hold" && restated && waitingOn === "nobody") waitingOn = "team";
+  if (status === "on_hold") status = "in_progress";
+  if (waitingOn === "client") return "waiting";
+  if (status === "not_started") return "todo";
+  return waitingOn === "nobody" ? "on_hold" : "in_progress";
+}
+
 /** Unapproved deliverables someone is waiting on, most urgent first. */
 export function blockers<T extends StaffDeliverableDto>(list: T[]) {
   return list
@@ -190,7 +283,7 @@ export function blockers<T extends StaffDeliverableDto>(list: T[]) {
     .sort(compareUrgency);
 }
 
-function checkName(type: Row["type"], name: string | null | undefined) {
+function checkName(type: DeliverableType, name: string | null | undefined) {
   if (type === "other" && !name) throw new AppError(400, "Give this deliverable a name");
 }
 
@@ -198,6 +291,15 @@ function checkSince(waitingSince: string | null | undefined, today: string) {
   if (waitingSince && waitingSince > today) {
     throw new AppError(400, "Waiting since cannot be in the future");
   }
+}
+
+/** Whoever follows up when nobody is named: the project's PM, then its AM. */
+async function defaultOwner(db: Db, projectId: string, actor: StaffDto) {
+  const [project] = await db
+    .select({ pmId: projects.pmId, amId: projects.amId })
+    .from(projects)
+    .where(eq(projects.id, projectId));
+  return project.pmId ?? project.amId ?? actor.id;
 }
 
 /** Whoever follows up a deliverable is on its project. */
@@ -227,14 +329,38 @@ export async function createDeliverable(db: Db, actor: StaffDto, projectId: stri
     if (values.ownerId) await requireActiveStaff(tx, values.ownerId);
     if (values.planId) await checkPlan(tx, project.id, values.planId);
 
-    const [row] = await tx
-      .insert(deliverables)
+    const { type, name = null, status = "not_started", waitingOn, internalNextStep, ownerId } = values;
+    const stage: TaskStage =
+      status === "on_hold"
+        ? "on_hold"
+        : waitingOn === "client"
+          ? "waiting"
+          : status === "not_started"
+            ? "todo"
+            : waitingOn === "nobody"
+              ? "on_hold"
+              : "in_progress";
+    const [task] = await tx
+      .insert(tasks)
       .values({
-        ...values,
         projectId: project.id,
-        waitingSince: values.waitingOn === "nobody" ? null : (values.waitingSince ?? today),
+        title: titleFor(type, name),
+        description: internalNextStep,
+        assigneeId: ownerId ?? (await defaultOwner(tx, project.id, actor)),
+        createdById: actor.id,
+        priority: "medium",
+        estimatedHours: 1,
+        stage,
+        resumeStage: stage === "on_hold" ? "in_progress" : null,
+        dueDate: values.dueDate,
+        clientType: type,
+        clientNextStep: values.clientNextStep,
+        version: values.version ?? 1,
+        planId: values.planId,
+        waitingSince: whoseMove(stage) === "nobody" ? null : (values.waitingSince ?? today),
       })
       .returning();
+    const row = asDeliverable(task);
     await tx
       .insert(deliverableVersions)
       .values({ deliverableId: row.id, number: row.version, createdById: actor.id });
@@ -245,7 +371,7 @@ export async function createDeliverable(db: Db, actor: StaffDto, projectId: stri
       project.id,
       `${deliverableTitle(row)} added: ${DELIVERABLE_STATUS_LABELS[row.status]}, waiting on ${WAITING_ON_LABELS[row.waitingOn]}, due ${due}`,
     );
-    await bringOnto(tx, actor, project.id, row.ownerId);
+    await bringOnto(tx, actor, project.id, ownerId);
     return getDeliverable(tx, row.id);
   });
 }
@@ -286,13 +412,13 @@ export async function describeChanges(db: Db, changes: RecordChange[]) {
       case "planId":
         return plans.find((p) => p.id === value)?.name ?? "unknown";
       case "revisionPath":
-        return REVISION_PATH_LABELS[value as NonNullable<Row["revisionPath"]>];
+        return REVISION_PATH_LABELS[value as RevisionPath];
       case "type":
-        return DELIVERABLE_TYPE_LABELS[value as Row["type"]];
+        return DELIVERABLE_TYPE_LABELS[value as DeliverableType];
       case "status":
-        return DELIVERABLE_STATUS_LABELS[value as Row["status"]];
+        return DELIVERABLE_STATUS_LABELS[value as ClientStatus];
       case "waitingOn":
-        return WAITING_ON_LABELS[value as Row["waitingOn"]];
+        return WAITING_ON_LABELS[value as WaitingOn];
       case "ownerId":
         return staff.find((s) => s.id === value)?.name ?? "unknown";
       case "dueDate":
@@ -316,13 +442,14 @@ export async function describeChanges(db: Db, changes: RecordChange[]) {
 
 /** Locked, so two people saving at once cannot record the wrong earlier value. */
 export async function lockDeliverable(db: Db, id: string) {
-  const [row] = await db
+  const [task] = await db
     .select()
-    .from(deliverables)
-    .where(eq(deliverables.id, parseId(id)))
+    .from(tasks)
+    .where(and(eq(tasks.id, parseId(id)), isClientWork))
     .for("update");
-  if (!row) throw new AppError(404, "Deliverable not found");
-  return row;
+  if (!task) throw new AppError(404, "Deliverable not found");
+  const events = await currentVersionEvents(db, [task.id]);
+  return asDeliverable(task, events.get(task.id));
 }
 
 export async function updateDeliverable(db: Db, actor: StaffDto, id: string, input: unknown) {
@@ -355,9 +482,20 @@ export async function updateDeliverable(db: Db, actor: StaffDto, id: string, inp
     }
     if (type !== "editorial_review" && current.revisionPath) values.revisionPath = null;
 
+    // The stage is what is stored, so the record says what the stage says.
+    const stage = await stageAfterEdit(tx, current, values);
+    if (stage) {
+      const events = (await currentVersionEvents(tx, [current.id])).get(current.id);
+      values.status = clientStatus(stage, events);
+      values.waitingOn = whoseMove(stage);
+    } else {
+      delete values.status;
+      delete values.waitingOn;
+    }
     const waitingOn = values.waitingOn ?? current.waitingOn;
     if (waitingOn === "nobody") values.waitingSince = null;
     else if (waitingOn !== current.waitingOn) values.waitingSince ??= today;
+    if (values.ownerId === null) values.ownerId = await defaultOwner(tx, current.projectId, actor);
 
     const fields = Object.keys(FIELD_LABELS) as (keyof typeof FIELD_LABELS)[];
     const changes = diff("deliverable", current.id, current, values, fields);
@@ -369,7 +507,25 @@ export async function updateDeliverable(db: Db, actor: StaffDto, id: string, inp
       await requireActiveStaff(tx, values.ownerId);
     }
 
-    await tx.update(deliverables).set(values).where(eq(deliverables.id, current.id));
+    const name = values.name !== undefined ? values.name : current.name;
+    await tx
+      .update(tasks)
+      .set({
+        title: titleFor(type, name),
+        description: values.internalNextStep,
+        assigneeId: values.ownerId ?? undefined,
+        dueDate: values.dueDate,
+        clientType: type,
+        clientNextStep: values.clientNextStep,
+        planId: values.planId,
+        revisionPath: values.revisionPath,
+        waitingSince: values.waitingSince,
+        ...(stage && {
+          stage,
+          resumeStage: resumeStageAfter(current.stage, stage, current.resumeStage),
+        }),
+      })
+      .where(eq(tasks.id, current.id));
     await recordChange(
       tx,
       actor,
@@ -391,10 +547,11 @@ export async function setDeliverableArchived(db: Db, actor: StaffDto, id: string
     const current = await lockDeliverable(tx, id);
     if ((current.archivedAt !== null) === archived) return getDeliverable(tx, current.id);
 
+    const stage: TaskStage = archived ? "cancelled" : (current.resumeStage ?? "in_progress");
     await tx
-      .update(deliverables)
-      .set({ archivedAt: archived ? new Date() : null })
-      .where(eq(deliverables.id, current.id));
+      .update(tasks)
+      .set({ stage, resumeStage: resumeStageAfter(current.stage, stage, current.resumeStage) })
+      .where(eq(tasks.id, current.id));
     await recordChange(
       tx,
       actor,
