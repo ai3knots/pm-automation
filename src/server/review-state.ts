@@ -3,7 +3,10 @@ import { and, asc, eq, inArray } from "drizzle-orm";
 
 import type { Db } from "../db/client";
 import { deliverables, deliverableVersions, versionEvents } from "../db/schema";
+import { effective, isClientDecision } from "../lib/client-task";
 import type { DeliverableStatus, ReviewKind, ReviewState } from "../lib/domain";
+
+export { effective, isClientDecision };
 
 /** The events on each deliverable's current version, oldest first. */
 export async function currentVersionEvents(db: Db, deliverableIds: string[]) {
@@ -26,23 +29,6 @@ export async function currentVersionEvents(db: Db, deliverableIds: string[]) {
     byDeliverable.set(row.deliverableId, [...(byDeliverable.get(row.deliverableId) ?? []), row.kind]);
   }
   return byDeliverable;
-}
-
-export const isClientDecision = (kind: ReviewKind) =>
-  kind === "client_approved" || kind === "client_changes_requested";
-
-/** The history that still counts: a withdrawal cancels the client decision before it. */
-export function effective<T>(events: T[], kindOf: (event: T) => ReviewKind) {
-  const standing: T[] = [];
-  for (const event of events) {
-    if (kindOf(event) !== "client_decision_withdrawn") {
-      standing.push(event);
-      continue;
-    }
-    const last = standing.findLastIndex((e) => isClientDecision(kindOf(e)));
-    if (last >= 0) standing.splice(last, 1);
-  }
-  return standing;
 }
 
 export function reviewState(status: DeliverableStatus, events: ReviewKind[] = []): ReviewState | null {
