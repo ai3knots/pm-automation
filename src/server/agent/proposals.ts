@@ -26,6 +26,8 @@ import { isAdmin, managesAccounts } from "../../lib/roles";
 import { SCREEN_REASON_LABELS, screenText } from "../../lib/screen";
 import { saveBrief } from "../briefs";
 import { getClient, updateLead } from "../leads";
+import { sendEmail } from "../mail";
+import { gmailMailbox } from "../mail/gmail";
 import { AppError } from "../errors";
 import { healthSummaries, recordHealth } from "../health";
 import { getProject, onAccountTeam, updateProject } from "../projects";
@@ -54,6 +56,23 @@ function subject(payload: ProposalPayload) {
     default:
       return null;
   }
+}
+
+/**
+ * A suggestion the CRM makes itself, such as a reminder email for someone to approve.
+ * It waits in the same inbox, and does nothing until a person approves it.
+ */
+export async function addSystemProposal(
+  db: Db,
+  projectId: string,
+  payload: ProposalPayload,
+  now = new Date(),
+) {
+  const [made] = await db
+    .insert(agentProposals)
+    .values({ source: "system", sessionId: null, projectId, payload, createdAt: now })
+    .returning({ id: agentProposals.id });
+  return made.id;
 }
 
 export async function addProposal(
@@ -150,6 +169,15 @@ async function compare(db: Db, projectId: string, clientId: string, payload: Pro
         caution: reasons.length > 0 ? `Reads like ${found}.` : null,
       };
     }
+    case "email_draft":
+      return {
+        current: null,
+        proposed: `To: ${payload.to}
+Subject: ${payload.subject}
+
+${payload.text}`,
+        caution: `Approving sends this email now, from the company mailbox. ${payload.reason}`,
+      };
     case "revision_feedback": {
       const [work] = await db
         .select({ stage: tasks.stage })
@@ -184,7 +212,7 @@ export async function listProposals(
     .from(agentProposals)
     .innerJoin(projects, eq(agentProposals.projectId, projects.id))
     .innerJoin(clients, eq(projects.clientId, clients.id))
-    .innerJoin(agentSessions, eq(agentProposals.sessionId, agentSessions.id))
+    .leftJoin(agentSessions, eq(agentProposals.sessionId, agentSessions.id))
     .leftJoin(staffUsers, eq(agentProposals.decidedById, staffUsers.id))
     .where(where)
     .orderBy(newestFirst ? desc(agentProposals.createdAt) : asc(agentProposals.createdAt));
@@ -266,6 +294,16 @@ async function apply(db: Db, actor: StaffDto, projectId: string, payload: Propos
         clientSafe: true,
       });
       return;
+    case "email_draft": {
+      // Pressing approve is a person sending it, so the allowed addresses apply as for any email.
+      await sendEmail(db, gmailMailbox(), {
+        to: payload.to,
+        subject: payload.subject,
+        text: payload.text,
+        projectId,
+      });
+      return;
+    }
     case "revision_feedback": {
       // A card for the team. Whether it is a revision round is decided when
       // someone records the client's answer on the client work.

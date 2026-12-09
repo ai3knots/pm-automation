@@ -18,8 +18,11 @@ export const PROPOSAL_KINDS = [
   "health_checkpoint",
   "client_update",
   "revision_feedback",
+  "email_draft",
 ] as const;
 export const PROPOSAL_STATUSES = ["pending", "approved", "rejected"] as const;
+/** Where a suggestion came from: a call, or the CRM itself. */
+export const PROPOSAL_SOURCES = ["call", "system"] as const;
 export const HANDOVER_REASONS = [
   "asked_for_person",
   "upset",
@@ -288,16 +291,19 @@ export type ProposalPayload =
   | { kind: "project_correction"; field: ProjectField; value: string }
   | { kind: "health_checkpoint"; rating: HealthRating; reason: string }
   | { kind: "client_update"; summary: string }
-  | { kind: "revision_feedback"; taskId: string; work: string; feedback: string };
+  | { kind: "revision_feedback"; taskId: string; work: string; feedback: string }
+  // An email the CRM drafted. Approving it sends it, from the company mailbox, as the approver.
+  | { kind: "email_draft"; to: string; subject: string; text: string; reason: string };
 
 /** A change an agent suggested, as a staff member reads it before deciding. */
 export type ProposalDto = {
   id: string;
-  sessionId: string;
+  /** Null for a suggestion the CRM made, not a call. */
+  sessionId: string | null;
   projectId: string;
   bookTitle: string;
   clientName: string;
-  flow: AgentFlow;
+  flow: AgentFlow | null;
   kind: ProposalKind;
   /** What would change. */
   title: string;

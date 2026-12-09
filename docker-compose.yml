@@ -1,0 +1,84 @@
+# The CRM on a server: Postgres, the web app, and the background worker, from one image.
+#
+#   docker compose --env-file .env.local up -d --build
+#
+# CRM_ENV_FILE names the file handed to the containers (default .env.local) and APP_PORT
+# the port the app is published on (default 3000).
+#
+# Compose reads the file named by --env-file for the ${...} values below. The same file is
+# handed to the app and worker, but DATABASE_URL is always overridden to point at the db
+# service, so a local .env.local can be used as it is.
+#
+# Needs in that file: POSTGRES_PASSWORD, BETTER_AUTH_SECRET, BETTER_AUTH_URL (the address
+# people use), SECRETS_KEY, and whatever else .env.example lists for mail, Google, voice.
+# The Google service account file goes in ./secrets/ (see GOOGLE_SERVICE_ACCOUNT_NAME).
+
+x-crm: &crm
+  build: .
+  image: pm-automation:local
+  env_file: ${CRM_ENV_FILE:-.env.local}
+  environment: &crm-environment
+    NODE_ENV: production
+    DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:5432/pm_automation
+    ATTACHMENTS_DIR: /data/attachments
+    GOOGLE_SERVICE_ACCOUNT_FILE: /app/secrets/${GOOGLE_SERVICE_ACCOUNT_NAME:-google-service-account.json}
+    WORKER_HEARTBEAT_FILE: /tmp/pm-worker-heartbeat
+  volumes:
+    - attachments:/data/attachments
+    - ./secrets:/app/secrets:ro
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_DB: pm_automation
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d pm_automation"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Brings the database up to date, then exits. The app and worker wait for it.
+  migrate:
+    <<: *crm
+    command: ["npx", "drizzle-kit", "migrate"]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  app:
+    <<: *crm
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    <<: *crm
+    command: ["npm", "run", "worker"]
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      # Healthy while the worker has finished a round in the last five minutes.
+      test:
+        - CMD
+        - node
+        - -e
+        - "const s=require('fs').statSync(process.env.WORKER_HEARTBEAT_FILE);process.exit(Date.now()-s.mtimeMs<300000?0:1)"
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+
+volumes:
+  pgdata:
+  attachments:

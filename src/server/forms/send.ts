@@ -14,7 +14,7 @@ import { formLink } from "./index";
 type Env = Record<string, string | undefined>;
 
 /** What each form is called where the client sees it. */
-const FORM_TITLES: Record<BriefType, string> = {
+export const FORM_TITLES: Record<BriefType, string> = {
   cover_design: "Book Cover Questionnaire",
   editing_proofreading: "Editing & Proofreading Form",
   formatting_publishing: "Book Formatting and Publishing Form",

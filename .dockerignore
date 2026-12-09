@@ -1,0 +1,17 @@
+.git
+.next
+node_modules
+npm-debug.log*
+
+# Never baked into an image: they are given to the container when it runs.
+.env
+.env.*
+!.env.example
+secrets
+storage
+
+# Local only.
+docs
+draft
+.claude
+tsconfig.tsbuildinfo

@@ -37,7 +37,36 @@ On Windows, `createdb` is in `C:\Program Files\PostgreSQL\16\bin`. pgAdmin can c
 | `npm run db:generate` | Create a migration after editing `src/db/schema.ts` |
 | `npm run db:migrate` | Apply migrations |
 | `npm run db:studio` | Browse the database |
+| `npm run worker` | The background worker: takes in Google Forms and mail, and raises reminders. `-- --once` runs one round |
 | `npm run voice -- push` | Create or update the ElevenLabs agents; also `pull`, `books` and `test` ([voice/README.md](voice/README.md)) |
+
+## Background worker and reminders
+
+`npm run worker` keeps running and, every minute (`WORKER_INTERVAL_SECONDS`), takes in new Google Forms and mail and raises reminders. A job that is not set up (no mailbox, no Google file) is skipped and said so. Only one worker runs against a database; a second says so and stops.
+
+Reminders count **business days** (Monday to Friday, never weekends) and are only raised on a weekday inside `BUSINESS_HOURS` (default `09:00-18:00`, in `BUSINESS_TIME_ZONE`). The limits are in `src/lib/reminders.ts`:
+
+| What is waiting | First reminder | Goes to |
+| --- | --- | --- |
+| Forms emailed and not sent back | 3 business days | The AM, with a reminder email to approve |
+| Client work with the client, or waiting on something from them | 5 business days | The AM, with a reminder email to approve |
+| Client work waiting for the PM's internal review | 1 business day | The PM |
+
+A reminder that is still standing after twice as long is escalated to the PM and the AM, as a high priority card. Each reminder is raised once (`reminders` table). Only books that are Active are looked at.
+
+The worker never emails or rings anyone. A reminder is a card, and the email to the client is a **suggestion in the Agent inbox**: approving it sends it from the company mailbox, as the person approving, to an address allowed by `EMAIL_ALLOWLIST`.
+
+## Running on a server (Docker)
+
+`docker-compose.yml` runs Postgres, the web app and the worker from one image, after a one-off migration:
+
+```
+docker compose --env-file .env.local up -d --build
+```
+
+The file needs `POSTGRES_PASSWORD`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` (the address people use), `SECRETS_KEY`, and the mail, Google and voice values from `.env.example`. `DATABASE_URL` is always pointed at the database container, so the local `.env.local` works as it is. Put the Google service account file in `secrets/` (its name is `GOOGLE_SERVICE_ACCOUNT_NAME`, default `google-service-account.json`). Uploaded files are kept in the `attachments` volume and the database in `pgdata`: back up both together. `CRM_ENV_FILE` and `APP_PORT` change the file given to the containers and the published port. The worker's health check passes while it has finished a round in the last five minutes.
+
+The ElevenLabs tools reach the app through the tunnel in `voice/README.md`; on a server with a fixed address, point them at that address instead.
 
 ## Demo data
 

@@ -1,0 +1,121 @@
+// The CRM's background worker. One loop that takes in the Google Forms and the mail,
+// and raises reminders for what has waited too long. It never emails or rings anyone:
+// reminders are cards, and emails are drafts for a person to approve.
+//
+//   npm run worker                 keep running, every minute
+//   npm run worker -- --once       one round, then stop
+//
+// Only one worker runs against a database at a time: a second one says so and stops.
+// While it runs it touches /tmp/pm-worker-heartbeat (or WORKER_HEARTBEAT_FILE), which
+// is what the Docker health check reads.
+import { existsSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+
+import { createDb, createPool, type Db } from "../src/db/client";
+import { checkForms } from "../src/server/forms";
+import { googleForms } from "../src/server/forms/google";
+import { checkHandoffs } from "../src/server/forms/handoff";
+import { checkMail, type Mailbox } from "../src/server/mail";
+import { gmailMailbox } from "../src/server/mail/gmail";
+import { runReminders } from "../src/server/reminders";
+import { type Job, runJobs } from "../src/server/worker-jobs";
+
+if (existsSync(".env.local")) process.loadEnvFile(".env.local");
+
+const { values } = parseArgs({ options: { once: { type: "boolean" } } });
+const LOCK = 84720013;
+const every = Math.max(10, Number(process.env.WORKER_INTERVAL_SECONDS) || 60) * 1000;
+const heartbeat = process.env.WORKER_HEARTBEAT_FILE || join(tmpdir(), "pm-worker-heartbeat");
+
+const log = (line: string) => console.log(`${new Date().toISOString()}  ${line}`);
+
+/** A service that is not set up is left out, and said so once. */
+function optional<T>(name: string, make: () => T): T | undefined {
+  try {
+    return make();
+  } catch (error) {
+    log(`${name} is not set up, so it is skipped (${(error as Error).message})`);
+    return undefined;
+  }
+}
+
+function jobs(db: Db): Job[] {
+  const mailbox: Mailbox | undefined = optional("Email", () => gmailMailbox());
+  const forms = optional("Google Forms", () => googleForms());
+  return [
+    ...(forms
+      ? [
+          {
+            name: "forms",
+            run: async () => {
+              // Handoffs first, so a new client's forms find their book.
+              const handoffs = await checkHandoffs(db, forms, { mailbox });
+              const taken = await checkForms(db, forms);
+              const total = handoffs.length + taken.length;
+              return total > 0 ? `${total} new submission${total === 1 ? "" : "s"} taken in` : null;
+            },
+          },
+        ]
+      : []),
+    ...(mailbox
+      ? [
+          {
+            name: "mail",
+            run: async () => {
+              const taken = await checkMail(db, mailbox);
+              return taken.length > 0 ? `${taken.length} new email${taken.length === 1 ? "" : "s"} read` : null;
+            },
+          },
+        ]
+      : []),
+    {
+      name: "reminders",
+      run: async () => {
+        const raised = await runReminders(db);
+        const drafts = raised.filter((r) => r.draft).length;
+        return raised.length > 0
+          ? `${raised.length} raised${drafts ? `, ${drafts} email draft${drafts === 1 ? "" : "s"} to approve` : ""}`
+          : null;
+      },
+    },
+  ];
+}
+
+async function main() {
+  const pool = createPool();
+  const holder = await pool.connect();
+  let stopping = false;
+  try {
+    const { rows } = await holder.query("select pg_try_advisory_lock($1) as got", [LOCK]);
+    if (!rows[0].got) {
+      log("Another worker is already running against this database, so this one stops.");
+      return;
+    }
+    const db = createDb(pool);
+    const work = jobs(db);
+    for (const signal of ["SIGINT", "SIGTERM"] as const) {
+      process.on(signal, () => {
+        log(`${signal}: finishing this round, then stopping`);
+        stopping = true;
+      });
+    }
+    log(`Worker started. Jobs: ${work.map((j) => j.name).join(", ")}.${values.once ? " One round." : ""}`);
+    do {
+      await runJobs(work, log);
+      writeFileSync(heartbeat, new Date().toISOString());
+      if (values.once || stopping) break;
+      await new Promise((resolve) => setTimeout(resolve, every));
+    } while (!stopping);
+    log("Worker stopped.");
+  } finally {
+    holder.release();
+    await pool.end();
+  }
+}
+
+main().catch((error) => {
+  console.error((error as Error).message);
+  process.exit(1);
+});

@@ -85,7 +85,8 @@ export function ProposalCard({ proposal, timeZone }: { proposal: ProposalDto; ti
           >
             {proposal.bookTitle}
           </Link>
-          , {proposal.clientName}. Voice agent, {FLOW_LABELS[proposal.flow].toLowerCase()},{" "}
+          , {proposal.clientName}.{" "}
+          {proposal.flow ? `Voice agent, ${FLOW_LABELS[proposal.flow].toLowerCase()},` : "Reminder from the CRM,"}{" "}
           {formatDateTime(proposal.createdAt, timeZone)}.
         </p>
       </div>

@@ -26,6 +26,7 @@ import {
   AGENT_VERIFICATIONS,
   DISCOVERY_KINDS,
   DISCOVERY_TOPICS,
+  PROPOSAL_SOURCES,
   PROPOSAL_STATUSES,
   type ProposalPayload,
   type TranscriptLine,
@@ -33,6 +34,7 @@ import {
 import type { CallReport } from "../lib/call-review";
 import { PLAN_CATEGORIES, PLAN_CODES, PURCHASE_STATUSES } from "../lib/catalog";
 import { LEAD_EVENT_KINDS, LEAD_STATUSES } from "../lib/leads";
+import { REMINDER_KINDS } from "../lib/reminders";
 import type { CommentDoc } from "../lib/comment-doc";
 import { TASK_PRIORITIES, TASK_STAGES } from "../lib/task-board";
 import {
@@ -127,6 +129,8 @@ export const agentOutcome = pgEnum("agent_outcome", AGENT_OUTCOMES);
 export const discoveryKind = pgEnum("discovery_kind", DISCOVERY_KINDS);
 export const discoveryTopic = pgEnum("discovery_topic", DISCOVERY_TOPICS);
 export const proposalStatus = pgEnum("proposal_status", PROPOSAL_STATUSES);
+export const proposalSource = pgEnum("proposal_source", PROPOSAL_SOURCES);
+export const reminderKind = pgEnum("reminder_kind", REMINDER_KINDS);
 
 /** One changed field, kept so an earlier value (such as a due date) is never lost. */
 export type RecordChange = {
@@ -978,9 +982,10 @@ export const agentProposals = pgTable(
   "agent_proposals",
   {
     id: id(),
-    sessionId: uuid("session_id")
-      .notNull()
-      .references(() => agentSessions.id, { onDelete: "restrict" }),
+    // A call's suggestion belongs to that call. One the CRM itself makes (a reminder
+    // email to approve, say) belongs to none.
+    source: proposalSource("source").notNull().default("call"),
+    sessionId: uuid("session_id").references(() => agentSessions.id, { onDelete: "restrict" }),
     projectId: projectRef(),
     payload: jsonb("payload").$type<ProposalPayload>().notNull(),
     status: proposalStatus("status").notNull().default("pending"),
@@ -992,9 +997,39 @@ export const agentProposals = pgTable(
     index("agent_proposals_status_idx").on(t.status, t.createdAt),
     index("agent_proposals_session_idx").on(t.sessionId),
     check(
+      "agent_proposals_source_matches_session",
+      sql`(${t.source} = 'call') = (${t.sessionId} is not null)`,
+    ),
+    check(
       "agent_proposals_decision_complete",
       sql`(${t.status} <> 'pending') = (${t.decidedById} is not null and ${t.decidedAt} is not null)`,
     ),
+  ],
+);
+
+/**
+ * Every reminder the CRM has raised, so that none is raised twice. The key names the
+ * thing and the stretch of waiting it is about, so waiting that starts over is new.
+ */
+export const reminders = pgTable(
+  "reminders",
+  {
+    id: id(),
+    dedupeKey: text("dedupe_key").notNull(),
+    kind: reminderKind("kind").notNull(),
+    /** 1 reminds the people looking after it. 2 escalates to the PM and AM. */
+    level: integer("level").notNull(),
+    projectId: projectRef(),
+    cardId: uuid("card_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "restrict" }),
+    proposalId: uuid("proposal_id").references(() => agentProposals.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("reminders_dedupe_key_unique").on(t.dedupeKey),
+    index("reminders_project_idx").on(t.projectId),
+    check("reminders_level_known", sql`${t.level} in (1, 2)`),
   ],
 );
 

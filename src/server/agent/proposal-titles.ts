@@ -19,5 +19,7 @@ export function proposalTitle(payload: ProposalPayload) {
       return "An update safe to tell the client";
     case "revision_feedback":
       return `Revision feedback: ${payload.work}`;
+    case "email_draft":
+      return `Email to the client: ${payload.subject}`;
   }
 }
