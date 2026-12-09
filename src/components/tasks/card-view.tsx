@@ -332,6 +332,9 @@ export function CardView({
               {task.client && (
                 <Fact term="Client work">{CLIENT_WORK_TYPE_LABELS[task.client.type]}</Fact>
               )}
+              {data.waitingFor.length > 0 && (
+                <Fact term="Waiting for">{data.waitingFor.join(", ")}</Fact>
+              )}
               <Fact term="Owner">{task.ownerName}</Fact>
               <Fact term="Members">
                 {task.members.map((m) => m.name).join(", ") || "None"}

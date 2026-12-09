@@ -93,8 +93,18 @@ describe("a handoff from front sales", () => {
       const cards = await db.select().from(tasks).where(eq(tasks.projectId, project.id));
       expect(cards.map((c) => c.title.split(":")[0]).sort()).toEqual([
         "Check the client's forms are back",
+        "Cover",
+        "Editorial review",
+        "Formatting",
+        "Proofreading",
+        "Publishing",
         "Review and confirm the sales handoff",
+        "Set dates for the client work",
       ]);
+      // The plan's client work is the PM's to date, and starts with no date.
+      const standard = cards.filter((c) => c.clientType !== null);
+      expect(standard).toHaveLength(5);
+      expect(standard.every((c) => c.stage === "todo" && c.dueDate === null)).toBe(true);
 
       expect(await takeHandoff(db, questions, reply, { senderVerified: true, mailbox, env })).toBeNull();
       expect(sent).toHaveLength(1);

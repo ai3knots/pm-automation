@@ -237,7 +237,7 @@ describe("offering extra services", () => {
         ...purchase,
         blockedReason: "Bought before the complaint",
       });
-      expect((await listTimeline(db, second.id))[0].summary).toContain(
+      expect((await listTimeline(db, second.id)).map((e) => e.summary).join(" | ")).toContain(
         "Recorded while offering services was on hold: Bought before the complaint",
       );
     }));

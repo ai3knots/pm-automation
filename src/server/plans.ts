@@ -11,6 +11,7 @@ import { formatMoney as money } from "../lib/money";
 import { AppError } from "./errors";
 import { pitchBlocks } from "./health";
 import { planAdd, planUpdate } from "./intake-validation";
+import { createPlanWork } from "./plan-work";
 import { revisionRule } from "./revisions";
 import { diff, recordChange, requireProject } from "./timeline";
 import { parse, parseId } from "./validation";
@@ -60,7 +61,14 @@ export function addMonths(date: string, months: number) {
     .slice(0, 10);
 }
 
-export async function addPlan(db: Db, actor: StaffDto, projectId: string, input: unknown) {
+/** `standardWork: false` records a purchase without starting the plan's client work, for data that arrives with its own. */
+export async function addPlan(
+  db: Db,
+  actor: StaffDto,
+  projectId: string,
+  input: unknown,
+  { standardWork = true }: { standardWork?: boolean } = {},
+) {
   const values = parse(planAdd, input);
   const plan = PLAN_CATALOG[values.planCode];
   return db.transaction(async (tx) => {
@@ -132,6 +140,7 @@ export async function addPlan(db: Db, actor: StaffDto, projectId: string, input:
       `Plan added: ${plan.name}; agreed price ${money(agreedPriceCents)}` +
         (onHold ? `. Recorded while offering services was on hold: ${values.blockedReason}` : ""),
     );
+    if (standardWork) await createPlanWork(tx, actor, id, row);
     return toDto(row);
   });
 }

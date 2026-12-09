@@ -770,8 +770,9 @@ try {
   // ---- Version history ----
   const endUrl = `${base}/projects/${endId}`;
   await openProject(endUrl);
-  await addWork("Cover", (form) => form.getByLabel("End date").fill(iso(V1_DUE)));
+  // The purchased plan started this cover, with no date; the version history needs one.
   await openWork("Cover v1");
+  await editCard((form) => form.getByLabel("End date").fill(iso(V1_DUE)));
   await page.getByRole("button", { name: "Start new version" }).click();
   dialog = page.getByRole("dialog");
   await dialog.getByLabel(/What is changing/).fill("Bigger title");
@@ -998,7 +999,7 @@ try {
   await page.screenshot({ path: `${shots}/rounds.png`, fullPage: true });
 
   await openProject(endUrl);
-  await addWork("Editorial review");
+  // The purchased plan started the editorial review too.
   await openWork("Editorial review v1");
   const pathLabel = "Client’s revision path after the editorial review";
   check("no revision path is offered before the client has the review",

@@ -93,7 +93,7 @@ async function setUp(db: Db, situation: string) {
   };
   await SITUATIONS[situation](db, made.pm, item.id, act);
   const card = async (staff: StaffDto = made.pm) =>
-    (await listProjectTasks(db, staff, project.id))[0];
+    (await listProjectTasks(db, staff, project.id)).find((t) => t.id === item.id)!;
   const move = async (to: TaskStage, staff: StaffDto = made.pm) => {
     const found = await card(staff);
     const client = found.client!;

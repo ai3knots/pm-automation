@@ -1,7 +1,7 @@
 // The service plans, taken from the client-facing proposals. Prices are reference
 // (list) prices in US cents; what a client agreed to pay is stored on their purchase.
 // A purchase copies the plan's terms, so editing this file never rewrites past sales.
-import type { RevisionPolicy } from "./domain";
+import type { ClientWorkType, RevisionPolicy } from "./domain";
 import type { BookFormat, BriefType, PublishingPlatform } from "./intake";
 
 export const PLAN_CODES = [
@@ -26,6 +26,19 @@ export const PURCHASE_STATUS_LABELS: Record<PurchaseStatus, string> = {
   cancelled: "Cancelled",
 };
 
+/**
+ * One piece of client work a plan starts with. It is created in To Do with no date,
+ * for the project's PM to date. `after` names the work it normally follows: advice
+ * only, shown on the card, and never a block.
+ */
+export type ClientWorkTemplate = {
+  key: string;
+  type: ClientWorkType;
+  /** The name the client hears. Left out, the type's own name. */
+  name?: string;
+  after?: readonly string[];
+};
+
 export type PlanDefinition = {
   code: PlanCode;
   name: string;
@@ -42,6 +55,8 @@ export type PlanDefinition = {
   formats: readonly BookFormat[];
   /** Briefs normally sent with this plan. An assumption to confirm with front sales. */
   suggestedBriefs: readonly BriefType[];
+  /** The client work a purchase of this plan starts with. Empty: it creates none. */
+  clientWork: readonly ClientWorkTemplate[];
   /** Publishing plans this plan may include at no charge. */
   complimentaryPlans: readonly PlanCode[];
   /** Staff-only cautions. Never shown or read to a client. */
@@ -71,6 +86,27 @@ const PUBLISHING_CORE = [
   "Customized cover design (front, spine and back)",
   "Author profile and book profile",
   "eBook, paperback and hardcover formats",
+];
+
+const PUBLISHING_WORK: readonly ClientWorkTemplate[] = [
+  { key: "editorial_review", type: "editorial_review" },
+  { key: "proofreading", type: "proofreading", after: ["editorial_review"] },
+  { key: "formatting", type: "formatting", after: ["editorial_review"] },
+  { key: "cover", type: "cover" },
+  { key: "publishing", type: "publishing", after: ["editorial_review", "cover"] },
+];
+
+// The milestone names are a first proposal for the business to review. The plan's
+// unlimited revisions are rounds on each piece, so there is no piece called Revisions.
+const GHOSTWRITING_WORK: readonly ClientWorkTemplate[] = [
+  { key: "outline", type: "manuscript", name: "Outline" },
+  { key: "chapters", type: "manuscript", name: "Chapter drafts", after: ["outline"] },
+  { key: "draft", type: "manuscript", name: "Full manuscript draft", after: ["chapters"] },
+  { key: "editorial_review", type: "editorial_review", after: ["draft"] },
+  { key: "proofreading", type: "proofreading", after: ["editorial_review"] },
+  { key: "formatting", type: "formatting", after: ["editorial_review"] },
+  { key: "cover", type: "cover" },
+  { key: "publishing", type: "publishing", after: ["editorial_review", "cover"] },
 ];
 
 const VISIBILITY_ITEMS = [
@@ -126,6 +162,7 @@ export const PLAN_CATALOG: Record<PlanCode, PlanDefinition> = {
     platformCount: 10,
     formats: ALL_FORMATS,
     suggestedBriefs: PUBLISHING_BRIEFS,
+    clientWork: PUBLISHING_WORK,
     complimentaryPlans: [],
     internalNotes: [],
     spokenInclusions: [],
@@ -144,6 +181,7 @@ export const PLAN_CATALOG: Record<PlanCode, PlanDefinition> = {
     platformCount: 5,
     formats: ALL_FORMATS,
     suggestedBriefs: PUBLISHING_BRIEFS,
+    clientWork: PUBLISHING_WORK,
     complimentaryPlans: [],
     internalNotes: ["The proposal text differs from Kickstarter only in the premium ISBN."],
     spokenInclusions: [],
@@ -162,6 +200,7 @@ export const PLAN_CATALOG: Record<PlanCode, PlanDefinition> = {
     platformCount: 5,
     formats: ALL_FORMATS,
     suggestedBriefs: PUBLISHING_BRIEFS,
+    clientWork: PUBLISHING_WORK,
     complimentaryPlans: [],
     internalNotes: [],
     spokenInclusions: [],
@@ -196,6 +235,7 @@ export const PLAN_CATALOG: Record<PlanCode, PlanDefinition> = {
     platformCount: 1,
     formats: ALL_FORMATS,
     suggestedBriefs: ["cover_design", "formatting_publishing"],
+    clientWork: GHOSTWRITING_WORK,
     complimentaryPlans: [],
     internalNotes: ["The proposal promises an outline in 2 business days and chapters in 3-4."],
     spokenInclusions: [],
@@ -220,6 +260,7 @@ export const PLAN_CATALOG: Record<PlanCode, PlanDefinition> = {
     platformCount: 15,
     formats: ["ebook", "paperback"],
     suggestedBriefs: [],
+    clientWork: [],
     complimentaryPlans: ["publishing_nationwide", "publishing_global"],
     internalNotes: [
       "The proposal promises a guaranteed Amazon Best Seller tag. The SOP forbids that promise. Do not repeat it.",
@@ -242,6 +283,7 @@ export const PLAN_CATALOG: Record<PlanCode, PlanDefinition> = {
     platformCount: 15,
     formats: ["ebook", "paperback"],
     suggestedBriefs: [],
+    clientWork: [],
     complimentaryPlans: ["publishing_global", "publishing_nationwide", "publishing_kickstarter"],
     internalNotes: ["The proposal includes publishing at no charge without naming which plan."],
     spokenInclusions: [],
@@ -270,6 +312,7 @@ export const PLAN_CATALOG: Record<PlanCode, PlanDefinition> = {
     platformCount: 4,
     formats: ["ebook", "paperback"],
     suggestedBriefs: PUBLISHING_BRIEFS,
+    clientWork: PUBLISHING_WORK,
     complimentaryPlans: [],
     internalNotes: [],
     spokenInclusions: [],

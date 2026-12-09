@@ -547,6 +547,29 @@ export const taskMembers = pgTable(
 );
 
 /**
+ * Client work that comes after other client work on the same project. Advice only:
+ * it shows what a card is waiting for and tells the PM when work can start, and
+ * never stops anyone moving a card. Both ends are on one project; the service checks.
+ */
+export const taskDependencies = pgTable(
+  "task_dependencies",
+  {
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "restrict" }),
+    dependsOnId: uuid("depends_on_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.taskId, t.dependsOnId] }),
+    index("task_dependencies_after_idx").on(t.dependsOnId),
+    check("task_dependencies_not_itself", sql`${t.taskId} <> ${t.dependsOnId}`),
+  ],
+);
+
+/**
  * What staff say to each other on a card. Internal, and not history: unlike the
  * timeline, a comment can be deleted, so a mistake in one can be removed.
  */

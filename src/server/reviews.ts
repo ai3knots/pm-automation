@@ -34,8 +34,10 @@ import {
   lockClientWork,
 } from "./client-tasks";
 import { AppError } from "./errors";
+import { asAccountManager } from "./plan-work";
 import { currentVersionEvents, effective, isClientDecision, reviewState } from "./review-state";
 import { businessTimeZone } from "./time-zone";
+import { announceCompleted } from "./task-dependencies";
 import { diff, recordChange } from "./timeline";
 import { compareUrgency } from "./urgency";
 import { parse, reviewAction } from "./validation";
@@ -230,6 +232,7 @@ export async function reviewClientWork(
         .set({ ...next, stage, resumeStage: null })
         .where(eq(tasks.id, current.id));
     }
+    if (stage === "completed") await announceCompleted(tx, asAccountManager(actor), current);
     const moved = changes.length > 0 ? `. ${await describeChanges(tx, changes)}` : "";
     await recordChange(
       tx,

@@ -3,10 +3,17 @@
 //
 // The form is public, so it counts only when Google vouches for who sent it and
 // that person is staff who work leads. Anything else waits for a person.
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
-import { clients, handoffResponses, projects, staffUsers, timelineEntries } from "../../db/schema";
+import {
+  clients,
+  handoffResponses,
+  projects,
+  staffUsers,
+  tasks,
+  timelineEntries,
+} from "../../db/schema";
 import { PLAN_CATALOG, PLAN_CODES } from "../../lib/catalog";
 import { dateIn } from "../../lib/dates";
 import type { StaffDto } from "../../lib/domain";
@@ -212,6 +219,18 @@ async function create(db: Db, sender: StaffDto, answers: Answered[], env: Env, n
     });
   if (!pm || !am) {
     await card(`Assign the PM and AM: ${bookTitle}`, "The sales handoff does not name them.", 0.25, 0);
+  }
+  const [{ work }] = await db
+    .select({ work: count() })
+    .from(tasks)
+    .where(and(eq(tasks.projectId, project.id), isNotNull(tasks.clientType)));
+  if (work > 0) {
+    await card(
+      `Set dates for the client work: ${bookTitle}`,
+      "Each piece of client work from the plan starts with no date. The welcome call needs dates on the editorial review and the cover.",
+      0.25,
+      1,
+    );
   }
   await card(
     `Review and confirm the sales handoff: ${bookTitle}`,

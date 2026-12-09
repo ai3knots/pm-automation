@@ -27,6 +27,7 @@ export const CLIENT_WORK_TYPES = [
   "illustrations",
   "formatting",
   "manuscript",
+  "publishing",
   "other",
 ] as const;
 /** How revisions are limited. No value means not confirmed. */
@@ -173,6 +174,7 @@ export const CLIENT_WORK_TYPE_LABELS: Record<ClientWorkType, string> = {
   illustrations: "Illustrations",
   formatting: "Formatting",
   manuscript: "Manuscript",
+  publishing: "Publishing",
   other: "Other",
 };
 
@@ -673,6 +675,8 @@ export type CardPageDto = {
   project: { id: string; bookTitle: string };
   /** The client work this card is part of, as it really stands. */
   partOf: CardWorkDto | null;
+  /** Client work this card normally follows that is not finished. Advice only. */
+  waitingFor: string[];
   /** Newest first. */
   activity: ActivityDto[];
   /** Oldest first. */

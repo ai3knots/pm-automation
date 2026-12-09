@@ -1,7 +1,7 @@
 // Made-up data for trying out every screen. Everything goes through the same
 // services as the app, so histories, rounds and timelines obey the same rules.
 // All people, books and addresses here are invented.
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, like } from "drizzle-orm";
 
 import type { Db } from "../src/db/client";
 import {
@@ -397,7 +397,7 @@ async function build(db: Db, you: StaffDto, password: string) {
       planCode,
       agreedPriceCents: dollars * 100,
       startsOn: day(-startedDaysAgo),
-    });
+    }, { standardWork: false });
   const brief = (by: StaffDto, p: Ref, type: string, input: object) =>
     saveBrief(db, by, p.id, type, input);
   const handoff = (by: StaffDto, p: Ref, input: object) => saveHandoff(db, by, p.id, input);
@@ -814,7 +814,7 @@ async function build(db: Db, you: StaffDto, password: string) {
   // ── Publishing: marketing bundle with publishing included ─────────────────
   const cookbook = await project(lucia, "Northern Table: A Winter Cookbook", "Cookery", you, marcus, { stage: "publishing" });
   const silver = await buy(marcus, cookbook, "marketing_silver_6m", 4800, 120);
-  const included = await addPlan(db, marcus, cookbook.id, { planCode: "publishing_global", includedWithId: silver.id, startsOn: day(-120) });
+  const included = await addPlan(db, marcus, cookbook.id, { planCode: "publishing_global", includedWithId: silver.id, startsOn: day(-120) }, { standardWork: false });
   const cookbookKeywords = ["winter cooking", "comfort food", "italian", "baking", "soups", "seasonal", "family meals"];
   await brief(marcus, cookbook, "formatting_publishing", {
     status: "accepted",
@@ -893,7 +893,7 @@ async function build(db: Db, you: StaffDto, password: string) {
   // ── Published, still being marketed ───────────────────────────────────────
   const river = await project(hannah, "Where the River Remembers", "Literary fiction", dana, marcus, { stage: "published" });
   const gold = await buy(marcus, river, "marketing_gold_12m", 7200, 150);
-  await addPlan(db, marcus, river.id, { planCode: "publishing_nationwide", includedWithId: gold.id, startsOn: day(-150) });
+  await addPlan(db, marcus, river.id, { planCode: "publishing_nationwide", includedWithId: gold.id, startsOn: day(-150) }, { standardWork: false });
   const launch = await add(dana, river, { type: "other", name: "Launch announcement", stage: "in_progress" });
   await send(dana, dana, launch);
   await review(marcus, launch, "client_approve", { channel: "email" });
@@ -948,6 +948,10 @@ async function build(db: Db, you: StaffDto, password: string) {
     await review(marcus, d, "client_approve", { channel: "email" });
   }
   await task(marcus, orbit, "Send the final files archive", you, day(-60), "completed");
+  // Approving the cover asked for pre-publishing preparations; the book is long since published.
+  for (const notice of await db.select({ id: tasks.id }).from(tasks).where(and(eq(tasks.projectId, orbit.id), like(tasks.title, "Start pre-publishing%")))) {
+    await updateTask(db, you, notice.id, { stage: "completed" });
+  }
   await log(marcus, orbit, "email", 70, "Congratulated the author on publication.", { clientSafe: true });
 
   // ── Cancelled ─────────────────────────────────────────────────────────────

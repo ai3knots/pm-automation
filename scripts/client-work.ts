@@ -1,7 +1,8 @@
 // Client work already part-way along, for the demo data and the tests. The card is
-// added as anyone would add it. Only where it has got to, since when, and an
+// added as anyone would add it, or taken from the standard work a plan started the
+// project with, if that piece is still untouched. Only where it has got to, since when, and an
 // earlier version number are written straight in.
-import { eq } from "drizzle-orm";
+import { and, eq, isNotNull, isNull } from "drizzle-orm";
 
 import type { Db } from "../src/db/client";
 import { projects, tasks, taskVersions } from "../src/db/schema";
@@ -31,14 +32,46 @@ export async function addClientWork(db: Db, actor: StaffDto, projectId: string, 
     .select({ pmId: projects.pmId, amId: projects.amId })
     .from(projects)
     .where(eq(projects.id, projectId));
-  const { id } = await createTask(db, actor, projectId, {
-    ...fields,
-    clientType: type,
-    title: name ?? CLIENT_WORK_TYPE_LABELS[type],
-    ownerId: ownerId ?? project.pmId ?? project.amId ?? actor.id,
-    priority: "medium",
-    estimatedHours: 1,
-  });
+  const title = name ?? CLIENT_WORK_TYPE_LABELS[type];
+  const [spare] = await db
+    .select({ id: tasks.id })
+    .from(tasks)
+    .where(
+      and(
+        eq(tasks.projectId, projectId),
+        eq(tasks.clientType, type),
+        eq(tasks.title, title),
+        eq(tasks.stage, "todo"),
+        isNotNull(tasks.planId),
+        isNull(tasks.dueDate),
+        isNull(tasks.clientNextStep),
+      ),
+    )
+    .limit(1);
+  const id = spare
+    ? (
+        await db
+          .update(tasks)
+          .set({
+            dueDate: fields.dueDate,
+            clientNextStep: fields.clientNextStep,
+            description: fields.description,
+            updatedAt: new Date(),
+            ...(ownerId && { assigneeId: ownerId }),
+          })
+          .where(eq(tasks.id, spare.id))
+          .returning({ id: tasks.id })
+      )[0].id
+    : (
+        await createTask(db, actor, projectId, {
+          ...fields,
+          clientType: type,
+          title,
+          ownerId: ownerId ?? project.pmId ?? project.amId ?? actor.id,
+          priority: "medium",
+          estimatedHours: 1,
+        })
+      ).id;
   if (stage !== "todo" || waitingSince) {
     await db
       .update(tasks)

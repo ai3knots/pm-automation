@@ -33,6 +33,7 @@ import { listAttachments } from "./attachments";
 import { listComments } from "./comments";
 import { asClientWork, isClientWork } from "./client-tasks";
 import { requireProjectView } from "./project-access";
+import { waitingFor } from "./task-dependencies";
 import { currentVersionEvents } from "./review-state";
 import { getCardOptions, listProjectTasks, readableBy, readersOf, requireCard, selectTasks } from "./tasks";
 import { businessTimeZone } from "./time-zone";
@@ -184,6 +185,7 @@ export async function getCardPage(
     task,
     project: { id: task.projectId, bookTitle: task.bookTitle },
     partOf: related[0] ?? null,
+    waitingFor: task.stage === "completed" || task.stage === "cancelled" ? [] : ((await waitingFor(db, [task.id])).get(task.id) ?? []),
     activity: await activityOf(db, task.id),
     comments: await listComments(db, actor, task.id),
     attachments: await listAttachments(db, actor, task.id),
