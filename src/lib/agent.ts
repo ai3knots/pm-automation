@@ -1,6 +1,7 @@
 // Voice agents: what they may know about a project, which tools each kind of call
 // has, and the records staff see about what an agent did. Pure, so screens and
 // server agree. Anything not named in AgentContext stays inside.
+import type { FlagKind, FlagSeverity } from "./ai-analysis";
 import type { HealthRating } from "./health";
 import type { BriefType } from "./intake";
 import type { CallReport, Readiness } from "./call-review";
@@ -19,6 +20,8 @@ export const PROPOSAL_KINDS = [
   "client_update",
   "revision_feedback",
   "email_draft",
+  "scope_flag",
+  "task_suggestion",
 ] as const;
 export const PROPOSAL_STATUSES = ["pending", "approved", "rejected"] as const;
 /** Where a suggestion came from: a call, or the CRM itself. */
@@ -293,7 +296,27 @@ export type ProposalPayload =
   | { kind: "client_update"; summary: string }
   | { kind: "revision_feedback"; taskId: string; work: string; feedback: string }
   // An email the CRM drafted. Approving it sends it, from the company mailbox, as the approver.
-  | { kind: "email_draft"; to: string; subject: string; text: string; reason: string };
+  | { kind: "email_draft"; to: string; subject: string; text: string; reason: string }
+  // What the AI noticed in the handoff and briefs. `key` names the point, so a dismissed one
+  // is not made again. Approving either adds an internal card; nothing the client sees changes.
+  | {
+      kind: "scope_flag";
+      key: string;
+      flagKind: FlagKind;
+      title: string;
+      detail: string;
+      evidence: string[];
+      severity: FlagSeverity;
+    }
+  | {
+      kind: "task_suggestion";
+      key: string;
+      title: string;
+      description: string;
+      reason: string;
+      evidence: string[];
+      priority: FlagSeverity;
+    };
 
 /** A change an agent suggested, as a staff member reads it before deciding. */
 export type ProposalDto = {

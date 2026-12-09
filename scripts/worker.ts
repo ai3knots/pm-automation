@@ -17,6 +17,8 @@ import { createDb, createPool, type Db } from "../src/db/client";
 import { checkForms } from "../src/server/forms";
 import { googleForms } from "../src/server/forms/google";
 import { checkHandoffs } from "../src/server/forms/handoff";
+import { analyseChanged } from "../src/server/ai/analyse";
+import { aiConfig, geminiProvider } from "../src/server/ai/provider";
 import { checkMail, type Mailbox } from "../src/server/mail";
 import { gmailMailbox } from "../src/server/mail/gmail";
 import { runReminders } from "../src/server/reminders";
@@ -44,6 +46,8 @@ function optional<T>(name: string, make: () => T): T | undefined {
 function jobs(db: Db): Job[] {
   const mailbox: Mailbox | undefined = optional("Email", () => gmailMailbox());
   const forms = optional("Google Forms", () => googleForms());
+  const config = aiConfig();
+  const ai = config.enabled ? optional("The AI (Gemini)", () => geminiProvider()) : undefined;
   return [
     ...(forms
       ? [
@@ -66,6 +70,20 @@ function jobs(db: Db): Job[] {
             run: async () => {
               const taken = await checkMail(db, mailbox);
               return taken.length > 0 ? `${taken.length} new email${taken.length === 1 ? "" : "s"} read` : null;
+            },
+          },
+        ]
+      : []),
+    ...(ai
+      ? [
+          {
+            name: "ai",
+            run: async () => {
+              const read = await analyseChanged(db, ai, config);
+              const made = read.reduce((n, r) => n + (r.outcome.status === "done" ? r.outcome.suggestions : 0), 0);
+              const failed = read.filter((r) => r.outcome.status === "failed").length;
+              if (read.length === 0) return null;
+              return `read ${read.length} book${read.length === 1 ? "" : "s"}, ${made} suggestion${made === 1 ? "" : "s"} to look at${failed ? `, ${failed} failed` : ""}`;
             },
           },
         ]

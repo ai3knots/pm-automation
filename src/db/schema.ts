@@ -1033,6 +1033,31 @@ export const reminders = pgTable(
   ],
 );
 
+/**
+ * Every time the CRM asked an AI model something: what for, which model, how much it
+ * used, and what came back. The input is kept only as a hash, so that the same facts
+ * are not sent twice. An error means nothing was suggested.
+ */
+export const aiRuns = pgTable(
+  "ai_runs",
+  {
+    id: id(),
+    job: text("job").notNull(),
+    projectId: projectRef(),
+    inputHash: text("input_hash").notNull(),
+    model: text("model").notNull(),
+    promptVersion: text("prompt_version").notNull(),
+    inputTokens: integer("input_tokens"),
+    outputTokens: integer("output_tokens"),
+    // What came back, after it was checked and screened. Null on an error.
+    result: jsonb("result").$type<Record<string, unknown>>(),
+    suggestions: integer("suggestions").notNull().default(0),
+    error: text("error"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("ai_runs_project_job_idx").on(t.projectId, t.job, t.createdAt)],
+);
+
 // Mail sent from and read from the company mailbox. What it says stays here, where
 // a mistake can be removed; the timeline only notes that it went or came.
 export const emailState = pgEnum("email_state", [

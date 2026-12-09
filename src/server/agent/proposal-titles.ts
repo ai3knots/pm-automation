@@ -21,5 +21,9 @@ export function proposalTitle(payload: ProposalPayload) {
       return `Revision feedback: ${payload.work}`;
     case "email_draft":
       return `Email to the client: ${payload.subject}`;
+    case "scope_flag":
+      return `Confirm with sales: ${payload.title}`;
+    case "task_suggestion":
+      return `Add a card: ${payload.title}`;
   }
 }

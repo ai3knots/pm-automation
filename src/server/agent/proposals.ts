@@ -169,6 +169,20 @@ async function compare(db: Db, projectId: string, clientId: string, payload: Pro
         caution: reasons.length > 0 ? `Reads like ${found}.` : null,
       };
     }
+    case "scope_flag":
+      return {
+        current: null,
+        proposed: payload.detail,
+        caution: `Noticed from: ${payload.evidence.join("; ")}. Approving adds a card for the PM to check with sales. It changes nothing the client sees.`,
+      };
+    case "task_suggestion":
+      return {
+        current: null,
+        proposed: `${payload.description}
+
+Why: ${payload.reason}`,
+        caution: `Noticed from: ${payload.evidence.join("; ")}. Approving adds an internal card. It is not client work.`,
+      };
     case "email_draft":
       return {
         current: null,
@@ -304,6 +318,27 @@ async function apply(db: Db, actor: StaffDto, projectId: string, payload: Propos
       });
       return;
     }
+    case "scope_flag":
+    case "task_suggestion": {
+      // An internal card for the PM, with where it came from. Never client work.
+      const { pmId } = await getProject(db, projectId);
+      const flag = payload.kind === "scope_flag";
+      const body = flag ? payload.detail : `${payload.description}
+
+Why: ${payload.reason}`;
+      await createTask(db, actor, projectId, {
+        title: (flag ? `Confirm with sales: ${payload.title}` : payload.title).slice(0, 200),
+        description: `${body}
+
+Noticed from: ${payload.evidence.join("; ")}`.slice(0, 4000),
+        estimatedHours: flag ? 0.5 : 1,
+        priority: flag
+          ? payload.severity === "high" ? "high" : "medium"
+          : payload.priority,
+        ownerId: pmId ?? undefined,
+      });
+      return;
+    }
     case "revision_feedback": {
       // A card for the team. Whether it is a revision round is decided when
       // someone records the client's answer on the client work.
@@ -352,7 +387,7 @@ export async function decideProposal(db: Db, actor: StaffDto, proposalId: string
       tx,
       actor,
       project.id,
-      `${approved ? "Approved" : "Rejected"} a voice agent suggestion: ${proposalTitle(proposal.payload)}`,
+      `${approved ? "Approved" : "Rejected"} ${proposal.sessionId ? "a voice agent" : "a CRM"} suggestion: ${proposalTitle(proposal.payload)}`,
     );
     const [dto] = await listProposals(tx, actor, eq(agentProposals.id, proposal.id));
     return dto;
