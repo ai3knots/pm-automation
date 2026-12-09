@@ -55,6 +55,12 @@ export function AutopilotPanel({
     onSettled: done,
   });
 
+  const undo = useMutation({
+    mutationFn: (id: string) => api(`/ai-autopilot/actions/${id}/undo`, { method: "POST", body: {} }),
+    meta: { success: "Undone" },
+    onSettled: done,
+  });
+
   const { serverEnabled, aiEnabled, kinds, books, recent } = autopilot;
   const live = autopilot.master && serverEnabled && aiEnabled;
   const handsOff = books.filter((b) => b.handsOff);
@@ -172,9 +178,22 @@ export function AutopilotPanel({
           <ul className="divide-y border-t">
             {recent.map((action) => (
               <li key={action.id} className="flex flex-col gap-0.5 py-2">
-                <span>
-                  {action.summary}
-                  {action.bookTitle ? ` (${action.bookTitle})` : ""}
+                <span className="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    {action.summary}
+                    {action.bookTitle ? ` (${action.bookTitle})` : ""}
+                  </span>
+                  {action.undoable && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={undo.isPending}
+                      onClick={() => undo.mutate(action.id)}
+                    >
+                      Undo
+                    </Button>
+                  )}
                 </span>
                 <span className="text-muted-foreground">
                   {AI_DECISION_LABELS[action.decision]}
@@ -186,7 +205,7 @@ export function AutopilotPanel({
           </ul>
         )}
       </div>
-      <FormError error={master.error ?? mode.error ?? book.error} />
+      <FormError error={master.error ?? mode.error ?? book.error ?? undo.error} />
     </div>
   );
 }

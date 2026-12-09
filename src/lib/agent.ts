@@ -23,6 +23,7 @@ export const PROPOSAL_KINDS = [
   "email_draft",
   "scope_flag",
   "task_suggestion",
+  "card_change",
 ] as const;
 export const PROPOSAL_STATUSES = ["pending", "approved", "rejected"] as const;
 /** Where a suggestion came from: a call, or the CRM itself. */
@@ -326,6 +327,16 @@ export type ProposalPayload =
       reason: string;
       evidence: string[];
       priority: FlagSeverity;
+    }
+  // A change to a card's dates or stage that the AI assistant may not make by itself, such as
+  // moving a date the client was told. Approving makes it, as the approver.
+  | {
+      kind: "card_change";
+      taskId: string;
+      work: string;
+      changes: { startDate?: string | null; dueDate?: string | null; stage?: "todo" | "in_progress" };
+      reason: string;
+      evidence: string[];
     };
 
 /** A change an agent suggested, as a staff member reads it before deciding. */

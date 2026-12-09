@@ -7,7 +7,8 @@
 import { and, eq, gte, inArray, sql } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
-import { aiActions, clients, concerns, emails, projects } from "../../db/schema";
+import { aiActions, clients, concerns, emails, projects, tasks } from "../../db/schema";
+import { MAX_AI_CARDS_PER_DAY, MAX_DAYS_AHEAD } from "../../lib/ai-progress";
 import { AUTOPILOT_LIMITS, type AutopilotKind, type AutopilotMode } from "../../lib/ai-autopilot";
 import {
   ANSWERABLE_INTENTS,
@@ -222,4 +223,135 @@ export async function gateEscalation(db: Db, projectId: string, env: Env = proce
   return autonomy.mode === "auto"
     ? { verdict: "execute", reasons: [], to: null, mode: "auto" }
     : { verdict: "queue", reasons: [autonomy.why ?? "Waits for a person"], to: null, mode: autonomy.mode };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Cards. The AI may add an internal card, and change a card's dates or move it between To do and
+// In progress. A date the client was told (the end date on client work) may only move earlier by
+// itself; anything else about it waits for a person. Nothing else about a card is the AI's to
+// change, and there is no way for it to ask.
+
+export type CardRequest =
+  | {
+      type: "create_card";
+      projectId: string;
+      title: string;
+      description: string;
+      dueDate: string | null;
+      relatedCardId: string | null;
+      now: Date;
+      env?: Env;
+    }
+  | {
+      type: "update_card";
+      projectId: string;
+      cardId: string;
+      changes: { startDate?: string | null; dueDate?: string | null; stage?: "todo" | "in_progress" };
+      now: Date;
+      env?: Env;
+    };
+
+export type CardVerdict = Verdict & { card: typeof tasks.$inferSelect | null; related: typeof tasks.$inferSelect | null };
+
+const OPEN = ["todo", "in_progress", "waiting", "review", "on_hold"] as const;
+
+function addDays(date: string, days: number) {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+export async function gateCard(db: Db, request: CardRequest): Promise<CardVerdict> {
+  const { env = process.env, now, projectId } = request;
+  const refuse = (reasons: string[]): CardVerdict => ({ verdict: "drop", reasons, to: null, mode: "off", card: null, related: null });
+
+  const [project] = await db.select({ state: projects.state }).from(projects).where(eq(projects.id, projectId));
+  if (!project) return refuse(["The book was not found"]);
+  if (project.state !== "active") return refuse(["The book is not active"]);
+  const autonomy = await autonomyFor(db, "card_changes", projectId, env);
+  if (autonomy.mode === "off") return refuse([autonomy.why ?? "This kind of action is switched off"]);
+
+  const today = dateIn(businessTimeZone(), now);
+  const farthest = addDays(today, MAX_DAYS_AHEAD);
+  const waits: string[] = [];
+  if (autonomy.mode !== "auto") waits.push(autonomy.why ?? "This kind of action waits for a person");
+  const inRange = (d: string | null | undefined) => d == null || (d >= today && d <= farthest);
+
+  const [recent] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(aiActions)
+    .where(
+      and(
+        eq(aiActions.projectId, projectId),
+        eq(aiActions.kind, "card_changes"),
+        eq(aiActions.decision, "executed"),
+        gte(aiActions.createdAt, new Date(now.getTime() - 24 * 3_600_000)),
+        request.type === "create_card"
+          ? sql`${aiActions.payload}->>'type' = 'create_card'`
+          : sql`${aiActions.payload}->>'cardId' = ${request.cardId}`,
+      ),
+    );
+
+  if (request.type === "create_card") {
+    if (screenText(`${request.title}\n${request.description}`).length > 0) {
+      return refuse(["The card text reads like sensitive details"]);
+    }
+    if (!inRange(request.dueDate)) return refuse(["The date is in the past or too far ahead"]);
+    let related = null;
+    if (request.relatedCardId) {
+      [related = null] = await db
+        .select()
+        .from(tasks)
+        .where(and(eq(tasks.id, request.relatedCardId), eq(tasks.projectId, projectId), inArray(tasks.stage, OPEN)));
+      if (!related) return refuse(["The card it is part of was not found on this book"]);
+      if (!related.clientType) return refuse(["A card can only be part of a piece of client work"]);
+    }
+    const [same] = await db
+      .select({ id: tasks.id })
+      .from(tasks)
+      .where(
+        and(
+          eq(tasks.projectId, projectId),
+          inArray(tasks.stage, OPEN),
+          sql`lower(trim(${tasks.title})) = ${request.title.trim().toLowerCase()}`,
+        ),
+      );
+    if (same) return refuse(["A card with that name is already open"]);
+    if (recent.n >= MAX_AI_CARDS_PER_DAY) waits.push("The AI has added several cards to this book today");
+    return { verdict: waits.length === 0 ? "execute" : "queue", reasons: waits, to: null, mode: autonomy.mode === "auto" ? "auto" : autonomy.mode, card: null, related };
+  }
+
+  const [card] = await db
+    .select()
+    .from(tasks)
+    .where(and(eq(tasks.id, request.cardId), eq(tasks.projectId, projectId)));
+  if (!card) return refuse(["The card was not found on this book"]);
+  if (!(OPEN as readonly string[]).includes(card.stage)) return refuse(["The card is finished or cancelled"]);
+  const { startDate, dueDate, stage } = request.changes;
+  const changes = {
+    ...(startDate !== undefined && startDate !== card.startDate && { startDate }),
+    ...(dueDate !== undefined && dueDate !== card.dueDate && { dueDate }),
+    ...(stage !== undefined && stage !== card.stage && { stage }),
+  };
+  if (Object.keys(changes).length === 0) return refuse(["There is nothing to change"]);
+  if (changes.stage) {
+    if (card.stage !== "todo" && card.stage !== "in_progress") {
+      return refuse(["The AI only moves cards between To do and In progress"]);
+    }
+  }
+  if (!inRange(changes.startDate) || (changes.dueDate !== undefined && changes.dueDate !== null && changes.dueDate < today)) {
+    return refuse(["A date is in the past or too far ahead"]);
+  }
+  if (!inRange(changes.dueDate)) return refuse(["A date is in the past or too far ahead"]);
+  const start = "startDate" in changes ? changes.startDate : card.startDate;
+  const end = "dueDate" in changes ? changes.dueDate : card.dueDate;
+  if (start && end && end < start) return refuse(["The end date would come before the start"]);
+
+  // What the client was told stays put unless it moves earlier.
+  if (card.clientType && "dueDate" in changes) {
+    const earlier = !!changes.dueDate && !!card.dueDate && changes.dueDate < card.dueDate;
+    if (!earlier) waits.push("This is a date the client was told, and it would move later or change");
+  }
+  if (recent.n > 0) waits.push("The AI already changed this card today");
+  return { verdict: waits.length === 0 ? "execute" : "queue", reasons: waits, to: null, mode: autonomy.mode === "auto" ? "auto" : autonomy.mode, card, related: null };
 }

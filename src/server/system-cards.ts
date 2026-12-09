@@ -17,7 +17,13 @@ export type SystemCard = {
   memberIds?: string[];
   priority?: TaskPriority;
   /** YYYY-MM-DD */
-  dueDate: string;
+  dueDate: string | null;
+  /** Defaults to a quarter of an hour. */
+  estimatedHours?: number;
+  /** The client work this card is part of. */
+  relatedTaskId?: string | null;
+  /** Who the timeline says added it. Defaults to the CRM. */
+  recordedBy?: "system" | "ai";
 };
 
 export async function addSystemCard(db: Db, card: SystemCard, now: Date) {
@@ -31,7 +37,8 @@ export async function addSystemCard(db: Db, card: SystemCard, now: Date) {
       assigneeId: card.ownerId,
       createdById: card.ownerId,
       priority: card.priority ?? "medium",
-      estimatedHours: 0.25,
+      estimatedHours: card.estimatedHours ?? 0.25,
+      relatedTaskId: card.relatedTaskId ?? null,
       dueDate: card.dueDate,
       createdAt: now,
       updatedAt: now,
@@ -45,9 +52,9 @@ export async function addSystemCard(db: Db, card: SystemCard, now: Date) {
     projectId: card.projectId,
     taskId: task.id,
     occurredAt: now,
-    recordedByType: "system",
+    recordedByType: card.recordedBy ?? "system",
     kind: "record_change",
-    summary: `Card added by the CRM: "${card.title}"`,
+    summary: `Card added by ${card.recordedBy === "ai" ? "the AI assistant" : "the CRM"}: "${card.title}"`,
   });
   return task.id;
 }

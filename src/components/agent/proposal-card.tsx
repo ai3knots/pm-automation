@@ -90,6 +90,8 @@ export function ProposalCard({ proposal, timeZone }: { proposal: ProposalDto; ti
             ? `Voice agent, ${FLOW_LABELS[proposal.flow].toLowerCase()},`
             : proposal.kind === "scope_flag" || proposal.kind === "task_suggestion"
               ? "AI review of the handoff and briefs,"
+              : proposal.kind === "card_change"
+                ? "AI assistant,"
               : "Reminder from the CRM,"}{" "}
           {formatDateTime(proposal.createdAt, timeZone)}.
         </p>

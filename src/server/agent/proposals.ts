@@ -31,7 +31,8 @@ import { gmailMailbox } from "../mail/gmail";
 import { AppError } from "../errors";
 import { healthSummaries, recordHealth } from "../health";
 import { getProject, onAccountTeam, updateProject } from "../projects";
-import { createTask } from "../tasks";
+import { TASK_STAGE_LABELS } from "../../lib/task-board";
+import { createTask, updateTask } from "../tasks";
 import { logInteraction, recordChange } from "../timeline";
 import { parse, parseId, proposalDecision } from "../validation";
 import { proposalTitle } from "./proposal-titles";
@@ -183,6 +184,26 @@ async function compare(db: Db, projectId: string, clientId: string, payload: Pro
 Why: ${payload.reason}`,
         caution: `Noticed from: ${payload.evidence.join("; ")}. Approving adds an internal card. It is not client work.`,
       };
+    case "card_change": {
+      const [card] = await db
+        .select({ startDate: tasks.startDate, dueDate: tasks.dueDate, stage: tasks.stage })
+        .from(tasks)
+        .where(eq(tasks.id, payload.taskId));
+      const c = payload.changes;
+      const lines = [
+        c.startDate !== undefined && `Start date: ${c.startDate ?? "none"}`,
+        c.dueDate !== undefined && `End date: ${c.dueDate ?? "none"}`,
+        c.stage && `Stage: ${TASK_STAGE_LABELS[c.stage]}`,
+      ].filter(Boolean);
+      const now = card
+        ? [`Start date: ${card.startDate ?? "none"}`, `End date: ${card.dueDate ?? "none"}`, `Stage: ${TASK_STAGE_LABELS[card.stage]}`]
+        : [];
+      return {
+        current: now.join("\n") || null,
+        proposed: `${lines.join("\n")}\n\nWhy: ${payload.reason}`,
+        caution: `Noticed from: ${payload.evidence.join("; ") || "the project record"}. If this is a date the client was told, tell them before you approve.`,
+      };
+    }
     case "email_draft":
       return {
         current: null,
@@ -319,6 +340,9 @@ async function apply(db: Db, actor: StaffDto, projectId: string, payload: Propos
       });
       return;
     }
+    case "card_change":
+      await updateTask(db, actor, payload.taskId, payload.changes);
+      return;
     case "scope_flag":
     case "task_suggestion": {
       // An internal card for the PM, with where it came from. Never client work.

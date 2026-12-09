@@ -25,5 +25,7 @@ export function proposalTitle(payload: ProposalPayload) {
       return `Confirm with sales: ${payload.title}`;
     case "task_suggestion":
       return `Add a card: ${payload.title}`;
+    case "card_change":
+      return `Change a card: ${payload.work}`;
   }
 }
