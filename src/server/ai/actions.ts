@@ -4,7 +4,7 @@
 import { and, eq } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
-import { aiActions, type RecordChange, taskMembers, tasks, timelineEntries } from "../../db/schema";
+import { aiActions, type RecordChange, scheduledCalls, taskMembers, tasks, timelineEntries } from "../../db/schema";
 import { isOnAccountTeam, type StaffDto } from "../../lib/domain";
 import { isAdmin } from "../../lib/roles";
 import type { AutopilotMode } from "../../lib/ai-autopilot";
@@ -384,7 +384,17 @@ export async function undoAiAction(db: Db, actor: StaffDto, actionId: string) {
   const undo = action.undo as
     | { type: "cancel_card"; cardId: string }
     | { type: "restore_card"; cardId: string; before: CardChange; after: CardChange }
-    | { type: "restore_owner"; cardId: string; before: string; after: string };
+    | { type: "restore_owner"; cardId: string; before: string; after: string }
+    | { type: "cancel_call"; callId: string };
+  if (undo.type === "cancel_call") {
+    const [call] = await db.select().from(scheduledCalls).where(eq(scheduledCalls.id, undo.callId)).for("update");
+    if (!call) throw new AppError(409, "The call is gone");
+    if (call.state !== "queued" && call.state !== "held") throw new AppError(409, "That call has already been placed, so it was left alone");
+    const when = new Date();
+    await db.update(scheduledCalls).set({ state: "cancelled", reason: `Cancelled by ${actor.name}`, updatedAt: when }).where(eq(scheduledCalls.id, call.id));
+    await db.update(aiActions).set({ undoneAt: when, undoneById: actor.id }).where(eq(aiActions.id, action.id));
+    return;
+  }
   const [card] = await db.select().from(tasks).where(eq(tasks.id, undo.cardId)).for("update");
   if (!card) throw new AppError(409, "The card is gone");
   const now = new Date();

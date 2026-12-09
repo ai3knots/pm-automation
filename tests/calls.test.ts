@@ -1,0 +1,331 @@
+// Queueing and placing June's calls. No call is ever really placed: the voice platform is a fake.
+import { eq } from "drizzle-orm";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import type { Db } from "../src/db/client";
+import { agentSessions, aiActions, clients, projects, scheduledCalls, tasks } from "../src/db/schema";
+import { AGENT_FLOWS } from "../src/lib/agent";
+import { nextCallWindow } from "../src/lib/ai-calls";
+import { collectCalls, type Dialer, placeDueCalls } from "../src/server/agent/dial";
+import { setFlowSwitch } from "../src/server/agent/settings";
+import { undoAiAction } from "../src/server/ai/actions";
+import { changeScheduledCall, setHandsOff, setMaster, setMode } from "../src/server/ai/autopilot";
+import { planCall } from "../src/server/ai/calls";
+import type { AiProvider, AiRequest } from "../src/server/ai/provider";
+import { setDoNotCall } from "../src/server/do-not-call";
+import { addManagedProject, addStaff, setupTestDb } from "./helpers";
+
+const rolledBack = setupTestDb();
+
+// A Monday, 15:00 UTC: inside call hours when the business zone is UTC.
+const NOW = new Date("2026-11-02T15:00:00Z");
+const NUMBER = "+12076002250";
+const ENV = {
+  AI_ENABLED: "true",
+  AI_AUTONOMY: "true",
+  AGENTS_ENABLED: "true",
+  AGENT_PLATFORM_SECRET: "s".repeat(40),
+  CALL_ALLOWLIST: NUMBER,
+};
+const CONFIG = { enabled: true, analysisModel: "test-pro", fastModel: "test-fast" };
+
+let zone: string | undefined;
+beforeEach(() => {
+  zone = process.env.BUSINESS_TIME_ZONE;
+  process.env.BUSINESS_TIME_ZONE = "UTC";
+});
+afterEach(() => {
+  if (zone === undefined) delete process.env.BUSINESS_TIME_ZONE;
+  else process.env.BUSINESS_TIME_ZONE = zone;
+});
+
+async function setUp(db: Db) {
+  const made = await addManagedProject(db);
+  const admin = await addStaff(db, "admin");
+  for (const name of AGENT_FLOWS) await setFlowSwitch(db, admin, name, { enabled: true });
+  await setMaster(db, admin, { enabled: true });
+  await db.update(clients).set({ phone: NUMBER }).where(eq(clients.id, made.client.id));
+  // Old enough that a status call is due.
+  await db.update(projects).set({ createdAt: new Date("2026-09-01T00:00:00Z") }).where(eq(projects.id, made.project.id));
+  return { ...made, admin };
+}
+
+const pick = (flow: string | null) => {
+  const asked: AiRequest[] = [];
+  const provider: AiProvider = {
+    async generate(request) {
+      asked.push(request);
+      const action = flow
+        ? { type: "queue_call", flow, rationale: "The client has not heard from us in a while.", evidence: ["last call"] }
+        : { type: "none", rationale: "Nothing to add.", evidence: [] };
+      return { text: JSON.stringify({ actions: [action] }), inputTokens: 10, outputTokens: 5 };
+    },
+  };
+  return { provider, asked };
+};
+
+type Env = Record<string, string | undefined>;
+const plan = (db: Db, provider: AiProvider, projectId: string, env: Env = ENV, now = NOW) =>
+  planCall(db, provider, CONFIG, projectId, { now, env });
+
+const queue = async (db: Db, projectId: string, extra: Partial<typeof scheduledCalls.$inferInsert> = {}) =>
+  (
+    await db
+      .insert(scheduledCalls)
+      .values({
+        projectId,
+        flow: "status_update",
+        state: "queued",
+        earliestAt: new Date(NOW.getTime() - 60_000),
+        latestAt: new Date(NOW.getTime() + 3_600_000),
+        ...extra,
+      })
+      .returning()
+  )[0];
+const read = async (db: Db, id: string) => (await db.select().from(scheduledCalls).where(eq(scheduledCalls.id, id)))[0];
+const callsOf = (db: Db, projectId: string) => db.select().from(scheduledCalls).where(eq(scheduledCalls.projectId, projectId));
+const cardTitles = async (db: Db, projectId: string) =>
+  (await db.select().from(tasks).where(eq(tasks.projectId, projectId))).map((c) => c.title);
+
+let counter = 0;
+const fakeDialer = (over: Partial<Dialer> = {}) => {
+  const placed: { to: string; flow: string }[] = [];
+  const dialer: Dialer = {
+    problem: async () => null,
+    place: async ({ to, flow }) => {
+      placed.push({ to, flow });
+      return { conversationId: `conv-${++counter}` };
+    },
+    hungUp: async () => true,
+    analysis: async () => null,
+    ...over,
+  };
+  return { dialer, placed };
+};
+
+const place = (db: Db, dialer: Dialer, env: Env = ENV, now = NOW) => placeDueCalls(db, dialer, { now, env });
+
+describe("the call window", () => {
+  it("is the next stretch of call hours, with at least half an hour of it left, in the client's zone", () => {
+    const hours = { start: 9 * 60, end: 18 * 60 };
+    const today = nextCallWindow(NOW, "UTC", hours)!;
+    expect(today.earliestAt.toISOString()).toBe("2026-11-02T15:00:00.000Z");
+    expect(today.latestAt.toISOString()).toBe("2026-11-02T18:00:00.000Z");
+    // Friday evening: the next weekday morning.
+    const weekend = nextCallWindow(new Date("2026-11-06T20:00:00Z"), "UTC", hours)!;
+    expect(weekend.earliestAt.toISOString()).toBe("2026-11-09T09:00:00.000Z");
+    // New York is five hours behind in November: 09:00 there is 14:00 UTC.
+    const york = nextCallWindow(new Date("2026-11-02T03:00:00Z"), "America/New_York", hours)!;
+    expect(york.earliestAt.toISOString()).toBe("2026-11-02T14:00:00.000Z");
+  });
+});
+
+describe("queueing a call", () => {
+  it("queues the kind chosen from what is due, with a window made by code, and can be undone", () =>
+    rolledBack(async (db) => {
+      const { project, pm } = await setUp(db);
+      const { provider, asked } = pick("status_update");
+
+      expect(await plan(db, provider, project.id)).toMatchObject({ status: "done", notes: ["queued a call"] });
+      const [call] = await callsOf(db, project.id);
+      expect(call).toMatchObject({ flow: "status_update", state: "queued", attempt: 1 });
+      expect(call.earliestAt.toISOString()).toBe("2026-11-02T15:00:00.000Z");
+
+      // The AI saw what is due, and no number.
+      expect(asked[0].input).toContain("status_update");
+      expect(asked[0].input).not.toContain(NUMBER);
+
+      const [action] = await db.select().from(aiActions).where(eq(aiActions.projectId, project.id));
+      expect(action).toMatchObject({ kind: "call_queue", decision: "executed" });
+      await undoAiAction(db, pm, action.id);
+      expect((await read(db, call.id)).state).toBe("cancelled");
+
+      // The same day is not read again.
+      expect(await plan(db, provider, project.id)).toMatchObject({ status: "skipped" });
+    }));
+
+  it("refuses a kind that was not on the list, such as a welcome call before the handoff", () =>
+    rolledBack(async (db) => {
+      const { project } = await setUp(db);
+      await plan(db, pick("welcome_call").provider, project.id);
+      expect(await callsOf(db, project.id)).toHaveLength(0);
+      const [action] = await db.select().from(aiActions).where(eq(aiActions.projectId, project.id));
+      expect(action).toMatchObject({ kind: "call_queue", decision: "dropped" });
+    }));
+
+  it("queues nothing for none, hands off, a switch that is off, or a call that is not due", () =>
+    rolledBack(async (db) => {
+      const { project, admin } = await setUp(db);
+      await plan(db, pick(null).provider, project.id);
+      expect(await callsOf(db, project.id)).toHaveLength(0);
+
+      const next = new Date(NOW.getTime() + 86_400_000);
+      await setHandsOff(db, admin, project.id, { handsOff: true });
+      expect(await plan(db, pick("status_update").provider, project.id, ENV, next)).toMatchObject({ status: "skipped", reason: "hands off" });
+      await setHandsOff(db, admin, project.id, { handsOff: false });
+
+      await setMode(db, admin, "call_queue", { mode: "off" });
+      expect(await plan(db, pick("status_update").provider, project.id, ENV, next)).toMatchObject({ status: "skipped", reason: "switched off" });
+      await setMode(db, admin, "call_queue", { mode: "auto" });
+
+      await setFlowSwitch(db, admin, "status_update", { enabled: false });
+      expect(await plan(db, pick("status_update").provider, project.id, ENV, next)).toMatchObject({ status: "skipped", reason: "no call is due" });
+      expect(await callsOf(db, project.id)).toHaveLength(0);
+    }));
+
+  it("only suggests, as a held call, when the kind is set to suggest", () =>
+    rolledBack(async (db) => {
+      const { project, admin } = await setUp(db);
+      await setMode(db, admin, "call_queue", { mode: "suggest" });
+      expect(await plan(db, pick("status_update").provider, project.id)).toMatchObject({ notes: ["suggested a call"] });
+      expect((await callsOf(db, project.id))[0].state).toBe("held");
+    }));
+});
+
+describe("placing a call", () => {
+  it("rings the number on record, from the system, and does not ring twice", () =>
+    rolledBack(async (db) => {
+      const { project } = await setUp(db);
+      const call = await queue(db, project.id);
+      const { dialer, placed } = fakeDialer();
+
+      expect(await place(db, dialer)).toEqual(["placed a call"]);
+      expect(placed).toEqual([{ to: NUMBER, flow: "status_update" }]);
+      const after = await read(db, call.id);
+      expect(after.state).toBe("placed");
+      const [session] = await db.select().from(agentSessions).where(eq(agentSessions.id, after.sessionId!));
+      expect(session).toMatchObject({ mode: "phone", startedById: null, platformConversationId: expect.stringMatching(/^conv-/) });
+      const [action] = await db.select().from(aiActions).where(eq(aiActions.projectId, project.id));
+      expect(action).toMatchObject({ kind: "call_queue", decision: "executed" });
+
+      expect(await place(db, dialer)).toEqual([]);
+      expect(placed).toHaveLength(1);
+    }));
+
+  it("holds a number that is not on the allowlist, and rings it only after an admin releases it", () =>
+    rolledBack(async (db) => {
+      const { project, admin, pm } = await setUp(db);
+      const call = await queue(db, project.id);
+      const { dialer, placed } = fakeDialer();
+
+      for (const CALL_ALLOWLIST of ["+12025550100", ""]) {
+        await db.update(scheduledCalls).set({ state: "queued", approvedById: null }).where(eq(scheduledCalls.id, call.id));
+        expect(await place(db, dialer, { ...ENV, CALL_ALLOWLIST })).toEqual(["held a call"]);
+        expect((await read(db, call.id)).state).toBe("held");
+      }
+      expect(placed).toHaveLength(0);
+
+      await expect(changeScheduledCall(db, pm, call.id, { action: "release" }, NOW)).rejects.toMatchObject({ status: 403 });
+      // A number on someone else's list still cannot be rung, even after a release.
+      await changeScheduledCall(db, admin, call.id, { action: "release" }, NOW);
+      expect(await place(db, dialer, { ...ENV, CALL_ALLOWLIST: "+12025550100" })).toEqual(["cancelled a call"]);
+      expect(placed).toHaveLength(0);
+
+      // With no list at all, the admin's release is the permission.
+      await db.update(scheduledCalls).set({ state: "held", approvedById: null }).where(eq(scheduledCalls.id, call.id));
+      await changeScheduledCall(db, admin, call.id, { action: "release" }, NOW);
+      expect(await place(db, dialer, { ...ENV, CALL_ALLOWLIST: "" })).toEqual(["placed a call"]);
+      expect(placed).toEqual([{ to: NUMBER, flow: "status_update" }]);
+      expect((await read(db, call.id)).approvedById).toBe(admin.id);
+    }));
+
+  it("waits outside call hours, and cancels a call whose window has passed", () =>
+    rolledBack(async (db) => {
+      const { project } = await setUp(db);
+      const call = await queue(db, project.id, {
+        earliestAt: new Date("2026-11-02T03:00:00Z"),
+        latestAt: new Date("2026-11-02T20:00:00Z"),
+      });
+      const { dialer, placed } = fakeDialer();
+      expect(await place(db, dialer, ENV, new Date("2026-11-02T03:30:00Z"))).toEqual([]);
+      expect((await read(db, call.id)).state).toBe("queued");
+      expect(await place(db, dialer, ENV, new Date("2026-11-02T20:30:00Z"))).toEqual(["cancelled a call"]);
+      expect((await read(db, call.id)).state).toBe("cancelled");
+      expect(placed).toHaveLength(0);
+    }));
+
+  it("is stopped by Do not call, with a card for the team, and waits when the voice platform is not set up", () =>
+    rolledBack(async (db) => {
+      const { project, pm, client } = await setUp(db);
+      const call = await queue(db, project.id);
+      const down = fakeDialer({ problem: async () => "no public address is open" });
+      expect(await place(db, down.dialer)).toEqual(["calls are not set up: no public address is open"]);
+      expect((await read(db, call.id)).state).toBe("queued");
+
+      await setDoNotCall(db, pm, client.id, { on: true });
+      const { dialer, placed } = fakeDialer();
+      expect(await place(db, dialer)).toEqual(["cancelled a call"]);
+      expect(placed).toHaveLength(0);
+      expect((await cardTitles(db, project.id)).some((t) => t.startsWith("A call could not go"))).toBe(true);
+    }));
+
+  it("records a failure to place, ends the session and tells the team", () =>
+    rolledBack(async (db) => {
+      const { project } = await setUp(db);
+      const call = await queue(db, project.id);
+      const { dialer } = fakeDialer({
+        place: async () => {
+          throw new Error("ElevenLabs did not place the call: busy");
+        },
+      });
+      expect(await place(db, dialer)).toEqual(["a call failed"]);
+      expect(await read(db, call.id)).toMatchObject({ state: "failed" });
+      const sessions = await db.select().from(agentSessions).where(eq(agentSessions.projectId, project.id));
+      expect(sessions.length).toBeGreaterThan(0);
+      expect(sessions.every((s) => s.endedAt)).toBe(true);
+      expect((await cardTitles(db, project.id)).some((t) => t.startsWith("A call could not be placed"))).toBe(true);
+    }));
+});
+
+describe("following a placed call", () => {
+  const placeOne = async (db: Db, projectId: string, extra: Partial<typeof scheduledCalls.$inferInsert> = {}) => {
+    const call = await queue(db, projectId, extra);
+    expect(await place(db, fakeDialer().dialer)).toEqual(["placed a call"]);
+    return call;
+  };
+  const talk = (...lines: ["agent" | "caller", string][]) => ({
+    transcript: lines.map(([speaker, text]) => ({ speaker, text })),
+    judgements: [],
+  });
+  const answered = talk(["agent", "Hello"], ["caller", "Hi"]);
+  const voicemail = talk(["agent", "Hello, this is June"]);
+  const later = new Date(NOW.getTime() + 600_000);
+
+  it("finishes a call that reached the client", () =>
+    rolledBack(async (db) => {
+      const { project } = await setUp(db);
+      const call = await placeOne(db, project.id);
+      const { dialer } = fakeDialer({ analysis: async () => answered });
+      expect(await collectCalls(db, dialer, { now: later, env: ENV })).toEqual(["finished a call"]);
+      expect((await read(db, call.id)).state).toBe("done");
+    }));
+
+  it("leaves a call that is still going", () =>
+    rolledBack(async (db) => {
+      const { project } = await setUp(db);
+      const call = await placeOne(db, project.id);
+      const { dialer } = fakeDialer({ hungUp: async () => false });
+      expect(await collectCalls(db, dialer, { now: new Date(NOW.getTime() + 60_000), env: ENV })).toEqual([]);
+      expect((await read(db, call.id)).state).toBe("placed");
+    }));
+
+  it("queues one more try for the next business day after a voicemail, then tells the team", () =>
+    rolledBack(async (db) => {
+      const { project } = await setUp(db);
+      const first = await placeOne(db, project.id);
+      const { dialer } = fakeDialer({ analysis: async () => voicemail });
+      expect(await collectCalls(db, dialer, { now: later, env: ENV })).toEqual(["queued a retry"]);
+      expect((await read(db, first.id)).state).toBe("done");
+      const retry = (await callsOf(db, project.id)).find((c) => c.attempt === 2)!;
+      expect(retry).toMatchObject({ state: "queued", flow: "status_update" });
+      expect(retry.earliestAt.toISOString()).toBe("2026-11-03T09:00:00.000Z");
+
+      // The second try is also not answered: no third, a card for the team instead.
+      const day = new Date("2026-11-03T16:00:00Z");
+      expect(await place(db, fakeDialer().dialer, ENV, day)).toEqual(["placed a call"]);
+      const final = new Date(day.getTime() + 600_000);
+      expect(await collectCalls(db, dialer, { now: final, env: ENV })).toEqual(["could not reach a client"]);
+      expect((await callsOf(db, project.id)).filter((c) => c.state === "queued")).toHaveLength(0);
+      expect((await cardTitles(db, project.id)).some((t) => t.startsWith("Could not reach"))).toBe(true);
+    }));
+});

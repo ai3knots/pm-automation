@@ -1,6 +1,7 @@
 // What the AI may do on its own, and the limits that never move. Pure, so that the screen
 // and the server agree. The AI only proposes typed actions; a gate in code (see
 // src/server/ai/policy.ts) decides for each one whether it runs, waits for a person, or stops.
+import type { ScheduledCallDto } from "./ai-calls";
 
 /** The kinds of thing the AI can do without being asked. Each has its own switch. */
 export const AUTOPILOT_KINDS = [
@@ -109,4 +110,6 @@ export type AutopilotDto = {
   /** Books the AI must leave alone. */
   books: { projectId: string; bookTitle: string; handsOff: boolean }[];
   recent: AiActionDto[];
+  /** Calls waiting, held for an admin, or placed lately. */
+  calls: ScheduledCallDto[];
 };

@@ -10,8 +10,10 @@ import {
   aiPolicies,
   aiSettings,
   projects,
+  scheduledCalls,
   staffUsers,
 } from "../../db/schema";
+import type { ScheduledCallDto } from "../../lib/ai-calls";
 import {
   type AiActionDto,
   type AiDecision,
@@ -238,5 +240,52 @@ export async function getAutopilot(db: Db, env: Env = process.env): Promise<Auto
     kinds: AUTOPILOT_KINDS.map((kind) => ({ kind, mode: modes[kind] })),
     books: active.map((p) => ({ projectId: p.id, bookTitle: p.bookTitle, handsOff: off.has(p.id) })),
     recent: await listAiActions(db),
+    calls: await listScheduledCalls(db),
   };
+}
+
+const CALLS_SHOWN = 30;
+
+/** Calls that are waiting, held, or that finished lately, newest first. */
+export async function listScheduledCalls(db: Db): Promise<ScheduledCallDto[]> {
+  const rows = await db
+    .select({ call: scheduledCalls, bookTitle: projects.bookTitle })
+    .from(scheduledCalls)
+    .innerJoin(projects, eq(scheduledCalls.projectId, projects.id))
+    .orderBy(desc(scheduledCalls.createdAt))
+    .limit(CALLS_SHOWN);
+  return rows.map(({ call, bookTitle }) => ({
+    id: call.id,
+    projectId: call.projectId,
+    bookTitle,
+    flow: call.flow,
+    state: call.state,
+    earliestAt: call.earliestAt.toISOString(),
+    latestAt: call.latestAt.toISOString(),
+    reason: call.reason,
+    attempt: call.attempt,
+    approved: !!call.approvedById,
+  }));
+}
+
+/**
+ * An admin's decision on a queued or held call. Releasing a held call means a person said yes:
+ * it still has to be inside call hours and, since it is approved, the number must be allowed.
+ */
+export async function changeScheduledCall(db: Db, actor: StaffDto, id: string, input: unknown, now = new Date()) {
+  if (!isAdmin(actor.role)) throw new AppError(403, "Only an admin can release or cancel a call");
+  const { action } = parse(z.strictObject({ action: z.enum(["release", "cancel"]) }), input);
+  const [call] = await db.select().from(scheduledCalls).where(eq(scheduledCalls.id, parseId(id))).for("update");
+  if (!call) throw new AppError(404, "That call was not found");
+  if (call.state !== "queued" && call.state !== "held") throw new AppError(409, "That call is no longer waiting");
+  if (action === "cancel") {
+    await db.update(scheduledCalls).set({ state: "cancelled", reason: `Cancelled by ${actor.name}`, updatedAt: now }).where(eq(scheduledCalls.id, call.id));
+    return { state: "cancelled" as const };
+  }
+  if (call.latestAt <= now) throw new AppError(409, "The time for this call has passed. Cancel it; the AI will suggest another if it is still needed");
+  await db
+    .update(scheduledCalls)
+    .set({ state: "queued", approvedById: actor.id, reason: `Released by ${actor.name}`, updatedAt: now })
+    .where(eq(scheduledCalls.id, call.id));
+  return { state: "queued" as const };
 }

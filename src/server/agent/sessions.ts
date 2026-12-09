@@ -81,10 +81,17 @@ export async function startSimulatedSession(
 
 const dialled = (phone: string) => phone.replace(/[\s().-]/g, "");
 
-/** While testing, CALL_ALLOWLIST names the only numbers that may be rung. Blank: any. */
-function mayRing(number: string, env: AgentEnv = process.env as AgentEnv) {
-  const listed = (env.CALL_ALLOWLIST ?? "").split(",").map(dialled).filter(Boolean);
-  return listed.length === 0 || listed.includes(number);
+const allowed = (env: AgentEnv) => (env.CALL_ALLOWLIST ?? "").split(",").map(dialled).filter(Boolean);
+
+/** While testing, CALL_ALLOWLIST names the only numbers that may be rung. Blank: any. For a person placing a call. */
+export function mayRing(number: string, env: AgentEnv = process.env as AgentEnv) {
+  const listed = allowed(env);
+  return listed.length === 0 || listed.includes(dialled(number));
+}
+
+/** For a call nobody pressed a button for. A blank list allows no one. */
+export function mayAutoRing(number: string, env: AgentEnv = process.env as AgentEnv) {
+  return allowed(env).includes(dialled(number));
 }
 
 /**
@@ -120,10 +127,36 @@ export async function startPhoneSession(
   return { ...(await startSession(db, actor, input, "phone", options)), number };
 }
 
+/**
+ * The call scheduler rings the number on the client's own record, with nobody pressing a button.
+ * A blank CALL_ALLOWLIST allows no one, unless an admin released this call (`approved`).
+ */
+export async function startScheduledSession(
+  db: Db,
+  input: { projectId: string; flow: AgentFlow; approved: boolean },
+  options: StartOptions = {},
+) {
+  const [client] = await db
+    .select({ name: clients.name, phone: clients.phone })
+    .from(projects)
+    .innerJoin(clients, eq(projects.clientId, clients.id))
+    .where(eq(projects.id, parseId(input.projectId)));
+  if (!client) throw new AppError(404, "Project not found");
+  if (!client.phone) throw new AppError(409, `There is no number on ${client.name}’s record`);
+  const number = dialled(client.phone);
+  if (!/^\+[1-9]\d{7,14}$/.test(number)) throw new AppError(409, "The number on record has no country code");
+  const env = options.env ?? (process.env as AgentEnv);
+  if (!(input.approved ? mayRing(number, env) : mayAutoRing(number, env))) {
+    throw new AppError(403, "That number is not on CALL_ALLOWLIST, so it cannot be rung");
+  }
+  const started = await startSession(db, null, { projectId: input.projectId, flow: input.flow }, "phone", options);
+  return { ...started, number };
+}
+
 /** Checks the switches and readiness, then writes the session. */
 async function startSession(
   db: Db,
-  actor: StaffDto,
+  actor: StaffDto | null,
   input: unknown,
   mode: AgentMode,
   { env, now }: StartOptions,
@@ -137,7 +170,7 @@ async function startSession(
       flow,
       mode,
       verification: "verified",
-      startedById: actor.id,
+      startedById: actor?.id ?? null,
       now,
     });
     // Refusing here undoes the session just made.
@@ -148,7 +181,10 @@ async function startSession(
       sessionId: session.id,
       tool: "start_session",
       outcome: "allowed",
-      detail: mode === "phone" ? `Phone call placed by ${actor.name}` : `Started by ${actor.name}`,
+      detail:
+        mode === "phone"
+          ? `Phone call placed by ${actor?.name ?? "the call scheduler"}`
+          : `Started by ${actor?.name ?? "the call scheduler"}`,
     });
     return { sessionId: session.id, token, expiresAt: session.expiresAt.toISOString() };
   });

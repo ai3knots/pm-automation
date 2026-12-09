@@ -17,6 +17,8 @@ import {
   type AutopilotKind,
   type AutopilotMode,
 } from "@/lib/ai-autopilot";
+import { FLOW_LABELS } from "@/lib/agent";
+import { CALL_STATE_LABELS } from "@/lib/ai-calls";
 import { api } from "@/lib/api";
 import { formatDateTime } from "@/lib/dates";
 
@@ -61,7 +63,14 @@ export function AutopilotPanel({
     onSettled: done,
   });
 
-  const { serverEnabled, aiEnabled, kinds, books, recent } = autopilot;
+  const call = useMutation({
+    mutationFn: ({ id, action }: { id: string; action: "release" | "cancel" }) =>
+      api(`/ai-autopilot/calls/${id}`, { method: "POST", body: { action } }),
+    meta: { success: "Saved" },
+    onSettled: done,
+  });
+
+  const { serverEnabled, aiEnabled, kinds, books, recent, calls } = autopilot;
   const live = autopilot.master && serverEnabled && aiEnabled;
   const handsOff = books.filter((b) => b.handsOff);
 
@@ -170,6 +179,55 @@ export function AutopilotPanel({
         </ul>
       </details>
 
+      {calls.length > 0 && (
+        <div className="flex flex-col gap-2">
+          <span className="font-semibold">Calls</span>
+          <ul className="divide-y border-t">
+            {calls.map((c) => (
+              <li key={c.id} className="flex flex-col gap-0.5 py-2">
+                <span className="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    {FLOW_LABELS[c.flow]} ({c.bookTitle})
+                    {c.attempt > 1 ? `, try ${c.attempt}` : ""}
+                  </span>
+                  {isAdmin && (c.state === "queued" || c.state === "held") && (
+                    <span className="flex gap-2">
+                      {c.state === "held" && (
+                        <ConfirmButton
+                          variant="outline"
+                          size="sm"
+                          disabled={call.isPending}
+                          title="Release this call?"
+                          description="June will ring the client’s number on record during call hours, as soon as the worker next runs."
+                          confirm="Release"
+                          onConfirm={() => call.mutate({ id: c.id, action: "release" })}
+                        >
+                          Release
+                        </ConfirmButton>
+                      )}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={call.isPending}
+                        onClick={() => call.mutate({ id: c.id, action: "cancel" })}
+                      >
+                        Cancel
+                      </Button>
+                    </span>
+                  )}
+                </span>
+                <span className="text-muted-foreground">
+                  {CALL_STATE_LABELS[c.state]}
+                  {c.reason ? `: ${c.reason}` : ""}. Between {formatDateTime(c.earliestAt, timeZone)} and{" "}
+                  {formatDateTime(c.latestAt, timeZone)}.
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       <div className="flex flex-col gap-2">
         <span className="font-semibold">What the AI did recently</span>
         {recent.length === 0 ? (
@@ -205,7 +263,7 @@ export function AutopilotPanel({
           </ul>
         )}
       </div>
-      <FormError error={master.error ?? mode.error ?? book.error ?? undo.error} />
+      <FormError error={master.error ?? mode.error ?? book.error ?? undo.error ?? call.error} />
     </div>
   );
 }

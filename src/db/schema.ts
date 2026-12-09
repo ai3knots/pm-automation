@@ -32,6 +32,7 @@ import {
   type TranscriptLine,
 } from "../lib/agent";
 import { AI_DECISIONS, AUTOPILOT_MODES, type AutopilotMode } from "../lib/ai-autopilot";
+import { CALL_STATES } from "../lib/ai-calls";
 import type { CallReport } from "../lib/call-review";
 import { PLAN_CATEGORIES, PLAN_CODES, PURCHASE_STATUSES } from "../lib/catalog";
 import { LEAD_EVENT_KINDS, LEAD_STATUSES } from "../lib/leads";
@@ -1142,6 +1143,42 @@ export const projectBriefings = pgTable("project_briefings", {
   model: text("model").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const scheduledCallState = pgEnum("scheduled_call_state", CALL_STATES);
+
+/**
+ * A call for June that is waiting to be placed. The AI queues it; the worker places it only inside
+ * the call hours, to a number on the allowlist. Held means an admin decides. One live call per
+ * book and kind at a time.
+ */
+export const scheduledCalls = pgTable(
+  "scheduled_calls",
+  {
+    id: id(),
+    projectId: projectRef(),
+    flow: agentFlow("flow").notNull(),
+    state: scheduledCallState("state").notNull().default("queued"),
+    // When it may be placed, in the client's call hours.
+    earliestAt: timestamp("earliest_at", { withTimezone: true }).notNull(),
+    latestAt: timestamp("latest_at", { withTimezone: true }).notNull(),
+    // Why it was queued, held or could not be placed.
+    reason: text("reason"),
+    // 1 for the first try, 2 for the retry after a voicemail.
+    attempt: integer("attempt").notNull().default(1),
+    // An admin who released a held call to be placed now.
+    approvedById: uuid("approved_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    sessionId: uuid("session_id").references(() => agentSessions.id, { onDelete: "restrict" }),
+    placedAt: timestamp("placed_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [
+    index("scheduled_calls_state_idx").on(t.state, t.earliestAt),
+    uniqueIndex("scheduled_calls_one_live")
+      .on(t.projectId, t.flow)
+      .where(sql`${t.state} in ('queued', 'held', 'placed')`),
+    check("scheduled_calls_window", sql`${t.latestAt} > ${t.earliestAt}`),
+  ],
+);
 
 // Mail sent from and read from the company mailbox. What it says stays here, where
 // a mistake can be removed; the timeline only notes that it went or came.

@@ -7,7 +7,8 @@
 import { and, eq, gte, inArray, sql } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
-import { aiActions, clients, concerns, emails, projects, staffUsers, tasks } from "../../db/schema";
+import { aiActions, clients, concerns, emails, projects, scheduledCalls, staffUsers, tasks } from "../../db/schema";
+import { CALL_LIMITS, DEFAULT_CALL_HOURS } from "../../lib/ai-calls";
 import { type Candidate, ROUTINE_WORK } from "../../lib/ai-assignment";
 import { MAX_AI_CARDS_PER_DAY, MAX_DAYS_AHEAD } from "../../lib/ai-progress";
 import { AUTOPILOT_LIMITS, type AutopilotKind, type AutopilotMode } from "../../lib/ai-autopilot";
@@ -24,6 +25,9 @@ import {
   inBusinessHours,
   parseBusinessHours,
 } from "../../lib/reminders";
+import { callReadiness } from "../agent/readiness";
+import { mayAutoRing, mayRing } from "../agent/sessions";
+import { type AgentEnv, requireFlowOn } from "../agent/settings";
 import { getDoNotCall } from "../do-not-call";
 import { mayAutoEmail } from "../mail";
 import { businessTimeZone } from "../time-zone";
@@ -443,4 +447,87 @@ export async function gateAssignment(db: Db, request: AssignmentRequest): Promis
     person,
     from: owner ?? null,
   };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Calls. The AI queues a call; this decides, at the moment it is due, whether it may be placed.
+// A call goes by itself only to the number on the client's own record, only if that number is on
+// CALL_ALLOWLIST (a blank list allows no one), inside the call hours in the client's zone, and
+// only if June's own readiness checks pass. Otherwise it waits, is held for an admin, or stops.
+
+export type CallVerdict = {
+  verdict: "place" | "wait" | "hold" | "cancel";
+  reasons: string[];
+  /** Whether a person should be told, by a card. */
+  raise: boolean;
+};
+
+export async function gateCall(
+  db: Db,
+  call: typeof scheduledCalls.$inferSelect,
+  { now, env = process.env }: { now: Date; env?: Env },
+): Promise<CallVerdict> {
+  const stop = (reason: string, raise = false): CallVerdict => ({ verdict: "cancel", reasons: [reason], raise });
+  if (call.latestAt.getTime() <= now.getTime()) return stop("The time window passed");
+
+  const [row] = await db
+    .select({ state: projects.state, phone: clients.phone, zone: clients.timeZone, clientId: clients.id })
+    .from(projects)
+    .innerJoin(clients, eq(projects.clientId, clients.id))
+    .where(eq(projects.id, call.projectId));
+  if (!row || row.state !== "active") return stop("The book is not active");
+
+  const approved = !!call.approvedById;
+  if (!approved) {
+    const autonomy = await autonomyFor(db, "call_queue", call.projectId, env);
+    if (autonomy.mode === "off") return stop(autonomy.why ?? "Queueing calls is switched off");
+    if (autonomy.mode !== "auto") {
+      return { verdict: "hold", reasons: [autonomy.why ?? "Calls wait for a person"], raise: false };
+    }
+  }
+  try {
+    await requireFlowOn(db, call.flow, env as AgentEnv);
+  } catch (error) {
+    return stop(error instanceof Error ? error.message : "That kind of call is switched off");
+  }
+  const readiness = await callReadiness(db, call.projectId, call.flow);
+  if (!readiness.ready) {
+    return stop(`Not ready: ${readiness.checks.filter((c) => !c.ok).map((c) => c.detail).join("; ")}`, true);
+  }
+  if (!row.phone) return stop("There is no number on the client’s record", true);
+  if (!approved && !mayAutoRing(row.phone, env as AgentEnv)) {
+    return { verdict: "hold", reasons: ["The number is not on CALL_ALLOWLIST, so an admin must decide"], raise: false };
+  }
+  if (approved && !mayRing(row.phone, env as AgentEnv)) {
+    return stop("The number is not on CALL_ALLOWLIST, so it cannot be rung");
+  }
+
+  const zone = row.zone || businessTimeZone();
+  const hours = parseBusinessHours(env.CALL_HOURS || DEFAULT_CALL_HOURS);
+  if (!inBusinessHours(now, zone, hours)) {
+    return { verdict: "wait", reasons: ["Outside the client’s call hours"], raise: false };
+  }
+  if (call.earliestAt.getTime() > now.getTime()) {
+    return { verdict: "wait", reasons: ["Not yet"], raise: false };
+  }
+  const since = new Date(now.getTime() - 24 * 3_600_000);
+  const [{ today }] = await db
+    .select({ today: sql<number>`count(*)::int` })
+    .from(scheduledCalls)
+    .where(and(inArray(scheduledCalls.state, ["placed", "done"]), gte(scheduledCalls.placedAt, since)));
+  if (!approved && today >= CALL_LIMITS.perDay) {
+    return { verdict: "wait", reasons: ["The daily limit of automatic calls is reached"], raise: false };
+  }
+  const [{ here }] = await db
+    .select({ here: sql<number>`count(*)::int` })
+    .from(scheduledCalls)
+    .where(
+      and(
+        eq(scheduledCalls.projectId, call.projectId),
+        inArray(scheduledCalls.state, ["placed", "done"]),
+        gte(scheduledCalls.placedAt, since),
+      ),
+    );
+  if (here > 0) return { verdict: "wait", reasons: ["This client was called in the last day"], raise: false };
+  return { verdict: "place", reasons: [], raise: false };
 }

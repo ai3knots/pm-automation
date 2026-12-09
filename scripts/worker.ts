@@ -20,7 +20,10 @@ import { googleForms } from "../src/server/forms/google";
 import { checkHandoffs } from "../src/server/forms/handoff";
 import { analyseChanged } from "../src/server/ai/analyse";
 import { briefChanged } from "../src/server/ai/analyst";
+import { planCalls } from "../src/server/ai/calls";
 import { handleNewMail, handleNewReminders } from "../src/server/ai/outreach";
+import { collectCalls, placeDueCalls } from "../src/server/agent/dial";
+import { elevenLabsDialer } from "../voice/dialer";
 import { assignChanged } from "../src/server/ai/assign";
 import { progressChanged } from "../src/server/ai/progress";
 import { aiConfig, geminiProvider } from "../src/server/ai/provider";
@@ -124,6 +127,27 @@ function jobs(db: Db): Job[] {
               return total > 0
                 ? `${mail.length} email${mail.length === 1 ? "" : "s"} read, ${nudges.length} reminder${nudges.length === 1 ? "" : "s"} written, ${moved.length} book${moved.length === 1 ? "" : "s"} moved along, ${placed.length} placed${failed ? `, ${failed} failed` : ""}`
                 : null;
+            },
+          },
+        ]
+      : []),
+    // Last, so a call queued this round is looked at in the next one, never rung on the spot.
+    ...(process.env.AGENTS_ENABLED === "true"
+      ? [
+          {
+            name: "calls",
+            run: async () => {
+              const dialer = elevenLabsDialer(db);
+              const finished = await collectCalls(db, dialer);
+              const placed = await placeDueCalls(db, dialer);
+              const queued = ai ? await planCalls(db, ai, config) : [];
+              const notes = [
+                ...finished,
+                ...placed,
+                ...queued.flatMap(({ outcome }) => (outcome.status === "done" ? outcome.notes.filter((n) => n !== "no call") : [])),
+              ];
+              const failed = queued.filter(({ outcome }) => outcome.status === "failed").length;
+              return notes.length > 0 || failed ? `${notes.join(", ")}${failed ? `${notes.length ? ", " : ""}${failed} failed` : ""}` : null;
             },
           },
         ]
