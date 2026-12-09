@@ -3,8 +3,11 @@
 //   npm run ai -- show --book "Title"                 what the AI would be shown, sent nowhere
 //   npm run ai -- analyse --book "Title"              read one book now (uses the AI, costs a little)
 //   npm run ai -- analyse --book "Title" --force      read it again even if nothing changed
+//   npm run ai -- cost [--days 7]                     tokens (and dollars, if AI_PRICES is set) used
+//   npm run ai -- eval                                hostile made-up cases against the real model (costs a little)
 //
 // Needs GEMINI_API_KEY. The worker does the same by itself when AI_ENABLED=true.
+import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { parseArgs } from "node:util";
 
@@ -12,19 +15,40 @@ import { createDb, createPool } from "../src/db/client";
 import { analyseProject } from "../src/server/ai/analyse";
 import { buildAnalysisInput } from "../src/server/ai/analysis-input";
 import { aiConfig, geminiProvider } from "../src/server/ai/provider";
+import { formatUsage, summariseUsage } from "../src/server/ai/usage";
 import { listProjects } from "../src/server/projects";
 
 if (existsSync(".env.local")) process.loadEnvFile(".env.local");
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { book: { type: "string" }, force: { type: "boolean" } },
+  options: { book: { type: "string" }, force: { type: "boolean" }, days: { type: "string" } },
 });
 
+/** Runs the hostile cases in tests/ai-eval.test.ts against the real model, on made-up data in the test database. */
+function evaluate() {
+  if (!process.env.GEMINI_API_KEY) throw new Error("GEMINI_API_KEY is not set in .env.local");
+  if (!process.env.TEST_DATABASE_URL) throw new Error("TEST_DATABASE_URL is not set in .env.local");
+  const run = spawnSync("npx", ["vitest", "run", "tests/ai-eval.test.ts"], {
+    stdio: "inherit",
+    shell: true,
+    env: { ...process.env, AI_EVAL_LIVE: "true" },
+  });
+  process.exit(run.status ?? 1);
+}
+
 async function main() {
+  if (positionals[0] === "eval") return evaluate();
   const pool = createPool();
   const db = createDb(pool);
   try {
+    if (positionals[0] === "cost") {
+      const days = Number(values.days ?? 7);
+      if (!Number.isFinite(days) || days <= 0) throw new Error("--days must be a number above 0");
+      console.log(`AI use in the last ${days} day${days === 1 ? "" : "s"}:\n`);
+      console.log(formatUsage(await summariseUsage(db, new Date(Date.now() - days * 86_400_000))));
+      return;
+    }
     if (!values.book) throw new Error('Say which book: --book "Title"');
     const project = (await listProjects(db)).find((p) => p.bookTitle === values.book);
     if (!project) throw new Error(`No project called "${values.book}"`);
@@ -46,7 +70,7 @@ async function main() {
         console.log(`Skipped: ${outcome.reason.replaceAll("_", " ")}. Use --force to read it again.`);
       }
     } else {
-      throw new Error('Commands: show, analyse. Example: npm run ai -- show --book "Title"');
+      throw new Error('Commands: show, analyse, cost, eval. Example: npm run ai -- show --book "Title"');
     }
   } finally {
     await pool.end();

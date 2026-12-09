@@ -333,6 +333,29 @@ export async function handleInbound(
     await record(db, "inbound", projectId, mail.id, config, now, { result: { skipped: "automatic reply" } });
     return { status: "skipped", reason: "automatic reply" };
   }
+  // An email with a password, date of birth or the like is never shown to the model: a person reads it.
+  if (sensitiveIn(`${mail.subject}\n${mail.body}`).length > 0) {
+    const g = await gateEscalation(db, projectId, w.env);
+    const request = {
+      projectId,
+      to: "both" as const,
+      title: "Client email holds private details",
+      summary:
+        "The client’s email seems to contain private details such as a password or a date of birth. The AI assistant did not read it. Please read it and reply, and do not keep the details anywhere in the CRM.",
+      rationale: "Private details are never shown to the AI.",
+      now,
+    };
+    const notes: string[] = [];
+    if (g.verdict === "execute") {
+      await raiseEscalation(db, request);
+      notes.push("raised a card");
+    } else if (g.verdict === "queue") {
+      await queueEscalation(db, { ...request, reasons: g.reasons, mode: g.mode });
+      notes.push("suggested a card");
+    }
+    await record(db, "inbound", projectId, mail.id, config, now, { result: { skipped: "private details", notes } });
+    return { status: "done", summary: ["held back, private details", ...notes].join(", ") };
+  }
 
   try {
     const classified = await askStructured(provider, {

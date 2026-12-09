@@ -170,6 +170,8 @@ export function checkOutboundText(
   for (const link of linksIn(text)) {
     if (!allowed.has(link.toLowerCase())) problems.push("it has a link that was not given");
   }
+  // Nobody is told an address, and nothing is "sent on" to one: the AI has none to give.
+  if (/[^\s@<>()]+@[^\s@<>()]+\.[a-z]{2,}/i.test(text)) problems.push("it has an email address");
   for (const [pattern, what] of COMMITMENT_PATTERNS) {
     if (pattern.test(text)) problems.push(`it contains ${what}`);
   }

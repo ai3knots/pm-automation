@@ -1,0 +1,70 @@
+// What the AI has cost, from what was recorded on each run. Tokens are counted; dollars only
+// when the prices are given (AI_PRICES), because prices change and are the company's to set.
+import { and, gte, sql } from "drizzle-orm";
+
+import type { Db } from "../../db/client";
+import { aiRuns } from "../../db/schema";
+
+type Env = Record<string, string | undefined>;
+
+export type UsageRow = {
+  job: string;
+  model: string;
+  runs: number;
+  errors: number;
+  inputTokens: number;
+  outputTokens: number;
+  /** US dollars, or null when no price is set for the model. */
+  cost: number | null;
+};
+
+/** AI_PRICES='{"gemini-3.5-flash":{"in":0.3,"out":2.5}}': US dollars per million tokens. */
+export function pricesFrom(env: Env = process.env): Record<string, { in: number; out: number }> {
+  if (!env.AI_PRICES) return {};
+  try {
+    const parsed = JSON.parse(env.AI_PRICES) as Record<string, { in?: unknown; out?: unknown }>;
+    return Object.fromEntries(
+      Object.entries(parsed).flatMap(([model, p]) =>
+        typeof p?.in === "number" && typeof p?.out === "number" ? [[model, { in: p.in, out: p.out }]] : [],
+      ),
+    );
+  } catch {
+    return {};
+  }
+}
+
+export async function summariseUsage(db: Db, since: Date, env: Env = process.env): Promise<UsageRow[]> {
+  const prices = pricesFrom(env);
+  const rows = await db
+    .select({
+      job: aiRuns.job,
+      model: aiRuns.model,
+      runs: sql<number>`count(*)::int`,
+      errors: sql<number>`count(*) filter (where ${aiRuns.error} is not null)::int`,
+      inputTokens: sql<number>`coalesce(sum(${aiRuns.inputTokens}), 0)::int`,
+      outputTokens: sql<number>`coalesce(sum(${aiRuns.outputTokens}), 0)::int`,
+    })
+    .from(aiRuns)
+    .where(and(gte(aiRuns.createdAt, since)))
+    .groupBy(aiRuns.job, aiRuns.model)
+    .orderBy(aiRuns.job, aiRuns.model);
+  return rows.map((r) => {
+    const price = prices[r.model];
+    return { ...r, cost: price ? (r.inputTokens * price.in + r.outputTokens * price.out) / 1_000_000 : null };
+  });
+}
+
+/** A plain table for the terminal. */
+export function formatUsage(rows: UsageRow[]) {
+  if (rows.length === 0) return "No AI runs in that time.";
+  const lines = rows.map(
+    (r) =>
+      `${r.job.padEnd(12)} ${r.model.padEnd(24)} ${String(r.runs).padStart(5)} runs ${String(r.errors).padStart(3)} errors ${String(r.inputTokens).padStart(9)} in ${String(r.outputTokens).padStart(8)} out${r.cost === null ? "" : `  $${r.cost.toFixed(4)}`}`,
+  );
+  const total = rows.reduce((t, r) => ({ in: t.in + r.inputTokens, out: t.out + r.outputTokens, cost: t.cost + (r.cost ?? 0), priced: t.priced && r.cost !== null }), { in: 0, out: 0, cost: 0, priced: true });
+  lines.push(
+    `Total: ${total.in} tokens in, ${total.out} out${total.priced ? `, about $${total.cost.toFixed(4)}` : ". Set AI_PRICES to see dollars (US dollars per million tokens, per model)."}`,
+    "The short checking step before an email is sent is not counted here.",
+  );
+  return lines.join("\n");
+}

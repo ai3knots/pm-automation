@@ -78,10 +78,14 @@ describe("what the AI may do on its own", () => {
       await setMaster(db, admin, { enabled: true });
       await setMode(db, admin, "email_nudge", { mode: "suggest" });
       const recent = await listAiActions(db);
-      expect(recent.map((a) => a.summary)).toEqual([
-        expect.stringContaining("set to suggest"),
-        expect.stringContaining("master switch turned on"),
-      ]);
+      // Both happen in one test transaction, so they share a timestamp and their order is not fixed.
+      expect(recent.map((a) => a.summary)).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining("set to suggest"),
+          expect.stringContaining("master switch turned on"),
+        ]),
+      );
+      expect(recent).toHaveLength(2);
     }));
 
   it("shows what it did and what it was stopped from doing", () =>

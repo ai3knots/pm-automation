@@ -173,6 +173,7 @@ describe("the checks on any text the AI writes", () => {
       "The cover is due on 25 Nov 2026.",
       "We can talk on Monday.",
       "Your order number is 48213.",
+      "I sent it to someone@else.example.",
     ];
     for (const text of bad) expect(checkOutboundText(text, { facts }).ok, text).toBe(false);
   });
