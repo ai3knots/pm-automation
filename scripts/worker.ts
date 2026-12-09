@@ -1,6 +1,7 @@
 // The CRM's background worker. One loop that takes in the Google Forms and the mail,
-// and raises reminders for what has waited too long. It never emails or rings anyone:
-// reminders are cards, and emails are drafts for a person to approve.
+// and raises reminders for what has waited too long. Reminders are cards, and emails are
+// drafts for a person to approve, unless the AI autopilot is switched on (AI_AUTONOMY=true and
+// the admin's master switch): then it may send some by itself, only inside the safety checks.
 //
 //   npm run worker                 keep running, every minute
 //   npm run worker -- --once       one round, then stop
@@ -19,6 +20,7 @@ import { googleForms } from "../src/server/forms/google";
 import { checkHandoffs } from "../src/server/forms/handoff";
 import { analyseChanged } from "../src/server/ai/analyse";
 import { briefChanged } from "../src/server/ai/analyst";
+import { handleNewMail, handleNewReminders } from "../src/server/ai/outreach";
 import { aiConfig, geminiProvider } from "../src/server/ai/provider";
 import { checkMail, type Mailbox } from "../src/server/mail";
 import { gmailMailbox } from "../src/server/mail/gmail";
@@ -101,6 +103,24 @@ function jobs(db: Db): Job[] {
           : null;
       },
     },
+    // After the mail and the reminders, so what they just found is handled in the same round.
+    ...(ai
+      ? [
+          {
+            name: "outreach",
+            run: async () => {
+              const writing = { db, provider: ai, config, mailbox: mailbox ? () => mailbox : null, env: process.env, now: new Date() };
+              const mail = await handleNewMail(writing);
+              const nudges = await handleNewReminders(writing);
+              const failed = [...mail, ...nudges].filter(({ result }) => result.status === "failed").length;
+              const total = mail.length + nudges.length;
+              return total > 0
+                ? `${mail.length} email${mail.length === 1 ? "" : "s"} read, ${nudges.length} reminder${nudges.length === 1 ? "" : "s"} written${failed ? `, ${failed} failed` : ""}`
+                : null;
+            },
+          },
+        ]
+      : []),
   ];
 }
 

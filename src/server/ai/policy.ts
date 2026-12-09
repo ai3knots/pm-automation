@@ -1,0 +1,225 @@
+// The gate between what the AI proposes and what happens. Every rule here is code, not a
+// prompt: a model can be talked into things by an email, or just be wrong, so nothing it says
+// can widen what it is allowed to do. The gate returns one of three answers:
+//   execute  every check passed and the kind of action is on "auto"
+//   queue    a person decides: it goes to the Agent inbox
+//   drop     it must not happen at all, even with a person's click
+import { and, eq, gte, inArray, sql } from "drizzle-orm";
+
+import type { Db } from "../../db/client";
+import { aiActions, clients, concerns, emails, projects } from "../../db/schema";
+import { AUTOPILOT_LIMITS, type AutopilotKind, type AutopilotMode } from "../../lib/ai-autopilot";
+import {
+  ANSWERABLE_INTENTS,
+  checkOutboundText,
+  type EmailIntent,
+  type InboundClass,
+} from "../../lib/ai-outreach";
+import { dateIn } from "../../lib/dates";
+import { screenText } from "../../lib/screen";
+import {
+  businessDaysSince,
+  inBusinessHours,
+  parseBusinessHours,
+} from "../../lib/reminders";
+import { getDoNotCall } from "../do-not-call";
+import { mayAutoEmail } from "../mail";
+import { businessTimeZone } from "../time-zone";
+import { autonomyFor } from "./autopilot";
+
+type Env = Record<string, string | undefined>;
+
+/** How sure the sorting must be before a question is answered without a person. */
+export const REPLY_CONFIDENCE = 0.75;
+
+export type Verdict = {
+  verdict: "execute" | "queue" | "drop";
+  /** Why it waits or is refused. Empty when it goes. */
+  reasons: string[];
+  /** Where it would go, from the client's record. Never from the AI. */
+  to: string | null;
+  mode: AutopilotMode;
+};
+
+export type EmailRequest = {
+  projectId: string;
+  intent: EmailIntent;
+  subject: string;
+  body: string;
+  /** What the text may say about dates and numbers: the client-safe facts, as text. */
+  facts: string;
+  /** Links the text may keep because the system put them there. */
+  allowedLinks?: string[];
+  /** The client's email being answered. Required for a reply. */
+  answering?: {
+    id: string;
+    address: string;
+    senderVerified: boolean | null;
+    automatic: boolean;
+    /** The thread it belongs to, so a conversation cannot go on forever. */
+    thread: string;
+    classification: InboundClass;
+  };
+  /** June's rule that a person must deal with this client. */
+  needsPerson: boolean;
+  /** Asked last, and only if everything else passed: a second model reads the text. */
+  rubric: () => Promise<{ ok: boolean; problems: string[] }>;
+  now: Date;
+  env?: Env;
+};
+
+export const kindFor = (intent: EmailIntent): AutopilotKind =>
+  intent === "reply" ? "email_reply" : "email_nudge";
+
+/** The first email in a conversation, found by following who answered what. */
+export async function threadRoot(db: Db, messageId: string) {
+  let current = messageId;
+  for (let hops = 0; hops < 12; hops += 1) {
+    const [found] = await db
+      .select({ inReplyTo: emails.inReplyTo })
+      .from(emails)
+      .where(eq(emails.messageId, current));
+    if (!found?.inReplyTo) break;
+    current = found.inReplyTo;
+  }
+  return current;
+}
+
+/** Decides what happens to an email the AI wrote. */
+export async function gateEmail(db: Db, request: EmailRequest): Promise<Verdict> {
+  const { env = process.env, now } = request;
+  const kind = kindFor(request.intent);
+  const drop = (reasons: string[], to: string | null = null): Verdict => ({
+    verdict: "drop",
+    reasons,
+    to,
+    mode: "off",
+  });
+
+  const [row] = await db
+    .select({
+      state: projects.state,
+      email: clients.email,
+      zone: clients.timeZone,
+      clientId: clients.id,
+    })
+    .from(projects)
+    .innerJoin(clients, eq(projects.clientId, clients.id))
+    .where(eq(projects.id, request.projectId));
+  if (!row) return drop(["The book was not found"]);
+  if (row.state !== "active") return drop(["The book is not active"]);
+
+  const autonomy = await autonomyFor(db, kind, request.projectId, env);
+  if (autonomy.mode === "off") return drop([autonomy.why ?? "This kind of action is switched off"]);
+
+  // Where it goes is decided here, from the client's record, and nowhere else.
+  const to = row.email?.trim().toLowerCase() ?? null;
+  if (!to) return drop(["The client has no email address on record"]);
+
+  // Sensitive details never go, even if a person were to click.
+  const whole = `${request.subject}\n${request.body}`;
+  if (screenText(whole).length > 0) return drop(["The wording reads like sensitive details"], to);
+
+  const a = request.answering;
+  if (request.intent === "reply") {
+    if (!a) return drop(["A reply needs the email it answers"], to);
+    if (a.automatic) return drop(["The email being answered was automatic"], to);
+    if (a.address.trim().toLowerCase() !== to) {
+      return drop(["The email being answered did not come from the client’s address on record"], to);
+    }
+  }
+
+  // The wording: for something that would go by itself, a problem stops it. A draft that a
+  // person will read anyway may need their eye, and says what to look at.
+  const text = checkOutboundText(whole, { facts: request.facts, allowedLinks: request.allowedLinks });
+  const simple =
+    request.intent !== "reply" ||
+    (!!a &&
+      ANSWERABLE_INTENTS.includes(a.classification.intent) &&
+      a.classification.confidence >= REPLY_CONFIDENCE &&
+      !a.classification.upset);
+  if (!text.ok && simple) return drop(text.problems.map((p) => `The wording failed: ${p}`), to);
+
+  // From here on, a failure means a person decides rather than nobody.
+  const waits: string[] = text.ok ? [] : text.problems.map((p) => `Check the wording: ${p}`);
+  if (autonomy.mode !== "auto") waits.push(autonomy.why ?? "This kind of action waits for a person");
+  if (!mayAutoEmail(to, env)) waits.push("The address is not on EMAIL_ALLOWLIST");
+  const zone = row.zone || businessTimeZone();
+  if (!inBusinessHours(now, zone, parseBusinessHours(env.BUSINESS_HOURS || undefined))) {
+    waits.push("It is outside business hours for the client");
+  }
+  if (request.needsPerson) waits.push("A person must deal with this client");
+  if ((await getDoNotCall(db, row.clientId)).on) waits.push("The client is marked Do not call");
+  const [{ open }] = await db
+    .select({ open: sql<number>`count(*)::int` })
+    .from(concerns)
+    .where(and(eq(concerns.projectId, request.projectId), eq(concerns.status, "open")));
+  if (open > 0) waits.push("A concern is open on this book");
+
+  if (request.intent === "reply" && a) {
+    if (a.senderVerified !== true) waits.push("The sender could not be verified");
+    if (!ANSWERABLE_INTENTS.includes(a.classification.intent)) {
+      waits.push("It is not a simple question a machine may answer");
+    }
+    if (a.classification.confidence < REPLY_CONFIDENCE) waits.push("The sorting was not sure enough");
+    if (a.classification.upset) waits.push("The client sounds upset");
+    const [{ sent }] = await db
+      .select({ sent: sql<number>`count(*)::int` })
+      .from(aiActions)
+      .where(
+        and(
+          eq(aiActions.projectId, request.projectId),
+          eq(aiActions.kind, "email_reply"),
+          eq(aiActions.decision, "executed"),
+          sql`${aiActions.payload}->>'thread' = ${a.thread}`,
+        ),
+      );
+    if (sent >= AUTOPILOT_LIMITS.repliesPerThread) waits.push("This conversation has had its automatic replies");
+  } else {
+    const [last] = await db
+      .select({ at: aiActions.createdAt })
+      .from(aiActions)
+      .where(
+        and(
+          eq(aiActions.projectId, request.projectId),
+          eq(aiActions.kind, "email_nudge"),
+          eq(aiActions.decision, "executed"),
+        ),
+      )
+      .orderBy(sql`${aiActions.createdAt} desc`)
+      .limit(1);
+    if (last && businessDaysSince(dateIn(zone, last.at), dateIn(zone, now)) < AUTOPILOT_LIMITS.emailGapBusinessDays) {
+      waits.push("An automatic email went about this book too recently");
+    }
+  }
+  const [{ today }] = await db
+    .select({ today: sql<number>`count(*)::int` })
+    .from(aiActions)
+    .where(
+      and(
+        inArray(aiActions.kind, ["email_nudge", "email_reply"]),
+        eq(aiActions.decision, "executed"),
+        gte(aiActions.createdAt, new Date(now.getTime() - 24 * 3_600_000)),
+      ),
+    );
+  if (today >= AUTOPILOT_LIMITS.emailsPerDay) waits.push("The daily limit of automatic emails is reached");
+
+  // The second model reads the text last, and only if nothing has stopped it yet.
+  if (waits.length === 0) {
+    const check = await request.rubric().catch(() => ({ ok: false, problems: ["The check could not run"] }));
+    if (!check.ok) waits.push(`The second check was not satisfied: ${check.problems.join("; ") || "unsafe"}`);
+  }
+
+  return waits.length === 0
+    ? { verdict: "execute", reasons: [], to, mode: "auto" }
+    : { verdict: "queue", reasons: waits, to, mode: autonomy.mode };
+}
+
+/** Warnings to the PM and AM are internal, so only the switches decide. */
+export async function gateEscalation(db: Db, projectId: string, env: Env = process.env): Promise<Verdict> {
+  const autonomy = await autonomyFor(db, "escalation", projectId, env);
+  if (autonomy.mode === "off") return { verdict: "drop", reasons: [autonomy.why ?? "Switched off"], to: null, mode: "off" };
+  return autonomy.mode === "auto"
+    ? { verdict: "execute", reasons: [], to: null, mode: "auto" }
+    : { verdict: "queue", reasons: [autonomy.why ?? "Waits for a person"], to: null, mode: autonomy.mode };
+}

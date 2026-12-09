@@ -30,6 +30,7 @@ import {
 } from "../lib/reminders";
 import { sensitiveIn } from "../lib/screen";
 import { addSystemProposal } from "./agent/proposals";
+import { autonomyFor } from "./ai/autopilot";
 import { asClientWork } from "./client-tasks";
 import { formLink } from "./forms";
 import { FORM_TITLES } from "./forms/send";
@@ -48,7 +49,7 @@ export type RaisedReminder = {
   draft: boolean;
 };
 
-type Waiting = {
+export type Waiting = {
   kind: ReminderKind;
   /** What the dedupe key is about: a task, or a project for forms. */
   subjectId: string;
@@ -218,6 +219,7 @@ async function raise(
   level: 1 | 2,
   today: string,
   now: Date,
+  env: Env,
 ): Promise<RaisedReminder | null> {
   const key = `${waiting.kind}:${waiting.subjectId}:${waiting.since}:${level}`;
   const [seen] = await db.select({ id: reminders.id }).from(reminders).where(eq(reminders.dedupeKey, key));
@@ -229,6 +231,14 @@ async function raise(
   const looksAfter = waiting.kind === "review_waiting" ? (pmId ?? fallback) : (amId ?? fallback);
   const ownerId = level === 2 ? (pmId ?? fallback) : looksAfter;
   if (!ownerId) return null;
+
+  // When the AI assistant is on for reminder emails it writes this one itself, and sends it
+  // or leaves a draft. Otherwise the standard draft is left here, as before.
+  const aiWrites =
+    level === 1 &&
+    !!waiting.email &&
+    !!waiting.client.email &&
+    (await autonomyFor(db, "email_nudge", waiting.projectId, env)).mode !== "off";
 
   const limit = REMINDER_LIMITS[waiting.kind];
   const waited = `since ${formatDate(waiting.since)} (the limit is ${limit} business day${limit === 1 ? "" : "s"})`;
@@ -243,7 +253,9 @@ async function raise(
       // A reminder email to approve, for the client waits only. Nothing is sent from here.
       let proposalId: string | null = null;
       let note = "";
-      if (level === 1 && waiting.email && waiting.client.email) {
+      if (aiWrites) {
+        note = "The AI assistant is writing a reminder email for the client. It will send it, or leave a draft in the Agent inbox.";
+      } else if (level === 1 && waiting.email && waiting.client.email) {
         if (sensitiveIn(`${waiting.email.subject}\n${waiting.email.text}`).length > 0) {
           note = "No email was drafted: it would have read like sensitive details.";
         } else {
@@ -335,9 +347,15 @@ export async function runReminders(
     if (level === 0) continue;
     // Both the nudge and, once it has stood twice as long, the escalation.
     for (const step of level === 2 ? ([1, 2] as const) : ([1] as const)) {
-      const made = await raise(db, waiting, step, today, now);
+      const made = await raise(db, waiting, step, today, now, env);
       if (made) raised.push(made);
     }
   }
   return raised;
+}
+
+/** The standard reminder behind a reminder the AI writes, with the links it must keep. */
+export async function reminderTemplate(db: Db, kind: ReminderKind, subjectId: string, env: Env = process.env) {
+  const all = await whatIsWaiting(db, businessTimeZone(), env);
+  return all.find((w) => w.kind === kind && w.subjectId === subjectId);
 }

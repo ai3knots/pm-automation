@@ -10,7 +10,14 @@ import { SCREEN_REASON_LABELS, sensitiveIn } from "../../lib/screen";
 import { AppError } from "../errors";
 import { type IncomingMail, parseMail } from "./parse";
 
-export type Outgoing = { messageId: string; to: string; subject: string; text: string };
+export type Outgoing = {
+  messageId: string;
+  to: string;
+  subject: string;
+  text: string;
+  /** The message this answers, so the client's mail program keeps the thread together. */
+  inReplyTo?: string;
+};
 
 export type Mailbox = {
   /** The address mail goes out from. */
@@ -67,11 +74,17 @@ async function whose(db: Db, address: string, inReplyTo: string | null) {
 }
 
 /** That mail went or came, without what it said. */
-async function note(db: Db, projectId: string, occurredAt: Date, summary: string) {
+async function note(
+  db: Db,
+  projectId: string,
+  occurredAt: Date,
+  summary: string,
+  recordedByType: "system" | "ai" = "system",
+) {
   await db.insert(timelineEntries).values({
     projectId,
     occurredAt,
-    recordedByType: "system",
+    recordedByType,
     kind: "email",
     summary,
   });
@@ -80,15 +93,26 @@ async function note(db: Db, projectId: string, occurredAt: Date, summary: string
 export async function sendEmail(
   db: Db,
   mailbox: Mailbox,
-  input: { to: string; subject: string; text: string; projectId?: string },
-  { env = process.env, now = new Date() }: { env?: Env; now?: Date } = {},
+  input: { to: string; subject: string; text: string; projectId?: string; inReplyTo?: string },
+  {
+    env = process.env,
+    now = new Date(),
+    auto = false,
+  }: {
+    env?: Env;
+    now?: Date;
+    /** Nobody pressed send: the stricter list applies (a blank list allows no one). */
+    auto?: boolean;
+  } = {},
 ) {
   const to = tidy(input.to);
   const subject = input.subject.replace(/\s+/g, " ").trim();
   const text = input.text.trim();
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) throw new AppError(400, "That is not an email address");
   if (!subject || !text) throw new AppError(400, "An email needs a subject and some text");
-  if (!mayEmail(to, env)) throw new AppError(409, "That address is not on EMAIL_ALLOWLIST");
+  if (!(auto ? mayAutoEmail(to, env) : mayEmail(to, env))) {
+    throw new AppError(409, "That address is not on EMAIL_ALLOWLIST");
+  }
   const found = sensitiveIn(`${subject}\n${text}`);
   if (found.length > 0) {
     const named = found.map((reason) => SCREEN_REASON_LABELS[reason]).join(" and ");
@@ -113,12 +137,13 @@ export async function sendEmail(
     subject,
     body: text,
     messageId,
+    inReplyTo: input.inReplyTo ?? null,
     clientId,
     projectId: input.projectId ?? null,
     occurredAt: now,
   };
   try {
-    await mailbox.send({ messageId, to, subject, text });
+    await mailbox.send({ messageId, to, subject, text, inReplyTo: input.inReplyTo });
   } catch (error) {
     await db.insert(emails).values({ ...row, state: "failed" });
     throw new AppError(502, `The mail server did not take it: ${(error as Error).message}`);
@@ -127,7 +152,15 @@ export async function sendEmail(
     .insert(emails)
     .values({ ...row, state: "sent" })
     .returning();
-  if (input.projectId) await note(db, input.projectId, now, `Email sent: "${subject}"`);
+  if (input.projectId) {
+    await note(
+      db,
+      input.projectId,
+      now,
+      `${auto ? "Email sent by the AI assistant" : "Email sent"}: "${subject}"`,
+      auto ? "ai" : "system",
+    );
+  }
   return sent;
 }
 

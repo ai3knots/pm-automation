@@ -17,7 +17,7 @@ export function gmailMailbox(env: Record<string, string | undefined> = process.e
   return {
     address: user,
 
-    async send({ messageId, to, subject, text }) {
+    async send({ messageId, to, subject, text, inReplyTo }) {
       const transport = nodemailer.createTransport({
         host: env.SMTP_HOST || "smtp.gmail.com",
         port: Number(env.SMTP_PORT || 465),
@@ -25,7 +25,14 @@ export function gmailMailbox(env: Record<string, string | undefined> = process.e
         auth,
       });
       try {
-        await transport.sendMail({ from: user, to, subject, text, messageId });
+        await transport.sendMail({
+          from: user,
+          to,
+          subject,
+          text,
+          messageId,
+          ...(inReplyTo ? { inReplyTo, references: inReplyTo } : {}),
+        });
       } finally {
         transport.close();
       }

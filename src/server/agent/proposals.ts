@@ -190,7 +190,7 @@ Why: ${payload.reason}`,
 Subject: ${payload.subject}
 
 ${payload.text}`,
-        caution: `Approving sends this email now, from the company mailbox. ${payload.reason}`,
+        caution: `${payload.ai ? "Written by the AI assistant. " : ""}Approving sends this email now, from the company mailbox. ${payload.reason}`,
       };
     case "revision_feedback": {
       const [work] = await db
@@ -315,6 +315,7 @@ async function apply(db: Db, actor: StaffDto, projectId: string, payload: Propos
         subject: payload.subject,
         text: payload.text,
         projectId,
+        inReplyTo: payload.inReplyTo,
       });
       return;
     }

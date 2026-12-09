@@ -297,7 +297,16 @@ export type ProposalPayload =
   | { kind: "client_update"; summary: string }
   | { kind: "revision_feedback"; taskId: string; work: string; feedback: string }
   // An email the CRM drafted. Approving it sends it, from the company mailbox, as the approver.
-  | { kind: "email_draft"; to: string; subject: string; text: string; reason: string }
+  // `inReplyTo` keeps an answer in the client's thread. `ai` marks a draft the AI assistant wrote.
+  | {
+      kind: "email_draft";
+      to: string;
+      subject: string;
+      text: string;
+      reason: string;
+      inReplyTo?: string;
+      ai?: boolean;
+    }
   // What the AI noticed in the handoff and briefs. `key` names the point, so a dismissed one
   // is not made again. Approving either adds an internal card; nothing the client sees changes.
   | {
