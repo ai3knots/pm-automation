@@ -1,13 +1,13 @@
 // Phase 5: brief-call readiness, approved explanations of questions, and what June remembers.
 // The AI is a script. The point is that nothing it writes reaches June before a person approves.
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import type { Db } from "../src/db/client";
 import { agentProposals, agentSessions, briefQuestionHelp, clientMemories } from "../src/db/schema";
 import { alike, MEMORY_LIMITS, noteProblem } from "../src/lib/ai-memory";
 import { buildAgentContext } from "../src/server/agent/context";
-import { approvedHelp, draftHelp, listQuestionHelp, saveQuestionHelp } from "../src/server/agent/help";
+import { approveAllHelpDrafts, approvedHelp, draftHelp, listQuestionHelp, saveQuestionHelp } from "../src/server/agent/help";
 import { addMemory, listMemories, memoriesForJune, removeMemory } from "../src/server/agent/memory";
 import { decideProposal } from "../src/server/agent/proposals";
 import { missingQuestions } from "../src/server/agent/questions";
@@ -301,5 +301,29 @@ describe("what June remembers", () => {
       const first = await afterCalls(db, provider, CONFIG, { now: NOW });
       expect(first).toHaveLength(1);
       expect(await afterCalls(db, provider, CONFIG, { now: NOW })).toHaveLength(0);
+    }));
+});
+
+describe("approving every draft at once", () => {
+  it("is for an admin, records who did it, and leaves out any draft whose wording is not allowed", () =>
+    rolledBack(async (db) => {
+      const { pm } = await addManagedProject(db);
+      const admin = await addStaff(db, "admin");
+      const provider: AiProvider = {
+        async generate(request) {
+          const shown = JSON.parse(request.input.split("\n")[1]) as { field: string }[];
+          return { text: JSON.stringify({ explanations: shown.map((s) => ({ field: s.field, explanation: `This asks about ${s.field}.` })) }), inputTokens: 1, outputTokens: 1 };
+        },
+      };
+      const { made } = await draftHelp(db, provider, CONFIG, NOW);
+      // One draft was edited by hand into something that may not be said.
+      await db.update(briefQuestionHelp).set({ text: "It costs $50 to change." }).where(and(eq(briefQuestionHelp.briefType, "cover_design"), eq(briefQuestionHelp.field, "concept")));
+
+      await expect(approveAllHelpDrafts(db, pm)).rejects.toMatchObject({ status: 403 });
+      expect(await approveAllHelpDrafts(db, admin, NOW)).toEqual({ approved: made - 1, left: 1 });
+      const rows = await db.select().from(briefQuestionHelp);
+      expect(rows.filter((r) => r.status === "approved").every((r) => r.approvedById === admin.id)).toBe(true);
+      expect(rows.find((r) => r.briefType === "cover_design" && r.field === "concept")?.status).toBe("draft");
+      expect((await approvedHelp(db)).size).toBe(made - 1);
     }));
 });

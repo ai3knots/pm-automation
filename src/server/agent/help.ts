@@ -130,3 +130,23 @@ export async function draftHelp(db: Db, provider: AiProvider, config: AiConfig, 
   }
   return { made, skipped, promptVersion: HELP_PROMPT_VERSION };
 }
+
+/** An admin approves every draft as it stands. Each still has to pass the wording rules. */
+export async function approveAllHelpDrafts(db: Db, actor: StaffDto, now = new Date()) {
+  if (!isAdmin(actor.role)) throw new AppError(403, "Only an admin can approve what June says about a question");
+  const drafts = await db.select().from(briefQuestionHelp).where(eq(briefQuestionHelp.status, "draft"));
+  let approved = 0;
+  let left = 0;
+  for (const d of drafts) {
+    if (wordingProblem(d.text)) {
+      left += 1;
+      continue;
+    }
+    await db
+      .update(briefQuestionHelp)
+      .set({ status: "approved", approvedById: actor.id, approvedAt: now, updatedAt: now })
+      .where(eq(briefQuestionHelp.id, d.id));
+    approved += 1;
+  }
+  return { approved, left };
+}

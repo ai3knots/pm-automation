@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
+import { ConfirmButton } from "@/components/form-dialog";
 import { FormError } from "@/components/form-fields";
 import { ToneBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
@@ -73,10 +74,17 @@ export function QuestionHelpPanel({ isAdmin }: { isAdmin: boolean }) {
     queryKey: ["agent", "question-help"],
     queryFn: () => api<QuestionHelpDto[]>("/question-help"),
   });
+  const queryClient = useQueryClient();
+  const approveAll = useMutation({
+    mutationFn: () => api<{ approved: number; left: number }>("/question-help/approve-all", { method: "POST", body: {} }),
+    meta: { success: "Approved" },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["agent", "question-help"] }),
+  });
   if (help.error) return <FormError error={help.error} />;
   if (!help.data) return <Skeleton className="h-24" />;
   const groups = [...new Set(help.data.map((h) => h.brief))];
   const approved = help.data.filter((h) => h.status === "approved").length;
+  const drafts = help.data.filter((h) => h.status === "draft").length;
   return (
     <div className="flex flex-col gap-3 text-sm">
       <p className="max-w-prose text-muted-foreground">
@@ -84,6 +92,22 @@ export function QuestionHelpPanel({ isAdmin }: { isAdmin: boolean }) {
         none she says the team will explain. {approved} of {help.data.length} are approved. The AI can write first drafts:
         npm run ai -- explain.
       </p>
+      {isAdmin && drafts > 0 && (
+        <div>
+          <ConfirmButton
+            variant="outline"
+            size="sm"
+            disabled={approveAll.isPending}
+            title={`Approve all ${drafts} drafts?`}
+            description="June will say each draft as it is written when a client asks what a question means. Read them first: you can still edit any of them afterwards."
+            confirm="Approve all"
+            onConfirm={() => approveAll.mutate()}
+          >
+            Approve all {drafts} drafts
+          </ConfirmButton>
+        </div>
+      )}
+      <FormError error={approveAll.error} />
       {groups.map((brief) => (
         <details key={brief}>
           <summary className="cursor-pointer font-semibold">{brief}</summary>
