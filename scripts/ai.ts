@@ -4,6 +4,7 @@
 //   npm run ai -- analyse --book "Title"              read one book now (uses the AI, costs a little)
 //   npm run ai -- analyse --book "Title" --force      read it again even if nothing changed
 //   npm run ai -- cost [--days 7]                     tokens (and dollars, if AI_PRICES is set) used
+//   npm run ai -- digest [--day 2026-12-09]            what the AI did on a day
 //   npm run ai -- explain                             draft plain explanations of brief questions (an admin approves them)
 //   npm run ai -- eval                                hostile made-up cases against the real model (costs a little)
 //
@@ -15,6 +16,7 @@ import { parseArgs } from "node:util";
 import { createDb, createPool } from "../src/db/client";
 import { draftHelp } from "../src/server/agent/help";
 import { analyseProject } from "../src/server/ai/analyse";
+import { buildDigest, formatDigest } from "../src/server/ai/digest";
 import { buildAnalysisInput } from "../src/server/ai/analysis-input";
 import { aiConfig, geminiProvider } from "../src/server/ai/provider";
 import { formatUsage, summariseUsage } from "../src/server/ai/usage";
@@ -24,7 +26,7 @@ if (existsSync(".env.local")) process.loadEnvFile(".env.local");
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { book: { type: "string" }, force: { type: "boolean" }, days: { type: "string" } },
+  options: { book: { type: "string" }, force: { type: "boolean" }, days: { type: "string" }, day: { type: "string" } },
 });
 
 /** Runs the hostile cases in tests/ai-eval.test.ts against the real model, on made-up data in the test database. */
@@ -44,6 +46,11 @@ async function main() {
   const pool = createPool();
   const db = createDb(pool);
   try {
+    if (positionals[0] === "digest") {
+      if (values.day && !/^d{4}-d{2}-d{2}$/.test(values.day)) throw new Error("--day must look like 2026-12-09");
+      console.log(formatDigest(await buildDigest(db, { day: values.day })));
+      return;
+    }
     if (positionals[0] === "explain") {
       const config = aiConfig();
       console.log(`Drafting explanations with ${config.analysisModel}...`);
@@ -79,7 +86,7 @@ async function main() {
         console.log(`Skipped: ${outcome.reason.replaceAll("_", " ")}. Use --force to read it again.`);
       }
     } else {
-      throw new Error('Commands: show, analyse, explain, cost, eval. Example: npm run ai -- show --book "Title"');
+      throw new Error('Commands: show, analyse, digest, explain, cost, eval. Example: npm run ai -- show --book "Title"');
     }
   } finally {
     await pool.end();

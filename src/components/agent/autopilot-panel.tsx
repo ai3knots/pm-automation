@@ -179,6 +179,56 @@ export function AutopilotPanel({
         </ul>
       </details>
 
+      <div className="flex flex-col gap-2">
+        <span className="font-semibold">What the AI did</span>
+        {[
+          ["Today", autopilot.digest.today],
+          ["Yesterday", autopilot.digest.yesterday],
+        ].map(([title, day]) => {
+          const d = day as AutopilotDto["digest"]["today"];
+          return (
+            <div key={title as string} className="flex flex-col gap-1">
+              <span className="text-muted-foreground">{title as string}</span>
+              {d.kinds.length === 0 ? (
+                <p>Nothing.</p>
+              ) : (
+                <ul className="list-disc pl-5">
+                  {d.kinds.map((k) => (
+                    <li key={k.kind}>
+                      {k.label}:{" "}
+                      {[
+                        k.done && `${k.done} done`,
+                        k.waiting && `${k.waiting} waiting for a person`,
+                        k.stopped && `${k.stopped} stopped by a safety check`,
+                        k.failed && `${k.failed} failed`,
+                      ]
+                        .filter(Boolean)
+                        .join(", ")}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {d.attention.length > 0 && (
+                <ul className="list-disc pl-5 text-muted-foreground">
+                  {d.attention.map((a, i) => (
+                    <li key={i}>
+                      To look at: {a.summary}
+                      {a.bookTitle ? ` (${a.bookTitle})` : ""}
+                      {a.reason ? `: ${a.reason}` : ""}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          );
+        })}
+        <p className="text-muted-foreground">
+          Waiting now: {autopilot.digest.today.waitingNow.suggestions} in the Agent inbox,{" "}
+          {autopilot.digest.today.waitingNow.heldCalls} held call
+          {autopilot.digest.today.waitingNow.heldCalls === 1 ? "" : "s"}.
+        </p>
+      </div>
+
       {calls.length > 0 && (
         <div className="flex flex-col gap-2">
           <span className="font-semibold">Calls</span>

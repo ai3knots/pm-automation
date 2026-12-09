@@ -112,4 +112,27 @@ export type AutopilotDto = {
   recent: AiActionDto[];
   /** Calls waiting, held for an admin, or placed lately. */
   calls: ScheduledCallDto[];
+  /** What the AI did today and the day before. */
+  digest: { today: DigestDto; yesterday: DigestDto };
+};
+
+/** What the AI did on one day, counted by kind. */
+export type DigestKindRow = {
+  kind: string;
+  label: string;
+  done: number;
+  waiting: number;
+  /** Stopped by a safety check. Nothing happened. */
+  stopped: number;
+  failed: number;
+};
+
+export type DigestDto = {
+  /** YYYY-MM-DD in the business time zone. */
+  date: string;
+  kinds: DigestKindRow[];
+  /** What a person should look at: waiting for approval, or failed. Newest first. */
+  attention: { bookTitle: string | null; summary: string; reason: string | null; decision: AiDecision }[];
+  /** Right now, not on that day. */
+  waitingNow: { suggestions: number; heldCalls: number };
 };

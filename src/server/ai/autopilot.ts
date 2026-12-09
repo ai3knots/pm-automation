@@ -29,6 +29,9 @@ import type { StaffDto } from "../../lib/domain";
 import { isAdmin } from "../../lib/roles";
 import { AppError } from "../errors";
 import { parse, parseId } from "../validation";
+import { dateIn } from "../../lib/dates";
+import { businessTimeZone } from "../time-zone";
+import { buildDigest, shiftDay } from "./digest";
 import { aiConfig } from "./provider";
 
 type Env = Record<string, string | undefined>;
@@ -222,7 +225,7 @@ export async function listAiActions(db: Db, limit = RECENT_SHOWN): Promise<AiAct
   }));
 }
 
-export async function getAutopilot(db: Db, env: Env = process.env): Promise<AutopilotDto> {
+export async function getAutopilot(db: Db, env: Env = process.env, now = new Date()): Promise<AutopilotDto> {
   const master = await getMaster(db);
   const modes = await getModes(db);
   const off = new Set((await db.select({ id: aiHandsOff.projectId }).from(aiHandsOff)).map((r) => r.id));
@@ -241,6 +244,10 @@ export async function getAutopilot(db: Db, env: Env = process.env): Promise<Auto
     books: active.map((p) => ({ projectId: p.id, bookTitle: p.bookTitle, handsOff: off.has(p.id) })),
     recent: await listAiActions(db),
     calls: await listScheduledCalls(db),
+    digest: {
+      today: await buildDigest(db, { now }),
+      yesterday: await buildDigest(db, { now, day: shiftDay(dateIn(businessTimeZone(), now), -1) }),
+    },
   };
 }
 
