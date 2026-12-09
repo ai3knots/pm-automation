@@ -1,0 +1,192 @@
+"use client";
+
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+
+import { ConfirmButton } from "@/components/form-dialog";
+import { FormError } from "@/components/form-fields";
+import { ToneBadge } from "@/components/status";
+import { Button } from "@/components/ui/button";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import {
+  AI_DECISION_LABELS,
+  AUTOPILOT_DESCRIPTIONS,
+  AUTOPILOT_LABELS,
+  AUTOPILOT_MODES,
+  AUTOPILOT_NEVER,
+  type AutopilotDto,
+  type AutopilotKind,
+  type AutopilotMode,
+} from "@/lib/ai-autopilot";
+import { api } from "@/lib/api";
+import { formatDateTime } from "@/lib/dates";
+
+const MODE_LABELS: Record<AutopilotMode, string> = {
+  off: "Off",
+  suggest: "Suggest",
+  auto: "Automatic",
+};
+
+export function AutopilotPanel({
+  autopilot,
+  isAdmin,
+  timeZone,
+}: {
+  autopilot: AutopilotDto;
+  isAdmin: boolean;
+  timeZone: string;
+}) {
+  const queryClient = useQueryClient();
+  const done = () => queryClient.invalidateQueries({ queryKey: ["agent"] });
+  const master = useMutation({
+    mutationFn: (enabled: boolean) => api("/ai-autopilot", { method: "PATCH", body: { enabled } }),
+    meta: { success: "Master switch saved" },
+    onSettled: done,
+  });
+  const mode = useMutation({
+    mutationFn: ({ kind, next }: { kind: AutopilotKind; next: AutopilotMode }) =>
+      api(`/ai-autopilot/kinds/${kind}`, { method: "PATCH", body: { mode: next } }),
+    meta: { success: "Saved" },
+    onSettled: done,
+  });
+  const book = useMutation({
+    mutationFn: ({ projectId, handsOff }: { projectId: string; handsOff: boolean }) =>
+      api(`/ai-autopilot/books/${projectId}`, { method: "PATCH", body: { handsOff } }),
+    meta: { success: "Saved" },
+    onSettled: done,
+  });
+
+  const { serverEnabled, aiEnabled, kinds, books, recent } = autopilot;
+  const live = autopilot.master && serverEnabled && aiEnabled;
+  const handsOff = books.filter((b) => b.handsOff);
+
+  return (
+    <div className="flex flex-col gap-4 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-col items-start gap-1">
+          <span className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold">Autopilot</span>
+            <ToneBadge tone={live ? "ours" : "idle"}>{live ? "On" : "Off"}</ToneBadge>
+          </span>
+          <span className="text-muted-foreground">
+            {!aiEnabled
+              ? "The AI is switched off on this server, so it does nothing. AI_ENABLED turns it on."
+              : !serverEnabled
+                ? "The server does not allow the AI to act on its own, so it only suggests. AI_AUTONOMY turns that on."
+                : autopilot.master
+                  ? `Switched on by ${autopilot.masterSetBy}${autopilot.masterSetAt ? `, ${formatDateTime(autopilot.masterSetAt, timeZone)}` : ""}. Email and calls still go only to the allowed addresses and numbers.`
+                  : "Switched off, so everything below waits for a person."}
+          </span>
+        </div>
+        {isAdmin &&
+          (autopilot.master ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={master.isPending}
+              onClick={() => master.mutate(false)}
+            >
+              Stop the autopilot
+            </Button>
+          ) : (
+            <ConfirmButton
+              variant="outline"
+              size="sm"
+              disabled={master.isPending}
+              title="Turn on the autopilot?"
+              description="The AI will act without waiting for approval wherever a kind below is set to Automatic and the safety checks pass. It can send email to allowed addresses, change cards and owners, and queue calls."
+              confirm="Turn on"
+              onConfirm={() => master.mutate(true)}
+            >
+              Turn on the autopilot
+            </ConfirmButton>
+          ))}
+      </div>
+
+      <ul className="divide-y border-t">
+        {kinds.map(({ kind, mode: current }) => (
+          <li key={kind} className="flex flex-wrap items-center justify-between gap-3 py-3">
+            <div className="flex min-w-0 max-w-prose flex-col gap-1">
+              <span className="font-semibold">{AUTOPILOT_LABELS[kind]}</span>
+              <span className="text-muted-foreground">{AUTOPILOT_DESCRIPTIONS[kind]}</span>
+            </div>
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              value={current}
+              disabled={!isAdmin || mode.isPending}
+              aria-label={AUTOPILOT_LABELS[kind]}
+              onValueChange={(next) => next && mode.mutate({ kind, next: next as AutopilotMode })}
+            >
+              {AUTOPILOT_MODES.map((value) => (
+                <ToggleGroupItem key={value} value={value}>
+                  {MODE_LABELS[value]}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+          </li>
+        ))}
+      </ul>
+      {!isAdmin && <p className="text-muted-foreground">Only an admin can change these.</p>}
+
+      <details>
+        <summary className="cursor-pointer text-muted-foreground">
+          What the AI can never do, whatever is set above
+        </summary>
+        <ul className="mt-2 list-disc pl-5">
+          {AUTOPILOT_NEVER.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      </details>
+
+      <details>
+        <summary className="cursor-pointer text-muted-foreground">
+          Books the AI leaves alone ({handsOff.length})
+        </summary>
+        <ul className="mt-2 divide-y">
+          {books.map((b) => (
+            <li key={b.projectId} className="flex items-center justify-between gap-3 py-2">
+              <span>{b.bookTitle}</span>
+              {isAdmin && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={book.isPending}
+                  onClick={() => book.mutate({ projectId: b.projectId, handsOff: !b.handsOff })}
+                >
+                  {b.handsOff ? "Hand back to the AI" : "Hands off"}
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      </details>
+
+      <div className="flex flex-col gap-2">
+        <span className="font-semibold">What the AI did recently</span>
+        {recent.length === 0 ? (
+          <p className="text-muted-foreground">Nothing yet.</p>
+        ) : (
+          <ul className="divide-y border-t">
+            {recent.map((action) => (
+              <li key={action.id} className="flex flex-col gap-0.5 py-2">
+                <span>
+                  {action.summary}
+                  {action.bookTitle ? ` (${action.bookTitle})` : ""}
+                </span>
+                <span className="text-muted-foreground">
+                  {AI_DECISION_LABELS[action.decision]}
+                  {action.reason ? `: ${action.reason}` : ""}. {formatDateTime(action.createdAt, timeZone)}
+                  {action.undone ? ". Undone." : ""}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <FormError error={master.error ?? mode.error ?? book.error} />
+    </div>
+  );
+}

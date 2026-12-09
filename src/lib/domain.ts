@@ -1,6 +1,7 @@
 // Allowed values shared by the database schema, validation and screens.
 // Keep this file free of server imports so the browser can use it.
 import type { ProposalAlert } from "./agent";
+import type { BriefingDto } from "./ai-briefing";
 import type { CommentDoc } from "./comment-doc";
 import type { ConcernAlert } from "./health";
 import type { PackagePlanDto } from "./intake-types";
@@ -728,6 +729,8 @@ export type MyWorkDto = {
   concerns: ConcernAlert[];
   /** My books with voice agent suggestions to check. */
   proposals: ProposalAlert[];
+  /** My books the AI thinks need a look, most urgent first. */
+  briefings: BriefingDto[];
   /** Client work past its revision allowance, for the PM, AM or an admin. */
   overAllowance: OverAllowanceItem[];
   /** Versions I can approve, and approved ones not yet sent. */

@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { requireStaff } from "@/auth/session";
 import { ProjectDetail } from "@/components/projects/project-detail";
 import { getDb } from "@/db";
+import { getBriefing } from "@/server/ai/analyst";
 import { listClientWork } from "@/server/client-tasks";
 import { getProjectHealth } from "@/server/health";
 import { orNotFound } from "@/server/or-not-found";
@@ -22,12 +23,13 @@ export default async function ProjectPage({ params }: PageProps<"/projects/[id]"
   const project = await loadProject(id);
   const status = await orNotFound(getProjectStatus(db, id));
   const projectId = project.id;
-  const [work, tasks, cardOptions, timeline, health] = await Promise.all([
+  const [work, tasks, cardOptions, timeline, health, briefing] = await Promise.all([
     listClientWork(db, projectId, { includeCancelled: true }),
     listProjectTasks(db, staff, projectId),
     getCardOptions(db, staff, projectId),
     listTimeline(db, projectId),
     getProjectHealth(db, projectId),
+    getBriefing(db, projectId),
   ]);
   // Keyed, so form state never carries over from one project to another.
   return (
@@ -41,6 +43,7 @@ export default async function ProjectPage({ params }: PageProps<"/projects/[id]"
       cardOptions={cardOptions}
       initialTimeline={timeline}
       initialHealth={health}
+      briefing={briefing}
     />
   );
 }

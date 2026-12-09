@@ -31,6 +31,7 @@ import {
   type ProposalPayload,
   type TranscriptLine,
 } from "../lib/agent";
+import { AI_DECISIONS, AUTOPILOT_MODES, type AutopilotMode } from "../lib/ai-autopilot";
 import type { CallReport } from "../lib/call-review";
 import { PLAN_CATEGORIES, PLAN_CODES, PURCHASE_STATUSES } from "../lib/catalog";
 import { LEAD_EVENT_KINDS, LEAD_STATUSES } from "../lib/leads";
@@ -86,7 +87,8 @@ export const clientWorkType = pgEnum("client_work_type", CLIENT_WORK_TYPES);
 
 export const timelineKind = pgEnum("timeline_kind", TIMELINE_KINDS);
 
-export const recorderType = pgEnum("recorder_type", ["staff", "system", "agent"]);
+// "ai" is the CRM's AI assistant acting on its own, as the timeline says.
+export const recorderType = pgEnum("recorder_type", ["staff", "system", "agent", "ai"]);
 
 export const revisionItemStatus = pgEnum("task_status", REVISION_ITEM_STATUSES);
 export const taskStage = pgEnum("task_stage", TASK_STAGES);
@@ -1057,6 +1059,89 @@ export const aiRuns = pgTable(
   },
   (t) => [index("ai_runs_project_job_idx").on(t.projectId, t.job, t.createdAt)],
 );
+
+export const autopilotMode = pgEnum("autopilot_mode", AUTOPILOT_MODES);
+export const aiDecision = pgEnum("ai_decision", AI_DECISIONS);
+
+// The AI's master switch: one row. No row means off. The server must also allow it
+// (AI_AUTONOMY), and the allowlists for email and calls still apply.
+export const aiSettings = pgTable(
+  "ai_settings",
+  {
+    id: boolean("id").primaryKey().default(true),
+    enabled: boolean("enabled").notNull().default(false),
+    updatedById: uuid("updated_by_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "restrict" }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check("ai_settings_one_row", sql`${t.id}`)],
+);
+
+// What the AI may do on its own, per kind of action. No row means the default.
+export const aiPolicies = pgTable("ai_policies", {
+  kind: text("kind").primaryKey(),
+  mode: autopilotMode("mode").$type<AutopilotMode>().notNull(),
+  updatedById: uuid("updated_by_id")
+    .notNull()
+    .references(() => staffUsers.id, { onDelete: "restrict" }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// Books the AI must leave completely alone: no reading, no action.
+export const aiHandsOff = pgTable("ai_hands_off", {
+  projectId: projectRef().primaryKey(),
+  setById: uuid("set_by_id")
+    .notNull()
+    .references(() => staffUsers.id, { onDelete: "restrict" }),
+  setAt: timestamp("set_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * Everything the AI did on its own or was stopped from doing, and every change to its
+ * switches. What was said is never kept here beyond a short summary. `undo` holds what
+ * is needed to put the change back, for the kinds that can be undone.
+ */
+export const aiActions = pgTable(
+  "ai_actions",
+  {
+    id: id(),
+    // Null for a change to the switches.
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "restrict" }),
+    kind: text("kind").notNull(),
+    mode: autopilotMode("mode").$type<AutopilotMode>().notNull(),
+    decision: aiDecision("decision").notNull(),
+    summary: text("summary").notNull(),
+    // Why it waited or was refused.
+    reason: text("reason"),
+    payload: jsonb("payload").$type<Record<string, unknown>>(),
+    undo: jsonb("undo").$type<Record<string, unknown>>(),
+    undoneAt: timestamp("undone_at", { withTimezone: true }),
+    undoneById: uuid("undone_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    // The suggestion made when it was queued instead.
+    proposalId: uuid("proposal_id").references(() => agentProposals.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("ai_actions_created_idx").on(t.createdAt),
+    index("ai_actions_project_idx").on(t.projectId, t.createdAt),
+  ],
+);
+
+// What the AI thinks needs attention on a book, refreshed as things change. One per book.
+export const projectBriefings = pgTable("project_briefings", {
+  projectId: projectRef().primaryKey(),
+  summary: text("summary").notNull(),
+  // on_track, watch or act_now.
+  priority: text("priority").notNull(),
+  risks: jsonb("risks").$type<{ kind: string; title: string; detail: string }[]>().notNull(),
+  nextSteps: jsonb("next_steps")
+    .$type<{ title: string; detail: string; who: string; urgency: string }[]>()
+    .notNull(),
+  inputHash: text("input_hash").notNull(),
+  model: text("model").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 // Mail sent from and read from the company mailbox. What it says stays here, where
 // a mistake can be removed; the timeline only notes that it went or came.

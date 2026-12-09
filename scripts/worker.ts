@@ -18,6 +18,7 @@ import { checkForms } from "../src/server/forms";
 import { googleForms } from "../src/server/forms/google";
 import { checkHandoffs } from "../src/server/forms/handoff";
 import { analyseChanged } from "../src/server/ai/analyse";
+import { briefChanged } from "../src/server/ai/analyst";
 import { aiConfig, geminiProvider } from "../src/server/ai/provider";
 import { checkMail, type Mailbox } from "../src/server/mail";
 import { gmailMailbox } from "../src/server/mail/gmail";
@@ -79,11 +80,13 @@ function jobs(db: Db): Job[] {
           {
             name: "ai",
             run: async () => {
+              const briefed = await briefChanged(db, ai, config);
               const read = await analyseChanged(db, ai, config);
               const made = read.reduce((n, r) => n + (r.outcome.status === "done" ? r.outcome.suggestions : 0), 0);
               const failed = read.filter((r) => r.outcome.status === "failed").length;
-              if (read.length === 0) return null;
-              return `read ${read.length} book${read.length === 1 ? "" : "s"}, ${made} suggestion${made === 1 ? "" : "s"} to look at${failed ? `, ${failed} failed` : ""}`;
+              const notes = briefed.length > 0 ? `${briefed.length} briefing${briefed.length === 1 ? "" : "s"} written. ` : "";
+              if (read.length === 0) return notes ? notes.trim() : null;
+              return `${notes}read ${read.length} book${read.length === 1 ? "" : "s"}, ${made} suggestion${made === 1 ? "" : "s"} to look at${failed ? `, ${failed} failed` : ""}`;
             },
           },
         ]

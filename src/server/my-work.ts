@@ -13,6 +13,7 @@ import {
 import { managesAccounts } from "../lib/roles";
 import { moveRefusal } from "../lib/task-board";
 import { listProposalAlerts } from "./agent/proposals";
+import { listBriefings } from "./ai/analyst";
 import { listMyBoards } from "./card-views";
 import { listMyMentions } from "./comments";
 import { blockers, listClientWork } from "./client-tasks";
@@ -52,6 +53,7 @@ async function getTaskWork(db: Db, staff: StaffDto, now: Date): Promise<MyWorkDt
   return {
     concerns: [],
     proposals: [],
+    briefings: [],
     overAllowance: [],
     reviews: [],
     attention: [],
@@ -122,6 +124,7 @@ export async function getMyWork(db: Db, staff: StaffDto, now = new Date()): Prom
   return {
     concerns: await listConcernAlerts(db, staff),
     proposals: await listProposalAlerts(db, staff),
+    briefings: await listBriefings(db, projects.map((p) => p.id)),
     overAllowance: await listOverAllowance(db, staff),
     reviews: await listReviewQueue(db, staff),
     attention: [...dueWork, ...dueTasks].sort(compareUrgency),

@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 
 import { Mentions } from "./mentions";
 import { MyProjects } from "./my-projects";
+import { BriefingList } from "@/components/ai/briefing-view";
 import { NeedsYou } from "./needs-you";
 
 function Count({ label, value, problem }: { label: string; value: number; problem?: boolean }) {
@@ -110,6 +111,7 @@ export function MyWorkView({ initialWork }: { initialWork: MyWorkDto }) {
       <PageHeader title="My work" description={`Today is ${formatDate(data.today)}.`} />
       <FormError error={error} />
       <Summary items={items} />
+      <BriefingList briefings={data.briefings} />
       <NeedsYou items={items} />
       <Mentions mentions={data.mentions} />
       <Tasks

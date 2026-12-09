@@ -64,10 +64,11 @@ export type AnalysisInput = {
 /** Counts text held back, so staff can see the AI was not given everything. */
 export type Withheld = { where: string }[];
 
-/** The facts a handoff analysis is about, screened. `withheld` lists what was held back. */
-export async function buildAnalysisInput(db: Db, projectId: string, now = new Date()) {
-  const project = await getProject(db, projectId);
-  const withheld: Withheld = [];
+/**
+ * Screens text before the AI sees it: anything that reads like a password, an ID or card
+ * number, a date of birth or an address becomes "[withheld]", and what was held back is noted.
+ */
+export function makeCleaner(withheld: Withheld) {
   const clean = (where: string, value: string | null | undefined, max = MAX_TEXT) => {
     const text = value?.trim();
     if (!text) return null;
@@ -79,6 +80,14 @@ export async function buildAnalysisInput(db: Db, projectId: string, now = new Da
   };
   const cleanList = (where: string, list: readonly string[] | null | undefined) =>
     (list ?? []).slice(0, MAX_ITEMS).flatMap((item) => clean(where, item) ?? []);
+  return { clean, cleanList };
+}
+
+/** The facts a handoff analysis is about, screened. `withheld` lists what was held back. */
+export async function buildAnalysisInput(db: Db, projectId: string, now = new Date()) {
+  const project = await getProject(db, projectId);
+  const withheld: Withheld = [];
+  const { clean, cleanList } = makeCleaner(withheld);
 
   const today = dateIn(businessTimeZone(), now);
 

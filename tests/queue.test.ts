@@ -9,6 +9,7 @@ const rounds: RoundSummary = { used: 1, policy: "limited", allowed: 0, source: "
 const empty: MyWorkDto = {
   concerns: [],
   proposals: [],
+  briefings: [],
   attention: [],
   reviews: [],
   overAllowance: [],

@@ -2,6 +2,7 @@
 // has, and the records staff see about what an agent did. Pure, so screens and
 // server agree. Anything not named in AgentContext stays inside.
 import type { FlagKind, FlagSeverity } from "./ai-analysis";
+import type { AutopilotDto } from "./ai-autopilot";
 import type { HealthRating } from "./health";
 import type { BriefType } from "./intake";
 import type { CallReport, Readiness } from "./call-review";
@@ -395,6 +396,8 @@ export type AgentInboxDto = {
   proposals: ProposalDto[];
   /** Newest first. */
   sessions: AgentSessionDto[];
+  /** What the AI may do on its own, and what it has done. */
+  autopilot: AutopilotDto;
   /** Changes of the switches, and calls refused before any conversation. Newest first. */
   other: AgentEventDto[];
   timeZone: string;

@@ -11,6 +11,7 @@ import type { AgentInboxDto } from "@/lib/agent";
 import { api } from "@/lib/api";
 
 import { CallList, EventList } from "./call-list";
+import { AutopilotPanel } from "./autopilot-panel";
 import { FlowSwitches } from "./flow-switches";
 import { ProposalCard } from "./proposal-card";
 
@@ -28,7 +29,7 @@ export function AgentInbox({
     // Calls happen elsewhere, so look again now and then.
     refetchInterval: 20_000,
   });
-  const { serverEnabled, flows, proposals, sessions, other, timeZone } = inbox.data;
+  const { serverEnabled, flows, proposals, sessions, other, timeZone, autopilot } = inbox.data;
 
   return (
     <div className="flex flex-col gap-6">
@@ -58,6 +59,9 @@ export function AgentInbox({
         ) : (
           <CallList sessions={sessions} timeZone={timeZone} />
         )}
+      </Section>
+      <Section title="AI autopilot">
+        <AutopilotPanel autopilot={autopilot} isAdmin={isAdmin} timeZone={timeZone} />
       </Section>
       <Section title="Switches">
         <FlowSwitches

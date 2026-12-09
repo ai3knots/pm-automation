@@ -11,6 +11,7 @@ import { ANALYSIS_PROMPT_VERSION, analysisResult } from "../../lib/ai-analysis";
 import type { ProposalPayload } from "../../lib/agent";
 import { sensitiveIn } from "../../lib/screen";
 import { addSystemProposal } from "../agent/proposals";
+import { isHandsOff } from "./autopilot";
 import { type AiProvider, askStructured, type AiConfig } from "./provider";
 import {
   buildAnalysisInput,
@@ -50,7 +51,7 @@ export function suggestionKey(kind: string, title: string) {
 }
 
 export type AnalysisOutcome =
-  | { status: "skipped"; reason: "nothing_to_read" | "unchanged" | "retry_later" }
+  | { status: "skipped"; reason: "nothing_to_read" | "unchanged" | "retry_later" | "hands_off" }
   | { status: "failed"; error: string }
   | { status: "done"; suggestions: number; summary: string; withheld: Withheld };
 
@@ -64,6 +65,7 @@ export async function analyseProject(
   projectId: string,
   { now = new Date(), force = false }: { now?: Date; force?: boolean } = {},
 ): Promise<AnalysisOutcome> {
+  if (await isHandsOff(db, projectId)) return { status: "skipped", reason: "hands_off" };
   const { input, withheld } = await buildAnalysisInput(db, projectId, now);
   if (!hasSomethingToRead(input)) return { status: "skipped", reason: "nothing_to_read" };
 

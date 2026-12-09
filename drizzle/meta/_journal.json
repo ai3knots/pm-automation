@@ -260,6 +260,13 @@
       "when": 1796823183020,
       "tag": "0036_ai_runs",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1796824514709,
+      "tag": "0037_ai_autopilot",
+      "breakpoints": true
     }
   ]
 }

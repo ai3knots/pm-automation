@@ -18,6 +18,7 @@ import {
   type AgentSessionDto,
 } from "../../lib/agent";
 import type { StaffDto } from "../../lib/domain";
+import { getAutopilot } from "../ai/autopilot";
 import { AppError } from "../errors";
 import { businessTimeZone } from "../time-zone";
 import { parseId } from "../validation";
@@ -103,6 +104,7 @@ export async function getInbox(
     flows: await listFlowSwitches(db),
     proposals: await listProposals(db, staff, eq(agentProposals.status, "pending")),
     sessions: await listSessions(db, undefined, now),
+    autopilot: await getAutopilot(db),
     other: other.map(toEvent),
     timeZone: businessTimeZone(),
   };
