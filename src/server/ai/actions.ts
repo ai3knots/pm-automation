@@ -1,10 +1,10 @@
 // What the AI's actions do once the gate has let them through. Each is narrow, goes through the
 // same services a person's action would, and writes down what it did. The AI never calls these:
 // the outreach step does, with the gate's answer in hand.
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
-import { aiActions, type RecordChange, tasks, timelineEntries } from "../../db/schema";
+import { aiActions, type RecordChange, taskMembers, tasks, timelineEntries } from "../../db/schema";
 import { isOnAccountTeam, type StaffDto } from "../../lib/domain";
 import { isAdmin } from "../../lib/roles";
 import type { AutopilotMode } from "../../lib/ai-autopilot";
@@ -13,6 +13,7 @@ import { dateIn } from "../../lib/dates";
 import { addSystemProposal } from "../agent/proposals";
 import { AppError } from "../errors";
 import { type Mailbox, sendEmail } from "../mail";
+import { joinProject } from "../project-access";
 import { getProject } from "../projects";
 import { recordChange } from "../timeline";
 import { addSystemCard, projectPeople } from "../system-cards";
@@ -382,7 +383,8 @@ export async function undoAiAction(db: Db, actor: StaffDto, actionId: string) {
   }
   const undo = action.undo as
     | { type: "cancel_card"; cardId: string }
-    | { type: "restore_card"; cardId: string; before: CardChange; after: CardChange };
+    | { type: "restore_card"; cardId: string; before: CardChange; after: CardChange }
+    | { type: "restore_owner"; cardId: string; before: string; after: string };
   const [card] = await db.select().from(tasks).where(eq(tasks.id, undo.cardId)).for("update");
   if (!card) throw new AppError(409, "The card is gone");
   const now = new Date();
@@ -390,6 +392,10 @@ export async function undoAiAction(db: Db, actor: StaffDto, actionId: string) {
     if (card.stage !== "todo") throw new AppError(409, "Someone has started this card, so it was left alone");
     await db.update(tasks).set({ stage: "cancelled", updatedAt: now }).where(eq(tasks.id, card.id));
     await recordChange(db, actor, card.projectId, `Cancelled "${card.title}", which the AI assistant had added`, undefined, card.id);
+  } else if (undo.type === "restore_owner") {
+    if (card.assigneeId !== undo.after) throw new AppError(409, "This card has a different owner now, so it was left alone");
+    await db.update(tasks).set({ assigneeId: undo.before, updatedAt: now }).where(eq(tasks.id, card.id));
+    await recordChange(db, actor, card.projectId, `Undid the AI assistant’s choice of owner for "${card.title}"`, undefined, card.id);
   } else {
     for (const field of Object.keys(undo.after) as (keyof CardChange)[]) {
       if (card[field] !== (undo.after[field] ?? null)) {
@@ -400,4 +406,70 @@ export async function undoAiAction(db: Db, actor: StaffDto, actionId: string) {
     await recordChange(db, actor, card.projectId, `Undid the AI assistant’s change to "${card.title}"`, undefined, card.id);
   }
   await db.update(aiActions).set({ undoneAt: now, undoneById: actor.id }).where(eq(aiActions.id, action.id));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Assignment.
+
+/** Gives the card to someone, and says so on its timeline for both people to see. */
+export async function assignAiCard(
+  db: Db,
+  input: { card: Card; to: { id: string; name: string }; from: { id: string; name: string } | null; rationale: string; now: Date },
+) {
+  const { card, to, from, now } = input;
+  await db.update(tasks).set({ assigneeId: to.id, updatedAt: now }).where(eq(tasks.id, card.id));
+  // Someone made the owner is no longer listed as a member too.
+  await db.delete(taskMembers).where(and(eq(taskMembers.taskId, card.id), eq(taskMembers.staffId, to.id)));
+  await joinProject(db, card.projectId, [to.id]);
+  await db.insert(timelineEntries).values({
+    projectId: card.projectId,
+    taskId: card.id,
+    occurredAt: now,
+    recordedByType: "ai",
+    kind: "record_change",
+    summary: `Card "${card.title}" given to ${to.name} by the AI assistant${from ? ` (was ${from.name})` : ""}: ${input.rationale}`,
+    changes: [{ entity: "task", entityId: card.id, field: "assigneeId", from: card.assigneeId, to: to.id }],
+  });
+  await logAiAction(db, {
+    projectId: card.projectId,
+    kind: "assignment",
+    mode: "auto",
+    decision: "executed",
+    summary: `Gave "${card.title}" to ${to.name}${from ? ` (was ${from.name})` : ""}`,
+    reason: input.rationale,
+    payload: { type: "assign", cardId: card.id, to: to.id },
+    undo: { type: "restore_owner", cardId: card.id, before: card.assigneeId, after: to.id },
+    now,
+  });
+}
+
+/** Leaves the choice for a person in the Agent inbox. */
+export async function queueAssignment(
+  db: Db,
+  input: { card: Card; to: { id: string; name: string }; rationale: string; evidence: string[]; reasons: string[]; mode: AutopilotMode; now: Date },
+) {
+  const proposalId = await addSystemProposal(
+    db,
+    input.card.projectId,
+    {
+      kind: "card_change",
+      taskId: input.card.id,
+      work: input.card.title,
+      changes: { ownerId: input.to.id, ownerName: input.to.name },
+      reason: input.rationale,
+      evidence: input.evidence,
+    },
+    input.now,
+  );
+  await logAiAction(db, {
+    projectId: input.card.projectId,
+    kind: "assignment",
+    mode: input.mode,
+    decision: "queued",
+    summary: `Suggested ${input.to.name} for "${input.card.title}"`,
+    reason: input.reasons.join("; "),
+    proposalId,
+    now: input.now,
+  });
+  return proposalId;
 }

@@ -21,6 +21,7 @@ import { checkHandoffs } from "../src/server/forms/handoff";
 import { analyseChanged } from "../src/server/ai/analyse";
 import { briefChanged } from "../src/server/ai/analyst";
 import { handleNewMail, handleNewReminders } from "../src/server/ai/outreach";
+import { assignChanged } from "../src/server/ai/assign";
 import { progressChanged } from "../src/server/ai/progress";
 import { aiConfig, geminiProvider } from "../src/server/ai/provider";
 import { checkMail, type Mailbox } from "../src/server/mail";
@@ -114,12 +115,14 @@ function jobs(db: Db): Job[] {
               const mail = await handleNewMail(writing);
               const nudges = await handleNewReminders(writing);
               const moved = await progressChanged(db, ai, config);
+              const placed = await assignChanged(db, ai, config);
               const failed =
                 [...mail, ...nudges].filter(({ result }) => result.status === "failed").length +
-                moved.filter(({ outcome }) => outcome.status === "failed").length;
-              const total = mail.length + nudges.length + moved.length;
+                moved.filter(({ outcome }) => outcome.status === "failed").length +
+                placed.filter(({ outcome }) => outcome.status === "failed").length;
+              const total = mail.length + nudges.length + moved.length + placed.length;
               return total > 0
-                ? `${mail.length} email${mail.length === 1 ? "" : "s"} read, ${nudges.length} reminder${nudges.length === 1 ? "" : "s"} written, ${moved.length} book${moved.length === 1 ? "" : "s"} moved along${failed ? `, ${failed} failed` : ""}`
+                ? `${mail.length} email${mail.length === 1 ? "" : "s"} read, ${nudges.length} reminder${nudges.length === 1 ? "" : "s"} written, ${moved.length} book${moved.length === 1 ? "" : "s"} moved along, ${placed.length} placed${failed ? `, ${failed} failed` : ""}`
                 : null;
             },
           },

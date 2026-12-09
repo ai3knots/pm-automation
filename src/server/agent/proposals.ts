@@ -186,22 +186,26 @@ Why: ${payload.reason}`,
       };
     case "card_change": {
       const [card] = await db
-        .select({ startDate: tasks.startDate, dueDate: tasks.dueDate, stage: tasks.stage })
+        .select({ startDate: tasks.startDate, dueDate: tasks.dueDate, stage: tasks.stage, owner: staffUsers.name })
         .from(tasks)
+        .innerJoin(staffUsers, eq(tasks.assigneeId, staffUsers.id))
         .where(eq(tasks.id, payload.taskId));
       const c = payload.changes;
       const lines = [
         c.startDate !== undefined && `Start date: ${c.startDate ?? "none"}`,
         c.dueDate !== undefined && `End date: ${c.dueDate ?? "none"}`,
         c.stage && `Stage: ${TASK_STAGE_LABELS[c.stage]}`,
+        c.ownerId && `Owner: ${c.ownerName ?? "someone else"}`,
       ].filter(Boolean);
       const now = card
-        ? [`Start date: ${card.startDate ?? "none"}`, `End date: ${card.dueDate ?? "none"}`, `Stage: ${TASK_STAGE_LABELS[card.stage]}`]
+        ? [`Start date: ${card.startDate ?? "none"}`, `End date: ${card.dueDate ?? "none"}`, `Stage: ${TASK_STAGE_LABELS[card.stage]}`, `Owner: ${card.owner}`]
         : [];
       return {
         current: now.join("\n") || null,
         proposed: `${lines.join("\n")}\n\nWhy: ${payload.reason}`,
-        caution: `Noticed from: ${payload.evidence.join("; ") || "the project record"}. If this is a date the client was told, tell them before you approve.`,
+        caution: c.ownerId
+          ? `Noticed from: ${payload.evidence.join("; ") || "the project record"}. Approving gives the card to this person.`
+          : `Noticed from: ${payload.evidence.join("; ") || "the project record"}. If this is a date the client was told, tell them before you approve.`,
       };
     }
     case "email_draft":
@@ -341,7 +345,12 @@ async function apply(db: Db, actor: StaffDto, projectId: string, payload: Propos
       return;
     }
     case "card_change":
-      await updateTask(db, actor, payload.taskId, payload.changes);
+      // The owner's name is there to be read, not to be saved.
+      {
+        const changes = { ...payload.changes };
+        delete changes.ownerName;
+        await updateTask(db, actor, payload.taskId, changes);
+      }
       return;
     case "scope_flag":
     case "task_suggestion": {

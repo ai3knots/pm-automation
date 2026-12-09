@@ -334,7 +334,14 @@ export type ProposalPayload =
       kind: "card_change";
       taskId: string;
       work: string;
-      changes: { startDate?: string | null; dueDate?: string | null; stage?: "todo" | "in_progress" };
+      changes: {
+        startDate?: string | null;
+        dueDate?: string | null;
+        stage?: "todo" | "in_progress";
+        /** A new owner, chosen from the right department. `ownerName` is only for reading. */
+        ownerId?: string;
+        ownerName?: string;
+      };
       reason: string;
       evidence: string[];
     };

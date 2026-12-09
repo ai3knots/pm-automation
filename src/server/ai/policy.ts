@@ -7,7 +7,8 @@
 import { and, eq, gte, inArray, sql } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
-import { aiActions, clients, concerns, emails, projects, tasks } from "../../db/schema";
+import { aiActions, clients, concerns, emails, projects, staffUsers, tasks } from "../../db/schema";
+import { type Candidate, ROUTINE_WORK } from "../../lib/ai-assignment";
 import { MAX_AI_CARDS_PER_DAY, MAX_DAYS_AHEAD } from "../../lib/ai-progress";
 import { AUTOPILOT_LIMITS, type AutopilotKind, type AutopilotMode } from "../../lib/ai-autopilot";
 import {
@@ -27,6 +28,7 @@ import { getDoNotCall } from "../do-not-call";
 import { mayAutoEmail } from "../mail";
 import { businessTimeZone } from "../time-zone";
 import { autonomyFor } from "./autopilot";
+import { candidatesFor, staffLoads } from "./staffing";
 
 type Env = Record<string, string | undefined>;
 
@@ -354,4 +356,91 @@ export async function gateCard(db: Db, request: CardRequest): Promise<CardVerdic
   }
   if (recent.n > 0) waits.push("The AI already changed this card today");
   return { verdict: waits.length === 0 ? "execute" : "queue", reasons: waits, to: null, mode: autonomy.mode === "auto" ? "auto" : autonomy.mode, card, related: null };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Assignment. The AI chooses among people the code has already allowed. A card that has not
+// started and is routine work may be handed over by itself; anything else waits for a person.
+
+export type AssignmentRequest = {
+  projectId: string;
+  cardId: string;
+  staffId: string;
+  now: Date;
+  env?: Env;
+};
+
+export type AssignmentVerdict = Verdict & {
+  card: typeof tasks.$inferSelect | null;
+  person: Candidate | null;
+  from: { id: string; name: string } | null;
+};
+
+export async function gateAssignment(db: Db, request: AssignmentRequest): Promise<AssignmentVerdict> {
+  const { env = process.env, now, projectId } = request;
+  const refuse = (reasons: string[], card: typeof tasks.$inferSelect | null = null): AssignmentVerdict => ({
+    verdict: "drop",
+    reasons,
+    to: null,
+    mode: "off",
+    card,
+    person: null,
+    from: null,
+  });
+
+  const [project] = await db.select({ state: projects.state }).from(projects).where(eq(projects.id, projectId));
+  if (!project) return refuse(["The book was not found"]);
+  if (project.state !== "active") return refuse(["The book is not active"]);
+  const autonomy = await autonomyFor(db, "assignment", projectId, env);
+  if (autonomy.mode === "off") return refuse([autonomy.why ?? "This kind of action is switched off"]);
+
+  const [card] = await db
+    .select()
+    .from(tasks)
+    .where(and(eq(tasks.id, request.cardId), eq(tasks.projectId, projectId)));
+  if (!card) return refuse(["The card was not found on this book"]);
+  if (!card.clientType) return refuse(["The AI only chooses people for client work"]);
+  if (!(["todo", "in_progress", "waiting", "review", "on_hold"] as readonly string[]).includes(card.stage)) {
+    return refuse(["The card is finished or cancelled"], card);
+  }
+
+  // The list is made again here, from the records, so what the AI named is checked against it.
+  const today = dateIn(businessTimeZone(), now);
+  const loads = await staffLoads(db, today);
+  const candidates = await candidatesFor(db, card, loads);
+  const person = candidates.find((c) => c.id === request.staffId) ?? null;
+  if (!person) return refuse(["That person cannot take this work: wrong department, no room, or not active"], card);
+  const [owner] = await db
+    .select({ id: staffUsers.id, name: staffUsers.name })
+    .from(staffUsers)
+    .where(eq(staffUsers.id, card.assigneeId));
+
+  const waits: string[] = [];
+  if (autonomy.mode !== "auto") waits.push(autonomy.why ?? "This kind of action waits for a person");
+  if (card.stage !== "todo") waits.push("The work has started");
+  if (!(ROUTINE_WORK as readonly string[]).includes(card.clientType)) {
+    waits.push("This is not routine work, so a person chooses");
+  }
+  const [recent] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(aiActions)
+    .where(
+      and(
+        eq(aiActions.projectId, projectId),
+        eq(aiActions.kind, "assignment"),
+        eq(aiActions.decision, "executed"),
+        gte(aiActions.createdAt, new Date(now.getTime() - 7 * 86_400_000)),
+        sql`${aiActions.payload}->>'cardId' = ${card.id}`,
+      ),
+    );
+  if (recent.n > 0) waits.push("The AI already gave this card to someone this week");
+  return {
+    verdict: waits.length === 0 ? "execute" : "queue",
+    reasons: waits,
+    to: null,
+    mode: autonomy.mode === "auto" ? "auto" : autonomy.mode,
+    card,
+    person,
+    from: owner ?? null,
+  };
 }
