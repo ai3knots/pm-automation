@@ -991,6 +991,8 @@ export const agentProposals = pgTable(
     sessionId: uuid("session_id").references(() => agentSessions.id, { onDelete: "restrict" }),
     projectId: projectRef(),
     payload: jsonb("payload").$type<ProposalPayload>().notNull(),
+    // What the AI made of this suggestion when it read the call. A note for the person deciding.
+    aiNote: text("ai_note"),
     status: proposalStatus("status").notNull().default("pending"),
     decidedById: uuid("decided_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
     decidedAt: timestamp("decided_at", { withTimezone: true }),
@@ -1270,5 +1272,63 @@ export const timelineEntries = pgTable(
       sql`(${t.recordedByType}::text = 'agent') = (${t.agentSessionId} is not null)`,
     ),
     check("timeline_entries_summary_present", sql`length(trim(${t.summary})) > 0`),
+  ],
+);
+
+// A plain explanation of one brief question, which June may give when a client asks what it
+// means. A draft (written by the AI) is never heard on a call: only an admin's approval makes it
+// something June can use. One for each question, for every book.
+export const briefQuestionHelp = pgTable(
+  "brief_question_help",
+  {
+    id: id(),
+    briefType: briefType("brief_type").notNull(),
+    field: text("field").notNull(),
+    text: text("text").notNull(),
+    status: text("status").$type<"draft" | "approved">().notNull().default("draft"),
+    draftedByAi: boolean("drafted_by_ai").notNull().default(false),
+    approvedById: uuid("approved_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("brief_question_help_unique").on(t.briefType, t.field),
+    check("brief_question_help_status", sql`${t.status} in ('draft', 'approved')`),
+    check(
+      "brief_question_help_approval_complete",
+      sql`(${t.status} = 'approved') = (${t.approvedById} is not null and ${t.approvedAt} is not null)`,
+    ),
+  ],
+);
+
+// What June remembers about a client between calls. Every note was approved by a person, is
+// kept for a year, and can be removed at any time. Never a password, date of birth, address,
+// money, health or complaint (see src/lib/ai-memory.ts).
+export const clientMemories = pgTable(
+  "client_memories",
+  {
+    id: id(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "restrict" }),
+    // The book and call it was noticed on.
+    sourceProjectId: uuid("source_project_id").references(() => projects.id, { onDelete: "restrict" }),
+    sourceSessionId: uuid("source_session_id").references(() => agentSessions.id, { onDelete: "restrict" }),
+    note: text("note").notNull(),
+    approvedById: uuid("approved_by_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "restrict" }),
+    approvedAt: timestamp("approved_at", { withTimezone: true }).notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    removedAt: timestamp("removed_at", { withTimezone: true }),
+    removedById: uuid("removed_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    ...timestamps,
+  },
+  (t) => [
+    index("client_memories_client_idx").on(t.clientId, t.expiresAt),
+    check(
+      "client_memories_removal_complete",
+      sql`(${t.removedAt} is null) = (${t.removedById} is null)`,
+    ),
   ],
 );

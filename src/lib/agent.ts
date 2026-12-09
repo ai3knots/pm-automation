@@ -24,6 +24,7 @@ export const PROPOSAL_KINDS = [
   "scope_flag",
   "task_suggestion",
   "card_change",
+  "memory_note",
 ] as const;
 export const PROPOSAL_STATUSES = ["pending", "approved", "rejected"] as const;
 /** Where a suggestion came from: a call, or the CRM itself. */
@@ -240,6 +241,8 @@ export type AgentContext = {
   promises: string[];
   /** Two times to offer when this one is bad. A person confirms. */
   callbackSlots: string[];
+  /** Things a person approved June remembering about this client from earlier calls. */
+  memory: string[];
   rules: {
     /** Agents never offer or price services. */
     mayOfferServices: false;
@@ -252,7 +255,12 @@ export type AgentContext = {
 export type Withheld = { where: string; reasons: ScreenReason[] };
 
 /** For signed-in staff: what the agent would get, and what was held back. */
-export type AgentPreview = { context: AgentContext; withheld: Withheld[]; welcome: Readiness };
+export type AgentPreview = {
+  context: AgentContext;
+  withheld: Withheld[];
+  welcome: Readiness;
+  briefs: Readiness;
+};
 
 export type TranscriptLine = { speaker: "agent" | "caller"; text: string };
 
@@ -285,6 +293,8 @@ export type MissingQuestion = {
   answer: "text" | "number" | "yes or no" | "one of the options" | "any of the options" | "list";
   options?: string[];
   required: boolean;
+  /** What the question means, in words a person approved. Absent: there is none to give. */
+  explanation?: string;
 };
 
 export type AnswerValue = string | number | boolean | string[];
@@ -344,7 +354,10 @@ export type ProposalPayload =
       };
       reason: string;
       evidence: string[];
-    };
+    }
+  // Something worth remembering about the client between calls. Once approved, June is given
+  // the note on later calls. `evidence` says where in the call it came from.
+  | { kind: "memory_note"; note: string; evidence: string };
 
 /** A change an agent suggested, as a staff member reads it before deciding. */
 export type ProposalDto = {

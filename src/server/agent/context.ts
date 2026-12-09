@@ -43,6 +43,7 @@ import { listPlans } from "../plans";
 import { getProject } from "../projects";
 import { listClientSafeEntries } from "../status";
 import { businessTimeZone } from "../time-zone";
+import { memoriesForJune } from "./memory";
 import { callReadiness } from "./readiness";
 
 export type AgentOptions = {
@@ -78,7 +79,7 @@ export async function buildAgentContext(
   db: Db,
   projectId: string,
   { now = new Date(), approvedWording }: AgentOptions = {},
-): Promise<Omit<AgentPreview, "welcome">> {
+): Promise<Pick<AgentPreview, "context" | "withheld">> {
   const project = await getProject(db, projectId);
   const timeZone = businessTimeZone();
   const today = dateIn(timeZone, now);
@@ -242,6 +243,7 @@ export async function buildAgentContext(
       recentUpdates,
       promises,
       callbackSlots: callbackSlots(today),
+      memory: await memoriesForJune(db, project.clientId, now),
       rules: {
         mayOfferServices: false,
         needsPerson: blocks.length > 0 || health?.rating === "red",
@@ -254,5 +256,9 @@ export async function buildAgentContext(
 /** What staff are shown: the same view, and whether a welcome call could start. */
 export async function previewAgentContext(db: Db, projectId: string): Promise<AgentPreview> {
   const built = await buildAgentContext(db, projectId);
-  return { ...built, welcome: await callReadiness(db, projectId, "welcome_call") };
+  return {
+    ...built,
+    welcome: await callReadiness(db, projectId, "welcome_call"),
+    briefs: await callReadiness(db, projectId, "brief_gathering"),
+  };
 }

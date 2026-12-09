@@ -118,7 +118,7 @@ export const VOICE_TOOLS: Record<AgentToolName, VoiceTool> = {
   get_missing_questions: {
     name: "mph_get_missing_questions",
     description:
-      "Get the book brief questions not yet answered. Each has a briefType and field to send back with the answer.",
+      "Get the book brief questions not yet answered. Each has a briefType and field to send back with the answer, and sometimes an explanation of what it means that you may say.",
     params: {},
   },
   propose_answer: {

@@ -1,12 +1,14 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { FormDialog } from "@/components/form-dialog";
 import { FormError } from "@/components/form-fields";
 import { Section } from "@/components/layout/section";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { AgentPreview } from "@/lib/agent";
+import type { ClientMemoryDto } from "@/lib/ai-memory";
 import { api } from "@/lib/api";
 import { formatDate, formatDateTime } from "@/lib/dates";
 import { SCREEN_REASON_LABELS } from "@/lib/screen";
@@ -17,6 +19,44 @@ function Part({ title, children }: { title: string; children: React.ReactNode })
       <h3 className="font-semibold">{title}</h3>
       {children}
     </div>
+  );
+}
+
+/** What June remembers about this client between calls. Every note was approved by a person. */
+function Memories({ projectId }: { projectId: string }) {
+  const queryClient = useQueryClient();
+  const notes = useQuery({
+    queryKey: ["projects", projectId, "memories"],
+    queryFn: () => api<ClientMemoryDto[]>(`/projects/${projectId}/memories`),
+    gcTime: 0,
+  });
+  const remove = useMutation({
+    mutationFn: (id: string) => api(`/memories/${id}`, { method: "DELETE" }),
+    meta: { success: "Removed. June no longer uses it." },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["projects", projectId, "memories"] }),
+  });
+  if (notes.error) return <FormError error={notes.error} />;
+  if (!notes.data) return <Skeleton className="h-8" />;
+  return (
+    <Part title="What June remembers about the client">
+      {notes.data.length === 0 && <Nothing>Nothing yet. Notes appear here once a person approves them in the Agent inbox.</Nothing>}
+      <ul className="flex flex-col gap-2">
+        {notes.data.map((m) => (
+          <li key={m.id} className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              {m.note}{" "}
+              <span className="text-muted-foreground">
+                Approved by {m.approvedBy}{m.bookTitle ? `, from a call about ${m.bookTitle}` : ""}. Kept until {formatDate(m.expiresAt.slice(0, 10))}.
+              </span>
+            </span>
+            <Button type="button" variant="outline" size="sm" disabled={remove.isPending} onClick={() => remove.mutate(m.id)}>
+              Remove
+            </Button>
+          </li>
+        ))}
+      </ul>
+      <FormError error={remove.error} />
+    </Part>
   );
 }
 
@@ -33,7 +73,7 @@ function Preview({ projectId }: { projectId: string }) {
   });
   if (preview.error) return <FormError error={preview.error} />;
   if (!preview.data) return <Skeleton className="h-64" />;
-  const { context, withheld, welcome } = preview.data;
+  const { context, withheld, welcome, briefs } = preview.data;
   const { team, book, etas } = context;
 
   return (
@@ -53,6 +93,17 @@ function Preview({ projectId }: { projectId: string }) {
           ))}
         </ul>
       </Part>
+      <Part title={briefs.ready ? "Ready for a brief-gathering call" : "Not ready for a brief-gathering call"}>
+        <ul className="flex flex-col gap-0.5">
+          {briefs.checks.map((check) => (
+            <li key={check.label}>
+              {check.ok ? "Done" : "To do"}: {check.label}
+              {check.detail && `. ${check.detail}`}
+            </li>
+          ))}
+        </ul>
+      </Part>
+      <Memories projectId={projectId} />
       {withheld.length > 0 && (
         <Part title="Held back: reword these if the client should hear them">
           <ul className="list-disc pl-5">

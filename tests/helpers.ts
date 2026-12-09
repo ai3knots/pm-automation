@@ -14,6 +14,7 @@ import { handoffs } from "../src/db/schema";
 import { COVER_CHECKS, type StaffDto, type StaffRole } from "../src/lib/domain";
 import { needsDepartment } from "../src/lib/roles";
 import { getClientWork } from "../src/server/client-tasks";
+import { saveBrief } from "../src/server/briefs";
 import { createLead } from "../src/server/leads";
 import { createProject, updateProject } from "../src/server/projects";
 import { reviewClientWork } from "../src/server/reviews";
@@ -99,6 +100,14 @@ export async function addManagedProject(db: Db, bookTitle = "Test Book") {
   const added = await addProject(db, bookTitle);
   const project = await updateProject(db, added.pm, added.project.id, { pmId: added.pm.id });
   return { ...added, project };
+}
+
+/** What a brief-gathering call waits for: a confirmed handoff and a form the client has been sent. */
+export async function readyForBriefs(db: Db, pm: StaffDto, projectId: string) {
+  await db
+    .insert(handoffs)
+    .values({ projectId, status: "confirmed", confirmedById: pm.id, confirmedAt: new Date() });
+  await saveBrief(db, pm, projectId, "cover_design", { status: "sent" });
 }
 
 /** The homework a welcome call waits for: a confirmed handoff and the first dates. */

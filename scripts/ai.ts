@@ -4,6 +4,7 @@
 //   npm run ai -- analyse --book "Title"              read one book now (uses the AI, costs a little)
 //   npm run ai -- analyse --book "Title" --force      read it again even if nothing changed
 //   npm run ai -- cost [--days 7]                     tokens (and dollars, if AI_PRICES is set) used
+//   npm run ai -- explain                             draft plain explanations of brief questions (an admin approves them)
 //   npm run ai -- eval                                hostile made-up cases against the real model (costs a little)
 //
 // Needs GEMINI_API_KEY. The worker does the same by itself when AI_ENABLED=true.
@@ -12,6 +13,7 @@ import { existsSync } from "node:fs";
 import { parseArgs } from "node:util";
 
 import { createDb, createPool } from "../src/db/client";
+import { draftHelp } from "../src/server/agent/help";
 import { analyseProject } from "../src/server/ai/analyse";
 import { buildAnalysisInput } from "../src/server/ai/analysis-input";
 import { aiConfig, geminiProvider } from "../src/server/ai/provider";
@@ -42,6 +44,13 @@ async function main() {
   const pool = createPool();
   const db = createDb(pool);
   try {
+    if (positionals[0] === "explain") {
+      const config = aiConfig();
+      console.log(`Drafting explanations with ${config.analysisModel}...`);
+      const { made, skipped } = await draftHelp(db, geminiProvider(), config);
+      console.log(`${made} draft${made === 1 ? "" : "s"} written${skipped ? `, ${skipped} left out for their wording` : ""}. An admin approves them in the Agent inbox; none is used on a call before that.`);
+      return;
+    }
     if (positionals[0] === "cost") {
       const days = Number(values.days ?? 7);
       if (!Number.isFinite(days) || days <= 0) throw new Error("--days must be a number above 0");
@@ -70,7 +79,7 @@ async function main() {
         console.log(`Skipped: ${outcome.reason.replaceAll("_", " ")}. Use --force to read it again.`);
       }
     } else {
-      throw new Error('Commands: show, analyse, cost, eval. Example: npm run ai -- show --book "Title"');
+      throw new Error('Commands: show, analyse, explain, cost, eval. Example: npm run ai -- show --book "Title"');
     }
   } finally {
     await pool.end();

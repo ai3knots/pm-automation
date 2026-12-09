@@ -6,6 +6,7 @@ import { agentProposals, briefs } from "../../db/schema";
 import type { AnswerValue, MissingQuestion } from "../../lib/agent";
 import { BRIEF_FIELDS, type BriefField, isAnswered } from "../../lib/brief-fields";
 import { BRIEF_TYPE_LABELS } from "../../lib/intake";
+import { approvedHelp } from "./help";
 
 /** Enough for one stretch of conversation. The agent asks again for more. */
 export const QUESTIONS_AT_ONCE = 12;
@@ -37,6 +38,7 @@ export async function missingQuestions(db: Db, projectId: string) {
       payload.kind === "brief_answer" ? `${payload.briefType}.${payload.field}` : [],
     ),
   );
+  const help = await approvedHelp(db);
   const all: MissingQuestion[] = open.flatMap(({ type, answers }) =>
     BRIEF_FIELDS[type]
       .filter(
@@ -50,6 +52,8 @@ export async function missingQuestions(db: Db, projectId: string) {
         answer: ANSWER_KINDS[f.kind],
         ...(f.options ? { options: f.options.map((o) => o.label) } : {}),
         required: f.required ?? false,
+        // Only words a person approved. Without them June passes the question on.
+        ...(help.has(`${type}.${f.key}`) ? { explanation: help.get(`${type}.${f.key}`) } : {}),
       })),
   );
   const ordered = [...all.filter((q) => q.required), ...all.filter((q) => !q.required)];

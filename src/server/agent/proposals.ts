@@ -21,10 +21,12 @@ import {
 } from "../../lib/agent";
 import { BRIEF_FIELDS } from "../../lib/brief-fields";
 import { isOnAccountTeam, type StaffDto } from "../../lib/domain";
+import { MEMORY_LIMITS } from "../../lib/ai-memory";
 import { HEALTH_LABELS } from "../../lib/health";
 import { isAdmin, managesAccounts } from "../../lib/roles";
 import { SCREEN_REASON_LABELS, screenText } from "../../lib/screen";
 import { saveBrief } from "../briefs";
+import { addMemory } from "./memory";
 import { getClient, updateLead } from "../leads";
 import { sendEmail } from "../mail";
 import { gmailMailbox } from "../mail/gmail";
@@ -117,7 +119,7 @@ const canDecide = (actor: StaffDto, onTeam: boolean) =>
   isAdmin(actor.role) || (managesAccounts(actor.role) && onTeam);
 
 /** An answer as the brief screens would show it. */
-function shownAnswer(payload: Extract<ProposalPayload, { kind: "brief_answer" }>, value: unknown) {
+export function shownAnswer(payload: Extract<ProposalPayload, { kind: "brief_answer" }>, value: unknown) {
   if (value === undefined || value === null) return null;
   const options = BRIEF_FIELDS[payload.briefType].find((f) => f.key === payload.field)?.options;
   const one = (item: AnswerValue) => {
@@ -128,7 +130,7 @@ function shownAnswer(payload: Extract<ProposalPayload, { kind: "brief_answer" }>
 }
 
 /** What is recorded now, what was suggested, and anything to watch for. */
-async function compare(db: Db, projectId: string, clientId: string, payload: ProposalPayload) {
+async function compare(db: Db, projectId: string, clientId: string, payload: ProposalPayload, aiNote: string | null = null) {
   switch (payload.kind) {
     case "brief_answer": {
       const [brief] = await db
@@ -138,7 +140,7 @@ async function compare(db: Db, projectId: string, clientId: string, payload: Pro
       return {
         current: shownAnswer(payload, brief?.answers?.[payload.field]),
         proposed: shownAnswer(payload, payload.value) ?? "",
-        caution: null,
+        caution: aiNote ? `Checked against the call by the AI assistant: ${aiNote}` : null,
       };
     }
     case "client_correction":
@@ -217,6 +219,12 @@ Subject: ${payload.subject}
 ${payload.text}`,
         caution: `${payload.ai ? "Written by the AI assistant. " : ""}Approving sends this email now, from the company mailbox. ${payload.reason}`,
       };
+    case "memory_note":
+      return {
+        current: null,
+        proposed: payload.note,
+        caution: `Noticed on the call: ${payload.evidence}. If you approve, June is told this on later calls with this client, for ${MEMORY_LIMITS.monthsKept} months.`,
+      };
     case "revision_feedback": {
       const [work] = await db
         .select({ stage: tasks.stage })
@@ -271,7 +279,7 @@ export async function listProposals(
       flow,
       kind: proposal.payload.kind,
       title: proposalTitle(proposal.payload),
-      ...(await compare(db, project.id, project.clientId, proposal.payload)),
+      ...(await compare(db, project.id, project.clientId, proposal.payload, proposal.aiNote)),
       status: proposal.status,
       createdAt: proposal.createdAt.toISOString(),
       decidedBy,
@@ -299,7 +307,7 @@ export async function listProposalAlerts(db: Db, staff: StaffDto): Promise<Propo
 }
 
 /** Carries out an approved suggestion, as the person who approved it. */
-async function apply(db: Db, actor: StaffDto, projectId: string, payload: ProposalPayload) {
+async function apply(db: Db, actor: StaffDto, projectId: string, payload: ProposalPayload, sessionId?: string | null) {
   switch (payload.kind) {
     case "brief_answer": {
       const [brief] = await db
@@ -373,6 +381,11 @@ Noticed from: ${payload.evidence.join("; ")}`.slice(0, 4000),
       });
       return;
     }
+    case "memory_note": {
+      const { clientId } = await getProject(db, projectId);
+      await addMemory(db, actor, { clientId, projectId, sessionId: sessionId ?? null, note: payload.note });
+      return;
+    }
     case "revision_feedback": {
       // A card for the team. Whether it is a revision round is decided when
       // someone records the client's answer on the client work.
@@ -408,7 +421,7 @@ export async function decideProposal(db: Db, actor: StaffDto, proposalId: string
       throw new AppError(403, "Only the project’s PM or AM, or an admin, can decide this");
     }
     const approved = decision === "approve";
-    if (approved) await apply(tx, actor, project.id, proposal.payload);
+    if (approved) await apply(tx, actor, project.id, proposal.payload, proposal.sessionId);
     await tx
       .update(agentProposals)
       .set({

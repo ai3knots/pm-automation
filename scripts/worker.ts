@@ -20,6 +20,7 @@ import { googleForms } from "../src/server/forms/google";
 import { checkHandoffs } from "../src/server/forms/handoff";
 import { analyseChanged } from "../src/server/ai/analyse";
 import { briefChanged } from "../src/server/ai/analyst";
+import { afterCalls } from "../src/server/ai/after-call";
 import { planCalls } from "../src/server/ai/calls";
 import { handleNewMail, handleNewReminders } from "../src/server/ai/outreach";
 import { collectCalls, placeDueCalls } from "../src/server/agent/dial";
@@ -126,6 +127,22 @@ function jobs(db: Db): Job[] {
               const total = mail.length + nudges.length + moved.length + placed.length;
               return total > 0
                 ? `${mail.length} email${mail.length === 1 ? "" : "s"} read, ${nudges.length} reminder${nudges.length === 1 ? "" : "s"} written, ${moved.length} book${moved.length === 1 ? "" : "s"} moved along, ${placed.length} placed${failed ? `, ${failed} failed` : ""}`
+                : null;
+            },
+          },
+        ]
+      : []),
+    // After the calls are collected, so a call that just ended is read in the same round.
+    ...(ai
+      ? [
+          {
+            name: "after-call",
+            run: async () => {
+              const read = await afterCalls(db, ai, config);
+              const notes = read.reduce((n, r) => n + (r.outcome.status === "done" ? r.outcome.notes : 0), 0);
+              const failed = read.filter((r) => r.outcome.status === "failed").length;
+              return read.length > 0
+                ? `read ${read.length} call${read.length === 1 ? "" : "s"}, ${notes} note${notes === 1 ? "" : "s"} to approve${failed ? `, ${failed} failed` : ""}`
                 : null;
             },
           },

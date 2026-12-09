@@ -1,14 +1,16 @@
 // Whether a call may start. The voice agent does not ring somebody who asked it
 // not to or whose account needs a person, and it does not welcome a client until
 // the team has done its homework.
-import { and, eq } from "drizzle-orm";
+import { and, count, eq, notInArray, sql } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
-import { briefs, clients, handoffs, projects } from "../../db/schema";
+import { agentProposals, briefs, clients, handoffs, projects } from "../../db/schema";
+import { MEMORY_LIMITS } from "../../lib/ai-memory";
 import type { AgentFlow } from "../../lib/agent";
 import type { Readiness, ReadinessCheck } from "../../lib/call-review";
 import { listClientWork } from "../client-tasks";
 import { pitchBlocks } from "../health";
+import { missingQuestions } from "./questions";
 
 const ETA_TYPES = [
   { type: "editorial_review", label: "editorial review" },
@@ -80,6 +82,49 @@ async function welcomeChecks(db: Db, projectId: string): Promise<ReadinessCheck[
   ];
 }
 
+/** Whether there is something to ask, a form the client has been sent, and no pile of answers waiting to be filed. */
+async function briefChecks(db: Db, projectId: string): Promise<ReadinessCheck[]> {
+  const [handoff] = await db.select().from(handoffs).where(eq(handoffs.projectId, projectId));
+  const confirmed = handoff?.status === "confirmed";
+  const open = await db
+    .select({ status: briefs.status })
+    .from(briefs)
+    .where(and(eq(briefs.projectId, projectId), notInArray(briefs.status, ["accepted", "not_needed"])));
+  const sent = open.some((b) => b.status !== "not_sent");
+  const { remaining } = await missingQuestions(db, projectId);
+  const [{ waiting }] = await db
+    .select({ waiting: count() })
+    .from(agentProposals)
+    .where(
+      and(
+        eq(agentProposals.projectId, projectId),
+        eq(agentProposals.status, "pending"),
+        sql`${agentProposals.payload}->>'kind' = 'brief_answer'`,
+      ),
+    );
+  const piled = waiting > MEMORY_LIMITS.unfiledAnswers;
+  return [
+    { label: "Handoff confirmed", ok: confirmed, detail: confirmed ? null : "Confirm the handoff first" },
+    {
+      label: "A brief form has been sent",
+      ok: sent,
+      detail: sent ? null : "No brief form has been sent to the client yet",
+    },
+    {
+      label: "Something is left to ask",
+      ok: remaining > 0,
+      detail: remaining > 0 ? null : "Every question that can be asked on a call has an answer or is waiting for approval",
+    },
+    {
+      label: "Earlier answers are filed",
+      ok: !piled,
+      detail: piled
+        ? `${waiting} answers from earlier calls are waiting in the Agent inbox. Decide them first, so the client is not asked again`
+        : null,
+    },
+  ];
+}
+
 export async function callReadiness(db: Db, projectId: string, flow: AgentFlow): Promise<Readiness> {
   const [{ clientId }] = await db
     .select({ clientId: projects.clientId })
@@ -88,6 +133,7 @@ export async function callReadiness(db: Db, projectId: string, flow: AgentFlow):
   const checks = [
     ...(await everyCall(db, clientId)),
     ...(flow === "welcome_call" ? await welcomeChecks(db, projectId) : []),
+    ...(flow === "brief_gathering" ? await briefChecks(db, projectId) : []),
   ];
   return { ready: checks.every((c) => c.ok), checks };
 }

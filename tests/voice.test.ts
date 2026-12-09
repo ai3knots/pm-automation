@@ -19,7 +19,7 @@ import { COMPANY, PLACEHOLDERS, TOKEN_VARIABLE, VOICE_AGENTS } from "../voice/ag
 import { agentConfig, localAgent, readOpening, readPrompt } from "../voice/config";
 import { createGate } from "../voice/gate";
 import { toolConfig, VOICE_TOOLS } from "../voice/tools";
-import { addManagedProject, addStaff, readyForWelcome, setupTestDb } from "./helpers";
+import { addManagedProject, readyForBriefs, addStaff, readyForWelcome, setupTestDb } from "./helpers";
 
 const rolledBack = setupTestDb();
 const env = { AGENTS_ENABLED: "true", AGENT_PLATFORM_SECRET: "s".repeat(40) };
@@ -188,8 +188,8 @@ describe("what the agents send", () => {
     rolledBack(async (db) => {
       const { pm, project } = await addManagedProject(db);
       const admin = await addStaff(db, "admin");
-      await saveBrief(db, pm, project.id, "cover_design", {});
       await saveBrief(db, pm, project.id, "editing_proofreading", {});
+      await readyForBriefs(db, pm, project.id);
       await setFlowSwitch(db, admin, "brief_gathering", { enabled: true });
       const { token } = await startSimulatedSession(
         db,
@@ -250,7 +250,7 @@ describe("the missing questions", () => {
     rolledBack(async (db) => {
       const { pm, project } = await addManagedProject(db);
       const admin = await addStaff(db, "admin");
-      await saveBrief(db, pm, project.id, "cover_design", {});
+      await readyForBriefs(db, pm, project.id);
       await setFlowSwitch(db, admin, "brief_gathering", { enabled: true });
       const { token } = await startSimulatedSession(
         db,
