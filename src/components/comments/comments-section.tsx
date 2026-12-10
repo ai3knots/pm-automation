@@ -11,7 +11,6 @@ import { FileButton, uploadFiles } from "@/components/attachments/upload";
 import { ConfirmButton } from "@/components/form-dialog";
 import { FormError, SubmitButton } from "@/components/form-fields";
 import { Section } from "@/components/layout/section";
-import { SensitiveWarning } from "@/components/sensitive-warning";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
@@ -59,7 +58,6 @@ function Composer({ card, onClose }: { card: CardPageDto; onClose: () => void })
         save.mutate();
       }}
     >
-      <SensitiveWarning />
       <p className="text-sm text-muted-foreground">
         Staff only. Everyone who can see this card can read it. Never part of what a client hears.
       </p>

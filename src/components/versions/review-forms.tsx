@@ -4,7 +4,6 @@ import { useId, useState } from "react";
 
 import { useMarkDirty } from "@/components/form-dialog";
 import { FormError, SubmitButton, TextAreaField, TextField, ToggleField } from "@/components/form-fields";
-import { SensitiveWarning } from "@/components/sensitive-warning";
 import { Checkbox } from "@/components/ui/checkbox";
 import { FieldGroup, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Label } from "@/components/ui/label";
@@ -115,7 +114,6 @@ export function ReviewForm({
       }}
     >
       <FieldGroup>
-        <SensitiveWarning />
         <UnderReview version={version} />
         {!only && (
           <ToggleField
@@ -194,7 +192,6 @@ export function WithdrawApprovalForm({ work, onDone }: FormProps) {
       }}
     >
       <FieldGroup>
-        <SensitiveWarning />
         <p className="text-sm text-muted-foreground">
           It goes back to the team, and the fix goes into a new version. Decisions are kept for good.
         </p>
@@ -224,7 +221,6 @@ export function SendForm({ work, onDone }: FormProps) {
       }}
     >
       <FieldGroup>
-        <SensitiveWarning />
         <p className="text-sm text-muted-foreground">
           Record this once you have sent it. The CRM does not send anything itself.
         </p>

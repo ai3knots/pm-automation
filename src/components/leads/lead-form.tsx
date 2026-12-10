@@ -12,7 +12,6 @@ import {
   TextAreaField,
   TextField,
 } from "@/components/form-fields";
-import { SensitiveWarning } from "@/components/sensitive-warning";
 import { FieldGroup } from "@/components/ui/field";
 import { api } from "@/lib/api";
 import type { LeadDto } from "@/lib/domain";
@@ -92,7 +91,6 @@ export function LeadForm({
       }}
     >
       <FieldGroup className="gap-4">
-        <SensitiveWarning />
         <TextField label="Name" required {...field("name")} />
         <TextField label="Email" type="email" {...field("email")} />
         <TextField label="Phone" type="tel" {...field("phone")} />

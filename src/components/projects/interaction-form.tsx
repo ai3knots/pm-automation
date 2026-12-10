@@ -11,7 +11,6 @@ import {
   TextAreaField,
   TextField,
 } from "@/components/form-fields";
-import { SensitiveWarning } from "@/components/sensitive-warning";
 import { FieldGroup } from "@/components/ui/field";
 import { api } from "@/lib/api";
 import { LOGGABLE_KINDS, type TimelineEntryDto, TIMELINE_KIND_LABELS } from "@/lib/domain";
@@ -72,7 +71,6 @@ export function InteractionForm({
       }}
     >
       <FieldGroup className="gap-4">
-        <SensitiveWarning />
         {corrects && (
           <p className="text-sm text-muted-foreground">
             The original stays on the timeline, marked as corrected, and is no longer offered as

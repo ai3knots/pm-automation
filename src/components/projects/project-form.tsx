@@ -14,7 +14,6 @@ import {
   TextAreaField,
   TextField,
 } from "@/components/form-fields";
-import { SensitiveWarning } from "@/components/sensitive-warning";
 import { Button } from "@/components/ui/button";
 import { FieldGroup, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -178,7 +177,6 @@ export function ProjectForm({
       }}
     >
       <FieldGroup>
-        <SensitiveWarning />
         <Part title="The book">
           {!project &&
             (client ? (

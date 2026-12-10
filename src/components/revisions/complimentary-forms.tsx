@@ -4,7 +4,6 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { FormError, SubmitButton, TextAreaField } from "@/components/form-fields";
-import { SensitiveWarning } from "@/components/sensitive-warning";
 import { FieldGroup } from "@/components/ui/field";
 import { api } from "@/lib/api";
 
@@ -41,7 +40,6 @@ function NoteForm({
       }}
     >
       <FieldGroup>
-        <SensitiveWarning />
         <TextAreaField label={label} required maxLength={2000} value={note} onChange={setNote} />
         <p className="text-sm text-muted-foreground">Staff only, and kept for good.</p>
         <FormError error={save.error} />

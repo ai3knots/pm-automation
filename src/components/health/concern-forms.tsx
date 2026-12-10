@@ -10,7 +10,6 @@ import {
   TextAreaField,
   ToggleField,
 } from "@/components/form-fields";
-import { SensitiveWarning } from "@/components/sensitive-warning";
 import { FieldGroup } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
@@ -98,7 +97,6 @@ export function ConcernForm({
       }}
     >
       <FieldGroup className="gap-4">
-        <SensitiveWarning />
         <TextAreaField label="What is the concern?" required maxLength={2000} {...field("summary")} />
         <ToggleField
           label="How serious is it?"
@@ -147,7 +145,6 @@ export function ResolveForm({ concern, onSaved }: { concern: ConcernDto; onSaved
     >
       <FieldGroup className="gap-4">
         <p className="text-sm wrap-anywhere">{concern.summary}</p>
-        <SensitiveWarning />
         <TextAreaField label="How was it resolved?" required maxLength={2000} {...field("resolution")} />
         <FormError error={save.error} />
         <SubmitButton pending={save.isPending} className="self-start">
@@ -196,7 +193,6 @@ export function RatingForm({ projectId, onSaved }: { projectId: string; onSaved:
       }}
     >
       <FieldGroup className="gap-4">
-        <SensitiveWarning />
         <ToggleField
           label="Rating"
           options={HEALTH_RATINGS.map((r) => ({ value: r, label: HEALTH_LABELS[r] }))}

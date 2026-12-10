@@ -4,7 +4,6 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { CheckboxGroup, SelectField, TextAreaField, TextField } from "@/components/form-fields";
 import { SaveBar } from "@/components/layout/save-bar";
-import { SensitiveWarning } from "@/components/sensitive-warning";
 import { FieldLegend, FieldSet } from "@/components/ui/field";
 import { api } from "@/lib/api";
 import { optionsFrom } from "@/lib/brief-fields";
@@ -151,7 +150,6 @@ export function BookDetailsForm({
         save.mutate(draft.values);
       }}
     >
-      <SensitiveWarning />
       <Group title="The book">
         <div className="grid items-start gap-4 sm:grid-cols-2">
           <Detail filled={was("subtitle")}>

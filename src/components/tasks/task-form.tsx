@@ -12,7 +12,6 @@ import {
   TextAreaField,
   TextField,
 } from "@/components/form-fields";
-import { SensitiveWarning } from "@/components/sensitive-warning";
 import { FieldGroup } from "@/components/ui/field";
 import { api } from "@/lib/api";
 import {
@@ -172,7 +171,6 @@ export function TaskForm({
       }}
     >
       <FieldGroup className="gap-4">
-        <SensitiveWarning />
         {!task && clientWork === undefined && options.canAddClientWork && (
           <CheckField
             label="Client-facing: the client hears about it and approves it"

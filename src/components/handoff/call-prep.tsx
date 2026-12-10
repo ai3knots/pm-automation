@@ -11,7 +11,6 @@ import {
   TextAreaField,
 } from "@/components/form-fields";
 import { Section } from "@/components/layout/section";
-import { SensitiveWarning } from "@/components/sensitive-warning";
 import { Button } from "@/components/ui/button";
 import { FieldGroup } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -107,7 +106,6 @@ function Wording({ prep }: { prep: CallPrepDto }) {
             );
           })}
         </fieldset>
-        <SensitiveWarning />
         <TextAreaField
           label="Worries the agent may raise gently"
           hint="One per line, worded for the client to hear. Internal notes and concerns are never passed on."

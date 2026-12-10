@@ -11,7 +11,6 @@ import {
   TextField,
 } from "@/components/form-fields";
 import { PitchReasons, useHealth } from "@/components/health/pitch-banner";
-import { SensitiveWarning } from "@/components/sensitive-warning";
 import { FieldGroup } from "@/components/ui/field";
 import { api } from "@/lib/api";
 import { PLAN_CATALOG, PLAN_CODES, type PlanCode } from "@/lib/catalog";
@@ -142,7 +141,6 @@ export function AddPlanForm({
               <p className="font-semibold">Offering this client extra services is on hold</p>
               <PitchReasons blocks={blocks} />
             </div>
-            <SensitiveWarning />
             <TextAreaField
               label="Why record this purchase now?"
               required

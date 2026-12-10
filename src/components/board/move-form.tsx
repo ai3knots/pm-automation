@@ -6,7 +6,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { FormError, SubmitButton, TextField } from "@/components/form-fields";
-import { SensitiveWarning } from "@/components/sensitive-warning";
 import { FieldGroup } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ClientDecisionForm, WithdrawForm } from "@/components/versions/client-decision-forms";
@@ -54,7 +53,6 @@ export function AskClientForm({ taskId, onDone }: { taskId: string; onDone: () =
       }}
     >
       <FieldGroup>
-        <SensitiveWarning />
         <p className="text-sm text-muted-foreground">
           For something we need from them, such as photos or a file. Work is sent to the client from
           internal review.

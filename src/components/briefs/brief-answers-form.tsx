@@ -5,7 +5,6 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CheckboxGroup, SelectField, TextAreaField, TextField } from "@/components/form-fields";
 import { SaveBar } from "@/components/layout/save-bar";
 import { Section } from "@/components/layout/section";
-import { SensitiveWarning } from "@/components/sensitive-warning";
 import { api } from "@/lib/api";
 import { BRIEF_FIELDS, BRIEF_SECTIONS, type BriefField } from "@/lib/brief-fields";
 import { answerId, type AnswerValue, toAnswers, toValues } from "@/lib/brief-values";
@@ -117,7 +116,6 @@ export function BriefAnswersForm({
             address and phone. Do not copy any of those.
           </p>
         )}
-        <SensitiveWarning />
         {BRIEF_SECTIONS[type].map((section) => (
           <Section key={section.title} title={section.title} plain className="border-t pt-4">
             <div className="flex max-w-2xl flex-col gap-5">

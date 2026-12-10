@@ -4,7 +4,6 @@ import { useState } from "react";
 
 import { FormError, SubmitButton, TextAreaField, TextField, ToggleField } from "@/components/form-fields";
 import { RoundMeter } from "@/components/revisions/round-meter";
-import { SensitiveWarning } from "@/components/sensitive-warning";
 import { FieldGroup } from "@/components/ui/field";
 import {
   DECISION_CHANNELS,
@@ -106,7 +105,6 @@ export function ClientDecisionForm({
       }}
     >
       <FieldGroup>
-        <SensitiveWarning />
         {changes && <NextRoundNotice rounds={work.rounds} />}
         <ToggleField
           label="How they told you"
@@ -167,7 +165,6 @@ export function WithdrawForm({ work, onDone }: FormProps) {
       }}
     >
       <FieldGroup>
-        <SensitiveWarning />
         <p className="text-sm text-muted-foreground">
           For a decision recorded in error. It goes back to being with the client, with the earlier
           due date and next steps. The mistake stays in the history but no longer counts.

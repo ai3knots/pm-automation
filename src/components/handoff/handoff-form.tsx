@@ -10,7 +10,6 @@ import {
   TextField,
 } from "@/components/form-fields";
 import { SaveBar } from "@/components/layout/save-bar";
-import { SensitiveWarning } from "@/components/sensitive-warning";
 import { Alert, AlertTitle } from "@/components/ui/alert";
 import { api } from "@/lib/api";
 import { optionsFrom } from "@/lib/brief-fields";
@@ -118,7 +117,6 @@ export function HandoffForm({ handoff }: { handoff: HandoffDto }) {
           </AlertTitle>
         </Alert>
       )}
-      <SensitiveWarning />
       <div className="flex max-w-2xl flex-col gap-5">
         <div id={salesId("manuscriptStatus")} className="flex scroll-mt-6 flex-col gap-5">
           <div className="grid items-start gap-4 sm:grid-cols-2">

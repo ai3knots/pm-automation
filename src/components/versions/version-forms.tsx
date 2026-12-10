@@ -4,7 +4,6 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { FormError, SubmitButton, TextAreaField, TextField } from "@/components/form-fields";
-import { SensitiveWarning } from "@/components/sensitive-warning";
 import { FieldGroup } from "@/components/ui/field";
 import { api } from "@/lib/api";
 import type { VersionDto } from "@/lib/domain";
@@ -65,7 +64,6 @@ export function NewVersionForm({
       }}
     >
       <FieldGroup>
-        <SensitiveWarning />
         <p className="text-sm text-muted-foreground">
           Version {number} starts as in progress with the team. The current due date and client next step
           are replaced by what you enter here, and stay on the timeline.
@@ -105,7 +103,6 @@ export function EditVersionForm({ version, onSaved }: { version: VersionDto; onS
       }}
     >
       <FieldGroup>
-        <SensitiveWarning />
         <TextAreaField label="Version note (staff only)" maxLength={2000} {...field("note")} />
         <TextField label="File link" type="url" placeholder="https://…" {...field("fileUrl")} />
         <FormError error={save.error} />

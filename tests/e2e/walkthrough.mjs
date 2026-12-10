@@ -206,8 +206,6 @@ try {
   await choose(dialog, "Stage", "Production");
   await dialog.getByLabel("Genre").fill("Fantasy");
   await dialog.getByLabel("Package name").fill("Standard eBook");
-  await dialog.getByRole("note").filter({ hasText: /Never type passwords/ }).waitFor();
-  check("edit forms warn against passwords and ID details", true);
   await choose(dialog, "Revision rule", "A set number");
   await dialog.getByLabel("Revision rounds included").fill("2");
   await dialog.getByLabel("Platforms included").fill("Amazon KDP");
