@@ -113,3 +113,60 @@ export const setVariables = (agentId: string, values: Record<string, string>) =>
   eleven("PATCH", `/v1/convai/agents/${agentId}`, {
     conversation_config: { agent: { dynamic_variables: { dynamic_variable_placeholders: values } } },
   });
+
+export type SimulatedTurn = {
+  role: string;
+  message: string | null;
+  tool_calls?: { tool_name: string; params_as_json: string }[];
+  tool_results?: { tool_name: string; result_value: string; is_error: boolean; tool_latency_secs?: number }[];
+};
+type TestRun = {
+  status: "pending" | "passed" | "failed" | "cancelled";
+  agent_responses?: SimulatedTurn[] | SimulatedTurn | null;
+  condition_result?: { result: string; rationale?: { summary?: string; messages?: string[] } } | null;
+};
+
+/**
+ * One conversation between an agent and a simulated caller, with the agent's real tools
+ * (nothing mocked). ElevenLabs runs it as a saved test, which is deleted afterwards. The
+ * variables, including the session token, are kept by ElevenLabs only while it runs.
+ */
+export async function simulate(
+  agentId: string,
+  spec: {
+    name: string;
+    variables: Record<string, string>;
+    scenario: string;
+    successConditions: string[];
+    maxTurns: number;
+  },
+) {
+  const { id: testId } = await eleven<{ id: string }>("POST", "/v1/convai/agent-testing/create", {
+    type: "simulation",
+    name: spec.name,
+    dynamic_variables: spec.variables,
+    simulation_scenario: spec.scenario,
+    simulation_max_turns: spec.maxTurns,
+    success_conditions: spec.successConditions,
+    tool_mock_config: { mocking_strategy: "none" },
+  });
+  try {
+    const { id: invocationId } = await eleven<{ id: string }>("POST", `/v1/convai/agents/${agentId}/run-tests`, {
+      name: spec.name,
+      tests: [{ test_id: testId }],
+    });
+    let run: TestRun | undefined;
+    // A long call can take several minutes.
+    for (let i = 0; i < 180 && (!run || run.status === "pending"); i++) {
+      await new Promise((done) => setTimeout(done, 5000));
+      run = (await eleven<{ test_runs: TestRun[] }>("GET", `/v1/convai/test-invocations/${invocationId}`)).test_runs[0];
+    }
+    return {
+      status: run?.status ?? "pending",
+      turns: ([] as SimulatedTurn[]).concat(run?.agent_responses ?? []),
+      judged: run?.condition_result ?? null,
+    };
+  } finally {
+    await eleven("DELETE", `/v1/convai/agent-testing/${testId}`).catch(() => {});
+  }
+}
