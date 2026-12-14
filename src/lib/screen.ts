@@ -107,6 +107,27 @@ export function redactTranscript<T extends { speaker: string; text: string }>(li
   });
 }
 
+/**
+ * For text June may read in full (an email, a file, a form answer): each sentence or line
+ * that carries something never to be stored is replaced by a short note saying what kind of
+ * thing it was, and the rest is kept. So June can still say "I see you sent your login;
+ * we never need that" without ever seeing it.
+ */
+export function redactText(text: string): { text: string; withheld: ScreenReason[] } {
+  const found = new Set<ScreenReason>();
+  // Split after sentence ends and at line breaks, keeping the separators.
+  const pieces = text.split(/(\n+|(?<=[.!?])\s+)/);
+  const kept = pieces.map((piece) => {
+    if (!piece.trim() || /^\s+$/.test(piece)) return piece;
+    const reasons = sensitiveIn(piece);
+    if (reasons.length === 0 && !holdsSecret(piece)) return piece;
+    const named = reasons.length > 0 ? reasons : (["credential"] as ScreenReason[]);
+    for (const reason of named) found.add(reason);
+    return `[withheld: ${named.map((r) => SCREEN_REASON_LABELS[r]).join(" and ")}]`;
+  });
+  return { text: kept.join(""), withheld: [...found] };
+}
+
 /** Why this text should not reach a voice agent. Empty means nothing was recognised. */
 export function screenText(text: string): ScreenReason[] {
   return SCREEN_REASONS.filter(

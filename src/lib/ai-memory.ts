@@ -5,7 +5,7 @@ import { z } from "zod";
 
 import { screenText, sensitiveIn } from "./screen";
 
-export const AFTER_CALL_PROMPT_VERSION = "after-call-1";
+export const AFTER_CALL_PROMPT_VERSION = "after-call-2";
 export const HELP_PROMPT_VERSION = "help-1";
 
 export const MEMORY_LIMITS = {
@@ -37,6 +37,17 @@ export const afterCallPlan = z.strictObject({
       }),
     )
     .max(40),
+  /** What the call came to, for June's next call. Facts from the call only. */
+  digest: z
+    .strictObject({
+      summary: z.string().min(1).max(400),
+      topics: z.array(z.string().max(80)).max(8),
+      confirmed: z.array(z.string().max(200)).max(8),
+      weSaidWeWould: z.array(z.string().max(200)).max(6),
+      openQuestions: z.array(z.string().max(200)).max(6),
+      mood: z.enum(["positive", "neutral", "worried", "upset"]),
+    })
+    .optional(),
 });
 export type AfterCallPlan = z.infer<typeof afterCallPlan>;
 

@@ -6,8 +6,9 @@ import { and, desc, eq, isNotNull, max, sql } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
 import { clients, emails, projects, timelineEntries } from "../../db/schema";
-import { SCREEN_REASON_LABELS, sensitiveIn } from "../../lib/screen";
+import { redactText, SCREEN_REASON_LABELS, sensitiveIn } from "../../lib/screen";
 import { AppError } from "../errors";
+import { keepFile } from "../files/registry";
 import { type IncomingMail, parseMail } from "./parse";
 
 export type Outgoing = {
@@ -98,11 +99,17 @@ export async function sendEmail(
     env = process.env,
     now = new Date(),
     auto = false,
+    keptText,
+    timelineNote = true,
   }: {
     env?: Env;
     now?: Date;
     /** Nobody pressed send: the stricter list applies (a blank list allows no one). */
     auto?: boolean;
+    /** What the log keeps instead of the text, for mail carrying a one-time code. */
+    keptText?: string;
+    /** Whether the book's timeline says an email went. */
+    timelineNote?: boolean;
   } = {},
 ) {
   const to = tidy(input.to);
@@ -135,7 +142,7 @@ export async function sendEmail(
   const row = {
     address: to,
     subject,
-    body: text,
+    body: keptText ?? text,
     messageId,
     inReplyTo: input.inReplyTo ?? null,
     clientId,
@@ -152,7 +159,7 @@ export async function sendEmail(
     .insert(emails)
     .values({ ...row, state: "sent" })
     .returning();
-  if (input.projectId) {
+  if (input.projectId && timelineNote) {
     await note(
       db,
       input.projectId,
@@ -219,7 +226,9 @@ export async function ingestEmail(db: Db, mail: IncomingMail, uid: number, now =
     }
 
     const { clientId, projectId } = await whose(tx, mail.from, mail.inReplyTo);
-    // Mail from strangers is listed for a person to place, without its text.
+    // Mail from strangers is listed for a person to place, without its text. From a
+    // client, whatever must never be stored is masked and the rest kept, so June and
+    // the team can still read what they asked; `heldBack` says what was taken out.
     const found = sensitiveIn(`${mail.subject}\n${mail.text}`);
     const heldBack =
       found.length > 0 ? found.map((reason) => SCREEN_REASON_LABELS[reason]).join(" and ") : null;
@@ -228,13 +237,28 @@ export async function ingestEmail(db: Db, mail: IncomingMail, uid: number, now =
       .values({
         ...row,
         state: clientId ? "received" : "unmatched",
-        subject: heldBack ? "(held back)" : mail.subject,
-        body: clientId && !heldBack ? mail.text : null,
+        subject: heldBack ? redactText(mail.subject).text : mail.subject,
+        body: clientId ? (heldBack ? redactText(mail.text).text : mail.text) : null,
         heldBack,
         clientId,
         projectId,
       })
       .returning();
+    // Files a client sent are kept for June and the team to read. A stranger's are not.
+    if (clientId) {
+      for (const file of mail.attachments) {
+        await keepFile(tx, {
+          clientId,
+          projectId,
+          source: "email",
+          sourceRef: saved.id,
+          name: file.name,
+          contentType: file.contentType,
+          receivedAt: row.occurredAt,
+          bytes: file.bytes,
+        });
+      }
+    }
     if (projectId) {
       const doubt = mail.senderVerified === false ? " (the sender could not be verified)" : "";
       const what = mail.automatic ? "Automatic reply received" : "Email received from the client";
@@ -256,6 +280,20 @@ export async function checkMail(db: Db, mailbox: Mailbox, now = new Date()) {
     if (saved) taken.push(saved);
   }
   return taken;
+}
+
+const MAIL_LOCK = 84720014;
+
+/**
+ * Reads new mail unless someone else is reading it right now (the worker, or a call that
+ * asked for a fresh look). Null when it was already being read.
+ */
+export async function checkMailOnce(db: Db, mailbox: Mailbox, now = new Date()) {
+  return db.transaction(async (tx) => {
+    const { rows } = await tx.execute<{ got: boolean }>(sql`select pg_try_advisory_xact_lock(${MAIL_LOCK}) as got`);
+    if (!rows[0]?.got) return null;
+    return checkMail(tx, mailbox, now);
+  });
 }
 
 export const listEmails = (db: Db, limit = 20) =>

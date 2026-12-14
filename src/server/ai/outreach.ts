@@ -333,8 +333,9 @@ export async function handleInbound(
     await record(db, "inbound", projectId, mail.id, config, now, { result: { skipped: "automatic reply" } });
     return { status: "skipped", reason: "automatic reply" };
   }
-  // An email with a password, date of birth or the like is never shown to the model: a person reads it.
-  if (sensitiveIn(`${mail.subject}\n${mail.body}`).length > 0) {
+  // An email with a password, date of birth or the like is never answered by the model: a person
+  // reads it. Its stored text is masked, so `heldBack` is what says there was something in it.
+  if (mail.heldBack || sensitiveIn(`${mail.subject}\n${mail.body}`).length > 0) {
     const g = await gateEscalation(db, projectId, w.env);
     const request = {
       projectId,

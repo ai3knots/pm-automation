@@ -4,22 +4,13 @@ import { count, eq } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
 import { agentEvents, agentSessions } from "../../db/schema";
-import { AGENT_TOOLS, type AgentToolName, FLOW_TOOLS } from "../../lib/agent";
+import { AGENT_TOOLS, type AgentToolName, FLOW_LIMITS, FLOW_TOOLS, PRE_VERIFY } from "../../lib/agent";
 import { AppError } from "../errors";
 import { refreshReport } from "./report";
+import { type AgentServices, defaultServices } from "./services";
 import { hashToken, type SessionRow } from "./sessions";
 import { type AgentEnv, requireFlowOn } from "./settings";
 import { TOOLS } from "./tools";
-
-export const MAX_CALLS = 100;
-
-/** Getting out of a call is always possible. */
-const WAYS_OUT: readonly AgentToolName[] = [
-  "transfer_to_human",
-  "end_call",
-  "flag_do_not_call",
-  "log_voicemail",
-];
 
 /**
  * An agent often saves and closes in one go, and the close can arrive first. So
@@ -51,8 +42,9 @@ export async function performTool(
   name: AgentToolName,
   input: unknown,
   now = new Date(),
+  { root = db, services = defaultServices() }: { root?: Db; services?: AgentServices } = {},
 ) {
-  const result = await TOOLS[name]({ db, session, now }, input);
+  const result = await TOOLS[name]({ db, root, session, now, services }, input);
   await db.insert(agentEvents).values({ sessionId: session.id, tool: name, outcome: "allowed" });
   return result;
 }
@@ -71,8 +63,10 @@ async function permit(db: Db, session: SessionRow, name: string, env: AgentEnv |
     .select({ made: count() })
     .from(agentEvents)
     .where(eq(agentEvents.sessionId, session.id));
-  if (made >= MAX_CALLS) throw new AppError(409, "This call has used all its tool calls");
-  if (WAYS_OUT.includes(name)) return name;
+  if (made >= FLOW_LIMITS[session.flow].maxCalls) {
+    throw new AppError(409, "This call has used all its tool calls");
+  }
+  if (PRE_VERIFY.includes(name)) return name;
   if (session.verification !== "verified") {
     throw new AppError(403, "The caller has not been verified");
   }
@@ -100,7 +94,11 @@ type Request = { token: string | null; tool: string; input: unknown; conversatio
 export async function callTool(
   db: Db,
   { token, tool, input, conversation }: Request,
-  { env, now = new Date() }: { env?: AgentEnv; now?: Date } = {},
+  {
+    env,
+    now = new Date(),
+    services = defaultServices(env as Record<string, string | undefined> | undefined),
+  }: { env?: AgentEnv; now?: Date; services?: AgentServices } = {},
 ) {
   const [found] = token
     ? await db
@@ -111,15 +109,16 @@ export async function callTool(
   try {
     return await db.transaction(async (tx) => {
       if (!found) throw new AppError(401, "That session token is not valid");
-      // Locked, so calls on one session cannot overtake one another.
+      // Locked, so calls on one session cannot overtake one another. Not a key lock, so
+      // background work can still record rows that point at this session meanwhile.
       const [session] = await tx
         .select()
         .from(agentSessions)
         .where(eq(agentSessions.id, found.id))
-        .for("update");
+        .for("no key update");
       const name = await permit(tx, session, tool, env, now);
       await tie(tx, session, conversation);
-      const result = await performTool(tx, session, name, input, now);
+      const result = await performTool(tx, session, name, input, now, { root: db, services });
       // The write-up was made as the call closed, so it is made again with this in it.
       if (session.endedAt) await refreshReport(tx, session, now);
       return result;

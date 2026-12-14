@@ -79,6 +79,76 @@
       "id": "tool_2501m918fgs5f67awcahf3s2cdh1",
       "local": "c3794b5a3c916457",
       "remote": "fbf62e57b9384041"
+    },
+    "verify_caller_start": {
+      "id": "tool_1601m9tbdzt9e73t2335vqjq06mm",
+      "local": "4e30a71f146b278b",
+      "remote": "f9b8aca02116fe10"
+    },
+    "verify_caller_check": {
+      "id": "tool_7901m9tbe0n0e658bd5zvgkx9s8d",
+      "local": "0354083a5913982c",
+      "remote": "33577dce1988c20c"
+    },
+    "check_job": {
+      "id": "tool_3401m9tbe1faf7ja9feepef60x4x",
+      "local": "8e5c19468d84a0f4",
+      "remote": "619dfb57c2c0e38f"
+    },
+    "get_agenda": {
+      "id": "tool_0701m9tbe29zfcybexyncrv8nkgh",
+      "local": "e3ecff874b680a6a",
+      "remote": "79c0296d0dcdd2fd"
+    },
+    "update_call_state": {
+      "id": "tool_2301m9tbe3kcec7tx5r93haxfgct",
+      "local": "ebb906c24bfc1c2e",
+      "remote": "7c5506c4ef25b521"
+    },
+    "list_emails": {
+      "id": "tool_2801m9tbe4e2er78r2tng5rpkwnv",
+      "local": "e1f3c0a5dc53139b",
+      "remote": "a7d1a4b24bbb87f7"
+    },
+    "read_email": {
+      "id": "tool_0401m9tbe5wde7mv32wgcnenc24e",
+      "local": "bd099e1e8c03f46e",
+      "remote": "e6b26a72b08ba290"
+    },
+    "list_files": {
+      "id": "tool_5101m9tbe6pafv3sewb2k77cw9pg",
+      "local": "ffcfa01d96493004",
+      "remote": "d200cac74cf6fd4e"
+    },
+    "read_file": {
+      "id": "tool_1101m9tbe84be17a5srde3s99jqt",
+      "local": "ef90fc0880cabaf2",
+      "remote": "68c6466f0dbf6d97"
+    },
+    "compare_files": {
+      "id": "tool_1301m9tbe8yhfr8spd1awr8479at",
+      "local": "3612f0c4dd9adb65",
+      "remote": "a2a7e411f26146b1"
+    },
+    "check_forms": {
+      "id": "tool_1301m9tbe9rsf2zst060zh8e4brm",
+      "local": "a6c1f0acf6e23311",
+      "remote": "f3f08bc639b293a9"
+    },
+    "read_form_answers": {
+      "id": "tool_2901m9tbeajrettr1ejt9fcbgkgv",
+      "local": "0c0e8e82f6a44e6a",
+      "remote": "841eefe4494e5b30"
+    },
+    "look_up_listing": {
+      "id": "tool_5901m9tbec1sf9gr444v8tanbggk",
+      "local": "7036f12a5858ade0",
+      "remote": "dad63a8f6c53074c"
+    },
+    "choose_book": {
+      "id": "tool_6501m9tbeddyedxsxv6j6yq3kz0x",
+      "local": "302c0a4ef12d43e6",
+      "remote": "8b8b73bdc660bfb1"
     }
   },
   "agents": {
@@ -96,6 +166,11 @@
       "id": "agent_8901m8yksnzafj98de0x1vp1bfpq",
       "local": "aa5b0831efb8bafb",
       "remote": "aa5b0831efb8bafb"
+    },
+    "all_in_one": {
+      "id": "agent_9201m9tbf2s5e20sfte220jb60m2",
+      "local": "d52b6b0cb265ad9d",
+      "remote": "d52b6b0cb265ad9d"
     }
   },
   "secretId": "LwNKDwDXwNlS1HBr5nBF"

@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 
 import { createDb, createPool, type Db } from "../src/db/client";
-import { checkForms } from "../src/server/forms";
+import { checkFormsOnce } from "../src/server/forms";
 import { googleForms } from "../src/server/forms/google";
 import { checkHandoffs } from "../src/server/forms/handoff";
 import { analyseChanged } from "../src/server/ai/analyse";
@@ -24,11 +24,14 @@ import { afterCalls } from "../src/server/ai/after-call";
 import { planCalls } from "../src/server/ai/calls";
 import { handleNewMail, handleNewReminders } from "../src/server/ai/outreach";
 import { collectCalls, placeDueCalls } from "../src/server/agent/dial";
+import { readNewFiles } from "../src/server/agent/job-runners";
+import { sweepJobs } from "../src/server/agent/jobs";
+import { defaultServices } from "../src/server/agent/services";
 import { elevenLabsDialer } from "../voice/dialer";
 import { assignChanged } from "../src/server/ai/assign";
 import { progressChanged } from "../src/server/ai/progress";
 import { aiConfig, geminiProvider } from "../src/server/ai/provider";
-import { checkMail, type Mailbox } from "../src/server/mail";
+import { checkMailOnce, type Mailbox } from "../src/server/mail";
 import { gmailMailbox } from "../src/server/mail/gmail";
 import { runReminders } from "../src/server/reminders";
 import { type Job, runJobs } from "../src/server/worker-jobs";
@@ -65,7 +68,7 @@ function jobs(db: Db): Job[] {
             run: async () => {
               // Handoffs first, so a new client's forms find their book.
               const handoffs = await checkHandoffs(db, forms, { mailbox });
-              const taken = await checkForms(db, forms);
+              const taken = (await checkFormsOnce(db, forms)) ?? [];
               const total = handoffs.length + taken.length;
               return total > 0 ? `${total} new submission${total === 1 ? "" : "s"} taken in` : null;
             },
@@ -77,7 +80,7 @@ function jobs(db: Db): Job[] {
           {
             name: "mail",
             run: async () => {
-              const taken = await checkMail(db, mailbox);
+              const taken = (await checkMailOnce(db, mailbox)) ?? [];
               return taken.length > 0 ? `${taken.length} new email${taken.length === 1 ? "" : "s"} read` : null;
             },
           },
@@ -144,6 +147,27 @@ function jobs(db: Db): Job[] {
               return read.length > 0
                 ? `read ${read.length} call${read.length === 1 ? "" : "s"}, ${notes} note${notes === 1 ? "" : "s"} to approve${failed ? `, ${failed} failed` : ""}`
                 : null;
+            },
+          },
+        ]
+      : []),
+    // Work June started on a call that its own process did not finish.
+    ...(process.env.AGENTS_ENABLED === "true"
+      ? [
+          {
+            name: "june",
+            run: async () => {
+              const services = defaultServices(process.env);
+              const { expired, retried, ran } = await sweepJobs(db, services);
+              // New client files are read ahead, so a call has them at once.
+              const files = await readNewFiles(db, services);
+              const notes = [
+                files ? `${files} new file${files === 1 ? "" : "s"} read` : "",
+                ran ? `${ran} background job${ran === 1 ? "" : "s"} run` : "",
+                retried ? `${retried} restarted` : "",
+                expired ? `${expired} given up` : "",
+              ].filter(Boolean);
+              return notes.length > 0 ? notes.join(", ") : null;
             },
           },
         ]

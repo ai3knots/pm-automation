@@ -73,6 +73,16 @@ import {
   TIMELINE_KINDS,
 } from "../lib/domain";
 import { DEPARTMENTS } from "../lib/roles";
+import {
+  CALL_DIRECTIONS,
+  type CallDigest,
+  type CallState,
+  CODE_CHANNELS,
+  FILE_SOURCES,
+  JOB_KINDS,
+  JOB_STATES,
+  VERIFICATION_METHODS,
+} from "../lib/june";
 
 export const staffRole = pgEnum("staff_role", STAFF_ROLES);
 export const staffDepartment = pgEnum("department", DEPARTMENTS);
@@ -129,6 +139,12 @@ export const agentMode = pgEnum("agent_mode", AGENT_MODES);
 export const agentVerification = pgEnum("agent_verification", AGENT_VERIFICATIONS);
 export const agentEndReason = pgEnum("agent_end_reason", AGENT_END_REASONS);
 export const agentOutcome = pgEnum("agent_outcome", AGENT_OUTCOMES);
+export const callDirection = pgEnum("call_direction", CALL_DIRECTIONS);
+export const verificationMethod = pgEnum("verification_method", VERIFICATION_METHODS);
+export const codeChannel = pgEnum("code_channel", CODE_CHANNELS);
+export const agentJobKind = pgEnum("agent_job_kind", JOB_KINDS);
+export const agentJobState = pgEnum("agent_job_state", JOB_STATES);
+export const clientFileSource = pgEnum("client_file_source", FILE_SOURCES);
 export const discoveryKind = pgEnum("discovery_kind", DISCOVERY_KINDS);
 export const discoveryTopic = pgEnum("discovery_topic", DISCOVERY_TOPICS);
 export const proposalStatus = pgEnum("proposal_status", PROPOSAL_STATUSES);
@@ -894,6 +910,15 @@ export const agentSessions = pgTable(
     // The staff member who started a simulated call. Null for a phone call.
     startedById: uuid("started_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
     verification: agentVerification("verification").notNull().default("pending"),
+    verifiedAt: timestamp("verified_at", { withTimezone: true }),
+    verificationMethod: verificationMethod("verification_method"),
+    direction: callDirection("direction").notNull().default("outbound"),
+    // The number that rang us, for an inbound call.
+    callerNumber: text("caller_number"),
+    // What has been covered so far on this call.
+    callState: jsonb("call_state").$type<CallState>(),
+    // What the call amounted to, written after it, for the next call.
+    digest: jsonb("digest").$type<CallDigest>(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     endedAt: timestamp("ended_at", { withTimezone: true }),
     endReason: agentEndReason("end_reason"),
@@ -938,6 +963,88 @@ export const agentEvents = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("agent_events_session_idx").on(t.sessionId, t.sequence)],
+);
+
+// A one-time code sent to prove the caller is the client. Only its hash is kept.
+export const agentVerifications = pgTable(
+  "agent_verifications",
+  {
+    id: id(),
+    sessionId: uuid("session_id")
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: "restrict" }),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "restrict" }),
+    channel: codeChannel("channel").notNull(),
+    codeHash: text("code_hash").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    tries: integer("tries").notNull().default(0),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("agent_verifications_session_idx").on(t.sessionId, t.createdAt),
+    index("agent_verifications_client_idx").on(t.clientId, t.createdAt),
+  ],
+);
+
+// Work started on a call that takes longer than a caller should wait in silence.
+export const agentJobs = pgTable(
+  "agent_jobs",
+  {
+    id: id(),
+    // Null for work the worker does ahead of any call.
+    sessionId: uuid("session_id").references(() => agentSessions.id, { onDelete: "restrict" }),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "restrict" }),
+    kind: agentJobKind("kind").notNull(),
+    input: jsonb("input").$type<Record<string, unknown>>().notNull(),
+    state: agentJobState("state").notNull().default("queued"),
+    result: jsonb("result").$type<Record<string, unknown>>(),
+    error: text("error"),
+    attempts: integer("attempts").notNull().default(0),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [
+    index("agent_jobs_state_idx").on(t.state, t.createdAt),
+    index("agent_jobs_session_idx").on(t.sessionId),
+  ],
+);
+
+// Every file a client has sent us, wherever it came in, and what reading it found.
+export const clientFiles = pgTable(
+  "client_files",
+  {
+    id: id(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "restrict" }),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "restrict" }),
+    source: clientFileSource("source").notNull(),
+    // The email, form response or version it came with.
+    sourceRef: text("source_ref").notNull(),
+    name: text("name").notNull(),
+    contentType: text("content_type").notNull(),
+    sizeBytes: integer("size_bytes"),
+    sha256: text("sha256"),
+    // Kept by us, or still in Google Drive until it is first read.
+    storageName: text("storage_name"),
+    driveFileId: text("drive_file_id"),
+    inspectedAt: timestamp("inspected_at", { withTimezone: true }),
+    summary: jsonb("summary").$type<Record<string, unknown>>(),
+    error: text("error"),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    index("client_files_client_idx").on(t.clientId, t.receivedAt),
+    uniqueIndex("client_files_source_unique").on(t.source, t.sourceRef, t.name),
+    check("client_files_somewhere", sql`${t.storageName} is not null or ${t.driveFileId} is not null`),
+  ],
 );
 
 // What a person wrote out for the voice agent to use on this book's calls. The

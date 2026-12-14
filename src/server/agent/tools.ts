@@ -22,7 +22,7 @@ import { BRIEF_FIELDS } from "../../lib/brief-fields";
 import { workTitle, spokenTitle } from "../../lib/domain";
 import { CONCERN_SEVERITIES, HEALTH_RATINGS, SEVERITY_LABELS } from "../../lib/health";
 import { BRIEF_TYPES } from "../../lib/intake";
-import { sensitiveIn } from "../../lib/screen";
+import { CODE_CHANNELS, EMPTY_CALL_STATE } from "../../lib/june";
 import { BRIEF_ANSWERS } from "../brief-schemas";
 import { clientSafe, listClientWork } from "../client-tasks";
 import { AppError } from "../errors";
@@ -30,6 +30,8 @@ import { pitchBlocks } from "../health";
 import { leadUpdate, projectUpdate } from "../validation";
 import { buildAgentContext } from "./context";
 import { addProposal } from "./proposals";
+import { buildAgenda, clientBooks, lastCalls, openLoops, sinceLastCall, updateCallState } from "./call-memory";
+import { checkJob } from "./jobs";
 import { asAnswer, missingQuestions } from "./questions";
 import { agentEntry, followUp, whoHandles } from "./records";
 import {
@@ -40,41 +42,17 @@ import {
   SHORT_CARD,
   TAKE_OVER_CARD,
 } from "./report";
-import { endSession, type SessionRow } from "./sessions";
+import { READ_TOOLS } from "./read-tools";
+import { endSession } from "./sessions";
+import { BAD_INPUT, type Call, nothing, tool, type ToolRun, words } from "./tool-kit";
+import { checkCode, sendCode } from "./verify";
 
-export const BAD_INPUT = "The input is not in the expected shape";
-export const NEVER_STORE =
-  "Leave out passwords, logins, dates of birth, home addresses and ID or payment details";
+export { BAD_INPUT, type Call, NEVER_STORE } from "./tool-kit";
 export const STOP_HERE = "Something needs a person first. Stop here and offer a callback";
 export const WHICH_WORK = "Name the piece of work exactly as the project status gives it";
+export const NEEDS_PERSON_GUIDANCE =
+  "Something on this account needs a person. Acknowledge how they feel, reassure them with what you can see, answer simple questions about where things stand, never pitch, and offer a call from the team early.";
 
-type Call = { db: Db; session: SessionRow; now: Date };
-
-/** A tool: what it accepts, and what it does with it. */
-function tool<S extends z.ZodType>(
-  input: S,
-  run: (call: Call, values: z.output<S>) => Promise<object>,
-) {
-  return (call: Call, raw: unknown) => {
-    const parsed = input.safeParse(raw);
-    // A fixed message: what an agent sent is never echoed into the record of its calls.
-    if (!parsed.success) throw new AppError(400, BAD_INPUT);
-    // Everything an agent writes is checked before anything is stored.
-    if (strings(parsed.data).some((text) => sensitiveIn(text).length > 0)) {
-      throw new AppError(400, NEVER_STORE);
-    }
-    return run(call, parsed.data);
-  };
-}
-
-function strings(value: unknown): string[] {
-  if (typeof value === "string") return [value];
-  if (value && typeof value === "object") return Object.values(value).flatMap(strings);
-  return [];
-}
-
-const words = (max: number) => z.string().trim().min(1).max(max);
-const nothing = z.strictObject({});
 const answer = z.union([words(5000), z.number(), z.boolean(), z.array(words(300)).max(30)]);
 const contact = z.enum(CONTACTS).optional();
 
@@ -118,9 +96,29 @@ async function namedWork(db: Db, projectId: string, said: string) {
   throw new AppError(400, WHICH_WORK);
 }
 
-export const TOOLS: Record<AgentToolName, (call: Call, input: unknown) => Promise<object>> = {
+type ReadToolName = keyof typeof READ_TOOLS;
+
+const CORE_TOOLS: Record<Exclude<AgentToolName, ReadToolName>, ToolRun> = {
   get_status: tool(nothing, async ({ db, session, now }) => {
     const { context } = await buildAgentContext(db, session.projectId, { now });
+    // A full call always knows the whole picture, and what happened since last time.
+    // When something needs a person she is told so, not kept in the dark.
+    if (session.flow === "all_in_one") {
+      const [books, since, calls, loops] = [
+        await clientBooks(db, session),
+        await sinceLastCall(db, session, now),
+        await lastCalls(db, session),
+        await openLoops(db, session, now),
+      ];
+      return {
+        ...context,
+        books: books.map(({ title, stage, thisCall }) => ({ title, stage, thisCall })),
+        sinceLastCall: since,
+        lastCalls: calls,
+        openLoops: loops.map(({ about, kind, askedOn, done }) => ({ about, kind, askedOn, done })),
+        ...(context.rules.needsPerson ? { guidance: NEEDS_PERSON_GUIDANCE } : {}),
+      };
+    }
     if (!context.rules.needsPerson) return context;
     // Something is wrong: a person should do the talking, so the agent is not briefed.
     const { today, client, book, team, callbackSlots, rules } = context;
@@ -348,4 +346,53 @@ export const TOOLS: Record<AgentToolName, (call: Call, input: unknown) => Promis
     await endSession(db, session.id, "voicemail", now);
     return { logged: true };
   }),
+
+  verify_caller_start: tool(
+    z.strictObject({ channel: z.enum(CODE_CHANNELS).optional() }),
+    ({ db, session, services, now }, { channel }) => sendCode(db, session, services, channel, now),
+  ),
+
+  verify_caller_check: tool(
+    z.strictObject({ code: z.string().trim().min(1).max(20) }),
+    ({ db, session, now }, { code }) => checkCode(db, session, code, now),
+  ),
+
+  check_job: tool(z.strictObject({ jobId: words(60) }), ({ db, session }, { jobId }) =>
+    checkJob(db, session.clientId, jobId),
+  ),
+
+  get_agenda: tool(nothing, async ({ db, session, now }) => {
+    const { context } = await buildAgentContext(db, session.projectId, { now });
+    const items = await buildAgenda(db, session, context, now);
+    const state = session.callState ?? EMPTY_CALL_STATE;
+    return {
+      items: items.map(({ id, about, covered }) => ({ id, about, covered })),
+      confirmedSoFar: state.confirmed,
+    };
+  }),
+
+  update_call_state: tool(
+    z.strictObject({
+      covered: words(800).optional(),
+      topic: words(80).optional(),
+      fact: words(300).optional(),
+      note: words(300).optional(),
+    }),
+    async ({ db, session, now }, { covered, topic, fact, note }) => {
+      const state = await updateCallState(
+        db,
+        session,
+        {
+          covered: covered?.split(/[,;\s]+/).filter(Boolean).slice(0, 20),
+          confirmed: topic && fact ? [{ topic, fact }] : [],
+          note,
+        },
+        now,
+      );
+      return { covered: state.covered.length, confirmed: state.confirmed.length, saved: true };
+    },
+  ),
 };
+
+/** Every tool an agent can call. The ones that read mail, files, forms and the web live in read-tools.ts. */
+export const TOOLS: Record<AgentToolName, ToolRun> = { ...CORE_TOOLS, ...READ_TOOLS };

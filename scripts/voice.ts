@@ -15,7 +15,9 @@
 //                                       ring the client's recorded number over the SIP trunk
 //   npm run voice -- disconnect         point the tools nowhere again
 //
-// <kind> is welcome_call, brief_gathering or status_update. See voice/README.md.
+// <kind> is welcome_call, brief_gathering, status_update or all_in_one. See voice/README.md.
+// Moving off the tunnel later: set PUBLIC_BASE_URL (https) and run push; the tools then
+// point there, and disconnect points them back there instead of nowhere.
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -55,7 +57,13 @@ import {
   remoteTool,
   writePrompts,
 } from "../voice/config";
-import { dropConnection, readConnection, saveConnection } from "../voice/connection";
+import {
+  dropConnection,
+  permanentUrl,
+  publicBaseUrl,
+  readConnection,
+  saveConnection,
+} from "../voice/connection";
 import {
   agentPage,
   dialSip,
@@ -199,6 +207,12 @@ async function push(force: boolean) {
   }
   // After the agents, which no longer name them.
   await dropRetiredTools(made);
+  // New tools start pointing nowhere. Point them all where the CRM can be reached now.
+  const url = publicBaseUrl();
+  if (url) {
+    await pointTools(made, url);
+    console.log(`tools point at ${url}`);
+  }
 }
 
 /** Deletes tools of ours that no agent uses any more. Only ones this repository made. */
@@ -335,6 +349,7 @@ async function books(db: Db) {
     welcome_call: [],
     brief_gathering: [],
     status_update: [],
+    all_in_one: [],
   };
   const blocked: string[] = [];
   const notReady: string[] = [];
@@ -357,6 +372,7 @@ async function books(db: Db) {
     const { remaining } = await missingQuestions(db, project.id);
     if (remaining > 0) lines.brief_gathering.push(`${project.bookTitle} (${remaining} questions)`);
     if (context.deliverables.length > 0) lines.status_update.push(project.bookTitle);
+    lines.all_in_one.push(project.bookTitle);
   }
   for (const flow of AGENT_FLOWS) {
     console.log(`${flow}:\n  ${lines[flow].join("\n  ") || "(no book is ideal; any active book will do)"}`);
@@ -557,22 +573,28 @@ async function test(db: Db, flow: AgentFlow, options: CallOptions) {
     clearInterval(watching);
     await endSession();
     await setVariables(agent.id, PLACEHOLDERS).catch(() => {});
-    await pointTools(made, NOT_CONNECTED).catch(() => {});
+    await pointTools(made, permanentUrl() ?? NOT_CONNECTED).catch(() => {});
     tunnel?.kill();
     gate.close();
     console.log("Finished. The tunnel is closed.");
   }
 }
 
-/** Points the tools nowhere and takes the last call's details out of the agents. */
+/**
+ * Points the tools back at the permanent address, or nowhere if there is none, and takes
+ * the last call's details out of the agents.
+ */
 async function disconnect(made: Made) {
-  await pointTools(made, NOT_CONNECTED);
+  const permanent = permanentUrl();
+  await pointTools(made, permanent ?? NOT_CONNECTED);
   for (const flow of AGENT_FLOWS) {
     const entry = made.agents[flow];
     if (entry) await setVariables(entry.id, PLACEHOLDERS);
   }
   dropConnection();
-  console.log("Disconnected. The tools point nowhere.");
+  console.log(
+    permanent ? `Disconnected. The tools point at ${permanent} again.` : "Disconnected. The tools point nowhere.",
+  );
 }
 
 /** Holds a tunnel open to the gate, with the tools pointed at it, until told to stop. */

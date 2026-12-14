@@ -14,6 +14,7 @@ import { isAdmin } from "../../lib/roles";
 import { holdsSecret } from "../../lib/screen";
 import { requiredAnswers } from "../brief-schemas";
 import { AppError } from "../errors";
+import { guessContentType, listDriveFile } from "../files/registry";
 import { businessTimeZone } from "../time-zone";
 import { recordChange, requireProject } from "../timeline";
 import { parseId } from "../validation";
@@ -139,6 +140,7 @@ async function fileInBrief(db: Db, projectId: string, responseRowId: string) {
     .update(formResponses)
     .set({ projectId, unread, updatedAt: new Date() })
     .where(eq(formResponses.id, responseRowId));
+  await listUploads(db, projectId, response);
   const left =
     missing.length > 0
       ? `still missing: ${missing.map((f) => f.label).join("; ")}`
@@ -151,6 +153,30 @@ async function fileInBrief(db: Db, projectId: string, responseRowId: string) {
     summary: `${BRIEF_TYPE_LABELS[type]}: received from the Google Form; ${left}`,
   });
   return { missing: missing.map((f) => f.label), unread };
+}
+
+/** How a form gives an uploaded file: its name, then its Drive link. */
+export const UPLOADED = /^(.+) https:\/\/drive\.google\.com\/open\?id=([\w-]+)$/;
+
+/** Lists the files uploaded on a form, so June can find and read them. */
+async function listUploads(db: Db, projectId: string, response: typeof formResponses.$inferSelect) {
+  const [project] = await db.select({ clientId: projects.clientId }).from(projects).where(eq(projects.id, projectId));
+  for (const { values } of response.answers) {
+    for (const value of values) {
+      const upload = UPLOADED.exec(value);
+      if (!upload) continue;
+      await listDriveFile(db, {
+        clientId: project.clientId,
+        projectId,
+        source: "form",
+        sourceRef: response.id,
+        name: upload[1],
+        contentType: guessContentType(upload[1]),
+        driveFileId: upload[2],
+        receivedAt: response.submittedAt,
+      });
+    }
+  }
 }
 
 /** Takes in one submission. Returns null if it has been read already. */
@@ -223,6 +249,17 @@ export async function checkForms(db: Db, source: FormSource, env: Env = process.
     }
   }
   return taken;
+}
+
+const FORMS_LOCK = 84720015;
+
+/** Checks the forms unless another process is checking them right now. Null if it was. */
+export async function checkFormsOnce(db: Db, source: FormSource, env: Env = process.env) {
+  return db.transaction(async (tx) => {
+    const { rows } = await tx.execute<{ got: boolean }>(sql`select pg_try_advisory_xact_lock(${FORMS_LOCK}) as got`);
+    if (!rows[0]?.got) return null;
+    return checkForms(tx, source, env);
+  });
 }
 
 /** For a submission the CRM could not match to a book, such as a mistyped address. */

@@ -19,6 +19,8 @@ export type FormSource = {
   /** Whether Google itself vouches for the address on each response. */
   verifiesSender(formId: string): Promise<boolean>;
   replies(formId: string): Promise<FormReply[]>;
+  /** A file uploaded on a form, fetched from Drive. Refuses files over `maxBytes`. */
+  download?(fileId: string, maxBytes: number): Promise<{ bytes: Uint8Array; mimeType: string; name: string }>;
 };
 
 type ApiForm = {
@@ -48,6 +50,9 @@ type ApiResponses = {
 const SCOPES = [
   "https://www.googleapis.com/auth/forms.body.readonly",
   "https://www.googleapis.com/auth/forms.responses.readonly",
+  // To read files clients upload on the forms. The upload folder must be shared with
+  // the service account.
+  "https://www.googleapis.com/auth/drive.readonly",
 ].join(" ");
 
 const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -139,6 +144,27 @@ export function googleForms(env: Record<string, string | undefined> = process.en
         next = body.nextPageToken;
       } while (next);
       return all.sort((a, b) => a.submittedAt.getTime() - b.submittedAt.getTime());
+    },
+
+    async download(fileId, maxBytes) {
+      const base = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}`;
+      const headers = { authorization: `Bearer ${await accessToken()}` };
+      const about = await fetch(`${base}?fields=name,mimeType,size&supportsAllDrives=true`, { headers });
+      const meta = (await about.json()) as { name?: string; mimeType?: string; size?: string; error?: { message?: string } };
+      if (!about.ok) {
+        throw new AppError(
+          502,
+          about.status === 404
+            ? "That file can't be reached. Its folder may not be shared with us yet"
+            : `Google Drive: ${meta.error?.message ?? about.status}`,
+        );
+      }
+      if (Number(meta.size ?? 0) > maxBytes) throw new AppError(413, "That file is too large to read on a call");
+      const response = await fetch(`${base}?alt=media&supportsAllDrives=true`, { headers });
+      if (!response.ok) throw new AppError(502, `Google Drive: ${response.status}`);
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (bytes.length > maxBytes) throw new AppError(413, "That file is too large to read on a call");
+      return { bytes, mimeType: meta.mimeType ?? "application/octet-stream", name: meta.name ?? "file" };
     },
   };
 }

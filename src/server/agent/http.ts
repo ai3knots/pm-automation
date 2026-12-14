@@ -6,6 +6,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import type { Db } from "../../db/client";
 import { AppError } from "../errors";
 import { callTool } from "./dispatch";
+import type { AgentServices } from "./services";
 import { agentsEnabled, type AgentEnv } from "./settings";
 
 const MIN_SECRET = 32;
@@ -24,7 +25,7 @@ export async function handleAgentRequest(
   db: () => Db,
   request: Request,
   tool: string,
-  options: { env?: AgentEnv; now?: Date } = {},
+  options: { env?: AgentEnv; now?: Date; services?: AgentServices } = {},
 ) {
   try {
     if (!secretMatches(request.headers.get("x-agent-secret"), options.env)) {
@@ -46,7 +47,11 @@ export async function handleAgentRequest(
     }
     const token = request.headers.get("x-agent-session");
     const conversation = request.headers.get("x-agent-conversation");
-    const result = await callTool(db(), { token, tool, input, conversation }, options);
+    const result = await callTool(db(), { token, tool, input, conversation }, {
+      ...options,
+      // The services were built for the real environment; a test's own env wins.
+      services: options.services && !options.env ? options.services : undefined,
+    });
     return Response.json({ result });
   } catch (error) {
     if (error instanceof AppError) {

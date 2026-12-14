@@ -1,7 +1,7 @@
 // The only file that names an AI company. The rest of the app asks for structured answers
 // through AiProvider, so the model or the company can change here and nowhere else, and
 // tests can hand in a fake that answers from a fixture and never touches the network.
-import { GoogleGenAI } from "@google/genai";
+import { createPartFromBase64, createPartFromUri, GoogleGenAI, type Part } from "@google/genai";
 import { z } from "zod";
 
 export type AiRequest = {
@@ -11,14 +11,26 @@ export type AiRequest = {
   input: string;
   /** JSON Schema the answer must follow. */
   schema: Record<string, unknown>;
+  /** Files to look at alongside the input, such as a PDF or a picture. Data too. */
+  files?: AiFile[];
+  /** Built-in ways to look things up on the public web while answering. */
+  tools?: AiTool[];
 };
+
+export type AiFile = { mimeType: string; bytes: Uint8Array };
+export type AiTool = "web_search" | "read_pages";
 
 export type AiResponse = {
   /** The model's answer: JSON text. */
   text: string;
   inputTokens: number | null;
   outputTokens: number | null;
+  /** Pages the answer was drawn from, when web tools were used. */
+  sources?: { url: string; title: string | null }[];
 };
+
+/** Files larger than this are uploaded first rather than sent inside the request. */
+const INLINE_BYTES = 15 * 1024 * 1024;
 
 export interface AiProvider {
   generate(request: AiRequest): Promise<AiResponse>;
@@ -54,27 +66,53 @@ export function geminiProvider(env: Env = process.env): AiProvider {
   if (!apiKey) throw new AiError("GEMINI_API_KEY is not set");
   const client = new GoogleGenAI({ apiKey });
   return {
-    async generate({ model, system, input, schema }) {
-      const response = await client.models.generateContent({
-        model,
-        contents: input,
-        config: {
-          systemInstruction: system,
-          responseMimeType: "application/json",
-          responseJsonSchema: schema,
-          temperature: 0.2,
-        },
-      });
-      const usage = response.usageMetadata;
-      return {
-        text: response.text ?? "",
+    async generate({ model, system, input, schema, files = [], tools = [] }) {
+      const uploaded: string[] = [];
+      try {
+        const parts: Part[] = [{ text: input }];
+        for (const file of files) {
+          if (file.bytes.length <= INLINE_BYTES) {
+            parts.push(createPartFromBase64(Buffer.from(file.bytes).toString("base64"), file.mimeType));
+            continue;
+          }
+          const blob = new Blob([new Uint8Array(file.bytes)], { type: file.mimeType });
+          const stored = await client.files.upload({ file: blob, config: { mimeType: file.mimeType } });
+          if (!stored.uri || !stored.name) throw new AiError("The file could not be uploaded");
+          uploaded.push(stored.name);
+          parts.push(createPartFromUri(stored.uri, file.mimeType));
+        }
+        const response = await client.models.generateContent({
+          model,
+          contents: [{ role: "user", parts }],
+          config: {
+            systemInstruction: system,
+            responseMimeType: "application/json",
+            responseJsonSchema: schema,
+            temperature: 0.2,
+            ...(tools.length
+              ? {
+                  tools: tools.map((t) => (t === "web_search" ? { googleSearch: {} } : { urlContext: {} })),
+                }
+              : {}),
+          },
+        });
+        const usage = response.usageMetadata;
+        const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+        const sources = chunks.flatMap((c) => (c.web?.uri ? [{ url: c.web.uri, title: c.web.title ?? null }] : []));
+        return {
+          ...(tools.length ? { sources } : {}),
+          text: response.text ?? "",
         inputTokens: usage?.promptTokenCount ?? null,
         // The model's thinking is billed as output.
         outputTokens:
           usage?.candidatesTokenCount != null || usage?.thoughtsTokenCount != null
             ? (usage?.candidatesTokenCount ?? 0) + (usage?.thoughtsTokenCount ?? 0)
             : null,
-      };
+        };
+      } finally {
+        // An uploaded copy is not left with the AI company once it has been read.
+        for (const name of uploaded) await client.files.delete({ name }).catch(() => {});
+      }
     },
   };
 }
@@ -93,7 +131,12 @@ export function jsonSchemaOf(schema: z.ZodType) {
 export async function askStructured<T extends z.ZodType>(
   provider: AiProvider,
   request: Omit<AiRequest, "schema"> & { schema: T },
-): Promise<{ data: z.infer<T>; inputTokens: number | null; outputTokens: number | null }> {
+): Promise<{
+  data: z.infer<T>;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  sources?: AiResponse["sources"];
+}> {
   const { schema, ...rest } = request;
   const response = await provider.generate({ ...rest, schema: jsonSchemaOf(schema) });
   let raw: unknown;
@@ -115,5 +158,6 @@ export async function askStructured<T extends z.ZodType>(
     data: parsed.data,
     inputTokens: response.inputTokens,
     outputTokens: response.outputTokens,
+    ...(response.sources ? { sources: response.sources } : {}),
   };
 }

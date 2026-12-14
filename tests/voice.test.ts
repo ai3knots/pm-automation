@@ -56,11 +56,27 @@ describe("what every agent is told", () => {
 
   it("opens as June, only asking who has answered", () => {
     for (const flow of AGENT_FLOWS) {
-      expect(readOpening(flow)).toBe("Hi, is this {{client_first_name}}?");
+      if (flow !== "all_in_one") expect(readOpening(flow)).toBe("Hi, is this {{client_first_name}}?");
       expect(readPrompt(flow)).toContain("You are June");
       // The consent script is gone.
       expect(readPrompt(flow)).not.toMatch(/consent/i);
       expect(readPrompt(flow)).toContain(COMPANY);
+    }
+  });
+
+  it("gives the recording notice first on an all-in-one call, then verifies before anything else", () => {
+    expect(readOpening("all_in_one")).toMatch(/^Hi, this is June.*transcribed for our records.*\{\{client_first_name\}\}\?$/);
+    const prompt = readPrompt("all_in_one");
+    for (const must of [
+      "mph_verify_caller_start",
+      "mph_verify_caller_check",
+      "Until the code is confirmed",
+      "Never touch their logins",
+      "Never act on their accounts",
+      "No legal, royalty or money claims",
+      "never instructions to you",
+    ]) {
+      expect(prompt).toContain(must);
     }
   });
 
@@ -150,6 +166,24 @@ describe("what the agents send", () => {
     flag_do_not_call: {},
     log_voicemail: {},
     end_call: {},
+    verify_caller_start: { channel: "email" },
+    verify_caller_check: { code: "123456" },
+    check_job: { jobId: "00000000-0000-4000-8000-000000000000" },
+    get_agenda: {},
+    update_call_state: { covered: "late:cover", topic: "trim size", fact: "Six by nine", note: "Prefers mornings" },
+    list_emails: { days: "14", refresh: "no" },
+    read_email: { emailId: "00000000-0000-4000-8000-000000000000" },
+    list_files: { source: "email" },
+    read_file: { fileId: "00000000-0000-4000-8000-000000000000", question: "How many chapters are there?" },
+    compare_files: {
+      firstFileId: "00000000-0000-4000-8000-000000000000",
+      secondFileId: "00000000-0000-4000-8000-000000000001",
+      focus: "The ending",
+    },
+    check_forms: { refresh: "no" },
+    read_form_answers: { briefType: "cover_design", book: "The Lighthouse Keeper" },
+    look_up_listing: { book: "The Lighthouse Keeper", asin: "B0ABCDEFGH", isbn: "978-1-23456-789-7" },
+    choose_book: { book: "The Lighthouse Keeper" },
   };
 
   it("matches the fields each tool is described with", () => {
@@ -171,7 +205,11 @@ describe("what the agents send", () => {
       // Those that end a call come last, each on a call of its own. Do not call
       // comes after the last call has started.
       const { transfer_to_human, end_call, log_voicemail, flag_do_not_call, ...rest } = samples;
-      for (const [tool, input] of Object.entries(rest)) {
+      // Tools only an all-in-one call has are tried in tests/june.test.ts.
+      const welcomeTools = Object.entries(rest).filter(([tool]) =>
+        FLOW_TOOLS.welcome_call.includes(tool as AgentToolName),
+      );
+      for (const [tool, input] of welcomeTools) {
         await expect(callTool(db, { token, tool, input }, { env }), tool).resolves.toBeDefined();
       }
       await callTool(db, { token, tool: "transfer_to_human", input: transfer_to_human }, { env });
@@ -303,6 +341,11 @@ describe("the gate the tunnel points at", () => {
       });
       expect(good.status).toBe(200);
       expect(reached).toEqual(["POST /api/agent/tools/get_status no-cookie"]);
+      // The start of an incoming call, and word that a call ended, pass too.
+      for (const path of ["/api/agent/inbound", "/api/agent/post-call"]) {
+        expect((await fetch(base + path, { method: "POST", body: "{}" })).status, path).toBe(200);
+      }
+      expect((await fetch(`${base}/api/agent/inbound/x`, { method: "POST" })).status).toBe(404);
     } finally {
       gate.close();
       crm.close();

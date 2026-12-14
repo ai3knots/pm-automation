@@ -99,6 +99,8 @@ export async function callOptions(db: Db, projectId: string, now: Date, env: Env
             : now.getTime() - book.createdAt.getTime() >= CALL_LIMITS.statusEveryDays * 86_400_000)
         ? `No call for ${CALL_LIMITS.statusEveryDays} days or more`
         : null,
+    // Not planned by the AI yet: placed by a person while it is being tried out.
+    all_in_one: null,
   };
 
   const options: CallOption[] = [];

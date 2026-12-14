@@ -13,17 +13,27 @@ const files = (root: string, name: string) =>
     .sort()
     .map((path) => ({ path, source: readFileSync(join(root, path), "utf8") }));
 
-// These check callers their own way: sign-in itself, and the voice agents' secret and token.
-const OWN_GUARD = ["agent/tools/[tool]/route.ts", "auth/[...all]/route.ts"];
+// These check callers their own way: sign-in itself, the voice platform's secret (and a
+// session token for tools), and the signature on ElevenLabs' post-call messages.
+const OWN_GUARD = [
+  "agent/inbound/route.ts",
+  "agent/post-call/route.ts",
+  "agent/tools/[tool]/route.ts",
+  "auth/[...all]/route.ts",
+];
 
 describe("API routes", () => {
   const routes = files("src/app/api", "route.ts");
 
-  it("all go through the staff wrapper, apart from the two with their own checks", () => {
+  it("all go through the staff wrapper, apart from those with their own checks", () => {
     const without = routes
       .filter(({ source }) => !source.includes('from "@/server/route"'))
-      .map(({ path }) => path);
+      .map(({ path }) => path)
+      .sort();
     expect(without).toEqual(OWN_GUARD);
+    const source = (path: string) => routes.find((r) => r.path === path)!.source;
+    expect(source("agent/inbound/route.ts")).toContain("secretMatches(");
+    expect(source("agent/post-call/route.ts")).toContain("signatureMatches(");
     for (const { path, source } of routes.filter((r) => !OWN_GUARD.includes(r.path))) {
       const handlers = source.match(/export const (GET|POST|PUT|PATCH|DELETE)\b/g) ?? [];
       expect(handlers.length, path).toBeGreaterThan(0);

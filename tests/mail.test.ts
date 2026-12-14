@@ -107,9 +107,10 @@ describe("reading", () => {
       ]);
       await checkMail(db, mailbox);
       const stored = await db.select().from(emails);
+      // Masked, so the rest of what they wrote can still be read.
       expect(stored.find((m) => m.messageId === "<two@example.com>")).toMatchObject({
-        subject: "(held back)",
-        body: null,
+        subject: "Account",
+        body: "[withheld: a password or login]",
         heldBack: "a password or login",
       });
       expect(stored.find((m) => m.messageId === "<three@example.com>")).toMatchObject({

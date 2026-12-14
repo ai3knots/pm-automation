@@ -1,6 +1,7 @@
 // The three voice agents, as ElevenLabs is to be told about them. Prompts and
 // opening lines are in prompts/. Nothing here is secret.
 import { type AgentFlow, type AgentToolName, VOICEMAIL_RETRY } from "../src/lib/agent";
+import { SESSION_TOKEN_VARIABLE } from "../src/lib/june";
 
 export const COMPANY = "Marketing & Publishing House LLC";
 
@@ -11,7 +12,7 @@ export const VOICE_ID = "eXpIbVcVbLo8ZJQDlDnl";
 export const LLM = "claude-sonnet-5-5";
 
 /** Filled in for each test call. The token's name keeps it out of the model's sight. */
-export const TOKEN_VARIABLE = "secret__session_token";
+export const TOKEN_VARIABLE = SESSION_TOKEN_VARIABLE;
 export const PLACEHOLDERS: Record<string, string> = {
   client_first_name: "the author",
   book_title: "your book",
@@ -19,6 +20,8 @@ export const PLACEHOLDERS: Record<string, string> = {
   pm_name: "your Project Manager",
   am_name: "your Account Manager",
   retry_window: VOICEMAIL_RETRY,
+  // An outbound call rings the number on record; only an inbound call can be a stranger.
+  caller_known: "yes",
   [TOKEN_VARIABLE]: "not-set",
 };
 
@@ -75,6 +78,34 @@ export const VOICE_AGENTS: Record<AgentFlow, VoiceAgent> = {
       "propose_client_update",
     ],
     maxMinutes: 20,
+  },
+  all_in_one: {
+    name: "MPH CRM - June",
+    tools: [
+      ...EVERY_AGENT,
+      "verify_caller_start",
+      "verify_caller_check",
+      "get_missing_questions",
+      "propose_answer",
+      "propose_correction",
+      "propose_checkpoint",
+      "propose_client_update",
+      "capture_revision_feedback",
+      "log_discovery",
+      "check_job",
+      "get_agenda",
+      "update_call_state",
+      "list_emails",
+      "read_email",
+      "list_files",
+      "read_file",
+      "compare_files",
+      "check_forms",
+      "read_form_answers",
+      "look_up_listing",
+      "choose_book",
+    ],
+    maxMinutes: 40,
   },
 };
 

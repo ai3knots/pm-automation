@@ -6,14 +6,16 @@ import { and, eq, isNotNull, lt } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
 import { agentEvents, agentSessions, clients, projects } from "../../db/schema";
-import type {
-  AgentEndReason,
-  AgentFlow,
-  AgentMode,
-  AgentVerification,
-  TranscriptLine,
+import {
+  type AgentEndReason,
+  type AgentFlow,
+  type AgentMode,
+  type AgentVerification,
+  FLOW_LIMITS,
+  type TranscriptLine,
 } from "../../lib/agent";
 import type { StaffDto } from "../../lib/domain";
+import type { CallDirection, VerificationMethod } from "../../lib/june";
 import { isAdmin } from "../../lib/roles";
 import { redactTranscript } from "../../lib/screen";
 import { AppError } from "../errors";
@@ -22,7 +24,6 @@ import { callReadiness } from "./readiness";
 import { buildReport } from "./report";
 import { type AgentEnv, requireFlowOn } from "./settings";
 
-export const SESSION_MINUTES = 30;
 export const TRANSCRIPT_DAYS = 30;
 
 export type SessionRow = typeof agentSessions.$inferSelect;
@@ -34,6 +35,9 @@ type NewSession = {
   flow: AgentFlow;
   mode: AgentMode;
   verification: AgentVerification;
+  verificationMethod?: VerificationMethod | null;
+  direction?: CallDirection;
+  callerNumber?: string | null;
   startedById?: string | null;
   now?: Date;
 };
@@ -56,7 +60,8 @@ export async function createSession(db: Db, values: NewSession) {
       projectId: project.id,
       clientId: project.clientId,
       tokenHash: hashToken(token),
-      expiresAt: new Date(now.getTime() + SESSION_MINUTES * 60_000),
+      verifiedAt: session.verification === "verified" ? now : null,
+      expiresAt: new Date(now.getTime() + FLOW_LIMITS[session.flow].sessionMinutes * 60_000),
       createdAt: now,
     })
     .returning();
@@ -164,12 +169,16 @@ async function startSession(
   const { projectId, flow } = parse(sessionStart, input);
   await requireFlowOn(db, flow, env);
   await purgeTranscripts(db, now);
+  // On a test call a staff member stands in for the client. A real all-in-one call
+  // proves who answered with a one-time code before anything about the book is said.
+  const proveFirst = mode === "phone" && flow === "all_in_one";
   return db.transaction(async (tx) => {
     const { session, token } = await createSession(tx, {
       projectId,
       flow,
       mode,
-      verification: "verified",
+      verification: proveFirst ? "pending" : "verified",
+      verificationMethod: proveFirst ? null : mode === "simulated" ? "admin" : null,
       startedById: actor?.id ?? null,
       now,
     });

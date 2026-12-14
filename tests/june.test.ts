@@ -1,0 +1,878 @@
+// The all-in-one June: proving who is on the line before anything is said, background
+// work that a call can start and come back to, and what she remembers.
+import { createHmac, randomUUID } from "node:crypto";
+
+import { and, eq } from "drizzle-orm";
+import { describe, expect, it } from "vitest";
+
+import type { Db } from "../src/db/client";
+import {
+  agentJobs,
+  agentSessions,
+  agentVerifications,
+  aiRuns,
+  bookDetails,
+  clientFiles,
+  emails,
+  projects,
+  tasks,
+  timelineEntries,
+} from "../src/db/schema";
+import { removeStoredFile } from "../src/server/attachment-store";
+import { AGENT_FLOWS } from "../src/lib/agent";
+import { redactText } from "../src/lib/screen";
+import { callTool } from "../src/server/agent/dispatch";
+import { receivePostCall, signatureMatches } from "../src/server/agent/post-call";
+import { afterCall } from "../src/server/ai/after-call";
+import type { AiProvider } from "../src/server/ai/provider";
+import { raiseConcern } from "../src/server/health";
+import { type JobRunner, readNewFiles } from "../src/server/agent/job-runners";
+import { keepFile } from "../src/server/files/registry";
+import { takeReply } from "../src/server/forms";
+import { discrepancies, type ListingSeen } from "../src/server/web/listing";
+import { answerInbound } from "../src/server/agent/inbound";
+import { SESSION_TOKEN_VARIABLE } from "../src/lib/june";
+import { queueJob, startJob, sweepJobs } from "../src/server/agent/jobs";
+import type { AgentServices } from "../src/server/agent/services";
+import { startPhoneSession, startSimulatedSession } from "../src/server/agent/sessions";
+import { setFlowSwitch } from "../src/server/agent/settings";
+import { AppError } from "../src/server/errors";
+import { updateLead } from "../src/server/leads";
+import type { Mailbox, Outgoing } from "../src/server/mail";
+import { noTexts } from "../src/server/sms";
+import { addManagedProject, addStaff, setupTestDb } from "./helpers";
+
+const rolledBack = setupTestDb();
+const env = { AGENTS_ENABLED: "true", AGENT_PLATFORM_SECRET: "s".repeat(40) };
+
+function fakeServices(extra: Partial<AgentServices> = {}) {
+  const sent: Outgoing[] = [];
+  const mailbox: Mailbox = {
+    address: "team@example.com",
+    send: async (mail) => void sent.push(mail),
+    fetchAfter: async () => [],
+  };
+  const services: AgentServices = {
+    env,
+    mailbox: () => mailbox,
+    texts: () => noTexts,
+    ai: () => null,
+    forms: () => null,
+    keepAlive: () => {},
+    ...extra,
+  };
+  return { services, sent };
+}
+
+const codeIn = (mail: Outgoing) => mail.text.match(/(\d{3}) (\d{3})/)!.slice(1).join("");
+
+async function phoneCall(db: Db, extra: Partial<AgentServices> = {}) {
+  const { pm, client, project } = await addManagedProject(db, "The Lighthouse Keeper");
+  const admin = await addStaff(db, "admin");
+  for (const flow of AGENT_FLOWS) await setFlowSwitch(db, admin, flow, { enabled: true });
+  await updateLead(db, admin, client.id, { phone: "+12025550199", email: "writer@example.com" });
+  const { sessionId, token } = await startPhoneSession(
+    db,
+    admin,
+    { projectId: project.id, flow: "all_in_one" },
+    "+12025550199",
+    { env },
+  );
+  const { services, sent } = fakeServices(extra);
+  const call = (tool: string, input: unknown = {}) => callTool(db, { token, tool, input }, { env, services });
+  return { pm, admin, client, project, sessionId, token, call, sent, services };
+}
+
+const sessionRow = async (db: Db, id: string) =>
+  (await db.select().from(agentSessions).where(eq(agentSessions.id, id)))[0];
+
+describe("proving who is on the line", () => {
+  it("says nothing about the book until the code is read back", () =>
+    rolledBack(async (db) => {
+      const { call, sent, sessionId } = await phoneCall(db);
+      expect((await sessionRow(db, sessionId)).verification).toBe("pending");
+      await expect(call("get_status")).rejects.toMatchObject({ status: 403 });
+
+      const started = await call("verify_caller_start");
+      expect(started).toMatchObject({ sent: true, channel: "email", to: "w•••@example.com" });
+      expect(sent).toHaveLength(1);
+      expect(sent[0].to).toBe("writer@example.com");
+      const code = codeIn(sent[0]);
+
+      // The log of sent mail does not keep the code.
+      const [logged] = await db.select().from(emails).where(eq(emails.address, "writer@example.com"));
+      expect(logged.body).not.toContain(code.slice(0, 3));
+      const [kept] = await db.select().from(agentVerifications).where(eq(agentVerifications.sessionId, sessionId));
+      expect(kept.codeHash).not.toContain(code);
+
+      const wrong = code === "000000" ? "111111" : "000000";
+      await expect(call("verify_caller_check", { code: wrong })).resolves.toEqual({ verified: false, attemptsLeft: 4 });
+      await expect(call("verify_caller_check", { code: `${code.slice(0, 3)} ${code.slice(3)}` })).resolves.toEqual({
+        verified: true,
+      });
+      const row = await sessionRow(db, sessionId);
+      expect(row).toMatchObject({ verification: "verified", verificationMethod: "otp_email" });
+      expect(row.verifiedAt).not.toBeNull();
+      await expect(call("get_status")).resolves.toHaveProperty("book");
+      // Once verified, there is nothing more to send.
+      await expect(call("verify_caller_start")).resolves.toEqual({ alreadyVerified: true });
+    }));
+
+  it("closes the door after five wrong tries, and asks a person to call", () =>
+    rolledBack(async (db) => {
+      const { call, sent, sessionId, project } = await phoneCall(db);
+      await call("verify_caller_start");
+      const wrong = codeIn(sent[0]) === "000000" ? "111111" : "000000";
+      for (const left of [4, 3, 2, 1]) {
+        await expect(call("verify_caller_check", { code: wrong })).resolves.toMatchObject({ attemptsLeft: left });
+      }
+      await expect(call("verify_caller_check", { code: wrong })).resolves.toMatchObject({
+        verified: false,
+        attemptsLeft: 0,
+      });
+      expect((await sessionRow(db, sessionId)).verification).toBe("failed");
+      const cards = await db.select().from(tasks).where(eq(tasks.projectId, project.id));
+      expect(cards.some((t) => t.title.includes("could not confirm their code"))).toBe(true);
+      // Even the right code no longer helps, and nothing is sent again.
+      await expect(call("verify_caller_check", { code: codeIn(sent[0]) })).rejects.toMatchObject({ status: 403 });
+      await expect(call("verify_caller_start")).rejects.toMatchObject({ status: 403 });
+      // A way out still works.
+      await expect(call("schedule_callback", { about: "their book" })).resolves.toEqual({ logged: true });
+    }));
+
+  it("lets only the newest code work, and sends at most three a call", () =>
+    rolledBack(async (db) => {
+      const { call, sent } = await phoneCall(db);
+      await call("verify_caller_start");
+      await call("verify_caller_start");
+      const [first, second] = sent.map(codeIn);
+      if (first !== second) {
+        await expect(call("verify_caller_check", { code: first })).resolves.toMatchObject({ verified: false });
+      }
+      await call("verify_caller_start");
+      await expect(call("verify_caller_start")).rejects.toMatchObject({ status: 409 });
+      await expect(call("verify_caller_check", { code: codeIn(sent[2]) })).resolves.toEqual({ verified: true });
+    }));
+
+  it("says so when there is no way to send a code", () =>
+    rolledBack(async (db) => {
+      const { call } = await phoneCall(db, { mailbox: () => null });
+      await expect(call("verify_caller_start")).rejects.toMatchObject({ status: 409 });
+    }));
+
+  it("is not needed on a test call, where a staff member stands in", () =>
+    rolledBack(async (db) => {
+      const { project } = await addManagedProject(db);
+      const admin = await addStaff(db, "admin");
+      // In the same order as other test files, so that switching them cannot deadlock.
+      for (const flow of AGENT_FLOWS) await setFlowSwitch(db, admin, flow, { enabled: true });
+      const { sessionId, token } = await startSimulatedSession(db, admin, { projectId: project.id, flow: "all_in_one" }, { env });
+      expect(await sessionRow(db, sessionId)).toMatchObject({ verification: "verified", verificationMethod: "admin" });
+      await expect(callTool(db, { token, tool: "get_status", input: {} }, { env })).resolves.toHaveProperty("book");
+      // The other kinds of call cannot use the new tools.
+      const other = await startSimulatedSession(db, admin, { projectId: project.id, flow: "status_update" }, { env });
+      await expect(
+        callTool(db, { token: other.token, tool: "verify_caller_start", input: {} }, { env }),
+      ).rejects.toMatchObject({ status: 403 });
+    }));
+
+  it("gives an all-in-one call a longer token", () =>
+    rolledBack(async (db) => {
+      const { sessionId } = await phoneCall(db);
+      const row = await sessionRow(db, sessionId);
+      expect(row.expiresAt.getTime() - row.createdAt.getTime()).toBe(45 * 60_000);
+    }));
+});
+
+// Answers in the shape asked for, and keeps what it was sent.
+function fakeReader() {
+    const asked: { input: string; files: number }[] = [];
+    const provider: AiProvider = {
+      async generate({ input, schema, files = [] }) {
+        asked.push({ input, files: files.length });
+        const keys = Object.keys((schema as { properties: object }).properties);
+        const answer = keys.includes("differences")
+          ? { summary: "The ending changed.", differences: [{ what: "Ending", inFirst: "She leaves", inSecond: "She stays" }], same: ["The title"] }
+          : keys.includes("found")
+            ? { found: true, answer: "There are two chapters.", where: null }
+            : {
+                kind: "manuscript",
+                title: "The Lighthouse Keeper",
+                author: null,
+                pages: null,
+                words: 999,
+                sections: ["Chapter One", "Chapter Two"],
+                inside: "Two chapters about a keeper. Call me on 4111 1111 1111 1111.",
+                notable: [],
+              };
+        return { text: JSON.stringify(answer), inputTokens: 10, outputTokens: 5 };
+      },
+    };
+    return { provider, asked };
+}
+
+describe("reading the client's files", () => {
+  async function withFiles(db: Db, ai: AgentServices["ai"]) {
+    const { client, project } = await addManagedProject(db, "The Lighthouse Keeper");
+    const admin = await addStaff(db, "admin");
+    for (const flow of AGENT_FLOWS) await setFlowSwitch(db, admin, flow, { enabled: true });
+    const keep = (name: string, contentType: string, text: string) =>
+      keepFile(db, {
+        clientId: client.id,
+        projectId: project.id,
+        source: "email",
+        sourceRef: randomUUID(),
+        name,
+        contentType,
+        receivedAt: new Date(),
+        bytes: new TextEncoder().encode(text),
+      });
+    const draft = (await keep("chapter1.txt", "text/plain", "Chapter One\nThe keeper climbs.\nMy password is hunter2.\nChapter Two\nShe leaves."))!;
+    const cover = (await keep("cover.png", "image/png", "not really a picture"))!;
+    const { services } = fakeServices({ ai });
+    const { token } = await startSimulatedSession(db, admin, { projectId: project.id, flow: "all_in_one" }, { env });
+    const call = (tool: string, input: unknown = {}) => callTool(db, { token, tool, input }, { env, services });
+    const cleanUp = async () => {
+      for (const f of await db.select().from(clientFiles).where(eq(clientFiles.clientId, client.id))) {
+        if (f.storageName) await removeStoredFile(f.storageName);
+      }
+    };
+    return { admin, client, project, draft, cover, call, services, cleanUp };
+  }
+
+  it("reads a file once, answers questions from it, and compares two", () =>
+    rolledBack(async (db) => {
+      const { provider, asked } = fakeReader();
+      const config = { enabled: true, analysisModel: "model", fastModel: "fast" };
+      const { draft, cover, call, admin, cleanUp } = await withFiles(db, () => ({ provider, config }));
+      try {
+        const listed = (await call("list_files")) as { files: { fileId: string; ready: boolean; book: string }[] };
+        expect(listed.files).toHaveLength(2);
+        expect(listed.files.every((f) => !f.ready && f.book === "The Lighthouse Keeper")).toBe(true);
+
+        const read = (await call("read_file", { fileId: draft.id })) as { untrusted: boolean; summary: Record<string, unknown> };
+        expect(read.untrusted).toBe(true);
+        // Counted, not guessed; and masked on the way back.
+        expect(read.summary).toMatchObject({ kind: "manuscript", words: 13, sections: ["Chapter One", "Chapter Two"] });
+        expect(String(read.summary.inside)).not.toContain("4111");
+        // The text was masked before it was sent, too.
+        expect(asked[0].input).toContain("The keeper climbs.");
+        expect(asked[0].input).not.toContain("hunter2");
+
+        // Read once: the second time comes from what was kept.
+        await call("read_file", { fileId: draft.id });
+        expect(asked).toHaveLength(1);
+        const [row] = await db.select().from(clientFiles).where(eq(clientFiles.id, draft.id));
+        expect(row.inspectedAt).not.toBeNull();
+
+        await expect(call("read_file", { fileId: draft.id, question: "How many chapters?" })).resolves.toMatchObject({
+          found: true,
+          answer: "There are two chapters.",
+        });
+        await expect(call("compare_files", { firstFileId: draft.id, secondFileId: cover.id })).resolves.toMatchObject({
+          summary: "The ending changed.",
+          untrusted: true,
+        });
+        expect(asked.at(-1)!.files).toBe(1); // The picture went as a file.
+        const runs = await db.select().from(aiRuns).where(eq(aiRuns.job, "june_compare"));
+        expect(runs.length).toBeGreaterThan(0);
+
+        // Another client's call cannot reach them.
+        const other = await addManagedProject(db, "Someone Else's Book");
+        const theirs = await startSimulatedSession(db, admin, { projectId: other.project.id, flow: "all_in_one" }, { env });
+        await expect(
+          callTool(db, { token: theirs.token, tool: "read_file", input: { fileId: draft.id } }, { env }),
+        ).rejects.toMatchObject({ status: 404 });
+      } finally {
+        await cleanUp();
+      }
+    }));
+
+  it("says plainly when files can't be read, and the worker reads new ones ahead", () =>
+    rolledBack(async (db) => {
+      const { draft, call, services, cleanUp } = await withFiles(db, () => null);
+      try {
+        await expect(call("read_file", { fileId: draft.id })).resolves.toMatchObject({
+          state: "failed",
+          error: "Reading files isn't switched on right now",
+        });
+        expect(await readNewFiles(db, services)).toBe(0);
+        const { provider, asked } = fakeReader();
+        const on = { ...services, ai: () => ({ provider, config: { enabled: true, analysisModel: "m", fastModel: "f" } }) };
+        expect(await readNewFiles(db, on, new Date(), 5)).toBe(2);
+        expect(asked).toHaveLength(2);
+      } finally {
+        await cleanUp();
+      }
+    }));
+});
+
+describe("reading the client's forms", () => {
+  it("says where each brief stands, reads answers back without what was locked away, and fetches uploads", () =>
+    rolledBack(async (db) => {
+      const { client, project } = await addManagedProject(db, "The Lighthouse Keeper");
+      const admin = await addStaff(db, "admin");
+      for (const flow of AGENT_FLOWS) await setFlowSwitch(db, admin, flow, { enabled: true });
+      const email = `${randomUUID()}@example.com`;
+      await updateLead(db, admin, client.id, { email });
+      const secrets = { SECRETS_KEY: Buffer.alloc(32, 7).toString("base64") };
+      const titles = [
+        ["Email Address", email],
+        ["What is the title of the book?", "The Lighthouse Keeper"],
+        ["Any Additional Instructions", "Wide margins please."],
+        ["Are there any special elements?", "My password is trapdoor99."],
+        ["Upload your manuscript", "manuscript.txt https://drive.google.com/open?id=drive-file-1"],
+        ["Password", "hunter2-secret"],
+        ["Date of birth (DD-MM-YYYY)", "1980-05-01"],
+      ];
+      await takeReply(
+        db,
+        "formatting_publishing",
+        titles.map(([title], i) => ({ id: String(i), title, page: "" })),
+        { id: randomUUID(), submittedAt: new Date(), email: null, answers: Object.fromEntries(titles.map(([, v], i) => [String(i), [v]])) },
+        secrets,
+      );
+
+      const downloaded: string[] = [];
+      const { provider } = fakeReader();
+      const { services } = fakeServices({
+        ai: () => ({ provider, config: { enabled: true, analysisModel: "m", fastModel: "f" } }),
+        forms: () => ({
+          questions: async () => [],
+          verifiesSender: async () => false,
+          replies: async () => [],
+          download: async (fileId) => {
+            downloaded.push(fileId);
+            return { bytes: new TextEncoder().encode("Chapter One\nIt was dark."), mimeType: "text/plain", name: "manuscript.txt" };
+          },
+        }),
+      });
+      const { token } = await startSimulatedSession(db, admin, { projectId: project.id, flow: "all_in_one" }, { env });
+      const call = (tool: string, input: unknown = {}) => callTool(db, { token, tool, input }, { env, services });
+
+      const { forms } = (await call("check_forms")) as { forms: { briefType: string; files?: { fileId: string; name: string }[] }[] };
+      const formatting = forms.find((f) => f.briefType === "formatting_publishing")!;
+      expect(formatting).toMatchObject({ book: "The Lighthouse Keeper", files: [{ name: "manuscript.txt" }] });
+
+      const read = (await call("read_form_answers", { briefType: "formatting_publishing" })) as {
+        lockedAway: string;
+        answers: { untrusted: true; text: string };
+      };
+      expect(read.lockedAway).toBeTruthy();
+      expect(read.answers.untrusted).toBe(true);
+      expect(read.answers.text).toContain("Wide margins please.");
+      expect(read.answers.text).toContain("(kept privately)");
+      expect(read.answers.text).toContain(`file manuscript.txt (fileId ${formatting.files![0].fileId})`);
+      for (const secret of ["trapdoor99", "hunter2-secret", "1980-05-01", email]) expect(read.answers.text).not.toContain(secret);
+      await expect(call("read_form_answers", { briefType: "cover_design" })).resolves.toMatchObject({ received: false });
+      await expect(call("read_form_answers", { briefType: "cover_design", book: "No Such Book" })).rejects.toMatchObject({
+        status: 404,
+      });
+
+      // The upload is fetched from Drive the first time it is needed, then kept.
+      const { fileId } = formatting.files![0];
+      await expect(call("read_file", { fileId })).resolves.toMatchObject({ summary: { words: 5 } });
+      expect(downloaded).toEqual(["drive-file-1"]);
+      const [kept] = await db.select().from(clientFiles).where(eq(clientFiles.id, fileId));
+      expect(kept.storageName).not.toBeNull();
+      await removeStoredFile(kept.storageName!);
+    }));
+});
+
+describe("checking the public listing", () => {
+  const seen = (extra: Partial<ListingSeen> = {}): ListingSeen => ({
+    found: true,
+    url: "https://www.amazon.com/dp/B0ABCDEFGH",
+    store: "Amazon.com",
+    title: "The Lighthouse Keeper",
+    subtitle: null,
+    author: "A. Writer",
+    contributors: [],
+    formats: ["Kindle eBook"],
+    prices: [{ format: "Kindle eBook", price: "$4.99" }],
+    pages: 220,
+    published: "March 1, 2027",
+    publisher: "Independently published",
+    isbns: [],
+    asin: "B0ABCDEFGH",
+    rating: 4.5,
+    reviews: 12,
+    coverSeen: "A lighthouse at dusk.",
+    notes: [],
+    ...extra,
+  });
+
+  it("compares only what both sides have", () => {
+    const expected = {
+      title: "The Lighthouse Keeper",
+      subtitle: null,
+      author: "A. Writer",
+      contributors: null,
+      formats: ["eBook", "Paperback"],
+      isbns: ["978-1-23456-789-7"],
+      imprint: null,
+      prices: { eBook: "$4.99", Paperback: null, Hardcover: null },
+    };
+    expect(discrepancies(expected, seen())).toEqual([
+      { field: "formats", expected: "Paperback available", found: "not listed (shows Kindle eBook)" },
+    ]);
+    expect(discrepancies(expected, seen({ author: "A Writer", prices: [{ format: "eBook", price: "$5.99" }] }))).toEqual([
+      { field: "formats", expected: "Paperback available", found: "not listed (shows Kindle eBook)" },
+      { field: "eBook price", expected: "$4.99", found: "$5.99" },
+    ]);
+    expect(discrepancies(expected, seen({ found: false, title: "Something else" }))).toEqual([]);
+  });
+
+  it("looks the book up in the background and tells the PM once about what differs", () =>
+    rolledBack(async (db) => {
+      const { project, pm } = await addManagedProject(db, "The Lighthouse Keeper");
+      const admin = await addStaff(db, "admin");
+      for (const flow of AGENT_FLOWS) await setFlowSwitch(db, admin, flow, { enabled: true });
+      await db.insert(bookDetails).values({ projectId: project.id, authorName: "A. Writer", formats: ["ebook", "paperback"] });
+      const used: string[][] = [];
+      const provider: AiProvider = {
+        async generate({ tools = [] }) {
+          used.push(tools);
+          return { text: JSON.stringify(seen()), inputTokens: 1, outputTokens: 1, sources: [{ url: "https://www.amazon.com/dp/B0ABCDEFGH", title: null }] };
+        },
+      };
+      const { services } = fakeServices({ ai: () => ({ provider, config: { enabled: true, analysisModel: "m", fastModel: "f" } }) });
+      const { token } = await startSimulatedSession(db, admin, { projectId: project.id, flow: "all_in_one" }, { env });
+      const call = (tool: string, input: unknown = {}) => callTool(db, { token, tool, input }, { env, services });
+
+      const result = (await call("look_up_listing", { asin: "b0abcdefgh" })) as {
+        found: boolean;
+        live: { untrusted: boolean };
+        discrepancies: { field: string }[];
+        sources: string[];
+      };
+      expect(result).toMatchObject({ found: true, live: { untrusted: true }, discrepancies: [{ field: "formats" }] });
+      expect(result.sources).toEqual(["https://www.amazon.com/dp/B0ABCDEFGH"]);
+      expect(used[0]).toEqual(["web_search", "read_pages"]);
+      await call("look_up_listing");
+      const cards = (await db.select().from(tasks).where(eq(tasks.projectId, project.id))).filter((t) =>
+        t.title.startsWith("Public listing differs"),
+      );
+      expect(cards).toHaveLength(1);
+      expect(cards[0]).toMatchObject({ assigneeId: pm.id });
+      expect(cards[0].description).toContain("Paperback available");
+    }));
+});
+
+describe("a client ringing in (built, not connected)", () => {
+  const on = { ...env, INBOUND_CALLS_ENABLED: "true" };
+
+  it("answers the same fixed way while switched off, and writes nothing", () =>
+    rolledBack(async (db) => {
+      const { client } = await addManagedProject(db);
+      const admin = await addStaff(db, "admin");
+      await updateLead(db, admin, client.id, { phone: "+1 (202) 555-0177" });
+      const before = (await db.select().from(agentSessions)).length;
+      const answer = await answerInbound(db, { caller_id: "+12025550177" }, { env });
+      expect(answer).toMatchObject({ type: "conversation_initiation_client_data", dynamic_variables: { inbound: "off" } });
+      expect(answer.dynamic_variables).not.toHaveProperty(SESSION_TOKEN_VARIABLE);
+      expect((await db.select().from(agentSessions)).length).toBe(before);
+    }));
+
+  it("binds a known caller to their book, waiting for a code; a stranger gets nothing", () =>
+    rolledBack(async (db) => {
+      const { client, project } = await addManagedProject(db, "The Lighthouse Keeper");
+      const admin = await addStaff(db, "admin");
+      for (const flow of AGENT_FLOWS) await setFlowSwitch(db, admin, flow, { enabled: true });
+      await updateLead(db, admin, client.id, { phone: "+1 (202) 555-0177", email: "writer@example.com" });
+
+      const stranger = await answerInbound(db, { caller_id: "+12025550000" }, { env: on });
+      expect(stranger.dynamic_variables).toMatchObject({ caller_known: "no" });
+      expect(stranger.dynamic_variables).not.toHaveProperty(SESSION_TOKEN_VARIABLE);
+
+      const known = await answerInbound(db, { caller_id: "+12025550177", called_number: "+12075550100" }, { env: on });
+      expect(known.dynamic_variables).toMatchObject({ caller_known: "yes", book_title: "The Lighthouse Keeper" });
+      const token = (known.dynamic_variables as Record<string, string>)[SESSION_TOKEN_VARIABLE];
+      const [row] = await db.select().from(agentSessions).where(eq(agentSessions.projectId, project.id));
+      expect(row).toMatchObject({ direction: "inbound", verification: "pending", callerNumber: "+12025550177", flow: "all_in_one" });
+
+      // Nothing about the book until the code is read back; texts aren't set up, so it goes by email.
+      const { services, sent } = fakeServices();
+      const call = (tool: string, input: unknown = {}) => callTool(db, { token, tool, input }, { env, services });
+      await expect(call("get_status")).rejects.toMatchObject({ status: 403 });
+      await expect(call("verify_caller_start")).resolves.toMatchObject({ sent: true, channel: "email" });
+      await expect(call("verify_caller_check", { code: codeIn(sent[0]) })).resolves.toEqual({ verified: true });
+
+      // A second book: the call can move onto it, but never onto another client's.
+      const second = await addManagedProject(db, "Winter Orchard");
+      await db.update(projects).set({ clientId: client.id }).where(eq(projects.id, second.project.id));
+      await expect(call("choose_book", { book: "winter orchard" })).resolves.toMatchObject({ book: "Winter Orchard" });
+      expect((await sessionRow(db, row.id)).projectId).toBe(second.project.id);
+      await addManagedProject(db, "Someone Else's Book");
+      await expect(call("choose_book", { book: "Someone Else's Book" })).rejects.toMatchObject({ status: 404 });
+    }));
+});
+
+describe("reading the client's mail", () => {
+  const withAttachment = (from: string) =>
+    [
+      "Authentication-Results: mx.google.com; dkim=pass; spf=pass; dmarc=pass",
+      `From: Author <${from}>`,
+      "Subject: Chapter three",
+      "Message-ID: <chapter-three@example.com>",
+      "MIME-Version: 1.0",
+      'Content-Type: multipart/mixed; boundary="b1"',
+      "",
+      "--b1",
+      "Content-Type: text/plain",
+      "",
+      "Here is chapter three, with the new ending.",
+      "My password is hunter2 if you need it.",
+      "--b1",
+      'Content-Type: application/pdf; name="chapter3.pdf"',
+      'Content-Disposition: attachment; filename="chapter3.pdf"',
+      "Content-Transfer-Encoding: base64",
+      "",
+      "JVBERi0xLjQKJSBhIHRpbnkgdGVzdCBmaWxlCg==",
+      "--b1--",
+    ].join("\r\n");
+
+  it("brings in new mail on request, keeps what came with it, and reads it back masked", () =>
+    rolledBack(async (db) => {
+      const { client, project } = await addManagedProject(db, "The Lighthouse Keeper");
+      const admin = await addStaff(db, "admin");
+      for (const flow of AGENT_FLOWS) await setFlowSwitch(db, admin, flow, { enabled: true });
+      await updateLead(db, admin, client.id, { email: "writer@example.com" });
+      const inbox = [withAttachment("writer@example.com")];
+      const { services } = fakeServices({
+        mailbox: () => ({
+          address: "team@example.com",
+          send: async () => {},
+          fetchAfter: async (uid) =>
+            inbox
+              .map((raw, i) => ({ uid: i + 1, raw: new TextEncoder().encode(raw) }))
+              .filter((m) => m.uid > (uid ?? 0)),
+        }),
+      });
+      const { token } = await startSimulatedSession(db, admin, { projectId: project.id, flow: "all_in_one" }, { env });
+      const call = (tool: string, input: unknown = {}) => callTool(db, { token, tool, input }, { env, services });
+
+      const listed = (await call("list_emails", { refresh: "yes" })) as {
+        refreshed: boolean;
+        emails: { emailId: string; subject: string; gist: string; heldBack?: string; attachments: { name: string }[] }[];
+      };
+      expect(listed.refreshed).toBe(true);
+      expect(listed.emails).toHaveLength(1);
+      const [mail] = listed.emails;
+      expect(mail).toMatchObject({ subject: "Chapter three", direction: "from the client", answered: false });
+      expect(mail.attachments).toMatchObject([{ name: "chapter3.pdf", read: false }]);
+      expect(mail.heldBack).toContain("password");
+      expect(mail.gist).toContain("new ending");
+      expect(mail.gist).not.toContain("hunter2");
+
+      const read = (await call("read_email", { emailId: mail.emailId })) as { content: { untrusted: true; text: string } };
+      expect(read.content.untrusted).toBe(true);
+      expect(read.content.text).toContain("Here is chapter three, with the new ending.");
+      expect(read.content.text).toContain("[withheld:");
+      expect(read.content.text).not.toContain("hunter2");
+
+      // Another client's call cannot reach it.
+      const other = await addManagedProject(db, "Someone Else's Book");
+      const theirs = await startSimulatedSession(db, admin, { projectId: other.project.id, flow: "all_in_one" }, { env });
+      await expect(
+        callTool(db, { token: theirs.token, tool: "read_email", input: { emailId: mail.emailId } }, { env, services }),
+      ).rejects.toMatchObject({ status: 404 });
+
+      const kept = await db.select().from(clientFiles).where(eq(clientFiles.clientId, client.id));
+      expect(kept).toMatchObject([{ source: "email", name: "chapter3.pdf", contentType: "application/pdf" }]);
+      for (const file of kept) if (file.storageName) await removeStoredFile(file.storageName);
+    }));
+});
+
+describe("background work", () => {
+  const quick: JobRunner = async ({ job }) => ({ echoed: job.input.word });
+  const slow: JobRunner = async ({ job }) => {
+    await new Promise((done) => setTimeout(done, 150));
+    return { echoed: job.input.word };
+  };
+
+  it("answers at once when it is quick, and hands back a job to check when it is not", () =>
+    rolledBack(async (db) => {
+      const { call, services, client, sessionId } = await phoneCall(db);
+      const done = await startJob(
+        db,
+        services,
+        { sessionId, clientId: client.id, kind: "inspect_file", input: { word: "hello" } },
+        { runners: { inspect_file: quick } },
+      );
+      expect(done).toMatchObject({ state: "done", result: { echoed: "hello" } });
+
+      let finishing: Promise<unknown> = Promise.resolve();
+      const waiting = await startJob(
+        db,
+        { ...services, keepAlive: (work) => void (finishing = work) },
+        { sessionId, clientId: client.id, kind: "inspect_file", input: { word: "later" } },
+        { runners: { inspect_file: slow }, waitMs: 10 },
+      );
+      expect(waiting).toMatchObject({ state: "running", meanwhile: expect.any(String) as unknown });
+      await finishing;
+
+      // The call checks on it later. It must be verified first, like any other tool.
+      await expect(call("check_job", { jobId: waiting.jobId })).rejects.toMatchObject({ status: 403 });
+      await db.update(agentSessions).set({ verification: "verified" }).where(eq(agentSessions.id, sessionId));
+      await expect(call("check_job", { jobId: waiting.jobId })).resolves.toMatchObject({
+        state: "done",
+        result: { echoed: "later" },
+      });
+    }));
+
+  it("shows a call only its own client's jobs", () =>
+    rolledBack(async (db) => {
+      const { call, sessionId } = await phoneCall(db);
+      await db.update(agentSessions).set({ verification: "verified" }).where(eq(agentSessions.id, sessionId));
+      const other = await addManagedProject(db, "Somebody else's book");
+      const theirs = await queueJob(db, { sessionId: null, clientId: other.client.id, kind: "inspect_file", input: {} });
+      await expect(call("check_job", { jobId: theirs.id })).rejects.toMatchObject({ status: 404 });
+      await expect(call("check_job", { jobId: "not-an-id" })).rejects.toMatchObject({ status: 404 });
+    }));
+
+  it("passes on only our own sentences when something goes wrong", () =>
+    rolledBack(async (db) => {
+      const { services, client, sessionId } = await phoneCall(db);
+      const start = (runner: JobRunner) =>
+        startJob(db, services, { sessionId, clientId: client.id, kind: "inspect_file", input: {} }, { runners: { inspect_file: runner } });
+      await expect(
+        start(async () => {
+          throw new Error("connect ECONNREFUSED 10.0.0.1 with a secret in it");
+        }),
+      ).resolves.toMatchObject({ state: "failed", error: "That could not be finished" });
+      await expect(
+        start(async () => {
+          throw new AppError(409, "That file is too big to read on a call");
+        }),
+      ).resolves.toMatchObject({ state: "failed", error: "That file is too big to read on a call" });
+      await expect(start(undefined as unknown as JobRunner)).resolves.toMatchObject({ state: "failed" });
+    }));
+
+  it("is picked up by the worker when left behind, and given up when too old", () =>
+    rolledBack(async (db) => {
+      const { services, client } = await phoneCall(db);
+      const now = new Date();
+      const at = (secondsAgo: number) => new Date(now.getTime() - secondsAgo * 1000);
+      const left = await queueJob(db, { sessionId: null, clientId: client.id, kind: "inspect_file", input: { word: "left" } }, at(30));
+      const fresh = await queueJob(db, { sessionId: null, clientId: client.id, kind: "inspect_file", input: {} }, at(1));
+      const old = await queueJob(db, { sessionId: null, clientId: client.id, kind: "inspect_file", input: {} }, at(20 * 60));
+      const died = await queueJob(db, { sessionId: null, clientId: client.id, kind: "inspect_file", input: { word: "again" } }, at(5 * 60));
+      await db
+        .update(agentJobs)
+        .set({ state: "running", startedAt: at(4 * 60), attempts: 1 })
+        .where(eq(agentJobs.id, died.id));
+
+      const swept = await sweepJobs(db, services, { now, runners: { inspect_file: quick } });
+      expect(swept).toMatchObject({ expired: 1, retried: 1 });
+      const state = async (id: string) =>
+        (await db.select().from(agentJobs).where(and(eq(agentJobs.id, id))))[0];
+      expect(await state(left.id)).toMatchObject({ state: "done", result: { echoed: "left" } });
+      expect((await state(fresh.id)).state).toBe("queued");
+      expect((await state(old.id)).state).toBe("expired");
+      // Restarted, and as it was left more than fifteen seconds ago, run again in the same sweep.
+      expect(await state(died.id)).toMatchObject({ state: "done", attempts: 2 });
+    }));
+});
+
+describe("masking what June reads", () => {
+  it("hides only the sentence that carries a secret, and says what kind it was", () => {
+    const { text, withheld } = redactText(
+      "Hi Nick! The cover looks lovely. My password is Rosebud#22 if you need it.\nCan we talk on Friday?",
+    );
+    expect(text).toBe("Hi Nick! The cover looks lovely. [withheld: a password or login]\nCan we talk on Friday?");
+    expect(withheld).toEqual(["credential"]);
+    expect(redactText("Nothing private here.")).toEqual({ text: "Nothing private here.", withheld: [] });
+  });
+});
+
+type Remembered = {
+  book: { title: string };
+  rules: { needsPerson: boolean };
+  guidance?: string;
+  sinceLastCall: Record<string, unknown>;
+  lastCalls: Record<string, unknown>[];
+  openLoops: Record<string, unknown>[];
+};
+
+describe("what June remembers", () => {
+  async function verifiedCall(db: Db) {
+    const call = await phoneCall(db);
+    await db.update(agentSessions).set({ verification: "verified" }).where(eq(agentSessions.id, call.sessionId));
+    return call;
+  }
+
+  it("knows it is the first call, then what changed since the last one and what was promised", () =>
+    rolledBack(async (db) => {
+      const first = await verifiedCall(db);
+      const status = (await first.call("get_status")) as Record<string, unknown>;
+      expect(status.sinceLastCall).toEqual({ firstCall: true });
+      expect(status.books).toEqual([{ title: "The Lighthouse Keeper", stage: expect.any(String) as unknown, thisCall: true }]);
+
+      // The first call asks for a callback, writes its digest, and ends.
+      await first.call("schedule_callback", { about: "their trim size" });
+      await first.call("end_call");
+      const lastWeek = new Date(Date.now() - 7 * 86_400_000);
+      await db
+        .update(agentSessions)
+        .set({
+          endedAt: lastWeek,
+          digest: {
+            summary: "The client asked about trim sizes.",
+            topics: ["trim size"],
+            confirmed: ["Prefers email"],
+            weSaidWeWould: ["Ask the PM about trim size"],
+            openQuestions: [],
+            mood: "positive",
+          },
+        })
+        .where(eq(agentSessions.id, first.sessionId));
+
+      // Since then: an email from the client, and news on the book.
+      await db.insert(emails).values({
+        state: "received",
+        address: "writer@example.com",
+        subject: "Chapter 3 changes",
+        body: "Here are my notes.",
+        messageId: "<since@example.com>",
+        clientId: first.client.id,
+        projectId: first.project.id,
+        occurredAt: new Date(Date.now() - 86_400_000),
+      });
+      await db.insert(timelineEntries).values({
+        projectId: first.project.id,
+        occurredAt: new Date(Date.now() - 2 * 86_400_000),
+        recordedByType: "system",
+        kind: "record_change",
+        summary: "The editorial review started",
+        clientSafe: true,
+      });
+
+      const { sessionId, token } = await startPhoneSession(
+        db,
+        first.admin,
+        { projectId: first.project.id, flow: "all_in_one" },
+        "+12025550199",
+        { env },
+      );
+      await db.update(agentSessions).set({ verification: "verified" }).where(eq(agentSessions.id, sessionId));
+      const call = (tool: string, input: unknown = {}) =>
+        callTool(db, { token, tool, input }, { env, services: first.services });
+      const next = (await call("get_status")) as Remembered;
+      expect(next.sinceLastCall).toMatchObject({
+        firstCall: false,
+        daysAgo: 7,
+        emailsFromClient: ["Chapter 3 changes"],
+        updates: expect.arrayContaining([expect.objectContaining({ what: "The editorial review started" })]) as unknown,
+      });
+      expect(next.lastCalls[0]).toMatchObject({ weSaidWeWould: ["Ask the PM about trim size"] });
+      expect(next.openLoops).toEqual([
+        expect.objectContaining({ kind: "callback", about: "their trim size", done: false }),
+      ]);
+
+      // The agenda brings up the unanswered email and the open callback, and remembers what was covered.
+      const agenda = (await call("get_agenda")) as { items: { id: string; about: string; covered: boolean }[] };
+      const email = agenda.items.find((i) => i.id.startsWith("unanswered_email:"))!;
+      expect(email.about).toContain("Chapter 3 changes");
+      expect(agenda.items.some((i) => i.id.startsWith("open_loop:"))).toBe(true);
+      await call("update_call_state", { covered: email.id, topic: "trim size", fact: "Six by nine inches" });
+      const again = (await call("get_agenda")) as { items: { id: string; covered: boolean }[]; confirmedSoFar: unknown[] };
+      expect(again.items.find((i) => i.id === email.id)?.covered).toBe(true);
+      expect(again.confirmedSoFar).toEqual([{ topic: "trim size", fact: "Six by nine inches" }]);
+    }));
+
+  it("still knows the whole picture when the account needs a person, and is told so", () =>
+    rolledBack(async (db) => {
+      const { call, pm, project } = await verifiedCall(db);
+      await raiseConcern(db, pm, project.id, { summary: "Unhappy about delays", severity: "major" });
+      const status = (await call("get_status")) as Remembered;
+      expect(status.book.title).toBe("The Lighthouse Keeper");
+      expect(status.rules.needsPerson).toBe(true);
+      expect(status.guidance).toContain("offer a call from the team");
+      const agenda = (await call("get_agenda")) as { items: { id: string }[] };
+      expect(agenda.items[0].id).toBe("needs_person:account");
+    }));
+
+  it("writes a masked digest of the call for next time", () =>
+    rolledBack(async (db) => {
+      const { project } = await addManagedProject(db);
+      const { createSession } = await import("../src/server/agent/sessions");
+      const { session } = await createSession(db, { projectId: project.id, flow: "all_in_one", mode: "phone", verification: "verified" });
+      await db
+        .update(agentSessions)
+        .set({
+          endedAt: new Date(),
+          endReason: "completed",
+          transcript: [
+            { speaker: "agent", text: "How are you?" },
+            { speaker: "caller", text: "Good. Please use email." },
+          ],
+        })
+        .where(eq(agentSessions.id, session.id));
+      const provider: AiProvider = {
+        generate: async () => ({
+          text: JSON.stringify({
+            notes: [],
+            checks: [],
+            digest: {
+              summary: "The client asked for email. Their login is abc123 they said.",
+              topics: ["contact"],
+              confirmed: ["Email is best"],
+              weSaidWeWould: ["Send the cover by Friday"],
+              openQuestions: [],
+              mood: "positive",
+            },
+          }),
+          inputTokens: 1,
+          outputTokens: 1,
+        }),
+      };
+      const config = { enabled: true, analysisModel: "test", fastModel: "test" };
+      await expect(afterCall(db, provider, config, session.id)).resolves.toMatchObject({ status: "done" });
+      const [row] = await db.select().from(agentSessions).where(eq(agentSessions.id, session.id));
+      expect(row.digest).toMatchObject({
+        summary: "The client asked for email. [withheld: a password or login]",
+        weSaidWeWould: ["Send the cover by Friday"],
+      });
+    }));
+});
+
+describe("word from ElevenLabs that a call ended", () => {
+  const secret = "w".repeat(32);
+  const sign = (body: string, at = Math.floor(Date.now() / 1000)) =>
+    `t=${at},v0=${createHmac("sha256", secret).update(`${at}.${body}`).digest("hex")}`;
+
+  it("is believed only when signed with our secret, recently", () => {
+    const body = '{"type":"post_call_transcription"}';
+    const signedEnv = { ELEVENLABS_WEBHOOK_SECRET: secret };
+    expect(signatureMatches(sign(body), body, signedEnv)).toBe(true);
+    expect(signatureMatches(sign(body), `${body} `, signedEnv)).toBe(false);
+    expect(signatureMatches(sign(body, Math.floor(Date.now() / 1000) - 3600), body, signedEnv)).toBe(false);
+    expect(signatureMatches(null, body, signedEnv)).toBe(false);
+    expect(signatureMatches(sign(body), body, {})).toBe(false);
+  });
+
+  it("keeps the transcript of our own calls only", () =>
+    rolledBack(async (db) => {
+      const { sessionId } = await phoneCall(db);
+      await db.update(agentSessions).set({ platformConversationId: "conv_ours_1" }).where(eq(agentSessions.id, sessionId));
+      const message = (conversation: string) =>
+        JSON.stringify({
+          type: "post_call_transcription",
+          data: {
+            conversation_id: conversation,
+            transcript: [
+              { role: "agent", message: "Hi, this is June." },
+              { role: "user", message: "Hello! My password is hunter2." },
+              { role: "agent", message: null },
+            ],
+            analysis: { evaluation_criteria_results: {} },
+          },
+        });
+      await expect(receivePostCall(db, message("conv_someone_else"))).resolves.toEqual({ taken: false, why: "not one of ours" });
+      await expect(receivePostCall(db, message("conv_ours_1"))).resolves.toEqual({ taken: true });
+      const row = await sessionRow(db, sessionId);
+      expect(row.transcript?.map((l) => l.speaker)).toEqual(["agent", "caller"]);
+      expect(JSON.stringify(row.transcript)).not.toContain("hunter2");
+    }));
+});

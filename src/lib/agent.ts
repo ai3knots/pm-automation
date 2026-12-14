@@ -8,7 +8,8 @@ import type { BriefType } from "./intake";
 import type { CallReport, Readiness } from "./call-review";
 import type { ScreenReason } from "./screen";
 
-export const AGENT_FLOWS = ["status_update", "brief_gathering", "welcome_call"] as const;
+/** `all_in_one`: one long call that can do the work of the others, and read more. */
+export const AGENT_FLOWS = ["status_update", "brief_gathering", "welcome_call", "all_in_one"] as const;
 export const AGENT_MODES = ["simulated", "phone"] as const;
 export const AGENT_VERIFICATIONS = ["pending", "verified", "failed"] as const;
 export const AGENT_END_REASONS = ["completed", "handed_over", "stopped", "voicemail"] as const;
@@ -56,6 +57,20 @@ export const AGENT_TOOLS = [
   "log_discovery",
   "flag_do_not_call",
   "log_voicemail",
+  "verify_caller_start",
+  "verify_caller_check",
+  "check_job",
+  "get_agenda",
+  "update_call_state",
+  "list_emails",
+  "read_email",
+  "list_files",
+  "read_file",
+  "compare_files",
+  "check_forms",
+  "read_form_answers",
+  "look_up_listing",
+  "choose_book",
 ] as const;
 /** Who on the team something is for. The PM looks after the work, the AM the relationship. */
 export const CONTACTS = ["project_manager", "account_manager"] as const;
@@ -109,18 +124,62 @@ export const FLOW_TOOLS: Record<AgentFlow, readonly AgentToolName[]> = {
   status_update: EVERY_CALL,
   brief_gathering: [...EVERY_CALL, "get_missing_questions", "propose_answer"],
   welcome_call: [...EVERY_CALL, "get_missing_questions", "propose_answer", "propose_checkpoint"],
+  all_in_one: [
+    ...EVERY_CALL,
+    "get_missing_questions",
+    "propose_answer",
+    "propose_checkpoint",
+    "verify_caller_start",
+    "verify_caller_check",
+    "check_job",
+    "get_agenda",
+    "update_call_state",
+    "list_emails",
+    "read_email",
+    "list_files",
+    "read_file",
+    "compare_files",
+    "check_forms",
+    "read_form_answers",
+    "look_up_listing",
+    "choose_book",
+  ],
+};
+
+/**
+ * What works before the caller is verified: proving who they are, and every way out of
+ * the call. Everything else waits.
+ */
+export const PRE_VERIFY: readonly AgentToolName[] = [
+  "verify_caller_start",
+  "verify_caller_check",
+  "schedule_callback",
+  "transfer_to_human",
+  "end_call",
+  "flag_do_not_call",
+  "log_voicemail",
+];
+
+/** How long a session's token lasts, and how many tool calls one call may make. */
+export const FLOW_LIMITS: Record<AgentFlow, { sessionMinutes: number; maxCalls: number }> = {
+  status_update: { sessionMinutes: 30, maxCalls: 100 },
+  brief_gathering: { sessionMinutes: 30, maxCalls: 100 },
+  welcome_call: { sessionMinutes: 30, maxCalls: 100 },
+  all_in_one: { sessionMinutes: 45, maxCalls: 250 },
 };
 
 export const FLOW_LABELS: Record<AgentFlow, string> = {
   status_update: "Status update",
   brief_gathering: "Brief gathering",
   welcome_call: "Welcome call",
+  all_in_one: "June (all-in-one)",
 };
 /** The same, as a name for many of them. */
 export const FLOW_CALLS: Record<AgentFlow, string> = {
   status_update: "Status update calls",
   brief_gathering: "Brief gathering calls",
   welcome_call: "Welcome calls",
+  all_in_one: "All-in-one calls",
 };
 export const MODE_LABELS: Record<AgentMode, string> = {
   simulated: "Test call",
@@ -177,6 +236,20 @@ const TOOL_LABELS: Record<AgentToolName, string> = {
   log_discovery: "Noted something about their goals",
   flag_do_not_call: "Switched on Do not call",
   log_voicemail: "Left a voicemail",
+  verify_caller_start: "Sent the caller a code",
+  verify_caller_check: "Checked the caller’s code",
+  check_job: "Checked on background work",
+  get_agenda: "Looked at what to cover",
+  update_call_state: "Noted what was covered",
+  list_emails: "Looked at the client's emails",
+  read_email: "Read an email",
+  list_files: "Looked at the client's files",
+  read_file: "Read a file",
+  compare_files: "Compared two files",
+  check_forms: "Checked the client's forms",
+  read_form_answers: "Read a form's answers",
+  look_up_listing: "Checked the book's public listing",
+  choose_book: "Moved the call to another of the client's books",
 };
 /** Everything that can appear in the record of calls, including what staff did. */
 export const EVENT_LABELS: Record<string, string> = {
