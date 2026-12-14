@@ -17,7 +17,7 @@ export function gmailMailbox(env: Record<string, string | undefined> = process.e
   return {
     address: user,
 
-    async send({ messageId, to, subject, text, inReplyTo }) {
+    async send({ messageId, to, subject, text, inReplyTo, files }) {
       const transport = nodemailer.createTransport({
         host: env.SMTP_HOST || "smtp.gmail.com",
         port: Number(env.SMTP_PORT || 465),
@@ -31,6 +31,15 @@ export function gmailMailbox(env: Record<string, string | undefined> = process.e
           subject,
           text,
           messageId,
+          ...(files?.length
+            ? {
+                attachments: files.map((f) => ({
+                  filename: f.name,
+                  content: Buffer.from(f.bytes),
+                  contentType: f.contentType,
+                })),
+              }
+            : {}),
           ...(inReplyTo ? { inReplyTo, references: inReplyTo } : {}),
         });
       } finally {

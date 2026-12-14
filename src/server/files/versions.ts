@@ -1,11 +1,14 @@
 // Our own work that was sent to the client: each version marked "sent to the client"
-// with a file link is fetched once and listed among the client's files, so June can
-// talk about "the cover we sent you on the 10th" and compare it with what they sent
-// back. Only versions that went to the client: drafts and card attachments never do.
-import { and, asc, eq, gte, inArray, isNotNull } from "drizzle-orm";
+// is fetched once and listed among the client's files, so June can talk about "the
+// cover we sent you on the 10th" and compare it with what they sent back. The file is
+// the version's link, or, when it has none, the file attached to the card while that
+// version was being made (see versionAttachment). Only versions that went to the
+// client: drafts, other card files and comment files never do.
+import { and, asc, desc, eq, gte, inArray, isNull, lte } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
-import { clientFiles, projects, tasks, taskVersions, versionEvents } from "../../db/schema";
+import { attachments, clientFiles, projects, tasks, taskVersions, versionEvents } from "../../db/schema";
+import { readStoredFile } from "../attachment-store";
 import type { FormSource } from "../forms/google";
 import { guessContentType, keepFile, listDriveFile, maxFileBytes } from "./registry";
 
@@ -42,6 +45,38 @@ export function directFileIn(link: string) {
 
 const extensionOf = (name: string) => name.match(/\.[a-z0-9]{2,5}$/i)?.[0].toLowerCase() ?? "";
 
+/**
+ * For a version sent without a link: the latest readable file attached to the card
+ * itself (not to a comment) between the version being started and being sent. An
+ * earlier version's file is older than this version, so it is never sent again.
+ */
+async function versionAttachment(
+  db: Db,
+  version: { taskId: string; startedAt: Date; sentAt: Date },
+  maxBytes: number,
+) {
+  const files = await db
+    .select({ name: attachments.name, contentType: attachments.contentType, storageName: attachments.storageName })
+    .from(attachments)
+    .where(
+      and(
+        eq(attachments.taskId, version.taskId),
+        isNull(attachments.commentId),
+        isNull(attachments.removedAt),
+        gte(attachments.createdAt, version.startedAt),
+        lte(attachments.createdAt, version.sentAt),
+        lte(attachments.sizeBytes, maxBytes),
+      ),
+    )
+    .orderBy(desc(attachments.createdAt));
+  for (const file of files) {
+    if (guessContentType(file.name) === "application/octet-stream") continue;
+    const bytes = await readStoredFile(file.storageName);
+    if (bytes) return { name: file.name, contentType: file.contentType, bytes: new Uint8Array(bytes) };
+  }
+  return null;
+}
+
 async function fetchDirect(link: string, maxBytes: number, fetcher: typeof fetch) {
   const response = await fetcher(link, { redirect: "follow", signal: AbortSignal.timeout(20_000) });
   if (!response.ok) throw new Error(`The link answered ${response.status}`);
@@ -72,6 +107,8 @@ export async function registerSentVersions(db: Db, options: SentVersionOptions) 
       versionId: taskVersions.id,
       number: taskVersions.number,
       fileUrl: taskVersions.fileUrl,
+      startedAt: taskVersions.createdAt,
+      taskId: tasks.id,
       title: tasks.title,
       projectId: projects.id,
       clientId: projects.clientId,
@@ -84,7 +121,6 @@ export async function registerSentVersions(db: Db, options: SentVersionOptions) 
     .where(
       and(
         eq(versionEvents.kind, "sent_to_client"),
-        isNotNull(taskVersions.fileUrl),
         gte(versionEvents.createdAt, new Date(now.getTime() - LOOK_BACK_DAYS * DAY)),
       ),
     )
@@ -102,7 +138,7 @@ export async function registerSentVersions(db: Db, options: SentVersionOptions) 
   let added = 0;
   for (const version of firsts) {
     if (added >= limit) break;
-    const link = version.fileUrl!;
+    const link = version.fileUrl ?? `attachment:${version.versionId}`;
     if (done.has(version.versionId) || skip?.has(link)) continue;
     const base = `${version.title}, version ${version.number}`;
     const listing = {
@@ -112,6 +148,18 @@ export async function registerSentVersions(db: Db, options: SentVersionOptions) 
       sourceRef: version.versionId,
       receivedAt: version.sentAt,
     };
+
+    if (!version.fileUrl) {
+      const file = await versionAttachment(db, version, maxBytes);
+      if (!file) {
+        // Nothing was attached while it was being made, and nothing attached later counts.
+        skip?.add(link);
+        continue;
+      }
+      const row = await keepFile(db, { ...listing, name: `${base}${extensionOf(file.name)}`, contentType: file.contentType, bytes: file.bytes }, env);
+      if (row) added += 1;
+      continue;
+    }
 
     const driveId = driveIdIn(link);
     if (driveId) {

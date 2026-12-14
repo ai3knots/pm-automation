@@ -18,7 +18,13 @@ export type Outgoing = {
   text: string;
   /** The message this answers, so the client's mail program keeps the thread together. */
   inReplyTo?: string;
+  files?: OutgoingFile[];
 };
+
+export type OutgoingFile = { name: string; contentType: string; bytes: Uint8Array };
+
+/** What one email may carry in files, all together. Gmail refuses more than 25 MB. */
+export const MAX_EMAIL_FILES_BYTES = 20 * 1024 * 1024;
 
 export type Mailbox = {
   /** The address mail goes out from. */
@@ -94,7 +100,15 @@ async function note(
 export async function sendEmail(
   db: Db,
   mailbox: Mailbox,
-  input: { to: string; subject: string; text: string; projectId?: string; inReplyTo?: string },
+  input: {
+    to: string;
+    subject: string;
+    text: string;
+    projectId?: string;
+    inReplyTo?: string;
+    /** Sent as attachments. Their names are screened like the text. */
+    files?: OutgoingFile[];
+  },
   {
     env = process.env,
     now = new Date(),
@@ -114,7 +128,11 @@ export async function sendEmail(
   if (!(auto ? mayAutoEmail(to, env) : mayEmail(to, env))) {
     throw new AppError(409, "That address is not on EMAIL_ALLOWLIST");
   }
-  const found = sensitiveIn(`${subject}\n${text}`);
+  const files = input.files ?? [];
+  if (files.reduce((sum, f) => sum + f.bytes.length, 0) > MAX_EMAIL_FILES_BYTES) {
+    throw new AppError(400, "Not sent: the files are larger than 20 MB together");
+  }
+  const found = sensitiveIn([subject, text, ...files.map((f) => f.name)].join("\n"));
   if (found.length > 0) {
     const named = found.map((reason) => SCREEN_REASON_LABELS[reason]).join(" and ");
     throw new AppError(400, `Not sent: it reads like it contains ${named}`);
@@ -146,7 +164,7 @@ export async function sendEmail(
     occurredAt: now,
   };
   try {
-    await mailbox.send({ messageId, to, subject, text, inReplyTo: input.inReplyTo });
+    await mailbox.send({ messageId, to, subject, text, inReplyTo: input.inReplyTo, ...(files.length ? { files } : {}) });
   } catch (error) {
     await db.insert(emails).values({ ...row, state: "failed" });
     throw new AppError(502, `The mail server did not take it: ${(error as Error).message}`);
@@ -160,12 +178,15 @@ export async function sendEmail(
       db,
       input.projectId,
       now,
-      `${auto ? "Email sent by the AI assistant" : "Email sent"}: "${subject}"`,
+      `${auto ? "Email sent by the AI assistant" : "Email sent"}: "${subject}"${filesNote(files)}`,
       auto ? "ai" : "system",
     );
   }
   return sent;
 }
+
+const filesNote = (files: OutgoingFile[]) =>
+  files.length === 0 ? "" : ` (${files.length === 1 ? "1 file" : `${files.length} files`} attached)`;
 
 /** Takes in one message. Returns null if it has been read before. */
 export async function ingestEmail(db: Db, mail: IncomingMail, uid: number, now = new Date()) {

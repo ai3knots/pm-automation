@@ -57,6 +57,22 @@ describe("sending", () => {
       expect(await noted(db, project.id)).toEqual(['Email sent: "Your forms"']);
     }));
 
+  it("sends files with it, and says so on the book", () =>
+    rolledBack(async (db) => {
+      const { project } = await addManagedProject(db);
+      const to = await clientEmail(db, project.clientId);
+      const { mailbox, sent } = fakeMailbox();
+      const cover = { name: "cover concept.jpg", contentType: "image/jpeg", bytes: new Uint8Array([1, 2, 3]) };
+      await sendEmail(db, mailbox, { to, projectId: project.id, subject: "Your cover concept", text: "Here it is.", files: [cover] });
+      expect(sent).toMatchObject([{ to, files: [cover] }]);
+      expect(await noted(db, project.id)).toEqual(['Email sent: "Your cover concept" (1 file attached)']);
+      const big = { ...cover, bytes: new Uint8Array(21 * 1024 * 1024) };
+      await expect(
+        sendEmail(db, mailbox, { to, subject: "Too big", text: "Here.", files: [big] }),
+      ).rejects.toMatchObject({ status: 400 });
+      expect(sent).toHaveLength(1);
+    }));
+
   it("refuses an address off the list, and anything that must never be stored", () =>
     rolledBack(async (db) => {
       const { mailbox, sent } = fakeMailbox();

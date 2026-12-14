@@ -9,6 +9,7 @@ import type { Db } from "../src/db/client";
 import {
   agentJobs,
   agentSessions,
+  attachments,
   aiRuns,
   bookDetails,
   clientFiles,
@@ -19,7 +20,7 @@ import {
   versionEvents,
   timelineEntries,
 } from "../src/db/schema";
-import { removeStoredFile } from "../src/server/attachment-store";
+import { removeStoredFile, storeFile } from "../src/server/attachment-store";
 import { AGENT_FLOWS } from "../src/lib/agent";
 import { redactText } from "../src/lib/screen";
 import { callTool } from "../src/server/agent/dispatch";
@@ -639,6 +640,41 @@ describe("versions we sent", () => {
         ].sort(),
       );
       for (const file of listed) if (file.storageName) await removeStoredFile(file.storageName);
+    }));
+
+  it("takes the file attached to the card while a version without a link was made", () =>
+    rolledBack(async (db) => {
+      const { pm, client, project } = await addManagedProject(db, "The Lighthouse Keeper");
+      const [task] = await db
+        .insert(tasks)
+        .values({ projectId: project.id, title: "Cover", assigneeId: pm.id, priority: "medium", estimatedHours: 1, clientType: "cover", version: 2 })
+        .returning();
+      const hour = 3_600_000;
+      const start = Date.now() - 10 * hour;
+      const at = (h: number) => new Date(start + h * hour);
+      const attach = async (name: string, h: number, extra: Partial<typeof attachments.$inferInsert> = {}) => {
+        const storageName = await storeFile(new TextEncoder().encode(name));
+        await db.insert(attachments).values({ taskId: task.id, uploadedById: pm.id, name, contentType: "image/jpeg", sizeBytes: name.length, storageName, createdAt: at(h), ...extra });
+        return storageName;
+      };
+      const stored = [await attach("first concept.jpg", 1)];
+      const [v1] = await db.insert(taskVersions).values({ taskId: task.id, number: 1, createdAt: at(0) }).returning();
+      await db.insert(versionEvents).values({ versionId: v1.id, kind: "sent_to_client", actorId: pm.id, createdAt: at(2) });
+      // Version 2 is sent with nothing new attached, so nothing is listed for it.
+      const [v2] = await db.insert(taskVersions).values({ taskId: task.id, number: 2, createdAt: at(3) }).returning();
+      await db.insert(versionEvents).values({ versionId: v2.id, kind: "sent_to_client", actorId: pm.id, createdAt: at(4) });
+      // Attached later, or to a comment: never counted.
+      stored.push(await attach("after sending.jpg", 5));
+
+      const skip = new Set<string>();
+      expect(await registerSentVersions(db, { forms: null, skip })).toBe(1);
+      expect(skip).toEqual(new Set([`attachment:${v2.id}`]));
+      const listed = await db.select().from(clientFiles).where(eq(clientFiles.source, "version"));
+      expect(listed).toMatchObject([
+        { name: "Cover, version 1.jpg", sourceRef: v1.id, clientId: client.id, contentType: "image/jpeg", receivedAt: at(2) },
+      ]);
+      for (const file of listed) if (file.storageName) await removeStoredFile(file.storageName);
+      for (const name of stored) await removeStoredFile(name);
     }));
 
   it("still lists a Drive version it cannot open, saying why", () =>
