@@ -26,6 +26,8 @@ import { handleNewMail, handleNewReminders } from "../src/server/ai/outreach";
 import { collectCalls, placeDueCalls } from "../src/server/agent/dial";
 import { readNewFiles } from "../src/server/agent/job-runners";
 import { sweepJobs } from "../src/server/agent/jobs";
+import { registerSentVersions } from "../src/server/files/versions";
+import { sendCallFollowUps } from "../src/server/ai/follow-ups";
 import { defaultServices } from "../src/server/agent/services";
 import { elevenLabsDialer } from "../voice/dialer";
 import { assignChanged } from "../src/server/ai/assign";
@@ -42,6 +44,9 @@ const { values } = parseArgs({ options: { once: { type: "boolean" } } });
 const LOCK = 84720013;
 const every = Math.max(10, Number(process.env.WORKER_INTERVAL_SECONDS) || 60) * 1000;
 const heartbeat = process.env.WORKER_HEARTBEAT_FILE || join(tmpdir(), "pm-worker-heartbeat");
+
+/** Version links found unreadable, so they are not fetched again while the worker runs. */
+const unreadableLinks = new Set<string>();
 
 const log = (line: string) => console.log(`${new Date().toISOString()}  ${line}`);
 
@@ -159,9 +164,15 @@ function jobs(db: Db): Job[] {
             run: async () => {
               const services = defaultServices(process.env);
               const { expired, retried, ran } = await sweepJobs(db, services);
+              // Versions we sent are listed too, so a call can talk about both sides.
+              const sentVersions = await registerSentVersions(db, { forms: services.forms(), env: process.env, skip: unreadableLinks });
               // New client files are read ahead, so a call has them at once.
               const files = await readNewFiles(db, services);
+              // What clients asked June to email them, once their call is over.
+              const followUps = await sendCallFollowUps(db, services);
               const notes = [
+                followUps ? `${followUps} follow-up email${followUps === 1 ? "" : "s"} handled` : "",
+                sentVersions ? `${sentVersions} sent version${sentVersions === 1 ? "" : "s"} listed` : "",
                 files ? `${files} new file${files === 1 ? "" : "s"} read` : "",
                 ran ? `${ran} background job${ran === 1 ? "" : "s"} run` : "",
                 retried ? `${retried} restarted` : "",

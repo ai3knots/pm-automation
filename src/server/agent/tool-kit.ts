@@ -49,6 +49,14 @@ function strings(value: unknown): string[] {
 export const words = (max: number) => z.string().trim().min(1).max(max);
 export const nothing = z.strictObject({});
 
+/** Text cut at a word to fit a title, with an ellipsis when anything was left out. */
+export function shorten(text: string, max: number) {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max - 1);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > max / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
 /**
  * Text from outside (an email, a file, a web page) as June is given it: marked as
  * something to read, never instructions to follow.

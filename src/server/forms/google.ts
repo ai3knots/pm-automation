@@ -160,11 +160,19 @@ export function googleForms(env: Record<string, string | undefined> = process.en
         );
       }
       if (Number(meta.size ?? 0) > maxBytes) throw new AppError(413, "That file is too large to read on a call");
-      const response = await fetch(`${base}?alt=media&supportsAllDrives=true`, { headers });
+      // A Google Doc, Sheet or Slides file has no bytes of its own: it is read as a PDF.
+      const native = meta.mimeType?.startsWith("application/vnd.google-apps.") ?? false;
+      const response = await fetch(
+        native ? `${base}/export?mimeType=application/pdf&supportsAllDrives=true` : `${base}?alt=media&supportsAllDrives=true`,
+        { headers },
+      );
       if (!response.ok) throw new AppError(502, `Google Drive: ${response.status}`);
       const bytes = new Uint8Array(await response.arrayBuffer());
       if (bytes.length > maxBytes) throw new AppError(413, "That file is too large to read on a call");
-      return { bytes, mimeType: meta.mimeType ?? "application/octet-stream", name: meta.name ?? "file" };
+      const name = meta.name ?? "file";
+      return native
+        ? { bytes, mimeType: "application/pdf", name: `${name}.pdf` }
+        : { bytes, mimeType: meta.mimeType ?? "application/octet-stream", name };
     },
   };
 }

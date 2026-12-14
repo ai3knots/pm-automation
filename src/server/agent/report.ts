@@ -33,6 +33,9 @@ import { saveTranscript, type SessionRow, TRANSCRIPT_DAYS } from "./sessions";
 export const ANSWER_CARD = "Answer the client: ";
 /** On a question's card: how to word it to the client. The card's title is for the team. */
 export const FOR_CLIENT = "In the summary to the client: ";
+/** On a question's card whose title had to be shortened: the question in full. */
+export const FULL_QUESTION = "The whole question: ";
+export const QUESTION_TITLE_CHARS = 150;
 export const CALLBACK_CARD = "Call back: ";
 export const TAKE_OVER_CARD = "Take over from the voice agent: ";
 export const SHORT_CARD = "Cover the rest of the welcome call (the short version was done)";
@@ -99,7 +102,8 @@ const part = (heading: string, lines: string[]) =>
 /** Null when there is no wording fit to send: it then goes unquoted. */
 function clientWording(description: string | null) {
   if (!description?.startsWith(FOR_CLIENT)) return null;
-  const said = description.slice(FOR_CLIENT.length);
+  // Only the wording itself, not the whole question that may follow it.
+  const said = description.slice(FOR_CLIENT.length).split("\n\n")[0];
   // A claim, or a note about the client rather than to them.
   if (screenText(said).length > 0 || /\b(the client|the author|she|he)\b/i.test(said)) return null;
   return said;

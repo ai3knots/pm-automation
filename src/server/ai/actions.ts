@@ -8,7 +8,7 @@ import { aiActions, type RecordChange, scheduledCalls, taskMembers, tasks, timel
 import { isOnAccountTeam, type StaffDto } from "../../lib/domain";
 import { isAdmin } from "../../lib/roles";
 import type { AutopilotMode } from "../../lib/ai-autopilot";
-import { AI_FOOTER, type EmailIntent } from "../../lib/ai-outreach";
+import { AI_FOOTER, type SendIntent } from "../../lib/ai-outreach";
 import { dateIn } from "../../lib/dates";
 import { addSystemProposal } from "../agent/proposals";
 import { AppError } from "../errors";
@@ -30,7 +30,7 @@ export type SendRequest = {
   to: string;
   subject: string;
   body: string;
-  intent: EmailIntent;
+  intent: SendIntent;
   rationale: string;
   /** The client's email this answers, and the conversation it belongs to. */
   answering?: { messageId: string; emailId: string; thread: string };

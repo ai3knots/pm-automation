@@ -15,7 +15,7 @@ import { AUTOPILOT_LIMITS, type AutopilotKind, type AutopilotMode } from "../../
 import {
   ANSWERABLE_INTENTS,
   checkOutboundText,
-  type EmailIntent,
+  type SendIntent,
   type InboundClass,
 } from "../../lib/ai-outreach";
 import { dateIn } from "../../lib/dates";
@@ -50,7 +50,9 @@ export type Verdict = {
 
 export type EmailRequest = {
   projectId: string;
-  intent: EmailIntent;
+  intent: SendIntent;
+  /** Why a person must see it whatever the switches say, such as a plan summary. */
+  mustWait?: string;
   subject: string;
   body: string;
   /** What the text may say about dates and numbers: the client-safe facts, as text. */
@@ -75,8 +77,11 @@ export type EmailRequest = {
   env?: Env;
 };
 
-export const kindFor = (intent: EmailIntent): AutopilotKind =>
-  intent === "reply" ? "email_reply" : "email_nudge";
+export const kindFor = (intent: SendIntent): AutopilotKind =>
+  intent === "reply" ? "email_reply" : intent === "follow_up" ? "call_follow_up" : "email_nudge";
+
+/** Every kind of email the AI sends, for the daily limit. */
+const EMAIL_KINDS: AutopilotKind[] = ["email_nudge", "email_reply", "call_follow_up"];
 
 /** The first email in a conversation, found by following who answered what. */
 export async function threadRoot(db: Db, messageId: string) {
@@ -150,6 +155,7 @@ export async function gateEmail(db: Db, request: EmailRequest): Promise<Verdict>
   // From here on, a failure means a person decides rather than nobody.
   const waits: string[] = text.ok ? [] : text.problems.map((p) => `Check the wording: ${p}`);
   if (autonomy.mode !== "auto") waits.push(autonomy.why ?? "This kind of action waits for a person");
+  if (request.mustWait) waits.push(request.mustWait);
   if (!mayAutoEmail(to, env)) waits.push("The address is not on EMAIL_ALLOWLIST");
   const zone = row.zone || businessTimeZone();
   if (!inBusinessHours(now, zone, parseBusinessHours(env.BUSINESS_HOURS || undefined))) {
@@ -182,7 +188,8 @@ export async function gateEmail(db: Db, request: EmailRequest): Promise<Verdict>
         ),
       );
     if (sent >= AUTOPILOT_LIMITS.repliesPerThread) waits.push("This conversation has had its automatic replies");
-  } else {
+  } else if (request.intent !== "follow_up") {
+    // An email the client asked for on a call is not held back for being soon after another.
     const [last] = await db
       .select({ at: aiActions.createdAt })
       .from(aiActions)
@@ -204,7 +211,7 @@ export async function gateEmail(db: Db, request: EmailRequest): Promise<Verdict>
     .from(aiActions)
     .where(
       and(
-        inArray(aiActions.kind, ["email_nudge", "email_reply"]),
+        inArray(aiActions.kind, EMAIL_KINDS),
         eq(aiActions.decision, "executed"),
         gte(aiActions.createdAt, new Date(now.getTime() - 24 * 3_600_000)),
       ),

@@ -102,6 +102,7 @@ export const VOICE_AGENTS: Record<AgentFlow, VoiceAgent> = {
       "read_form_answers",
       "look_up_listing",
       "choose_book",
+      "send_follow_up",
     ],
     maxMinutes: 40,
   },

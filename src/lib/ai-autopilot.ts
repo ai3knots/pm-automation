@@ -11,6 +11,7 @@ export const AUTOPILOT_KINDS = [
   "card_changes",
   "assignment",
   "call_queue",
+  "call_follow_up",
 ] as const;
 export type AutopilotKind = (typeof AUTOPILOT_KINDS)[number];
 
@@ -25,6 +26,7 @@ export const AUTOPILOT_LABELS: Record<AutopilotKind, string> = {
   card_changes: "Cards, dates and owners as things arrive",
   assignment: "Choosing who does routine work",
   call_queue: "Queueing June’s calls",
+  call_follow_up: "Emails a client asked for on a call",
 };
 
 export const AUTOPILOT_DESCRIPTIONS: Record<AutopilotKind, string> = {
@@ -39,6 +41,8 @@ export const AUTOPILOT_DESCRIPTIONS: Record<AutopilotKind, string> = {
     "Unowned or overloaded routine work that has not started. Anything else is a suggestion.",
   call_queue:
     "Queues the call. The worker dials by itself only to numbers on CALL_ALLOWLIST, in the client’s call hours.",
+  call_follow_up:
+    "A recap, a form link or an email to reply to, after a call where the client asked for it. Same checks as reminders. A plan summary always waits for a person.",
 };
 
 /** Every kind starts here. Nothing happens at all until the server and an admin switch the autopilot on. */

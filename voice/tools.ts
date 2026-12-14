@@ -12,7 +12,7 @@ import {
 } from "../src/lib/agent";
 import { CONCERN_SEVERITIES, HEALTH_RATINGS } from "../src/lib/health";
 import { BRIEF_TYPES } from "../src/lib/intake";
-import { FILE_SOURCES } from "../src/lib/june";
+import { FILE_SOURCES, FOLLOW_UP_KINDS } from "../src/lib/june";
 import { TOKEN_VARIABLE } from "./agents";
 
 type Param = {
@@ -66,9 +66,9 @@ export const VOICE_TOOLS: Record<AgentToolName, VoiceTool> = {
     name: "mph_log_open_question",
     description: "Pass a question the caller asked, that you cannot answer, to their team.",
     params: {
-      question: text("The question in one sentence, for the team. At most 150 characters."),
+      question: text("The question in one or two sentences, for the team."),
       forClient: text(
-        "What is being checked, as it will read in a message to the client: say 'your', and start with Whether, How, When, What or Which. For example: Whether your pencil sketches will print clearly. It is what the team will check or sort out for them, never a question about their own plans. At most 150 characters.",
+        "What is being checked, as it will read in a message to the client: say 'your', and start with Whether, How, When, What or Which. For example: Whether your pencil sketches will print clearly. It is what the team will check or sort out for them, never a question about their own plans. One sentence.",
       ),
       for: optionalFor,
     },
@@ -211,7 +211,7 @@ export const VOICE_TOOLS: Record<AgentToolName, VoiceTool> = {
   update_call_state: {
     name: "mph_update_call_state",
     description:
-      "Keep track of the call as it goes: mark agenda items as covered, and save a detail the client confirmed (read back and agreed), so you don't go over it again. Quick and silent: don't mention it.",
+      "Keep track of the call as it goes: mark agenda items as covered, and save a detail the client confirmed (read back and agreed), so you don't go over it again. Mark an item covered only once the client has heard it and it's dealt with (answered, passed on, or they said leave it); naming it in a list or summary doesn't count. Quick and silent: don't mention it.",
     params: {
       covered: text("Agenda item ids now covered, separated by commas, exactly as given.", { optional: true }),
       topic: text("What the confirmed detail is about, in a few words, such as 'trim size' or 'best way to reach them'.", {
@@ -239,7 +239,7 @@ export const VOICE_TOOLS: Record<AgentToolName, VoiceTool> = {
   list_files: {
     name: "mph_list_files",
     description:
-      "Every file the client has sent us, across all their books, newest first: name, how it came in, the date, size, and, once read, what kind of file it is and its gist. ready false means it hasn't been read yet; mph_read_file will read it.",
+      "Every file the client has sent us, and every version of our work we sent them (sentByUs true), across all their books, newest first: name, how it came in, the date, size, and, once read, what kind of file it is and its gist. ready false means it hasn't been read yet; mph_read_file will read it.",
     params: {
       source: {
         ...choice("Only files that came in one way: email or form. Leave out for all.", FILE_SOURCES),
@@ -300,6 +300,18 @@ export const VOICE_TOOLS: Record<AgentToolName, VoiceTool> = {
     description:
       "When the client has more than one book with us and wants to talk about a different one from book_title: moves the call onto that book, so what they confirm is filed there. Then call mph_get_status again.",
     params: { book: text("The title of the book they mean, as they said it.") },
+  },
+  send_follow_up: {
+    name: "mph_send_follow_up",
+    description:
+      "When the client wants something by email after the call: recap (a summary of this call), form_link (the link to one of their brief forms), reply_thread (an email they can reply to with a file or answer they'll send later), or plan_summary (what their plan includes, only if they ask). It is sent after the call, never during it. Say exactly what `say` tells you; never promise a time.",
+    params: {
+      kind: choice("What they want emailed.", FOLLOW_UP_KINDS),
+      detail: text("For reply_thread: what they'll send, in a few words, as said to them, such as 'your corrected chapter three'. Otherwise leave out.", {
+        optional: true,
+      }),
+      briefType: { ...choice("For form_link only: which form.", BRIEF_TYPES), optional: true },
+    },
   },
 };
 

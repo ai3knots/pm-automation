@@ -78,6 +78,8 @@ import {
   type CallDigest,
   type CallState,
   FILE_SOURCES,
+  FOLLOW_UP_KINDS,
+  FOLLOW_UP_STATES,
   JOB_KINDS,
   JOB_STATES,
 } from "../lib/june";
@@ -139,6 +141,8 @@ export const agentEndReason = pgEnum("agent_end_reason", AGENT_END_REASONS);
 export const agentOutcome = pgEnum("agent_outcome", AGENT_OUTCOMES);
 export const callDirection = pgEnum("call_direction", CALL_DIRECTIONS);
 export const agentJobKind = pgEnum("agent_job_kind", JOB_KINDS);
+export const followUpKind = pgEnum("follow_up_kind", FOLLOW_UP_KINDS);
+export const followUpState = pgEnum("follow_up_state", FOLLOW_UP_STATES);
 export const agentJobState = pgEnum("agent_job_state", JOB_STATES);
 export const clientFileSource = pgEnum("client_file_source", FILE_SOURCES);
 export const discoveryKind = pgEnum("discovery_kind", DISCOVERY_KINDS);
@@ -1407,5 +1411,32 @@ export const clientMemories = pgTable(
       "client_memories_removal_complete",
       sql`(${t.removedAt} is null) = (${t.removedById} is null)`,
     ),
+  ],
+);
+
+// Something the client asked June to email them, sent after the call through the same
+// checks as every email the AI writes. One of each kind per call.
+export const callFollowUps = pgTable(
+  "call_follow_ups",
+  {
+    id: id(),
+    sessionId: uuid("session_id")
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: "restrict" }),
+    projectId: projectRef(),
+    kind: followUpKind("kind").notNull(),
+    // What they asked for, in a sentence. Masked.
+    detail: text("detail"),
+    briefType: briefType("brief_type"),
+    state: followUpState("state").notNull().default("waiting"),
+    attempts: integer("attempts").notNull().default(0),
+    error: text("error"),
+    emailId: uuid("email_id").references(() => emails.id, { onDelete: "restrict" }),
+    proposalId: uuid("proposal_id").references(() => agentProposals.id, { onDelete: "restrict" }),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("call_follow_ups_session_kind_unique").on(t.sessionId, t.kind),
+    index("call_follow_ups_state_idx").on(t.state, t.createdAt),
   ],
 );

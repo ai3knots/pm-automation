@@ -11,6 +11,8 @@ export const OUTREACH_PROMPT_VERSION = "outreach-1";
 /** What kind of email this is. Only these three can ever go without a person. */
 export const EMAIL_INTENTS = ["nudge", "scheduling_offer", "reply"] as const;
 export type EmailIntent = (typeof EMAIL_INTENTS)[number];
+/** Any email the AI sends: also one the client asked June for on a call. Never chosen by the writer. */
+export type SendIntent = EmailIntent | "follow_up";
 
 /** What a client's email is about. Only the first three can be answered without a person. */
 export const INBOUND_INTENTS = [

@@ -2,16 +2,19 @@
 // record. The page is found and read through the AI's web search (no scraper of our
 // own); Google Books cross-checks an ISBN. Everything read is public and is reported
 // as seen, never guessed. Nothing here signs in anywhere or changes anything.
-import { and, eq, inArray, like } from "drizzle-orm";
+import { and, desc, eq, inArray, like, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import type { Db } from "../../db/client";
-import { aiRuns, bookDetails, projects, tasks } from "../../db/schema";
+import { aiRuns, bookDetails, clientFiles, projects, tasks, taskVersions } from "../../db/schema";
+import { dateIn } from "../../lib/dates";
 import { BOOK_FORMAT_LABELS } from "../../lib/intake";
 import { redactText } from "../../lib/screen";
 import type { AgentServices } from "../agent/services";
 import { askStructured } from "../ai/provider";
 import { AppError } from "../errors";
+import { compareCovers, type CoverComparison } from "../files/inspect";
+import { businessTimeZone } from "../time-zone";
 
 export const LISTING_PROMPT_VERSION = "june-listing-1";
 
@@ -33,6 +36,10 @@ export const listingSeen = z.object({
   rating: z.number().nullable().describe("Average star rating, if shown."),
   reviews: z.number().int().nullable().describe("Number of ratings or reviews, if shown."),
   coverSeen: z.string().nullable().describe("One sentence describing the cover image, if you could see it."),
+  coverImageUrl: z
+    .string()
+    .nullable()
+    .describe("The direct https address of the main cover image file, exactly as it appears on the page. Null if you did not see it."),
   notes: z.array(z.string()).max(5).describe("Anything else on the page that looks wrong or incomplete, as seen. Empty if none."),
 });
 export type ListingSeen = z.infer<typeof listingSeen>;
@@ -103,7 +110,17 @@ export async function googleBooksByIsbn(isbn: string, fetcher: typeof fetch = fe
     );
     if (!response.ok) return null;
     const body = (await response.json()) as {
-      items?: { volumeInfo?: { title?: string; subtitle?: string; authors?: string[]; publisher?: string; publishedDate?: string; pageCount?: number } }[];
+      items?: {
+        volumeInfo?: {
+          title?: string;
+          subtitle?: string;
+          authors?: string[];
+          publisher?: string;
+          publishedDate?: string;
+          pageCount?: number;
+          imageLinks?: { thumbnail?: string };
+        };
+      }[];
     };
     const info = body.items?.[0]?.volumeInfo;
     return info
@@ -114,6 +131,7 @@ export async function googleBooksByIsbn(isbn: string, fetcher: typeof fetch = fe
           publisher: info.publisher ?? null,
           published: info.publishedDate ?? null,
           pages: info.pageCount ?? null,
+          cover: info.imageLinks?.thumbnail?.replace(/^http:/, "https:") ?? null,
         }
       : null;
   } catch {
@@ -200,6 +218,69 @@ function masked<T>(value: T): T {
 
 const CARD = "Public listing differs from our records";
 
+/** Where a store's cover image may be fetched from. Nowhere else is ever asked. */
+const IMAGE_HOSTS = [
+  /^m\.media-amazon\.com$/,
+  /^images-[a-z]{2}\.ssl-images-amazon\.com$/,
+  /^books\.google\.com$/,
+  /^[a-z0-9-]+\.googleusercontent\.com$/,
+];
+const COVER_MAX_BYTES = 10 * 1024 * 1024;
+
+/** The address, if it is an https image on a store we trust to fetch from. */
+export function coverImageAllowed(link: string | null | undefined) {
+  if (!link) return null;
+  try {
+    const url = new URL(link);
+    return url.protocol === "https:" && IMAGE_HOSTS.some((host) => host.test(url.hostname)) ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchCoverImage(link: string, fetcher: typeof fetch = fetch) {
+  const allowed = coverImageAllowed(link);
+  if (!allowed) return null;
+  try {
+    const response = await fetcher(allowed, { redirect: "error", signal: AbortSignal.timeout(8000) });
+    const contentType = response.headers.get("content-type") ?? "";
+    if (!response.ok || !contentType.startsWith("image/")) return null;
+    if (Number(response.headers.get("content-length") ?? 0) > COVER_MAX_BYTES) return null;
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    return bytes.length > 0 && bytes.length <= COVER_MAX_BYTES ? { bytes, contentType: contentType.split(";")[0] } : null;
+  } catch {
+    return null;
+  }
+}
+
+export type CoverCheck = { sameCover: CoverComparison["sameCover"]; differences: string[]; sentOn: string } | { note: string };
+/** Compares the cover in a store with the last cover we sent. Given the store's image addresses. */
+export type CoverChecker = (imageUrls: string[]) => Promise<CoverCheck>;
+
+/** The default: our last sent cover against the first store image that can be fetched. */
+export function aiCoverChecker(use: { db: Db; services: AgentServices; projectId: string; now: Date }, fetcher: typeof fetch = fetch): CoverChecker {
+  return async (imageUrls) => {
+    const [ours] = await use.db
+      .select({ file: clientFiles })
+      .from(clientFiles)
+      // Compared as text: other kinds of file keep other references there.
+      .innerJoin(taskVersions, eq(sql`${taskVersions.id}::text`, clientFiles.sourceRef))
+      .innerJoin(tasks, eq(tasks.id, taskVersions.taskId))
+      .where(and(eq(clientFiles.source, "version"), eq(clientFiles.projectId, use.projectId), eq(tasks.clientType, "cover")))
+      .orderBy(desc(clientFiles.receivedAt))
+      .limit(1);
+    if (!ours) return { note: "We have no cover we sent on file to compare with" };
+    let image: Awaited<ReturnType<typeof fetchCoverImage>> = null;
+    for (const link of imageUrls) {
+      image = await fetchCoverImage(link, fetcher);
+      if (image) break;
+    }
+    if (!image) return { note: "The cover on the listing couldn't be seen, so it wasn't compared" };
+    const compared = await compareCovers(use, ours.file, image);
+    return { ...compared, sentOn: dateIn(businessTimeZone(), ours.file.receivedAt) };
+  };
+}
+
 /**
  * Looks the book up and compares. When something differs, the PM gets a card with the
  * evidence, once while it is open.
@@ -212,6 +293,8 @@ export async function lookUpListing(
     source: ListingSource;
     raiseCard: (title: string, description: string) => Promise<void>;
     crossCheck?: typeof googleBooksByIsbn;
+    /** Compares the store's cover with ours. Left out: covers are not compared. */
+    checkCover?: CoverChecker;
   },
   given: { asin?: string; isbn?: string; title?: string },
 ) {
@@ -226,6 +309,18 @@ export async function lookUpListing(
   const live = masked(seen);
   const books = query.isbns[0] ? await (use.crossCheck ?? googleBooksByIsbn)(query.isbns[0]) : null;
   const found = discrepancies(expected, live);
+  const cover = live.found && use.checkCover
+    ? await use.checkCover([seen.coverImageUrl, books?.cover].filter((x): x is string => Boolean(x))).catch(() => ({
+        note: "The cover couldn't be compared just now",
+      }))
+    : null;
+  if (cover && "sameCover" in cover && cover.sameCover === "no") {
+    found.push({
+      field: "cover",
+      expected: `the cover we sent on ${cover.sentOn}`,
+      found: masked(cover.differences).join("; ") || "a different cover",
+    });
+  }
   if (found.length > 0) {
     const [open] = await use.db
       .select({ id: tasks.id })
@@ -255,6 +350,7 @@ export async function lookUpListing(
     live: { ...live, untrusted: true },
     expected: { title: expected.title, subtitle: expected.subtitle, author: expected.author, formats: expected.formats },
     discrepancies: found,
+    ...(cover ? { cover } : {}),
     ...(books ? { googleBooks: books } : {}),
     ...(sources.length ? { sources } : {}),
   };

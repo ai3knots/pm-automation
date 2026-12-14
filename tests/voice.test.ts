@@ -182,6 +182,7 @@ describe("what the agents send", () => {
     read_form_answers: { briefType: "cover_design", book: "The Lighthouse Keeper" },
     look_up_listing: { book: "The Lighthouse Keeper", asin: "B0ABCDEFGH", isbn: "978-1-23456-789-7" },
     choose_book: { book: "The Lighthouse Keeper" },
+    send_follow_up: { kind: "form_link", detail: "the cover form", briefType: "cover_design" },
   };
 
   it("matches the fields each tool is described with", () => {

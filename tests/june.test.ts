@@ -15,6 +15,8 @@ import {
   emails,
   projects,
   tasks,
+  taskVersions,
+  versionEvents,
   timelineEntries,
 } from "../src/db/schema";
 import { removeStoredFile } from "../src/server/attachment-store";
@@ -27,8 +29,16 @@ import type { AiProvider } from "../src/server/ai/provider";
 import { raiseConcern } from "../src/server/health";
 import { type JobRunner, readNewFiles } from "../src/server/agent/job-runners";
 import { keepFile } from "../src/server/files/registry";
+import { directFileIn, driveIdIn, registerSentVersions } from "../src/server/files/versions";
 import { takeReply } from "../src/server/forms";
-import { discrepancies, type ListingSeen } from "../src/server/web/listing";
+import {
+  coverImageAllowed,
+  discrepancies,
+  fetchCoverImage,
+  type ListingSeen,
+  type ListingSource,
+  lookUpListing,
+} from "../src/server/web/listing";
 import { answerInbound } from "../src/server/agent/inbound";
 import { SESSION_TOKEN_VARIABLE } from "../src/lib/june";
 import { queueJob, startJob, sweepJobs } from "../src/server/agent/jobs";
@@ -38,6 +48,7 @@ import { setFlowSwitch } from "../src/server/agent/settings";
 import { AppError } from "../src/server/errors";
 import { updateLead } from "../src/server/leads";
 import type { Mailbox, Outgoing } from "../src/server/mail";
+import type { FormSource } from "../src/server/forms/google";
 import { addManagedProject, addStaff, setupTestDb } from "./helpers";
 
 const rolledBack = setupTestDb();
@@ -313,6 +324,7 @@ describe("checking the public listing", () => {
     rating: 4.5,
     reviews: 12,
     coverSeen: "A lighthouse at dusk.",
+    coverImageUrl: null,
     notes: [],
     ...extra,
   });
@@ -372,6 +384,58 @@ describe("checking the public listing", () => {
       expect(cards[0]).toMatchObject({ assigneeId: pm.id });
       expect(cards[0].description).toContain("Paperback available");
     }));
+
+  it("fetches a store's cover only from the stores it trusts", async () => {
+    expect(coverImageAllowed("https://m.media-amazon.com/images/I/81abc.jpg")).toBe("https://m.media-amazon.com/images/I/81abc.jpg");
+    expect(coverImageAllowed("https://books.google.com/books/content?id=x&img=1")).not.toBeNull();
+    expect(coverImageAllowed("http://m.media-amazon.com/images/I/81abc.jpg")).toBeNull();
+    expect(coverImageAllowed("https://evil.example.com/m.media-amazon.com.jpg")).toBeNull();
+    expect(coverImageAllowed("https://169.254.169.254/latest")).toBeNull();
+    const asked: string[] = [];
+    const fetcher = (async (url: string) => {
+      asked.push(url);
+      return new Response(new Uint8Array([1, 2]), { headers: { "content-type": "text/html" } });
+    }) as unknown as typeof fetch;
+    await expect(fetchCoverImage("https://evil.example.com/cover.jpg", fetcher)).resolves.toBeNull();
+    expect(asked).toEqual([]);
+    // Something that is not an image is not used.
+    await expect(fetchCoverImage("https://m.media-amazon.com/images/I/81abc.jpg", fetcher)).resolves.toBeNull();
+  });
+
+  it("raises a different cover on the listing, and not the same one", () =>
+    rolledBack(async (db) => {
+      const { project } = await addManagedProject(db, "The Lighthouse Keeper");
+      const source: ListingSource = {
+        lookUp: async () => ({ seen: seen({ coverImageUrl: "https://m.media-amazon.com/images/I/81abc.jpg" }), sources: [] }),
+      };
+      const raised: string[] = [];
+      const run = (sameCover: "yes" | "no") =>
+        lookUpListing(
+          {
+            db,
+            projectId: project.id,
+            now: new Date(),
+            source,
+            crossCheck: async () => null,
+            raiseCard: async (title, description) => void raised.push(`${title}\n${description}`),
+            checkCover: async (urls) => {
+              expect(urls).toEqual(["https://m.media-amazon.com/images/I/81abc.jpg"]);
+              return { sameCover, differences: sameCover === "no" ? ["The listing shows two boats"] : [], sentOn: "2026-12-10" };
+            },
+          },
+          {},
+        );
+      const same = await run("yes");
+      expect(same.discrepancies.map((d) => d.field)).not.toContain("cover");
+      expect(raised).toEqual([]);
+      const different = await run("no");
+      expect(different.discrepancies).toContainEqual({
+        field: "cover",
+        expected: "the cover we sent on 2026-12-10",
+        found: "The listing shows two boats",
+      });
+      expect(raised[0]).toContain("cover");
+    }));
 });
 
 describe("a client ringing in (built, not connected)", () => {
@@ -389,7 +453,7 @@ describe("a client ringing in (built, not connected)", () => {
       expect((await db.select().from(agentSessions)).length).toBe(before);
     }));
 
-  it("binds a known caller to their book, waiting for a code; a stranger gets nothing", () =>
+  it("binds a known caller to their book; a stranger gets nothing", () =>
     rolledBack(async (db) => {
       const { client, project } = await addManagedProject(db, "The Lighthouse Keeper");
       const admin = await addStaff(db, "admin");
@@ -484,6 +548,28 @@ describe("reading the client's mail", () => {
       expect(read.content.text).toContain("[withheld:");
       expect(read.content.text).not.toContain("hunter2");
 
+      // A reminder nobody wrote by hand is not an answer; a reply to it is.
+      const [received] = await db.select().from(emails).where(eq(emails.id, mail.emailId));
+      const sentLater = (minutes: number, extra: Partial<typeof emails.$inferInsert>) => ({
+        state: "sent" as const,
+        address: "writer@example.com",
+        subject: "Re: Chapter three",
+        body: "Thanks",
+        messageId: `<${randomUUID()}@example.com>`,
+        clientId: client.id,
+        projectId: project.id,
+        occurredAt: new Date(received.occurredAt.getTime() + minutes * 60_000),
+        ...extra,
+      });
+      const answered = async () =>
+        ((await call("list_emails")) as { emails: { emailId: string; answered?: boolean }[] }).emails.find(
+          (e) => e.emailId === mail.emailId,
+        )?.answered;
+      await db.insert(emails).values(sentLater(5, { automatic: true }));
+      expect(await answered()).toBe(false);
+      await db.insert(emails).values(sentLater(10, { automatic: true, inReplyTo: received.messageId }));
+      expect(await answered()).toBe(true);
+
       // Another client's call cannot reach it.
       const other = await addManagedProject(db, "Someone Else's Book");
       const theirs = await startSimulatedSession(db, admin, { projectId: other.project.id, flow: "all_in_one" }, { env });
@@ -494,6 +580,88 @@ describe("reading the client's mail", () => {
       const kept = await db.select().from(clientFiles).where(eq(clientFiles.clientId, client.id));
       expect(kept).toMatchObject([{ source: "email", name: "chapter3.pdf", contentType: "application/pdf" }]);
       for (const file of kept) if (file.storageName) await removeStoredFile(file.storageName);
+    }));
+});
+
+describe("versions we sent", () => {
+  it("knows a Drive link from a direct file link", () => {
+    expect(driveIdIn("https://drive.google.com/file/d/1AbCdEfGhIjKlMn/view?usp=sharing")).toBe("1AbCdEfGhIjKlMn");
+    expect(driveIdIn("https://docs.google.com/document/d/1AbCdEfGhIjKlMn/edit")).toBe("1AbCdEfGhIjKlMn");
+    expect(driveIdIn("https://drive.google.com/open?id=1AbCdEfGhIjKlMn")).toBe("1AbCdEfGhIjKlMn");
+    expect(driveIdIn("https://example.com/file/d/1AbCdEfGhIjKlMn")).toBeNull();
+    expect(directFileIn("https://files.example.com/covers/front%20v2.png")).toEqual({
+      url: "https://files.example.com/covers/front%20v2.png",
+      name: "front v2.png",
+    });
+    expect(directFileIn("https://www.dropbox.com/scl/fo/abc")).toBeNull();
+    expect(directFileIn("http://files.example.com/front.png")).toBeNull();
+  });
+
+  it("lists only versions sent to the client, once, under that client", () =>
+    rolledBack(async (db) => {
+      const { pm, client, project } = await addManagedProject(db, "The Lighthouse Keeper");
+      const work = async (title: string, fileUrl: string, sent: boolean) => {
+        const [task] = await db
+          .insert(tasks)
+          .values({ projectId: project.id, title, assigneeId: pm.id, priority: "medium", estimatedHours: 1, clientType: "cover", version: 1 })
+          .returning();
+        const [version] = await db.insert(taskVersions).values({ taskId: task.id, number: 1, fileUrl }).returning();
+        await db.insert(versionEvents).values({ versionId: version.id, kind: "submitted", actorId: pm.id });
+        if (sent) await db.insert(versionEvents).values({ versionId: version.id, kind: "sent_to_client", actorId: pm.id });
+        return version;
+      };
+      const fromDrive = await work("Cover design", "https://drive.google.com/file/d/1CoverFileIdXyz/view", true);
+      const direct = await work("Back cover", "https://files.example.com/back.png", true);
+      await work("Internal draft", "https://drive.google.com/file/d/1DraftFileIdXyz/view", false);
+      await work("A web page", "https://example.com/gallery", true);
+
+      const asked: string[] = [];
+      const forms = {
+        download: async (id: string) => {
+          asked.push(id);
+          return { bytes: new TextEncoder().encode("cover bytes"), mimeType: "image/png", name: "front.png" };
+        },
+      } as unknown as FormSource;
+      const fetcher = (async () =>
+        new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "image/png" } })) as unknown as typeof fetch;
+      const skip = new Set<string>();
+      expect(await registerSentVersions(db, { forms, fetcher, skip })).toBe(2);
+      expect(asked).toEqual(["1CoverFileIdXyz"]);
+      expect(skip).toEqual(new Set(["https://example.com/gallery"]));
+      // Nothing is listed twice.
+      expect(await registerSentVersions(db, { forms, fetcher, skip })).toBe(0);
+
+      const listed = await db.select().from(clientFiles).where(eq(clientFiles.source, "version"));
+      expect(listed.map((f) => [f.name, f.sourceRef, f.clientId]).sort()).toEqual(
+        [
+          ["Back cover, version 1.png", direct.id, client.id],
+          ["Cover design, version 1.png", fromDrive.id, client.id],
+        ].sort(),
+      );
+      for (const file of listed) if (file.storageName) await removeStoredFile(file.storageName);
+    }));
+
+  it("still lists a Drive version it cannot open, saying why", () =>
+    rolledBack(async (db) => {
+      const { pm, project } = await addManagedProject(db, "The Lighthouse Keeper");
+      const [task] = await db
+        .insert(tasks)
+        .values({ projectId: project.id, title: "Cover design", assigneeId: pm.id, priority: "medium", estimatedHours: 1, clientType: "cover", version: 1 })
+        .returning();
+      const [version] = await db
+        .insert(taskVersions)
+        .values({ taskId: task.id, number: 1, fileUrl: "https://drive.google.com/file/d/1NotSharedYetAbc/view" })
+        .returning();
+      await db.insert(versionEvents).values({ versionId: version.id, kind: "sent_to_client", actorId: pm.id });
+      const forms = {
+        download: async () => {
+          throw new Error("That file can't be reached. Its folder may not be shared with us yet");
+        },
+      } as unknown as FormSource;
+      expect(await registerSentVersions(db, { forms })).toBe(1);
+      const [listed] = await db.select().from(clientFiles).where(eq(clientFiles.sourceRef, version.id));
+      expect(listed).toMatchObject({ source: "version", driveFileId: "1NotSharedYetAbc", storageName: null });
+      expect(listed.error).toContain("not be shared");
     }));
 });
 

@@ -46,6 +46,14 @@ const fileAnswer = z.object({
   where: z.string().nullable().describe("Where in the file: a chapter, page or section, if you can tell."),
 });
 
+export const coverComparison = z.object({
+  sameCover: z
+    .enum(["yes", "no", "unsure"])
+    .describe("yes: the same cover design (size, crop or quality may differ). no: a different design or visible changes. unsure: can't tell."),
+  differences: z.array(z.string()).max(5).describe("Visible differences that matter, most important first. Empty if none."),
+});
+export type CoverComparison = z.infer<typeof coverComparison>;
+
 const fileComparison = z.object({
   summary: z.string().describe("Two or three plain sentences on how the two differ overall."),
   differences: z
@@ -191,6 +199,20 @@ async function ask<T extends z.ZodType>(
     await record({ error: message.slice(0, 500) });
     throw new AppError(502, "The file couldn't be read just now");
   }
+}
+
+/** Whether the cover showing in a store is the one we sent: two images, side by side. */
+export async function compareCovers(use: Use, ours: ClientFileRow, theirs: { bytes: Uint8Array; contentType: string }) {
+  const a = await materialOf(ours.name, ours.contentType, await bytesOf(use.db, ours, use.services));
+  const b = await materialOf("listing-cover", theirs.contentType, theirs.bytes);
+  return ask(
+    use,
+    "june_listing",
+    `cover:${ours.sha256 ?? ours.id}:${theirs.bytes.length}`,
+    `${RULES}\nThe first is the cover our team sent the author. The second is the cover showing on a public store listing, often smaller. Say whether the store shows the same cover design.`,
+    { parts: ["OUR COVER:", ...a.parts, "", "THE STORE'S COVER:", ...b.parts], files: [...a.files, ...b.files], words: null, skipped: [] },
+    coverComparison,
+  );
 }
 
 /** Reads a file and keeps what it found on the file's row. */

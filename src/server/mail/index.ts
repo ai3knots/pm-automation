@@ -141,6 +141,8 @@ export async function sendEmail(
     inReplyTo: input.inReplyTo ?? null,
     clientId,
     projectId: input.projectId ?? null,
+    // Nobody pressed send: a reminder or other email the AI or the system sent.
+    automatic: auto,
     occurredAt: now,
   };
   try {

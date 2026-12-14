@@ -28,7 +28,7 @@ import { reminderTemplate } from "../reminders";
 import { logDropped, queueEmail, queueEscalation, raiseEscalation, sendAutoEmail } from "./actions";
 import { isHandsOff } from "./autopilot";
 import { rubricCheck } from "./checker";
-import { gateEmail, gateEscalation, threadRoot } from "./policy";
+import { gateEmail, gateEscalation, kindFor, threadRoot } from "./policy";
 import { type AiConfig, type AiProvider, askStructured } from "./provider";
 
 type Env = Record<string, string | undefined>;
@@ -133,7 +133,7 @@ async function record(
   });
 }
 
-type Writing = {
+export type Writing = {
   db: Db;
   provider: AiProvider;
   config: AiConfig;
@@ -147,11 +147,13 @@ type Writing = {
  * Asks the writer for the email, then lets the gate decide. Returns what happened, and the
  * tokens the writing used.
  */
-async function writeAndGate(
+export async function writeAndGate(
   w: Writing,
   job: {
-    intent: "nudge" | "reply";
+    intent: "nudge" | "reply" | "follow_up";
     instruction: string;
+    /** Why a person must see it whatever the switches say. */
+    mustWait?: string;
     standard?: { subject: string; text: string };
     answering?: { messageId: string; emailId: string; thread: string; address: string; senderVerified: boolean | null; automatic: boolean; classification: typeof inboundClass._output; text: string };
     /** Raised already by the rules, so the writer's own escalation is not repeated. */
@@ -189,6 +191,8 @@ async function writeAndGate(
   });
   const tokens = { input: answered.inputTokens, output: answered.outputTokens };
   const outcomes: string[] = [];
+  let emailId: string | null = null;
+  let proposalId: string | null = null;
   let escalated = job.escalated;
 
   const send = answered.data.actions.find((a): a is Extract<OutreachAction, { type: "send_email" }> => a.type === "send_email");
@@ -196,7 +200,12 @@ async function writeAndGate(
     const a = job.answering;
     const allowedLinks = job.standard ? linksIn(job.standard.text) : [];
     const factsForCheck = job.standard ? `${facts.text}\n${job.standard.text}` : facts.text;
-    const intent = job.intent === "reply" ? "reply" : send.intent === "scheduling_offer" ? "scheduling_offer" : "nudge";
+    const intent =
+      job.intent === "reply" || job.intent === "follow_up"
+        ? job.intent
+        : send.intent === "scheduling_offer"
+          ? "scheduling_offer"
+          : "nudge";
     const subject = send.subject;
     const verdict = await gateEmail(db, {
       projectId,
@@ -205,6 +214,7 @@ async function writeAndGate(
       body: send.body,
       facts: factsForCheck,
       allowedLinks,
+      mustWait: job.mustWait,
       needsPerson: facts.context.rules.needsPerson,
       answering: a && {
         id: a.emailId,
@@ -248,17 +258,18 @@ async function writeAndGate(
       if (mailbox) {
         const done = await sendAutoEmail(db, mailbox, request);
         outcomes.push(done.sent ? "sent" : "send failed");
+        if (done.sent) emailId = done.emailId;
       } else {
-        await queueEmail(db, { ...request, reasons: ["Email is not set up on this server"], mode: verdict.mode });
+        proposalId = await queueEmail(db, { ...request, reasons: ["Email is not set up on this server"], mode: verdict.mode });
         outcomes.push("queued");
       }
     } else if (verdict.verdict === "queue") {
-      await queueEmail(db, { ...request, reasons: verdict.reasons, mode: verdict.mode });
+      proposalId = await queueEmail(db, { ...request, reasons: verdict.reasons, mode: verdict.mode });
       outcomes.push("queued");
     } else {
       await logDropped(db, {
         projectId,
-        kind: intent === "reply" ? "email_reply" : "email_nudge",
+        kind: kindFor(intent),
         summary: `Stopped an email: "${subject}"`,
         reasons: verdict.reasons,
         now,
@@ -304,7 +315,7 @@ async function writeAndGate(
       outcomes.push("suggested a card");
     }
   }
-  return { outcomes, tokens };
+  return { outcomes, tokens, emailId, proposalId };
 }
 
 /** A client's email: sorted, then answered if simple, otherwise raised with the people on the book. */

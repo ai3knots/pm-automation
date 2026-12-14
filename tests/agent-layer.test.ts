@@ -364,6 +364,20 @@ describe("what an agent may do itself", () => {
       });
     }));
 
+  it("keeps a long question whole, under a short card title", () =>
+    rolledBack(async (db) => {
+      const { project, call } = await setUp(db, "status_update");
+      const question = `Could the team look again at the cover, ${"because the boat on the right feels too busy ".repeat(6).trim()}?`;
+      await expect(call("log_open_question", { question, forClient: "Whether your cover can be simplified" })).resolves.toEqual({
+        logged: true,
+      });
+      const [card] = (await tasksOf(db, project.id)).filter((t) => t.title.startsWith("Answer the client: "));
+      expect(card.title.length).toBeLessThanOrEqual("Answer the client: ".length + 150);
+      expect(card.title.endsWith("…")).toBe(true);
+      expect(card.description).toContain("In the summary to the client: Whether your cover can be simplified");
+      expect(card.description).toContain(question);
+    }));
+
   it("leaves tasks for the PM and internal notes in its own name", () =>
     rolledBack(async (db) => {
       const { pm, project, call, sessionId } = await setUp(db, "status_update");

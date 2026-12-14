@@ -15,6 +15,19 @@ export const JOB_KINDS = [
 ] as const;
 export const JOB_STATES = ["queued", "running", "done", "failed", "expired"] as const;
 
+/**
+ * What June can have emailed to the client after a call: a recap, the link to a brief
+ * form, an email to reply to with a file, or what their plan includes.
+ */
+export const FOLLOW_UP_KINDS = ["recap", "form_link", "reply_thread", "plan_summary"] as const;
+export const FOLLOW_UP_STATES = ["waiting", "sent", "queued", "stopped", "failed"] as const;
+export const FOLLOW_UP_RULES = {
+  perCall: 4,
+  /** The recap waits this long for the call's digest before going without it. */
+  waitForDigestMinutes: 20,
+  attempts: 3,
+} as const;
+
 /** Where a client's file came from. */
 export const FILE_SOURCES = ["email", "form", "version", "upload"] as const;
 
@@ -22,6 +35,8 @@ export type CallDirection = (typeof CALL_DIRECTIONS)[number];
 export type JobKind = (typeof JOB_KINDS)[number];
 export type JobState = (typeof JOB_STATES)[number];
 export type FileSource = (typeof FILE_SOURCES)[number];
+export type FollowUpKind = (typeof FOLLOW_UP_KINDS)[number];
+export type FollowUpState = (typeof FOLLOW_UP_STATES)[number];
 
 export const JOB_RULES = {
   /** How long a tool waits for its job before handing back a job ID instead. */
@@ -68,10 +83,10 @@ export function maskEmail(address: string) {
   return `${name[0]}•••@${domain}`;
 }
 
-/** The last four digits only. */
 /** The call variable that carries the session token. Its prefix keeps it out of the model's sight. */
 export const SESSION_TOKEN_VARIABLE = "secret__session_token";
 
+/** The last four digits only. */
 export function maskPhone(number: string) {
   const digits = number.replace(/\D/g, "");
   return digits.length >= 4 ? `•••• ${digits.slice(-4)}` : "your number on file";

@@ -22,7 +22,8 @@ import { BRIEF_FIELDS } from "../../lib/brief-fields";
 import { workTitle, spokenTitle } from "../../lib/domain";
 import { CONCERN_SEVERITIES, HEALTH_RATINGS, SEVERITY_LABELS } from "../../lib/health";
 import { BRIEF_TYPES } from "../../lib/intake";
-import { EMPTY_CALL_STATE } from "../../lib/june";
+import { EMPTY_CALL_STATE, FOLLOW_UP_KINDS } from "../../lib/june";
+import { requestFollowUp } from "../ai/follow-ups";
 import { BRIEF_ANSWERS } from "../brief-schemas";
 import { clientSafe, listClientWork } from "../client-tasks";
 import { AppError } from "../errors";
@@ -39,12 +40,14 @@ import {
   buildReport,
   CALLBACK_CARD,
   FOR_CLIENT,
+  FULL_QUESTION,
+  QUESTION_TITLE_CHARS,
   SHORT_CARD,
   TAKE_OVER_CARD,
 } from "./report";
 import { READ_TOOLS } from "./read-tools";
 import { endSession } from "./sessions";
-import { BAD_INPUT, type Call, nothing, tool, type ToolRun, words } from "./tool-kit";
+import { BAD_INPUT, type Call, nothing, shorten, tool, type ToolRun, words } from "./tool-kit";
 
 export { BAD_INPUT, type Call, NEVER_STORE } from "./tool-kit";
 export const STOP_HERE = "Something needs a person first. Stop here and offer a callback";
@@ -147,12 +150,21 @@ const CORE_TOOLS: Record<Exclude<AgentToolName, ReadToolName>, ToolRun> = {
     },
   ),
 
+  send_follow_up: tool(
+    z.strictObject({ kind: z.enum(FOLLOW_UP_KINDS), detail: words(300).optional(), briefType: z.enum(BRIEF_TYPES).optional() }),
+    ({ db, session, services, now }, values) => requestFollowUp(db, session, services, values, now),
+  ),
+
   log_open_question: tool(
-    z.strictObject({ question: words(150), forClient: words(150).optional(), for: contact }),
+    z.strictObject({ question: words(400), forClient: words(400).optional(), for: contact }),
     async ({ db, session, now }, values) => {
-      await followUp(db, session, `${ANSWER_CARD}${values.question}`, now, {
+      // A long question keeps a short card title; the whole of it goes in the description.
+      const title = shorten(values.question, QUESTION_TITLE_CHARS);
+      const whole = title === values.question ? null : `${FULL_QUESTION}${values.question}`;
+      const wording = values.forClient && `${FOR_CLIENT}${values.forClient}`;
+      await followUp(db, session, `${ANSWER_CARD}${title}`, now, {
         contact: values.for,
-        description: values.forClient && `${FOR_CLIENT}${values.forClient}`,
+        description: [wording, whole].filter(Boolean).join("\n\n") || undefined,
       });
       return { logged: true };
     },

@@ -55,7 +55,11 @@ export async function listClientEmails(db: Db, clientId: string, days: number, n
   const files = await attachmentsOf(db, rows.map((r) => r.id));
   return rows.map((m) => {
     const fromClient = m.state === "received";
-    const later = rows.find((r) => r.state === "sent" && r.occurredAt > m.occurredAt);
+    // Answered: we replied to it, or a person wrote to them since. Reminders and other
+    // emails nobody wrote by hand do not count.
+    const later = rows.find(
+      (r) => r.state === "sent" && r.occurredAt > m.occurredAt && (r.inReplyTo === m.messageId || !r.automatic),
+    );
     return {
       emailId: m.id,
       on: day(m.occurredAt),
@@ -73,7 +77,7 @@ const FROM: Record<string, string> = {
   email: "attached to an email",
   form: "uploaded on a form",
   upload: "uploaded",
-  version: "sent by us",
+  version: "sent to them by the team",
 };
 
 /** The client's files across all their books, newest first. */
@@ -93,6 +97,7 @@ export async function listClientFiles(db: Db, clientId: string, source?: string)
       fileId: file.id,
       name: file.name,
       from: FROM[file.source],
+      ...(file.source === "version" ? { sentByUs: true } : {}),
       on: day(file.receivedAt),
       ...(book ? { book } : {}),
       ...(file.sizeBytes ? { sizeMB: Math.round((file.sizeBytes / 1048576) * 10) / 10 } : {}),

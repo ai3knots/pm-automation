@@ -10,7 +10,7 @@ import { askFile, compareFiles, inspectFile } from "../files/inspect";
 import { fileOfClient } from "../files/registry";
 import { checkFormsOnce } from "../forms";
 import { checkMailOnce } from "../mail";
-import { aiListingSource, lookUpListing } from "../web/listing";
+import { aiListingSource, aiCoverChecker, lookUpListing } from "../web/listing";
 import { followUp } from "./records";
 import type { AgentServices } from "./services";
 
@@ -64,6 +64,7 @@ export const JOB_RUNNERS: Partial<Record<JobKind, JobRunner>> = {
         now,
         source: aiListingSource(services),
         raiseCard: async (title, description) => void (await followUp(db, session, title, now, { description })),
+        checkCover: aiCoverChecker({ db, services, projectId: given.projectId, now }),
       },
       given,
     );

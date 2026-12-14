@@ -69,6 +69,7 @@ export const AGENT_TOOLS = [
   "read_form_answers",
   "look_up_listing",
   "choose_book",
+  "send_follow_up",
 ] as const;
 /** Who on the team something is for. The PM looks after the work, the AM the relationship. */
 export const CONTACTS = ["project_manager", "account_manager"] as const;
@@ -139,6 +140,7 @@ export const FLOW_TOOLS: Record<AgentFlow, readonly AgentToolName[]> = {
     "read_form_answers",
     "look_up_listing",
     "choose_book",
+    "send_follow_up",
   ],
 };
 
@@ -239,6 +241,7 @@ const TOOL_LABELS: Record<AgentToolName, string> = {
   read_form_answers: "Read a form's answers",
   look_up_listing: "Checked the book's public listing",
   choose_book: "Moved the call to another of the client's books",
+  send_follow_up: "Noted an email to send after the call",
 };
 /** Everything that can appear in the record of calls, including what staff did. */
 export const EVENT_LABELS: Record<string, string> = {
