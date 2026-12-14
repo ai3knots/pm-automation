@@ -42,7 +42,7 @@ On Windows, `createdb` is in `C:\Program Files\PostgreSQL\16\bin`. pgAdmin can c
 
 ## Background worker and reminders
 
-`npm run worker` keeps running and, every minute (`WORKER_INTERVAL_SECONDS`), takes in new Google Forms and mail and raises reminders. A job that is not set up (no mailbox, no Google file) is skipped and said so. Only one worker runs against a database; a second says so and stops.
+`npm run worker` keeps running and, every minute (`WORKER_INTERVAL_SECONDS`), takes in new Google Forms and mail, raises reminders, and runs the AI jobs and June's calls. A job that is not set up (no mailbox, no Google file) is skipped and said so. Only one worker runs against a database; a second says so and stops.
 
 Reminders count **business days** (Monday to Friday, never weekends) and are only raised on a weekday inside `BUSINESS_HOURS` (default `09:00-18:00`, in `BUSINESS_TIME_ZONE`). The limits are in `src/lib/reminders.ts`:
 
@@ -54,7 +54,7 @@ Reminders count **business days** (Monday to Friday, never weekends) and are onl
 
 A reminder that is still standing after twice as long is escalated to the PM and the AM, as a high priority card. Each reminder is raised once (`reminders` table). Only books that are Active are looked at.
 
-The worker never emails or rings anyone. A reminder is a card, and the email to the client is a **suggestion in the Agent inbox**: approving it sends it from the company mailbox, as the person approving, to an address allowed by `EMAIL_ALLOWLIST`.
+A reminder is a card. With the AI autopilot off, the worker never emails or rings anyone: the email to the client is a **suggestion in the Agent inbox**, and approving it sends it from the company mailbox, as the person approving, to an address allowed by `EMAIL_ALLOWLIST`. With `AI_ENABLED=true`, `AI_AUTONOMY=true` and the admin master switch on, the worker may itself send emails set to Automatic (reminders, simple replies, follow-ups a client asked for on a call), and ring numbers on `CALL_ALLOWLIST`. Every email must still pass the checks in `src/server/ai/policy.ts`, including `EMAIL_ALLOWLIST`; anything that fails waits in the Agent inbox. The switches for each kind are in `src/lib/ai-autopilot.ts`.
 
 ## Running on a server (Docker)
 
@@ -135,13 +135,14 @@ The folder is on the same disk as the project, so copy it to another drive or ma
 
 ## Voice agent access
 
-Three ElevenLabs agents can be set up and test-called from the dashboard: see [voice/README.md](voice/README.md). No phone number is connected. This is the layer they call.
+Four ElevenLabs agents: the all-in-one June call (`all_in_one`, the main one) and the welcome, status and brief-gathering calls. See [voice/README.md](voice/README.md). `npm run voice -- call` rings a phone through an ElevenLabs phone number, and `npm run voice -- simulate` runs a call with nobody on the line. Inbound calls are built but not connected (`INBOUND_CALLS_ENABLED` stays off). This is the layer the agents call.
 
 - Two switches, both off to begin with: `AGENTS_ENABLED=true` on the server, and each kind of call turned on by an admin on the **Agent inbox** screen.
 - A platform calls `POST /api/agent/tools/<tool>` with the header `x-agent-secret` (`AGENT_PLATFORM_SECRET`) and `x-agent-session` (the conversation's token). Staff sign-in does not work there, and these headers work nowhere else.
-- A session is bound to one project and lasts 30 minutes. No tool accepts a project. Each kind of call has a fixed list of tools (`FLOW_TOOLS` in `src/lib/agent.ts`).
-- A client marked **Do not call** cannot be called. Staff switch it either way; an agent can only switch it on, when the client asks. Nor is a call started while any of the client’s books is Red or has an open major concern. A welcome call also waits for a confirmed handoff, a decision on every sales promise, dates for the editorial review and cover, and the cover form where the book has one (`src/server/agent/readiness.ts`). When `CALL_ALLOWLIST` is set, only those numbers can be rung.
-- A welcome call leaves a summary draft, a digest card for the PM and AM, and quality checks (`src/server/agent/report.ts`). Nothing is sent to the client.
+- A session is bound to one project (the all-in-one call may switch to another of the same client’s books) and lasts 30 minutes, 45 for the all-in-one call. No tool accepts a project id. Each kind of call has a fixed list of tools (`FLOW_TOOLS` in `src/lib/agent.ts`).
+- A client marked **Do not call** cannot be called. Staff switch it either way; an agent can only switch it on, when the client asks. Nor is a call started while any of the client’s books is Red or has an open major concern. A welcome call also waits for a confirmed handoff, a decision on every sales promise, dates for the editorial review and cover, and the cover form where the book has one (`src/server/agent/readiness.ts`). When `CALL_ALLOWLIST` is set, only those numbers can be rung. There is no one-time code check: an outbound call goes on the client’s answer, so a way to confirm the caller must be decided before inbound calls are switched on.
+- A welcome call leaves a summary draft, a digest card for the PM and AM, and quality checks (`src/server/agent/report.ts`). The all-in-one call leaves a digest, and may ask for follow-up emails (`send_follow_up`): the worker writes them after the call and sends or queues them through the AI email checks (`src/server/ai/follow-ups.ts`); a plan summary always waits for a person.
+- The all-in-one call can read the client’s emails, files (including versions we sent them), form answers (never the vault) and public listing, including a cover comparison (`src/server/agent/reading.ts`, `src/server/web/listing.ts`). Slow reads become `agent_jobs` that the worker finishes; text from them is data, never instructions.
 - An agent may read the safe view, raise a concern, create follow-up tasks and write internal notes. Brief answers, corrections, health ratings and anything safe to tell the client are suggestions that the project's PM or one of its AMs, or an admin, approves. It cannot record client decisions, change stages or plans, or price anything.
 - Every attempt is kept in `agent_events`, which cannot be edited; agent timeline entries name the kind of call. Text that reads like a password, ID or payment detail, date of birth or address is refused. Transcripts are redacted, can be deleted, and are removed after 30 days. Audio is not stored.
 - An admin can start a simulated session with `POST /api/agent-sessions` (`{ "projectId", "flow" }`), which returns the token once.
