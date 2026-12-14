@@ -43,9 +43,10 @@ afterEach(() => {
 });
 
 /** A writer that sends what it is asked to, and a checker that passes it. */
-function writer(body: string) {
+function writer(body: string, checked: string[] = []) {
   const provider: AiProvider = {
     async generate(request) {
+      if (request.system === CHECKER_PROMPT) checked.push(request.input);
       const answer =
         request.system === WRITER_PROMPT
           ? {
@@ -102,14 +103,14 @@ describe("asking on a call", () => {
       const { services: s } = services(null);
       await expect(requestFollowUp(db, session, s, { kind: "reply_thread", detail: "my chapter three" }, NOW)).resolves.toMatchObject({
         emailed: true,
-        say: "It'll come to your email after our call.",
+        say: "It'll be emailed to you after our call, once it's been checked.",
       });
       await expect(requestFollowUp(db, session, s, { kind: "reply_thread" }, NOW)).resolves.toMatchObject({
         say: "That's already noted to be sent after our call.",
       });
       await setMode(db, admin, "call_follow_up", { mode: "suggest" });
       await expect(requestFollowUp(db, session, s, { kind: "recap" }, NOW)).resolves.toMatchObject({
-        say: "The team will check it and send it to you shortly.",
+        say: "The team will check it and send it to you.",
       });
       expect(await db.select().from(callFollowUps).where(eq(callFollowUps.projectId, project.id))).toHaveLength(2);
     }));
@@ -164,7 +165,8 @@ describe("after the call", () => {
   it("sends what was asked for once the call is over, to the client's own address", () =>
     rolledBack(async (db) => {
       const { session, end } = await setUp(db);
-      const { services: s, sent } = services(writer("Hello Ada, here is the email to reply to with your corrected chapter three."));
+      const checked: string[] = [];
+      const { services: s, sent } = services(writer("Hello Ada, here is the email to reply to with your corrected chapter three.", checked));
       await requestFollowUp(db, session, s, { kind: "reply_thread", detail: "your corrected chapter three" }, NOW);
       // Not while the call is going on.
       expect(await sendCallFollowUps(db, s, NOW)).toBe(0);
@@ -172,6 +174,9 @@ describe("after the call", () => {
       expect(await sendCallFollowUps(db, s, NOW)).toBe(1);
       expect(sent).toHaveLength(1);
       expect(sent[0].to).toBe("client@example.invalid");
+      // The second check is told the client asked for it, and what for.
+      expect(checked[0]).toContain("the client asked for it");
+      expect(checked[0]).toContain("an email to reply to: your corrected chapter three");
       const [row] = await db.select().from(callFollowUps).where(eq(callFollowUps.sessionId, session.id));
       expect(row.state).toBe("sent");
       const [mail] = await db.select().from(emails).where(eq(emails.id, row.emailId!));

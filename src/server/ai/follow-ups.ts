@@ -97,10 +97,17 @@ export async function requestFollowUp(db: Db, session: SessionRow, services: Age
   return {
     noted: true,
     emailed: true,
+    // Even on automatic, a check may hold it for a person, so nothing here says when.
     say: checkedFirst
-      ? "The team will check it and send it to you shortly."
-      : "It'll come to your email after our call.",
+      ? "The team will check it and send it to you."
+      : "It'll be emailed to you after our call, once it's been checked.",
   };
+}
+
+/** What the client asked for, as the checker is told it. */
+export function requestedLine(row: { kind: FollowUpKind; detail: string | null; briefType: BriefType | null }) {
+  const form = row.kind === "form_link" && row.briefType ? ` (their ${BRIEF_TYPE_LABELS[row.briefType]} form)` : "";
+  return `${LABELS[row.kind]}${form}${row.detail ? `: ${row.detail}` : ""}`;
 }
 
 export type Standard = { subject: string; text: string; instruction: string };
@@ -239,6 +246,7 @@ export async function sendCallFollowUps(db: Db, services: AgentServices, now = n
           instruction: standard.instruction,
           standard,
           mustWait: row.kind === "plan_summary" ? PLAN_SUMMARY_WAITS : undefined,
+          requested: requestedLine(row),
           escalated: true,
         },
       );

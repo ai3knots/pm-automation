@@ -96,23 +96,23 @@ The folder is on the same disk as the project, so copy it to another drive or ma
 
 | Roles | May |
 |---|---|
-| CEO, VP, IT (admins) | Everything, including staff accounts and the agent switches |
-| Project Manager - (Sales), Upsale Head, Upseller | See and edit all leads (clients) and projects |
-| Front Sale Head | All open leads, and closed ones brought in by front sales; may say whose each is |
+| CEO, VP (Operations / Commercial), IT & Systems Administrator (admins) | Everything, including staff accounts and the agent switches |
+| Client & Sales Project Manager, Upsales Head, Upseller | See and edit all leads (clients) and projects |
+| Front Sales Head | All open leads, and closed ones brought in by front sales; may say whose each is |
 | Front Seller | Their own leads; may edit one while it is open, and mark it closed (paid) |
 | All other roles, and front sales beyond their leads | See My work, and the boards and cards of projects they are on. On those, only the book’s title, picture, description, tags, dates, estimated hours, stage, state, PM and AM names, and the names of client work with its status and due date. Never money, client details, health, briefs, handoff, the timeline or agent screens |
 
 - A lead and a client are one record (table `clients`): open while being talked to, a client once marked closed (paid). Only closed ones can be given new projects, only an admin reopens one, and its history (`lead_events`) cannot be edited. Lead notes never reach a voice agent.
-- A project’s PM may be a Project Manager - (Sales), the CEO or the VP; its AM any of those or an Upsale Head or Upseller.
+- A project’s PM may be a Client & Sales Project Manager, the CEO or the VP; its AM any of those or an Upsales Head or Upseller.
 - A project has one primary AM, whom voice agents introduce and who approves complimentary work, and may have more. All of them have the project in their work and may decide voice agent suggestions.
 - Editing a project’s description is noted on the timeline without the text, so a mistake in it can be removed.
 - Pages call `requireStaff()` and API routes use `route()`. Both are closed to task-only roles unless they say otherwise, and `tests/access.test.ts` lists every one that does. A page with a loading skeleton answers 200 while showing “Page not found”, so check what it sends, not its status.
 
 ## Task cards
 
-- There is one kind of work item, the card. It is either internal work or **client work**, which the client hears about and approves: a card with a client work type (`tasks.client_type`). Its name is what the client hears; its description is for staff.
-- Client work moves only as `src/lib/client-task.ts` allows, and the server enforces it however the card is moved: it is sent only after the project’s PM or an admin approves it, and reaches Completed only with the client’s approval on record. Who has the next move follows from the stage.
-- A client card’s page holds its versions, approvals, revision rounds and complimentary approvals, which only account management is sent. `/client-work` shows client work across live projects. Changing a project’s PM hands the old PM’s open client work to the new one.
+- There is one kind of work item, the card. It is either internal work or **client work**, which the client hears about and approves: a card with a client work type (`tasks.client_type`). Its name is what the client hears; its description is for staff.
+- Client work moves only as `src/lib/client-task.ts` allows, and the server enforces it however the card is moved: it is sent only after the project’s PM or an admin approves it, and reaches Completed only with the client’s approval on record. Who has the next move follows from the stage.
+- A client card’s page holds its versions, approvals, revision rounds and complimentary approvals, which only account management is sent. `/client-work` shows client work across live projects. Changing a project’s PM hands the old PM’s open client work to the new one.
 - An internal card may be **Part of** client work. Nothing done to it changes that work: completing it is never the client’s approval.
 - Who may add, edit, move and share cards is decided in `src/lib/task-board.ts`; the server and the screens use the same rules.
 - Each project has a board (`/projects/[id]/tasks`) and each card a page of its own with its activity. `src/server/card-views.ts` builds what those pages are sent, field by field: add a field there only after deciding that everyone on a project may read it.

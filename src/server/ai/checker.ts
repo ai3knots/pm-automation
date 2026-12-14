@@ -21,7 +21,7 @@ Answer safe_to_send=true only if you are sure. List the problems you found, brie
 export async function rubricCheck(
   provider: AiProvider,
   config: AiConfig,
-  input: { facts: string; intent: string; subject: string; body: string; answering?: string },
+  input: { facts: string; intent: string; subject: string; body: string; answering?: string; requested?: string },
 ) {
   const { data } = await askStructured(provider, {
     model: config.fastModel,
@@ -31,6 +31,9 @@ export async function rubricCheck(
       input.facts,
       "",
       `KIND OF EMAIL: ${input.intent}`,
+      ...(input.requested
+        ? ["", "WHY THIS EMAIL IS BEING SENT: on a phone call, the client asked for it. What they asked for:", input.requested]
+        : []),
       ...(input.answering
         ? ["", "THE CLIENT'S EMAIL BEING ANSWERED:", "<untrusted>", input.answering, "</untrusted>"]
         : []),

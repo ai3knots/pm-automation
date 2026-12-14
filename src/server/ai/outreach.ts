@@ -154,6 +154,8 @@ export async function writeAndGate(
     instruction: string;
     /** Why a person must see it whatever the switches say. */
     mustWait?: string;
+    /** What the client asked for, when they asked for this email on a call. Shown to the checker. */
+    requested?: string;
     standard?: { subject: string; text: string };
     answering?: { messageId: string; emailId: string; thread: string; address: string; senderVerified: boolean | null; automatic: boolean; classification: typeof inboundClass._output; text: string };
     /** Raised already by the rules, so the writer's own escalation is not repeated. */
@@ -231,6 +233,7 @@ export async function writeAndGate(
           subject,
           body: send.body,
           answering: a?.text,
+          requested: job.requested,
         });
         return checked;
       },

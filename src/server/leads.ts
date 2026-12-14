@@ -1,5 +1,5 @@
 // Leads and clients: one record, found in the clients table. Account management
-// sees them all; the Front Sale Head every open one and those front sales brought
+// sees them all; the Front Sales Head every open one and those front sales brought
 // in; a Front Seller only their own.
 import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";

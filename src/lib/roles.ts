@@ -23,23 +23,23 @@ export const STAFF_ROLES = [
 export type StaffRole = (typeof STAFF_ROLES)[number];
 
 export const ROLE_LABELS: Record<StaffRole, string> = {
-  animation_head: "Animation Head",
+  animation_head: "Animation & Motion Head",
   ceo: "CEO",
   design_head: "Design Head",
-  development_head: "Development Head",
-  employee: "Employee",
-  front_sale_head: "Front Sale Head",
+  development_head: "Development & Formatting Head",
+  employee: "Standard Staff",
+  front_sale_head: "Front Sales Head",
   front_seller: "Front Seller",
   hr_manager: "HR Manager",
-  it: "IT",
-  marketing_head: "Marketing Head",
-  production_member: "Production Member",
-  project_manager_sales: "Project Manager - (Sales)",
-  publishing_smm_head: "Publishing & SMM Head",
-  upsale_head: "Upsale Head",
+  it: "IT & Systems Administrator",
+  marketing_head: "Growth & Marketing Head",
+  production_member: "Production Specialist",
+  project_manager_sales: "Client & Sales Project Manager",
+  publishing_smm_head: "Publishing & Social Media Head",
+  upsale_head: "Upsales Head",
   upseller: "Upseller",
-  vp: "VP",
-  writing_head: "Writing Head",
+  vp: "VP (Operations / Commercial)",
+  writing_head: "Editorial & Writing Head",
 };
 
 export const DEPARTMENTS = [
