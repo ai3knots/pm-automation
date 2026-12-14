@@ -1,16 +1,14 @@
-// What an agent tool may reach outside the database: the mailbox, texts, the AI, and a
+// What an agent tool may reach outside the database: the mailbox, the AI, the forms, and a
 // way to keep background work going after the reply. Tests hand in their own.
 import { type AiConfig, aiConfig, type AiProvider, geminiProvider } from "../ai/provider";
 import { type FormSource, googleForms } from "../forms/google";
 import type { Mailbox } from "../mail";
 import { gmailMailbox } from "../mail/gmail";
-import { type TextSender, textSender } from "../sms";
 
 export type AgentServices = {
   env: Record<string, string | undefined>;
   /** Null when email is not set up. */
   mailbox: () => Mailbox | null;
-  texts: () => TextSender;
   /** Null when the AI is switched off or not set up. */
   ai: () => { provider: AiProvider; config: AiConfig } | null;
   /** The Google Forms (and the files uploaded on them). Null when Google is not set up. */
@@ -37,7 +35,6 @@ export function defaultServices(
         return null;
       }
     }),
-    texts: once(() => textSender()),
     ai: once(() => {
       const config = aiConfig(env);
       if (!config.enabled) return null;

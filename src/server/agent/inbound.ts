@@ -1,7 +1,7 @@
 // A client ringing in. ElevenLabs asks this, as the call connects, who is calling and
 // what June should know; the answer binds the call to a session on the caller's book.
-// The caller still proves who they are with a one-time code (sent by text by default),
-// because a caller ID can be faked.
+// There is no code check: the number on record is taken as the client. A caller ID can
+// be faked, so decide on a check of some kind before this is switched on.
 //
 // Built but not connected: nothing happens unless INBOUND_CALLS_ENABLED is "true", and
 // the push never attaches this to a phone number. While off, every call gets the same
@@ -44,7 +44,7 @@ export const inboundEnabled = (env: AgentEnv = process.env as AgentEnv) =>
 
 /**
  * What June is told at the start of an inbound call. A caller on exactly one client's
- * record gets a session on that client's most recent book, waiting for their code.
+ * record gets a session on that client's most recent book.
  * Anyone else gets no session: June can only say the team will be in touch.
  */
 export async function answerInbound(
@@ -85,7 +85,7 @@ export async function answerInbound(
       projectId: book.id,
       flow: "all_in_one",
       mode: "phone",
-      verification: "pending",
+      verification: "verified",
       direction: "inbound",
       callerNumber: `+${caller}`,
       now,

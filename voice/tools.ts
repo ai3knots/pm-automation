@@ -12,7 +12,7 @@ import {
 } from "../src/lib/agent";
 import { CONCERN_SEVERITIES, HEALTH_RATINGS } from "../src/lib/health";
 import { BRIEF_TYPES } from "../src/lib/intake";
-import { CODE_CHANNELS, FILE_SOURCES } from "../src/lib/june";
+import { FILE_SOURCES } from "../src/lib/june";
 import { TOKEN_VARIABLE } from "./agents";
 
 type Param = {
@@ -195,23 +195,6 @@ export const VOICE_TOOLS: Record<AgentToolName, VoiceTool> = {
     description:
       "After leaving a voicemail. Books the retry or asks a person to call, and closes the call record.",
     params: {},
-  },
-  verify_caller_start: {
-    name: "mph_verify_caller_start",
-    description:
-      "Send the caller a six-digit code to the email or phone number on their record, to confirm it's them. Say the masked address it went to, from `to`. If the result says alreadyVerified, carry on.",
-    params: {
-      channel: {
-        ...choice("Only if they ask for it a particular way: email or sms. Leave out otherwise.", CODE_CHANNELS),
-        optional: true,
-      },
-    },
-  },
-  verify_caller_check: {
-    name: "mph_verify_caller_check",
-    description:
-      "Check the code the caller reads out. verified true: carry on with the call. false: ask them to read it again (attemptsLeft says how many tries are left). If `say` is given, follow it.",
-    params: { code: text("The digits exactly as the caller read them, digits only.") },
   },
   check_job: {
     name: "mph_check_job",

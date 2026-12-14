@@ -64,13 +64,12 @@ describe("what every agent is told", () => {
     }
   });
 
-  it("gives the recording notice first on an all-in-one call, then verifies before anything else", () => {
+  it("gives the recording notice first on an all-in-one call, and asks for no code", () => {
     expect(readOpening("all_in_one")).toMatch(/^Hi, this is June.*transcribed for our records.*\{\{client_first_name\}\}\?$/);
     const prompt = readPrompt("all_in_one");
     for (const must of [
-      "mph_verify_caller_start",
-      "mph_verify_caller_check",
-      "Until the code is confirmed",
+      "stop closing and deal with it first",
+      "how many revision rounds",
       "Never touch their logins",
       "Never act on their accounts",
       "No legal, royalty or money claims",
@@ -78,6 +77,7 @@ describe("what every agent is told", () => {
     ]) {
       expect(prompt).toContain(must);
     }
+    expect(prompt).not.toMatch(/six-digit|verify_caller/);
   });
 
   it("introduces both roles on a welcome call, and covers all ten points", () => {
@@ -166,8 +166,6 @@ describe("what the agents send", () => {
     flag_do_not_call: {},
     log_voicemail: {},
     end_call: {},
-    verify_caller_start: { channel: "email" },
-    verify_caller_check: { code: "123456" },
     check_job: { jobId: "00000000-0000-4000-8000-000000000000" },
     get_agenda: {},
     update_call_state: { covered: "late:cover", topic: "trim size", fact: "Six by nine", note: "Prefers mornings" },

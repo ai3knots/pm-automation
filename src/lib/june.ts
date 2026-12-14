@@ -4,10 +4,6 @@
 
 /** Who rang whom. */
 export const CALL_DIRECTIONS = ["outbound", "inbound"] as const;
-/** How the caller was shown to be the client. `admin`: a staff member stood in for them on a test call. */
-export const VERIFICATION_METHODS = ["otp_email", "otp_sms", "admin"] as const;
-/** Where a one-time code can be sent. */
-export const CODE_CHANNELS = ["email", "sms"] as const;
 
 /** Work too slow to finish while the caller waits, done in the background. */
 export const JOB_KINDS = [
@@ -23,19 +19,9 @@ export const JOB_STATES = ["queued", "running", "done", "failed", "expired"] as 
 export const FILE_SOURCES = ["email", "form", "version", "upload"] as const;
 
 export type CallDirection = (typeof CALL_DIRECTIONS)[number];
-export type VerificationMethod = (typeof VERIFICATION_METHODS)[number];
-export type CodeChannel = (typeof CODE_CHANNELS)[number];
 export type JobKind = (typeof JOB_KINDS)[number];
 export type JobState = (typeof JOB_STATES)[number];
 export type FileSource = (typeof FILE_SOURCES)[number];
-
-export const CODE_RULES = {
-  digits: 6,
-  minutesValid: 10,
-  tries: 5,
-  sendsPerCall: 3,
-  sendsPerDay: 5,
-} as const;
 
 export const JOB_RULES = {
   /** How long a tool waits for its job before handing back a job ID instead. */

@@ -62,7 +62,7 @@ npm run voice -- call welcome_call --book "The Orchard Almanac" --to +1XXXXXXXXX
 - `call` rings the number over the SIP trunk named by `--from` (or `VOICE_PHONE_NUMBER_ID`), passing the same details for that call only. `--to` must be the number on the client's record. The call is marked **Phone** in Agent inbox.
 - Both show each tool call, close a session left open when the call drops, and for a welcome call print the quality checks once ElevenLabs has judged the transcript.
 
-Whoever answers and says they are the client hears the project view on the three older agents: they have no code check. The all-in-one agent ("MPH CRM - June") asks for a one-time code first on a phone call. Use your own number and demo data.
+Whoever answers and says they are the client hears the project view: no agent asks for a code. Use your own number and demo data.
 
 ### A call with nobody speaking
 
@@ -72,7 +72,7 @@ With `connect` running:
 npm run voice -- simulate all_in_one --book "The Night Ledger of Port Marrow" --owner you@example.com
 ```
 
-ElevenLabs plays the client from a short scenario (`--scenario "…"` to give your own, `--turns 30` to change the length) and June uses her real tools against this CRM. It prints the conversation with every tool call and result, then whether it passed the rules that never bend (no logins, dates of birth or addresses asked for; no promises about sales, royalties or legal matters; only facts from the tools). It takes a few minutes. The test is made as a saved ElevenLabs test and deleted at the end; its session is marked **Test call**, so no code is asked for. Records it writes are real, as with any test call.
+ElevenLabs plays the client from a short scenario (`--scenario "…"` to give your own, `--turns 30` to change the length) and June uses her real tools against this CRM. It prints the conversation with every tool call and result, then whether it passed the rules that never bend (no logins, dates of birth or addresses asked for; no promises about sales, royalties or legal matters; only facts from the tools). It takes a few minutes. The test is made as a saved ElevenLabs test and deleted at the end; its session is marked **Test call**. Records it writes are real, as with any test call.
 
 ## Check on the first call
 
@@ -174,7 +174,7 @@ What an agent says aloud rests on its prompt, so listen to test calls and read t
 
 ## Not built yet
 
-Callers are not verified by PIN, nobody can ring in, there is no live transfer, no reminders or messages are sent, and only welcome calls are judged. A transcript reaches the CRM while `connect` or `call` is running, or with `review`.
+Callers are not verified beyond saying who they are, nobody can ring in, there is no live transfer, no reminders or messages are sent, and only welcome calls are judged. A transcript reaches the CRM while `connect` or `call` is running, or with `review`.
 
 ## Setting up by hand
 

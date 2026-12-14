@@ -4,7 +4,7 @@ import { count, eq } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
 import { agentEvents, agentSessions } from "../../db/schema";
-import { AGENT_TOOLS, type AgentToolName, FLOW_LIMITS, FLOW_TOOLS, PRE_VERIFY } from "../../lib/agent";
+import { AGENT_TOOLS, type AgentToolName, FLOW_LIMITS, FLOW_TOOLS, WAYS_OUT } from "../../lib/agent";
 import { AppError } from "../errors";
 import { refreshReport } from "./report";
 import { type AgentServices, defaultServices } from "./services";
@@ -66,7 +66,7 @@ async function permit(db: Db, session: SessionRow, name: string, env: AgentEnv |
   if (made >= FLOW_LIMITS[session.flow].maxCalls) {
     throw new AppError(409, "This call has used all its tool calls");
   }
-  if (PRE_VERIFY.includes(name)) return name;
+  if (WAYS_OUT.includes(name)) return name;
   if (session.verification !== "verified") {
     throw new AppError(403, "The caller has not been verified");
   }

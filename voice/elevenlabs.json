@@ -80,16 +80,6 @@
       "local": "c3794b5a3c916457",
       "remote": "fbf62e57b9384041"
     },
-    "verify_caller_start": {
-      "id": "tool_1601m9tbdzt9e73t2335vqjq06mm",
-      "local": "4e30a71f146b278b",
-      "remote": "f9b8aca02116fe10"
-    },
-    "verify_caller_check": {
-      "id": "tool_7901m9tbe0n0e658bd5zvgkx9s8d",
-      "local": "0354083a5913982c",
-      "remote": "33577dce1988c20c"
-    },
     "check_job": {
       "id": "tool_3401m9tbe1faf7ja9feepef60x4x",
       "local": "8e5c19468d84a0f4",
@@ -169,8 +159,8 @@
     },
     "all_in_one": {
       "id": "agent_9201m9tbf2s5e20sfte220jb60m2",
-      "local": "d52b6b0cb265ad9d",
-      "remote": "d52b6b0cb265ad9d"
+      "local": "cb6cf6bd11d1f272",
+      "remote": "cb6cf6bd11d1f272"
     }
   },
   "secretId": "LwNKDwDXwNlS1HBr5nBF"

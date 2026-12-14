@@ -22,7 +22,7 @@ import { BRIEF_FIELDS } from "../../lib/brief-fields";
 import { workTitle, spokenTitle } from "../../lib/domain";
 import { CONCERN_SEVERITIES, HEALTH_RATINGS, SEVERITY_LABELS } from "../../lib/health";
 import { BRIEF_TYPES } from "../../lib/intake";
-import { CODE_CHANNELS, EMPTY_CALL_STATE } from "../../lib/june";
+import { EMPTY_CALL_STATE } from "../../lib/june";
 import { BRIEF_ANSWERS } from "../brief-schemas";
 import { clientSafe, listClientWork } from "../client-tasks";
 import { AppError } from "../errors";
@@ -45,7 +45,6 @@ import {
 import { READ_TOOLS } from "./read-tools";
 import { endSession } from "./sessions";
 import { BAD_INPUT, type Call, nothing, tool, type ToolRun, words } from "./tool-kit";
-import { checkCode, sendCode } from "./verify";
 
 export { BAD_INPUT, type Call, NEVER_STORE } from "./tool-kit";
 export const STOP_HERE = "Something needs a person first. Stop here and offer a callback";
@@ -346,16 +345,6 @@ const CORE_TOOLS: Record<Exclude<AgentToolName, ReadToolName>, ToolRun> = {
     await endSession(db, session.id, "voicemail", now);
     return { logged: true };
   }),
-
-  verify_caller_start: tool(
-    z.strictObject({ channel: z.enum(CODE_CHANNELS).optional() }),
-    ({ db, session, services, now }, { channel }) => sendCode(db, session, services, channel, now),
-  ),
-
-  verify_caller_check: tool(
-    z.strictObject({ code: z.string().trim().min(1).max(20) }),
-    ({ db, session, now }, { code }) => checkCode(db, session, code, now),
-  ),
 
   check_job: tool(z.strictObject({ jobId: words(60) }), ({ db, session }, { jobId }) =>
     checkJob(db, session.clientId, jobId),

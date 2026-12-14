@@ -57,8 +57,6 @@ export const AGENT_TOOLS = [
   "log_discovery",
   "flag_do_not_call",
   "log_voicemail",
-  "verify_caller_start",
-  "verify_caller_check",
   "check_job",
   "get_agenda",
   "update_call_state",
@@ -129,8 +127,6 @@ export const FLOW_TOOLS: Record<AgentFlow, readonly AgentToolName[]> = {
     "get_missing_questions",
     "propose_answer",
     "propose_checkpoint",
-    "verify_caller_start",
-    "verify_caller_check",
     "check_job",
     "get_agenda",
     "update_call_state",
@@ -146,13 +142,8 @@ export const FLOW_TOOLS: Record<AgentFlow, readonly AgentToolName[]> = {
   ],
 };
 
-/**
- * What works before the caller is verified: proving who they are, and every way out of
- * the call. Everything else waits.
- */
-export const PRE_VERIFY: readonly AgentToolName[] = [
-  "verify_caller_start",
-  "verify_caller_check",
+/** Every way out of a call. These work even on a session that is not verified. */
+export const WAYS_OUT: readonly AgentToolName[] = [
   "schedule_callback",
   "transfer_to_human",
   "end_call",
@@ -236,8 +227,6 @@ const TOOL_LABELS: Record<AgentToolName, string> = {
   log_discovery: "Noted something about their goals",
   flag_do_not_call: "Switched on Do not call",
   log_voicemail: "Left a voicemail",
-  verify_caller_start: "Sent the caller a code",
-  verify_caller_check: "Checked the caller’s code",
   check_job: "Checked on background work",
   get_agenda: "Looked at what to cover",
   update_call_state: "Noted what was covered",

@@ -9,7 +9,6 @@ import type { Db } from "../src/db/client";
 import {
   agentJobs,
   agentSessions,
-  agentVerifications,
   aiRuns,
   bookDetails,
   clientFiles,
@@ -39,7 +38,6 @@ import { setFlowSwitch } from "../src/server/agent/settings";
 import { AppError } from "../src/server/errors";
 import { updateLead } from "../src/server/leads";
 import type { Mailbox, Outgoing } from "../src/server/mail";
-import { noTexts } from "../src/server/sms";
 import { addManagedProject, addStaff, setupTestDb } from "./helpers";
 
 const rolledBack = setupTestDb();
@@ -55,7 +53,6 @@ function fakeServices(extra: Partial<AgentServices> = {}) {
   const services: AgentServices = {
     env,
     mailbox: () => mailbox,
-    texts: () => noTexts,
     ai: () => null,
     forms: () => null,
     keepAlive: () => {},
@@ -63,8 +60,6 @@ function fakeServices(extra: Partial<AgentServices> = {}) {
   };
   return { services, sent };
 }
-
-const codeIn = (mail: Outgoing) => mail.text.match(/(\d{3}) (\d{3})/)!.slice(1).join("");
 
 async function phoneCall(db: Db, extra: Partial<AgentServices> = {}) {
   const { pm, client, project } = await addManagedProject(db, "The Lighthouse Keeper");
@@ -86,94 +81,14 @@ async function phoneCall(db: Db, extra: Partial<AgentServices> = {}) {
 const sessionRow = async (db: Db, id: string) =>
   (await db.select().from(agentSessions).where(eq(agentSessions.id, id)))[0];
 
-describe("proving who is on the line", () => {
-  it("says nothing about the book until the code is read back", () =>
+describe("who is on the line", () => {
+  it("asks for no code: a phone call can use its tools at once", () =>
     rolledBack(async (db) => {
       const { call, sent, sessionId } = await phoneCall(db);
-      expect((await sessionRow(db, sessionId)).verification).toBe("pending");
-      await expect(call("get_status")).rejects.toMatchObject({ status: 403 });
-
-      const started = await call("verify_caller_start");
-      expect(started).toMatchObject({ sent: true, channel: "email", to: "w•••@example.com" });
-      expect(sent).toHaveLength(1);
-      expect(sent[0].to).toBe("writer@example.com");
-      const code = codeIn(sent[0]);
-
-      // The log of sent mail does not keep the code.
-      const [logged] = await db.select().from(emails).where(eq(emails.address, "writer@example.com"));
-      expect(logged.body).not.toContain(code.slice(0, 3));
-      const [kept] = await db.select().from(agentVerifications).where(eq(agentVerifications.sessionId, sessionId));
-      expect(kept.codeHash).not.toContain(code);
-
-      const wrong = code === "000000" ? "111111" : "000000";
-      await expect(call("verify_caller_check", { code: wrong })).resolves.toEqual({ verified: false, attemptsLeft: 4 });
-      await expect(call("verify_caller_check", { code: `${code.slice(0, 3)} ${code.slice(3)}` })).resolves.toEqual({
-        verified: true,
-      });
-      const row = await sessionRow(db, sessionId);
-      expect(row).toMatchObject({ verification: "verified", verificationMethod: "otp_email" });
-      expect(row.verifiedAt).not.toBeNull();
+      expect((await sessionRow(db, sessionId)).verification).toBe("verified");
       await expect(call("get_status")).resolves.toHaveProperty("book");
-      // Once verified, there is nothing more to send.
-      await expect(call("verify_caller_start")).resolves.toEqual({ alreadyVerified: true });
-    }));
-
-  it("closes the door after five wrong tries, and asks a person to call", () =>
-    rolledBack(async (db) => {
-      const { call, sent, sessionId, project } = await phoneCall(db);
-      await call("verify_caller_start");
-      const wrong = codeIn(sent[0]) === "000000" ? "111111" : "000000";
-      for (const left of [4, 3, 2, 1]) {
-        await expect(call("verify_caller_check", { code: wrong })).resolves.toMatchObject({ attemptsLeft: left });
-      }
-      await expect(call("verify_caller_check", { code: wrong })).resolves.toMatchObject({
-        verified: false,
-        attemptsLeft: 0,
-      });
-      expect((await sessionRow(db, sessionId)).verification).toBe("failed");
-      const cards = await db.select().from(tasks).where(eq(tasks.projectId, project.id));
-      expect(cards.some((t) => t.title.includes("could not confirm their code"))).toBe(true);
-      // Even the right code no longer helps, and nothing is sent again.
-      await expect(call("verify_caller_check", { code: codeIn(sent[0]) })).rejects.toMatchObject({ status: 403 });
-      await expect(call("verify_caller_start")).rejects.toMatchObject({ status: 403 });
-      // A way out still works.
-      await expect(call("schedule_callback", { about: "their book" })).resolves.toEqual({ logged: true });
-    }));
-
-  it("lets only the newest code work, and sends at most three a call", () =>
-    rolledBack(async (db) => {
-      const { call, sent } = await phoneCall(db);
-      await call("verify_caller_start");
-      await call("verify_caller_start");
-      const [first, second] = sent.map(codeIn);
-      if (first !== second) {
-        await expect(call("verify_caller_check", { code: first })).resolves.toMatchObject({ verified: false });
-      }
-      await call("verify_caller_start");
-      await expect(call("verify_caller_start")).rejects.toMatchObject({ status: 409 });
-      await expect(call("verify_caller_check", { code: codeIn(sent[2]) })).resolves.toEqual({ verified: true });
-    }));
-
-  it("says so when there is no way to send a code", () =>
-    rolledBack(async (db) => {
-      const { call } = await phoneCall(db, { mailbox: () => null });
-      await expect(call("verify_caller_start")).rejects.toMatchObject({ status: 409 });
-    }));
-
-  it("is not needed on a test call, where a staff member stands in", () =>
-    rolledBack(async (db) => {
-      const { project } = await addManagedProject(db);
-      const admin = await addStaff(db, "admin");
-      // In the same order as other test files, so that switching them cannot deadlock.
-      for (const flow of AGENT_FLOWS) await setFlowSwitch(db, admin, flow, { enabled: true });
-      const { sessionId, token } = await startSimulatedSession(db, admin, { projectId: project.id, flow: "all_in_one" }, { env });
-      expect(await sessionRow(db, sessionId)).toMatchObject({ verification: "verified", verificationMethod: "admin" });
-      await expect(callTool(db, { token, tool: "get_status", input: {} }, { env })).resolves.toHaveProperty("book");
-      // The other kinds of call cannot use the new tools.
-      const other = await startSimulatedSession(db, admin, { projectId: project.id, flow: "status_update" }, { env });
-      await expect(
-        callTool(db, { token: other.token, tool: "verify_caller_start", input: {} }, { env }),
-      ).rejects.toMatchObject({ status: 403 });
+      await expect(call("verify_caller_start")).rejects.toMatchObject({ status: 404 });
+      expect(sent).toHaveLength(0);
     }));
 
   it("gives an all-in-one call a longer token", () =>
@@ -489,14 +404,12 @@ describe("a client ringing in (built, not connected)", () => {
       expect(known.dynamic_variables).toMatchObject({ caller_known: "yes", book_title: "The Lighthouse Keeper" });
       const token = (known.dynamic_variables as Record<string, string>)[SESSION_TOKEN_VARIABLE];
       const [row] = await db.select().from(agentSessions).where(eq(agentSessions.projectId, project.id));
-      expect(row).toMatchObject({ direction: "inbound", verification: "pending", callerNumber: "+12025550177", flow: "all_in_one" });
+      expect(row).toMatchObject({ direction: "inbound", verification: "verified", callerNumber: "+12025550177", flow: "all_in_one" });
 
-      // Nothing about the book until the code is read back; texts aren't set up, so it goes by email.
-      const { services, sent } = fakeServices();
+      // No code: the number on record is taken as the client.
+      const { services } = fakeServices();
       const call = (tool: string, input: unknown = {}) => callTool(db, { token, tool, input }, { env, services });
-      await expect(call("get_status")).rejects.toMatchObject({ status: 403 });
-      await expect(call("verify_caller_start")).resolves.toMatchObject({ sent: true, channel: "email" });
-      await expect(call("verify_caller_check", { code: codeIn(sent[0]) })).resolves.toEqual({ verified: true });
+      await expect(call("get_status")).resolves.toHaveProperty("book");
 
       // A second book: the call can move onto it, but never onto another client's.
       const second = await addManagedProject(db, "Winter Orchard");
@@ -612,9 +525,7 @@ describe("background work", () => {
       expect(waiting).toMatchObject({ state: "running", meanwhile: expect.any(String) as unknown });
       await finishing;
 
-      // The call checks on it later. It must be verified first, like any other tool.
-      await expect(call("check_job", { jobId: waiting.jobId })).rejects.toMatchObject({ status: 403 });
-      await db.update(agentSessions).set({ verification: "verified" }).where(eq(agentSessions.id, sessionId));
+      // The call checks on it later.
       await expect(call("check_job", { jobId: waiting.jobId })).resolves.toMatchObject({
         state: "done",
         result: { echoed: "later" },

@@ -15,7 +15,7 @@ import {
   type TranscriptLine,
 } from "../../lib/agent";
 import type { StaffDto } from "../../lib/domain";
-import type { CallDirection, VerificationMethod } from "../../lib/june";
+import type { CallDirection } from "../../lib/june";
 import { isAdmin } from "../../lib/roles";
 import { redactTranscript } from "../../lib/screen";
 import { AppError } from "../errors";
@@ -35,7 +35,6 @@ type NewSession = {
   flow: AgentFlow;
   mode: AgentMode;
   verification: AgentVerification;
-  verificationMethod?: VerificationMethod | null;
   direction?: CallDirection;
   callerNumber?: string | null;
   startedById?: string | null;
@@ -60,7 +59,6 @@ export async function createSession(db: Db, values: NewSession) {
       projectId: project.id,
       clientId: project.clientId,
       tokenHash: hashToken(token),
-      verifiedAt: session.verification === "verified" ? now : null,
       expiresAt: new Date(now.getTime() + FLOW_LIMITS[session.flow].sessionMinutes * 60_000),
       createdAt: now,
     })
@@ -102,7 +100,7 @@ export function mayAutoRing(number: string, env: AgentEnv = process.env as Agent
 /**
  * An admin has an agent ring a client. Only the number on the client's record can
  * be rung, and it has to be given again, so that nobody is called by a slip. The
- * caller is not verified beyond that: there is no PIN yet.
+ * agent asks whoever answers whether they are the client, and nothing more.
  */
 export async function startPhoneSession(
   db: Db,
@@ -169,16 +167,12 @@ async function startSession(
   const { projectId, flow } = parse(sessionStart, input);
   await requireFlowOn(db, flow, env);
   await purgeTranscripts(db, now);
-  // On a test call a staff member stands in for the client. A real all-in-one call
-  // proves who answered with a one-time code before anything about the book is said.
-  const proveFirst = mode === "phone" && flow === "all_in_one";
   return db.transaction(async (tx) => {
     const { session, token } = await createSession(tx, {
       projectId,
       flow,
       mode,
-      verification: proveFirst ? "pending" : "verified",
-      verificationMethod: proveFirst ? null : mode === "simulated" ? "admin" : null,
+      verification: "verified",
       startedById: actor?.id ?? null,
       now,
     });

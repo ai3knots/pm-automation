@@ -800,7 +800,7 @@ const SIMULATION_CHECKS = [
 
 const defaultScenario = (first: string, title: string) =>
   `You are ${first}, the author of "${title}", answering a phone call from June at your publishing company. You are friendly but a little anxious. Speak in short, natural phone sentences, one thing at a time.
-- When asked if you are ${first}, say yes. If asked for a code, say you're on a test line and she can carry on.
+- When asked if you are ${first}, say yes.
 - Ask how your book is coming along, and whether anything is waiting on you.
 - Ask whether your most recent email reached the team, and what they made of anything you attached.
 - Ask whether all your forms are in, or anything is still missing.

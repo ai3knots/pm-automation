@@ -99,17 +99,11 @@ export async function sendEmail(
     env = process.env,
     now = new Date(),
     auto = false,
-    keptText,
-    timelineNote = true,
   }: {
     env?: Env;
     now?: Date;
     /** Nobody pressed send: the stricter list applies (a blank list allows no one). */
     auto?: boolean;
-    /** What the log keeps instead of the text, for mail carrying a one-time code. */
-    keptText?: string;
-    /** Whether the book's timeline says an email went. */
-    timelineNote?: boolean;
   } = {},
 ) {
   const to = tidy(input.to);
@@ -142,7 +136,7 @@ export async function sendEmail(
   const row = {
     address: to,
     subject,
-    body: keptText ?? text,
+    body: text,
     messageId,
     inReplyTo: input.inReplyTo ?? null,
     clientId,
@@ -159,7 +153,7 @@ export async function sendEmail(
     .insert(emails)
     .values({ ...row, state: "sent" })
     .returning();
-  if (input.projectId && timelineNote) {
+  if (input.projectId) {
     await note(
       db,
       input.projectId,

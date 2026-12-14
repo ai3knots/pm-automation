@@ -83,8 +83,6 @@ export const VOICE_AGENTS: Record<AgentFlow, VoiceAgent> = {
     name: "MPH CRM - June",
     tools: [
       ...EVERY_AGENT,
-      "verify_caller_start",
-      "verify_caller_check",
       "get_missing_questions",
       "propose_answer",
       "propose_correction",
