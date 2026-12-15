@@ -5,6 +5,7 @@ import { and, asc, eq, inArray } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { projects, staffUsers, taskMembers, tasks, timelineEntries } from "../../db/schema";
 import type { Contact } from "../../lib/agent";
+import type { CardOrigin } from "../../lib/june";
 import { dateIn, formatDate } from "../../lib/dates";
 import { ADMIN_ROLES } from "../../lib/roles";
 import { AppError } from "../errors";
@@ -67,6 +68,8 @@ type FollowUp = {
   description?: string;
   /** Also put on the card. */
   alsoFor?: Contact;
+  /** A client's own request comes back to June on a later call; a card for the team never does. */
+  origin?: CardOrigin;
 };
 
 /** A high priority card due today, so it is in front of someone at once. */
@@ -75,7 +78,7 @@ export async function followUp(
   session: SessionRow,
   title: string,
   now: Date,
-  { contact, description, alsoFor }: FollowUp = {},
+  { contact, description, alsoFor, origin = "team" }: FollowUp = {},
 ) {
   const assignee = await whoHandles(db, session.projectId, contact);
   const other = alsoFor ? await whoHandles(db, session.projectId, alsoFor) : null;
@@ -92,6 +95,7 @@ export async function followUp(
       priority: "high",
       estimatedHours: 0.5,
       agentSessionId: session.id,
+      agentOrigin: origin,
     })
     .returning({ id: tasks.id });
   const record = (summary: string) =>

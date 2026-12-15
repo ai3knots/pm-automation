@@ -18,8 +18,8 @@ import { getProject } from "../projects";
 import { recordChange } from "../timeline";
 import { addSystemCard, projectPeople } from "../system-cards";
 import { businessTimeZone } from "../time-zone";
-import { logAiAction } from "./autopilot";
-import { kindFor } from "./policy";
+import { isDuplicate, logAiAction } from "./autopilot";
+import { alreadyActed, kindFor } from "./policy";
 
 type Env = Record<string, string | undefined>;
 
@@ -34,14 +34,31 @@ export type SendRequest = {
   rationale: string;
   /** The client's email this answers, and the conversation it belongs to. */
   answering?: { messageId: string; emailId: string; thread: string };
+  /** What must never be done twice, such as "reply:<emailId>" or "nudge:<reminderId>". */
+  key?: string;
   now: Date;
   env?: Env;
 };
 
-/** Sends it from the company mailbox, signed as the AI assistant. The stricter address list applies. */
+/**
+ * Sends it from the company mailbox, signed as the AI assistant. The stricter address list
+ * applies. With a key, the action is written down before the email goes, so a second attempt
+ * with the same key (another round, another process) finds it and sends nothing.
+ */
 export async function sendAutoEmail(db: Db, mailbox: Mailbox, request: SendRequest) {
-  const { projectId, to, subject, intent, answering, now } = request;
+  const { projectId, to, subject, intent, answering, now, key } = request;
   const kind = kindFor(intent);
+  let claimed: string | null = null;
+  if (key) {
+    try {
+      claimed = await db.transaction((tx) =>
+        logAiAction(tx, { projectId, kind, mode: "auto", decision: "executed", summary: `Sending "${subject}" to the client`, reason: request.rationale, key, now }),
+      );
+    } catch (error) {
+      if (isDuplicate(error)) return { sent: false as const, error: "This was already done", duplicate: true };
+      throw error;
+    }
+  }
   try {
     const sent = await sendEmail(
       db,
@@ -55,31 +72,45 @@ export async function sendAutoEmail(db: Db, mailbox: Mailbox, request: SendReque
       },
       { env: request.env, now, auto: true },
     );
-    await logAiAction(db, {
-      projectId,
-      kind,
-      mode: "auto",
-      decision: "executed",
+    const done = {
       summary: `Sent "${subject}" to the client`,
-      reason: request.rationale,
       payload: { emailId: sent.id, intent, answered: answering?.emailId ?? null, thread: answering?.thread ?? null },
-      now,
-    });
+    };
+    if (claimed) await db.update(aiActions).set(done).where(eq(aiActions.id, claimed));
+    else await logAiAction(db, { projectId, kind, mode: "auto", decision: "executed", reason: request.rationale, now, ...done });
     return { sent: true as const, emailId: sent.id };
   } catch (error) {
     const message = error instanceof AppError || error instanceof Error ? error.message : String(error);
-    await logAiAction(db, {
-      projectId,
-      kind,
-      mode: "auto",
-      decision: "failed",
+    const failed = {
+      decision: "failed" as const,
       summary: `Could not send "${subject}" to the client`,
-      reason: message,
+      reason: message.slice(0, 500),
       payload: { intent, answered: answering?.emailId ?? null },
-      now,
-    });
+    };
+    // A failure frees the key, so a later round may try again.
+    if (claimed) await db.update(aiActions).set({ ...failed, idempotencyKey: null }).where(eq(aiActions.id, claimed));
+    else await logAiAction(db, { projectId, kind, mode: "auto", now, ...failed });
     return { sent: false as const, error: message };
   }
+}
+
+/**
+ * Runs the writes of one action together, so none is left half done. With a key, a second
+ * action with the same key is refused by the database, and the first one's id is returned.
+ */
+async function once<T>(db: Db, key: string | undefined, write: (tx: Db) => Promise<T>, existing: () => Promise<T>): Promise<T> {
+  try {
+    return await db.transaction((tx) => write(tx));
+  } catch (error) {
+    if (key && isDuplicate(error)) return existing();
+    throw error;
+  }
+}
+
+/** The proposal behind an action that was already queued under this key. */
+async function proposalUnder(db: Db, key: string) {
+  const [row] = await db.select({ proposalId: aiActions.proposalId }).from(aiActions).where(eq(aiActions.idempotencyKey, key));
+  return row?.proposalId ?? null;
 }
 
 /** Leaves it in the Agent inbox for a person, with why it was not sent. */
@@ -87,33 +118,42 @@ export async function queueEmail(
   db: Db,
   request: SendRequest & { reasons: string[]; mode: AutopilotMode },
 ) {
-  const { projectId, to, subject, intent, answering, now } = request;
-  const proposalId = await addSystemProposal(
+  const { projectId, to, subject, intent, answering, now, key } = request;
+  return once(
     db,
-    projectId,
-    {
-      kind: "email_draft",
-      to,
-      subject,
-      text: `${request.body.trim()}${SIGNATURE}`,
-      reason: request.reasons.length > 0 ? `Not sent by itself: ${request.reasons.join("; ")}.` : "",
-      inReplyTo: answering?.messageId,
-      ai: true,
+    key,
+    async (tx) => {
+      const proposalId = await addSystemProposal(
+        tx,
+        projectId,
+        {
+          kind: "email_draft",
+          to,
+          subject,
+          text: `${request.body.trim()}${SIGNATURE}`,
+          reason: request.reasons.length > 0 ? `Not sent by itself: ${request.reasons.join("; ")}.` : "",
+          inReplyTo: answering?.messageId,
+          ai: true,
+        },
+        now,
+        { key },
+      );
+      await logAiAction(tx, {
+        projectId,
+        kind: kindFor(intent),
+        mode: request.mode,
+        decision: "queued",
+        summary: `Drafted "${subject}" for a person to approve`,
+        reason: request.reasons.join("; "),
+        payload: { intent, answered: answering?.emailId ?? null, thread: answering?.thread ?? null },
+        proposalId,
+        key,
+        now,
+      });
+      return proposalId;
     },
-    now,
+    () => proposalUnder(db, key!),
   );
-  await logAiAction(db, {
-    projectId,
-    kind: kindFor(intent),
-    mode: request.mode,
-    decision: "queued",
-    summary: `Drafted "${subject}" for a person to approve`,
-    reason: request.reasons.join("; "),
-    payload: { intent, answered: answering?.emailId ?? null, thread: answering?.thread ?? null },
-    proposalId,
-    now,
-  });
-  return proposalId;
 }
 
 export type EscalationRequest = {
@@ -125,9 +165,17 @@ export type EscalationRequest = {
   now: Date;
 };
 
+/** The same warning about the same book is raised once a day at most. */
+export function escalationKey(request: Pick<EscalationRequest, "projectId" | "title" | "now">) {
+  const slug = request.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
+  return `escalation:${request.projectId}:${slug}:${dateIn(businessTimeZone(), request.now)}`;
+}
+
 /** A card for the PM and/or AM, with the reason. Internal: the client sees nothing. */
 export async function raiseEscalation(db: Db, request: EscalationRequest) {
   const { projectId, now } = request;
+  const key = escalationKey(request);
+  if (await alreadyActed(db, key)) return null;
   const { pmId, amId, adminId } = await projectPeople(db, projectId);
   const fallback = pmId ?? amId ?? adminId;
   const ownerId = request.to === "am" ? (amId ?? fallback) : (pmId ?? fallback);
@@ -145,59 +193,78 @@ export async function raiseEscalation(db: Db, request: EscalationRequest) {
   const memberIds =
     request.to === "both" ? [pmId, amId].filter((id): id is string => !!id) : [];
   const today = dateIn(businessTimeZone(), now);
-  const cardId = await addSystemCard(
+  return once(
     db,
-    {
-      projectId,
-      title: request.title,
-      description: `${request.summary}\n\nRaised by the AI assistant: ${request.rationale}`,
-      ownerId,
-      memberIds,
-      priority: "high",
-      dueDate: today,
+    key,
+    async (tx) => {
+      const cardId = await addSystemCard(
+        tx,
+        {
+          projectId,
+          title: request.title,
+          description: `${request.summary}\n\nRaised by the AI assistant: ${request.rationale}`,
+          ownerId,
+          memberIds,
+          priority: "high",
+          dueDate: today,
+        },
+        now,
+      );
+      await logAiAction(tx, {
+        projectId,
+        kind: "escalation",
+        mode: "auto",
+        decision: "executed",
+        summary: `Raised a card: ${request.title}`,
+        reason: request.rationale,
+        payload: { cardId, to: request.to },
+        key,
+        now,
+      });
+      return cardId as string | null;
     },
-    now,
+    async () => null,
   );
-  await logAiAction(db, {
-    projectId,
-    kind: "escalation",
-    mode: "auto",
-    decision: "executed",
-    summary: `Raised a card: ${request.title}`,
-    reason: request.rationale,
-    payload: { cardId, to: request.to },
-    now,
-  });
-  return cardId;
 }
 
 /** Leaves the warning in the Agent inbox as a suggested card, when escalation is set to suggest. */
 export async function queueEscalation(db: Db, request: EscalationRequest & { reasons: string[]; mode: AutopilotMode }) {
-  const proposalId = await addSystemProposal(
+  const key = escalationKey(request);
+  if (await alreadyActed(db, key)) return proposalUnder(db, key);
+  return once(
     db,
-    request.projectId,
-    {
-      kind: "task_suggestion",
-      key: `escalation:${request.title}`.slice(0, 120),
-      title: request.title.slice(0, 200),
-      description: request.summary,
-      reason: request.rationale,
-      evidence: [],
-      priority: "high",
+    key,
+    async (tx) => {
+      const proposalId = await addSystemProposal(
+        tx,
+        request.projectId,
+        {
+          kind: "task_suggestion",
+          key: `escalation:${request.title}`.slice(0, 120),
+          title: request.title.slice(0, 200),
+          description: request.summary,
+          reason: request.rationale,
+          evidence: [],
+          priority: "high",
+        },
+        request.now,
+        { key: `escalation:${request.title}`.slice(0, 120) },
+      );
+      await logAiAction(tx, {
+        projectId: request.projectId,
+        kind: "escalation",
+        mode: request.mode,
+        decision: "queued",
+        summary: `Suggested a card: ${request.title}`,
+        reason: request.reasons.join("; "),
+        proposalId,
+        key,
+        now: request.now,
+      });
+      return proposalId as string | null;
     },
-    request.now,
+    () => proposalUnder(db, key),
   );
-  await logAiAction(db, {
-    projectId: request.projectId,
-    kind: "escalation",
-    mode: request.mode,
-    decision: "queued",
-    summary: `Suggested a card: ${request.title}`,
-    reason: request.reasons.join("; "),
-    proposalId,
-    now: request.now,
-  });
-  return proposalId;
 }
 
 /** Something the AI proposed and the gate refused, kept so people can see what was stopped. */
@@ -236,6 +303,10 @@ export type NewCard = {
 
 /** An internal card, added by the AI assistant. It can be undone by cancelling it. */
 export async function createAiCard(db: Db, card: NewCard) {
+  return db.transaction((tx) => createAiCardIn(tx, card));
+}
+
+async function createAiCardIn(db: Db, card: NewCard) {
   const id = await addSystemCard(
     db,
     {
@@ -272,6 +343,10 @@ export async function updateAiCard(
   db: Db,
   input: { card: Card; changes: CardChange; rationale: string; now: Date },
 ) {
+  await db.transaction((tx) => updateAiCardIn(tx, input));
+}
+
+async function updateAiCardIn(db: Db, input: { card: Card; changes: CardChange; rationale: string; now: Date }) {
   const { card, changes, now } = input;
   const before: Record<string, unknown> = {};
   const rows: RecordChange[] = [];
@@ -309,30 +384,33 @@ export async function queueCardChange(
   db: Db,
   input: { card: Card; changes: CardChange; rationale: string; evidence: string[]; reasons: string[]; mode: AutopilotMode; now: Date },
 ) {
-  const proposalId = await addSystemProposal(
-    db,
-    input.card.projectId,
-    {
-      kind: "card_change",
-      taskId: input.card.id,
-      work: input.card.title,
-      changes: input.changes,
-      reason: input.rationale,
-      evidence: input.evidence,
-    },
-    input.now,
-  );
-  await logAiAction(db, {
-    projectId: input.card.projectId,
-    kind: "card_changes",
-    mode: input.mode,
-    decision: "queued",
-    summary: `Suggested a change to "${input.card.title}"`,
-    reason: input.reasons.join("; "),
-    proposalId,
-    now: input.now,
+  return db.transaction(async (tx) => {
+    const proposalId = await addSystemProposal(
+      tx,
+      input.card.projectId,
+      {
+        kind: "card_change",
+        taskId: input.card.id,
+        work: input.card.title,
+        changes: input.changes,
+        reason: input.rationale,
+        evidence: input.evidence,
+      },
+      input.now,
+      { key: `card:${input.card.id}:${JSON.stringify(input.changes)}`.slice(0, 200) },
+    );
+    await logAiAction(tx, {
+      projectId: input.card.projectId,
+      kind: "card_changes",
+      mode: input.mode,
+      decision: "queued",
+      summary: `Suggested a change to "${input.card.title}"`,
+      reason: input.reasons.join("; "),
+      proposalId,
+      now: input.now,
+    });
+    return proposalId;
   });
-  return proposalId;
 }
 
 /** Leaves a new card for a person to approve in the Agent inbox. */
@@ -340,31 +418,34 @@ export async function queueCardSuggestion(
   db: Db,
   input: { projectId: string; title: string; description: string; priority: "low" | "medium" | "high"; rationale: string; evidence: string[]; reasons: string[]; mode: AutopilotMode; now: Date },
 ) {
-  const proposalId = await addSystemProposal(
-    db,
-    input.projectId,
-    {
-      kind: "task_suggestion",
-      key: `progress:${input.title}`.slice(0, 120),
-      title: input.title,
-      description: input.description,
-      reason: input.rationale,
-      evidence: input.evidence,
-      priority: input.priority,
-    },
-    input.now,
-  );
-  await logAiAction(db, {
-    projectId: input.projectId,
-    kind: "card_changes",
-    mode: input.mode,
-    decision: "queued",
-    summary: `Suggested a card: ${input.title}`,
-    reason: input.reasons.join("; "),
-    proposalId,
-    now: input.now,
+  return db.transaction(async (tx) => {
+    const proposalId = await addSystemProposal(
+      tx,
+      input.projectId,
+      {
+        kind: "task_suggestion",
+        key: `progress:${input.title}`.slice(0, 120),
+        title: input.title,
+        description: input.description,
+        reason: input.rationale,
+        evidence: input.evidence,
+        priority: input.priority,
+      },
+      input.now,
+      { key: `progress:${input.title}`.slice(0, 120) },
+    );
+    await logAiAction(tx, {
+      projectId: input.projectId,
+      kind: "card_changes",
+      mode: input.mode,
+      decision: "queued",
+      summary: `Suggested a card: ${input.title}`,
+      reason: input.reasons.join("; "),
+      proposalId,
+      now: input.now,
+    });
+    return proposalId;
   });
-  return proposalId;
 }
 
 /**
@@ -426,6 +507,13 @@ export async function assignAiCard(
   db: Db,
   input: { card: Card; to: { id: string; name: string }; from: { id: string; name: string } | null; rationale: string; now: Date },
 ) {
+  await db.transaction((tx) => assignAiCardIn(tx, input));
+}
+
+async function assignAiCardIn(
+  db: Db,
+  input: { card: Card; to: { id: string; name: string }; from: { id: string; name: string } | null; rationale: string; now: Date },
+) {
   const { card, to, from, now } = input;
   await db.update(tasks).set({ assigneeId: to.id, updatedAt: now }).where(eq(tasks.id, card.id));
   // Someone made the owner is no longer listed as a member too.
@@ -458,28 +546,31 @@ export async function queueAssignment(
   db: Db,
   input: { card: Card; to: { id: string; name: string }; rationale: string; evidence: string[]; reasons: string[]; mode: AutopilotMode; now: Date },
 ) {
-  const proposalId = await addSystemProposal(
-    db,
-    input.card.projectId,
-    {
-      kind: "card_change",
-      taskId: input.card.id,
-      work: input.card.title,
-      changes: { ownerId: input.to.id, ownerName: input.to.name },
-      reason: input.rationale,
-      evidence: input.evidence,
-    },
-    input.now,
-  );
-  await logAiAction(db, {
-    projectId: input.card.projectId,
-    kind: "assignment",
-    mode: input.mode,
-    decision: "queued",
-    summary: `Suggested ${input.to.name} for "${input.card.title}"`,
-    reason: input.reasons.join("; "),
-    proposalId,
-    now: input.now,
+  return db.transaction(async (tx) => {
+    const proposalId = await addSystemProposal(
+      tx,
+      input.card.projectId,
+      {
+        kind: "card_change",
+        taskId: input.card.id,
+        work: input.card.title,
+        changes: { ownerId: input.to.id, ownerName: input.to.name },
+        reason: input.rationale,
+        evidence: input.evidence,
+      },
+      input.now,
+      { key: `assign:${input.card.id}:${input.to.id}` },
+    );
+    await logAiAction(tx, {
+      projectId: input.card.projectId,
+      kind: "assignment",
+      mode: input.mode,
+      decision: "queued",
+      summary: `Suggested ${input.to.name} for "${input.card.title}"`,
+      reason: input.reasons.join("; "),
+      proposalId,
+      now: input.now,
+    });
+    return proposalId;
   });
-  return proposalId;
 }

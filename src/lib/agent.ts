@@ -6,6 +6,7 @@ import type { AutopilotDto } from "./ai-autopilot";
 import type { HealthRating } from "./health";
 import type { BriefType } from "./intake";
 import type { CallReport, Readiness } from "./call-review";
+import type { CallStage } from "./june";
 import type { ScreenReason } from "./screen";
 
 /** `all_in_one`: one long call that can do the work of the others, and read more. */
@@ -58,8 +59,11 @@ export const AGENT_TOOLS = [
   "flag_do_not_call",
   "log_voicemail",
   "check_job",
-  "get_agenda",
   "update_call_state",
+  "confirm_identity",
+  "get_next_topic",
+  "get_history",
+  "close_call",
   "list_emails",
   "read_email",
   "list_files",
@@ -123,13 +127,17 @@ export const FLOW_TOOLS: Record<AgentFlow, readonly AgentToolName[]> = {
   status_update: EVERY_CALL,
   brief_gathering: [...EVERY_CALL, "get_missing_questions", "propose_answer"],
   welcome_call: [...EVERY_CALL, "get_missing_questions", "propose_answer", "propose_checkpoint"],
+  // The note and the close are one tool here, so they cannot arrive out of order.
   all_in_one: [
-    ...EVERY_CALL,
+    ...EVERY_CALL.filter((t) => t !== "log_call_note" && t !== "end_call"),
+    "confirm_identity",
+    "get_next_topic",
+    "get_history",
+    "close_call",
     "get_missing_questions",
     "propose_answer",
     "propose_checkpoint",
     "check_job",
-    "get_agenda",
     "update_call_state",
     "list_emails",
     "read_email",
@@ -151,7 +159,20 @@ export const WAYS_OUT: readonly AgentToolName[] = [
   "end_call",
   "flag_do_not_call",
   "log_voicemail",
+  // Asking is how a call starts: it is what verifies the session.
+  "confirm_identity",
 ];
+
+/**
+ * What each stage of an all-in-one call may use, mirroring June's workflow in ElevenLabs. Before
+ * the client has said it is them, nothing about the book is given: only the ways out.
+ */
+export const STAGE_TOOLS: Record<CallStage, readonly AgentToolName[]> = {
+  opening: WAYS_OUT,
+  conversation: FLOW_TOOLS.all_in_one,
+  escalation: FLOW_TOOLS.all_in_one,
+  closing: FLOW_TOOLS.all_in_one,
+};
 
 /** How long a session's token lasts, and how many tool calls one call may make. */
 export const FLOW_LIMITS: Record<AgentFlow, { sessionMinutes: number; maxCalls: number }> = {
@@ -230,8 +251,11 @@ const TOOL_LABELS: Record<AgentToolName, string> = {
   flag_do_not_call: "Switched on Do not call",
   log_voicemail: "Left a voicemail",
   check_job: "Checked on background work",
-  get_agenda: "Looked at what to cover",
   update_call_state: "Noted what was covered",
+  confirm_identity: "Checked who answered",
+  get_next_topic: "Moved to the next topic",
+  get_history: "Looked at earlier calls and emails",
+  close_call: "Wrote the call note and closed the call",
   list_emails: "Looked at the client's emails",
   read_email: "Read an email",
   list_files: "Looked at the client's files",
@@ -248,6 +272,7 @@ export const EVENT_LABELS: Record<string, string> = {
   ...TOOL_LABELS,
   // No longer a tool. Kept so that older calls still read properly.
   record_consent: "Recorded the caller’s consent",
+  get_agenda: "Looked at what to cover",
   start_session: "Call started",
   stop_session: "Call stopped",
   save_transcript: "Transcript saved",

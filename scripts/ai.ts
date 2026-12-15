@@ -47,7 +47,7 @@ async function main() {
   const db = createDb(pool);
   try {
     if (positionals[0] === "digest") {
-      if (values.day && !/^d{4}-d{2}-d{2}$/.test(values.day)) throw new Error("--day must look like 2026-12-09");
+      if (values.day && !/^\d{4}-\d{2}-\d{2}$/.test(values.day)) throw new Error("--day must look like 2026-12-09");
       console.log(formatDigest(await buildDigest(db, { day: values.day })));
       return;
     }

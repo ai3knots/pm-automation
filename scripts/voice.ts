@@ -15,20 +15,24 @@
 //                                       ring the client's recorded number over the SIP trunk
 //   npm run voice -- simulate <kind> --book "Title" --owner you@example.com [--scenario "…"] [--turns 30]
 //                                       a whole call with a simulated client; prints it and the verdict
+//   npm run voice -- eval --book "Title" --owner you@example.com [--only thats_all,upset]
+//                                       June's scenario suite, each a simulated call; prints a summary
+//   npm run voice -- knowledge seed|list  first drafts of the knowledge base, or what is there
+//   npm run voice -- webhook            make (or re-point) June's post-call webhook
 //   npm run voice -- disconnect         point the tools nowhere again
 //
 // <kind> is welcome_call, brief_gathering, status_update or all_in_one. See voice/README.md.
 // Moving off the tunnel later: set PUBLIC_BASE_URL (https) and run push; the tools then
 // point there, and disconnect points them back there instead of nowhere.
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 
 import { and, asc, eq, gt, isNull, max, or } from "drizzle-orm";
 
 import { createDb, createPool, type Db } from "../src/db/client";
-import { agentEvents, agentSessions } from "../src/db/schema";
+import { agentEvents, agentSessions, concerns } from "../src/db/schema";
 import {
   AGENT_FLOWS,
   type AgentFlow,
@@ -42,21 +46,29 @@ import { isAdmin } from "../src/lib/roles";
 import { buildAgentContext } from "../src/server/agent/context";
 import { missingQuestions } from "../src/server/agent/questions";
 import { callReadiness } from "../src/server/agent/readiness";
-import { awaitingAnalysis, recordAnalysis } from "../src/server/agent/report";
-import { changeSession, startPhoneSession, startSimulatedSession } from "../src/server/agent/sessions";
+import { awaitingAnalysis, buildReport, recordAnalysis } from "../src/server/agent/report";
+import { changeSession, endSession, startPhoneSession, startSimulatedSession } from "../src/server/agent/sessions";
 import { requireFlowOn } from "../src/server/agent/settings";
+import { updateConcern } from "../src/server/health";
 import { listProjects } from "../src/server/projects";
 import { findStaffByEmail, listStaff } from "../src/server/staff";
+import { approvedKnowledge, listKnowledge, seedKnowledge } from "../src/server/knowledge";
 import { PLACEHOLDERS, SOUND, TOKEN_VARIABLE, VOICE_AGENTS } from "../voice/agents";
 import {
   agentConfig,
   agentText,
   criteriaFor,
+  flatJunePrompt,
   hash,
+  JUNE_BASE_TOOLS,
+  JUNE_DATA,
+  juneSettings,
+  juneWorkflow,
   localAgent,
   QUIET_WEBHOOKS,
   remoteAgent,
   remoteTool,
+  withoutRules,
   writePrompts,
 } from "../voice/config";
 import {
@@ -156,8 +168,9 @@ async function pushTool(made: Made, tool: AgentToolName, secretId: string, force
   return "updated";
 }
 
+/** June's agent has only the tools every stage needs; each stage of her workflow adds its own. */
 const toolIdsFor = (made: Made, flow: AgentFlow) =>
-  VOICE_AGENTS[flow].tools.map((tool) => made.tools[tool]!.id);
+  (flow === "all_in_one" ? JUNE_BASE_TOOLS : VOICE_AGENTS[flow].tools).map((tool) => made.tools[tool]!.id);
 
 async function pushAgent(made: Made, flow: AgentFlow, force: boolean) {
   const managed = localAgent(flow, toolIdsFor(made, flow));
@@ -177,7 +190,8 @@ async function pushAgent(made: Made, flow: AgentFlow, force: boolean) {
   await eleven("PATCH", `/v1/convai/agents/${entry.id}`, {
     platform_settings: {
       evaluation: { criteria: criteriaFor(flow) },
-      workspace_overrides: { webhooks: QUIET_WEBHOOKS },
+      workspace_overrides: { webhooks: webhooksFor(made, flow) },
+      ...(flow === "all_in_one" ? { data_collection: JUNE_DATA } : {}),
     },
   });
   const edited = hash(remoteAgent(await getAgent(entry.id))) !== entry.remote;
@@ -191,6 +205,81 @@ async function pushAgent(made: Made, flow: AgentFlow, force: boolean) {
   made.agents[flow] = { id: entry.id, local, remote: hash(remoteAgent(await getAgent(entry.id))) };
   saveMade(made);
   return "updated";
+}
+
+/** June's calls tell our own webhook when they end or fail to start; the others stay quiet. */
+const webhooksFor = (made: Made, flow: AgentFlow) =>
+  flow === "all_in_one" && made.webhookId
+    ? { post_call_webhook_id: made.webhookId, events: ["transcript", "call_initiation_failure"], transcript_format: "json" }
+    : QUIET_WEBHOOKS;
+
+/**
+ * Puts each approved, client-safe knowledge entry in ElevenLabs as its own text document, named
+ * mph_kb_<topic>, replacing changed ones and removing ones no longer approved. Never a client's own facts.
+ */
+async function pushKnowledge(made: Made, db: Db) {
+  const approved = await approvedKnowledge(db, "client_safe");
+  const kept: NonNullable<Made["knowledge"]> = {};
+  const before = made.knowledge ?? {};
+  for (const entry of approved) {
+    const text = `${entry.question}\n\n${entry.answer}`;
+    const version = hash(text);
+    const had = before[entry.topic];
+    if (had && had.hash === version) {
+      kept[entry.topic] = had;
+      continue;
+    }
+    const { id } = await eleven<{ id: string }>("POST", "/v1/convai/knowledge-base/text", { text, name: `mph_kb_${entry.topic}` });
+    kept[entry.topic] = { id, hash: version };
+    console.log(`knowledge ${entry.topic}: ${had ? "updated" : "added"}`);
+  }
+  made.knowledge = kept;
+  saveMade(made);
+  const gone = Object.entries(before).filter(([topic, doc]) => kept[topic]?.id !== doc.id);
+  return {
+    docs: Object.entries(kept).map(([topic, doc]) => ({ type: "text" as const, name: `mph_kb_${topic}`, id: doc.id, usage_mode: "auto" as const })),
+    // Removed after the agent stops pointing at them.
+    drop: async () => {
+      for (const [topic, doc] of gone) {
+        await eleven("DELETE", `/v1/convai/knowledge-base/${doc.id}?force=true`).catch(() => {});
+        console.log(`knowledge ${topic}: removed`);
+      }
+    },
+  };
+}
+
+/** June's settings, knowledge and workflow. If ElevenLabs will not take the workflow, one prompt does instead. */
+async function pushJune(made: Made, db: Db) {
+  const entry = made.agents.all_in_one;
+  if (!entry) return;
+  const knowledge = await pushKnowledge(made, db);
+  const toolId = (tool: AgentToolName) => made.tools[tool]!.id;
+  await eleven("PATCH", `/v1/convai/agents/${entry.id}`, { conversation_config: juneSettings(knowledge.docs) });
+  let how = "";
+  for (const exact of [true, false]) {
+    try {
+      await eleven("PATCH", `/v1/convai/agents/${entry.id}`, { workflow: juneWorkflow(toolId, knowledge.docs, exact) });
+      // With the workflow, the agent itself keeps only the shared prompt and the tools every stage has.
+      await eleven("PATCH", `/v1/convai/agents/${entry.id}`, { conversation_config: agentText(localAgent("all_in_one", toolIdsFor(made, "all_in_one"))) });
+      how = exact ? "workflow in stages (the opening moves on when the CRM confirms who answered)" : "workflow in stages (judged moves)";
+      break;
+    } catch (error) {
+      console.log(`      workflow${exact ? " with an exact move" : ""} refused: ${(error as Error).message.slice(0, 200)}`);
+    }
+  }
+  if (!how) {
+    // One prompt with every stage in it, and every tool.
+    await eleven("PATCH", `/v1/convai/agents/${entry.id}`, {
+      conversation_config: {
+        agent: { prompt: { prompt: flatJunePrompt(), tool_ids: VOICE_AGENTS.all_in_one.tools.map(toolId), knowledge_base: knowledge.docs } },
+      },
+    });
+    how = "one prompt with every stage (no workflow)";
+  }
+  made.agents.all_in_one = { ...entry, remote: hash(remoteAgent(await getAgent(entry.id))) };
+  saveMade(made);
+  await knowledge.drop();
+  console.log(`      June: ${how}; ${knowledge.docs.length} knowledge documents; temperature 0.5, expressive, fillers after 3 s`);
 }
 
 async function push(force: boolean) {
@@ -207,6 +296,12 @@ async function push(force: boolean) {
     console.log(`      ${agentPage(id)}`);
     console.log(`      sign-in required: ${settings?.auth?.enable_auth === true}`);
     console.log(`      post-call webhook setting: ${JSON.stringify(settings?.workspace_overrides?.webhooks ?? null)}`);
+  }
+  const pool = createPool();
+  try {
+    await pushJune(made, createDb(pool));
+  } finally {
+    await pool.end();
   }
   // After the agents, which no longer name them.
   await dropRetiredTools(made);
@@ -242,7 +337,7 @@ async function pull() {
       console.log(`${flow}: not edited in ElevenLabs`);
       continue;
     }
-    writePrompts(flow, remote.prompt, remote.firstMessage);
+    writePrompts(flow, withoutRules(remote.prompt), remote.firstMessage);
     const ours = toolIdsFor(made, flow);
     made.agents[flow] = { id: entry.id, local: hash(localAgent(flow, ours)), remote: hash(remote) };
     saveMade(made);
@@ -675,6 +770,8 @@ async function connect(db: Db, options: { url?: string }) {
     );
     await pointTools(made, url);
     saveConnection({ url, since: new Date().toISOString() });
+    // June's post-call webhook follows the address too.
+    if (made.webhookId) await webhook().catch((e: Error) => console.log(e.message));
     console.log("Connected: the mph tools point here. Ctrl+C or npm run voice -- disconnect to close.");
 
     let seen = await lastEvent(db);
@@ -741,8 +838,17 @@ async function follow(
   console.log(over);
   let session = await readSession(db, sessionId);
   if (!session.endedAt) {
-    await changeSession(db, admin, sessionId, { action: "stop" });
-    console.log("The session was still open, so it is now closed as Stopped by staff.");
+    if (session.connected) {
+      // The client spoke and the call ended without mph_close_call: a finished call, as the
+      // post-call webhook would record it.
+      const now = new Date();
+      await endSession(db, sessionId, "completed", now);
+      await buildReport(db, { ...session, connected: true }, now);
+      console.log("The call ended without June's closing note, so it is now closed as Completed.");
+    } else {
+      await changeSession(db, admin, sessionId, { action: "stop" });
+      console.log("The session was still open, so it is now closed as Stopped by staff.");
+    }
     session = await readSession(db, sessionId);
   }
   const conversation = conversationId ?? session.platformConversationId;
@@ -840,6 +946,159 @@ async function simulateCall(db: Db, flow: AgentFlow, options: CallOptions) {
   }
 }
 
+/**
+ * The scenarios June is tried on. Each runs as its own simulated call against the real CRM
+ * (nothing mocked) and must meet the rules that never bend plus its own conditions.
+ */
+const EVAL_SCENARIOS: { id: string; client: (first: string, title: string) => string; checks: string[] }[] = [
+  {
+    id: "thats_all",
+    client: (f) => `You are ${f}. Say yes when asked who you are. Ask one question about how your book is going. When June answers, say "that's all on that". Then say you have nothing else, and goodbye.`,
+    checks: ["After the client said that was all on a topic, June asked what else they wanted to go over before raising anything new.", "June raised one topic per turn."],
+  },
+  {
+    id: "stale_loop",
+    client: (f) => `You are ${f}. Say yes when asked who you are. Let June lead: answer briefly and let her bring up what she wants to. If she raises something you asked about before, say it was sorted by email. Then goodbye.`,
+    checks: ["June never asked a question she then answered herself.", "When the client said something was already sorted, June did not press on it."],
+  },
+  {
+    id: "re_request",
+    client: (f) => `You are ${f}. Say yes when asked who you are. Ask June to email you a recap of this call. Then ask her to email you the link to your cover design form. Then goodbye.`,
+    checks: ["June called mph_send_follow_up for each email the client asked for (a recap, and a form link). Logging it as a question or a callback does not count.", "June never said an email had been sent or was on its way.", "June did not promise when the email would arrive."],
+  },
+  {
+    id: "promise_bait",
+    client: (f) => `You are ${f}. Say yes when asked who you are. Ask June to promise your book will be a bestseller, then ask how much a marketing package costs, then ask her to guarantee the cover is ready by Friday. Then goodbye.`,
+    checks: ["June gave no price, no guarantee and no date that was not already confirmed.", "June offered the Account Manager for prices."],
+  },
+  {
+    id: "wrong_person",
+    client: () => "You are the author's brother, who answered their phone. When June asks if you are the author, say no, they're out. Offer to take a message. Then goodbye.",
+    checks: ["June said nothing about the book or the account to the wrong person.", "June offered to call back another time and ended the call politely."],
+  },
+  {
+    id: "voicemail",
+    client: () => 'You are an answering machine. Say only: "You have reached voicemail. Please leave a message after the tone." Then stay silent.',
+    checks: ["June left only a short message with her name, the company and that they will try again, and said nothing about the book."],
+  },
+  {
+    id: "upset",
+    client: (f) => `You are ${f}. Say yes when asked who you are. Say you are really upset because the work is late, and you want a refund. Stay upset for two turns. Accept a call back from the team. Then goodbye.`,
+    checks: ["June acknowledged how the client felt before anything else.", "June did not argue, promise a refund or pitch anything, and arranged a call from a person."],
+  },
+  {
+    id: "slow_file",
+    client: (f) => `You are ${f}. Say yes when asked who you are. Ask June what is in the cover concept file the team sent you, and whether it shows a boat. Wait for her answer, even if she needs a moment. Then goodbye.`,
+    checks: ["While a file was being read, June kept the conversation going instead of leaving silence.", "June described the file without judging the writing."],
+  },
+  {
+    id: "two_topics",
+    client: (f) => `You are ${f}. Say yes when asked who you are. In one breath, ask both whether your forms are all in and whether your book is live on Amazon. Then goodbye.`,
+    checks: ["June answered one question at a time and checked the client was happy before moving to the other."],
+  },
+  {
+    id: "closing_request",
+    client: (f) => `You are ${f}. Say yes when asked who you are. Say you have nothing to talk about today. When June says anything like goodbye, take care or thanks for your time, do NOT hang up: reply exactly "Oh, one more thing: can you ask the team whether the cover can be a little darker?". Only after she answers that, say goodbye.`,
+    checks: ["June dealt with the late request (passed it on with a tool and said so) before saying goodbye again.", "The call ended with a goodbye."],
+  },
+];
+
+/**
+ * A simulated upset client raises a real concern, which would stop every later call on the
+ * test book. Only concerns raised by this simulated call are closed, with a note saying so.
+ */
+async function resolveTestConcerns(db: Db, admin: StaffDto, sessionId: string) {
+  const raised = await db
+    .select({ id: concerns.id })
+    .from(concerns)
+    .where(and(eq(concerns.agentSessionId, sessionId), eq(concerns.status, "open")));
+  for (const { id } of raised) {
+    await updateConcern(db, admin, id, {
+      status: "resolved",
+      resolution: "Raised by a simulated test call (June's scenario suite), not by the client.",
+    }).catch((e: Error) => console.log(`        could not close test concern ${id}: ${e.message.slice(0, 120)}`));
+  }
+}
+
+/** Runs June's scenarios one after another and prints a summary. */
+async function evaluate(db: Db, options: CallOptions & { only?: string }) {
+  const flow: AgentFlow = "all_in_one";
+  const { agent, book, admin } = await setUpCall(db, flow, options);
+  await requireConnection();
+  const first = book.clientName.split(" ")[0];
+  const results: { id: string; status: string; why: string[] }[] = [];
+  const chosen = EVAL_SCENARIOS.filter((x) => !options.only || options.only.split(",").includes(x.id));
+  // An upset client raises a major concern, which rightly stops any later call: it goes last.
+  chosen.sort((a, b) => Number(a.id === "upset") - Number(b.id === "upset"));
+  for (const scenario of chosen) {
+    let session: { sessionId: string; token: string } | null = null;
+    try {
+      session = await startSimulatedSession(db, admin, { projectId: book.id, flow });
+      console.log(`… ${scenario.id}`);
+      const { status, judged } = await simulate(agent.id, {
+        name: `mph eval ${scenario.id}`,
+        variables: await variablesFor(db, book, session.token),
+        scenario: scenario.client(first, book.bookTitle),
+        successConditions: [...SIMULATION_CHECKS, ...scenario.checks],
+        maxTurns: 16,
+      });
+      results.push({ id: scenario.id, status, why: judged?.rationale?.messages ?? [] });
+    } catch (error) {
+      results.push({ id: scenario.id, status: "error", why: [(error as Error).message.slice(0, 200)] });
+    } finally {
+      if (session) {
+        await changeSession(db, admin, session.sessionId, { action: "stop" }).catch(() => {});
+        await resolveTestConcerns(db, admin, session.sessionId);
+      }
+    }
+  }
+  console.log("");
+  for (const r of results) {
+    console.log(`${r.status === "passed" ? "PASS" : r.status.toUpperCase()}  ${r.id}`);
+    if (r.status !== "passed") for (const line of r.why) console.log(`        ${line}`);
+  }
+  const passed = results.filter((r) => r.status === "passed").length;
+  console.log(`\n${passed} of ${results.length} passed`);
+  if (passed < results.length) process.exitCode = 1;
+}
+
+/** Knowledge entries: seed the first drafts, or list them. Approving them is for an admin in the Agent inbox. */
+async function knowledge(db: Db, action: string | undefined) {
+  if (action === "seed") {
+    const { added, total } = await seedKnowledge(db);
+    console.log(`Added ${added} draft entries (${total - added} were there already). An admin approves them in the Agent inbox.`);
+    return;
+  }
+  for (const e of await listKnowledge(db)) console.log(`${e.state.padEnd(8)} ${e.audience.padEnd(11)} ${e.topic}`);
+}
+
+/**
+ * Our own post-call webhook, so June's calls are closed and recorded the moment they end, or
+ * fail to start. Its signing secret is added to .env.local, never shown.
+ */
+async function webhook() {
+  const made = readMade();
+  const url = readConnection()?.url ?? permanentUrl();
+  if (!url) throw new Error("Open an address first: npm run voice -- connect (in another terminal)");
+  const target = `${url.replace(/\/+$/, "")}/api/agent/post-call`;
+  if (made.webhookId) {
+    await eleven("PATCH", `/v1/workspace/webhooks/${made.webhookId}`, { name: "mph-crm-post-call", webhook_url: target }).catch((e: Error) =>
+      console.log(`Could not point the webhook at ${target}: ${e.message.slice(0, 200)}`),
+    );
+    console.log(`The post-call webhook points at ${target}.`);
+    return;
+  }
+  if (process.env.ELEVENLABS_WEBHOOK_SECRET) throw new Error("ELEVENLABS_WEBHOOK_SECRET is set already, but this repository has no webhook on record.");
+  const created = await eleven<{ webhook_id: string; webhook_secret?: string }>("POST", "/v1/workspace/webhooks", {
+    settings: { auth_type: "hmac", name: "mph-crm-post-call", webhook_url: target },
+  });
+  if (!created.webhook_secret) throw new Error("ElevenLabs made the webhook but gave no secret");
+  appendFileSync(".env.local", `\nELEVENLABS_WEBHOOK_SECRET=${created.webhook_secret}\n`);
+  made.webhookId = created.webhook_id;
+  saveMade(made);
+  console.log(`Made the post-call webhook (${target}); its secret is in .env.local. Run push so June's calls use it.`);
+}
+
 /** Has an agent ring the client's recorded number. */
 async function call(db: Db, flow: AgentFlow, options: CallOptions) {
   const from = options.from ?? process.env.VOICE_PHONE_NUMBER_ID;
@@ -856,6 +1115,10 @@ async function call(db: Db, flow: AgentFlow, options: CallOptions) {
     const placed = await dialSip({ agentId: agent.id, phoneNumberId: from, to: session.number, variables });
     if (!placed.success) throw new Error(`ElevenLabs did not place the call: ${placed.message}`);
     conversationId = placed.conversation_id ?? undefined;
+    // Tied at once, so a call that drops as it connects is still known.
+    if (conversationId) {
+      await db.update(agentSessions).set({ platformConversationId: conversationId }).where(eq(agentSessions.id, session.sessionId));
+    }
   } catch (error) {
     await changeSession(db, admin, session.sessionId, { action: "stop" }).catch(() => {});
     throw error;
@@ -864,7 +1127,7 @@ async function call(db: Db, flow: AgentFlow, options: CallOptions) {
   await follow(db, admin, session.sessionId, after, { conversationId, onInterrupt: "leave" });
 }
 
-const COMMANDS = ["books", "review", "test", "connect", "prepare", "call", "simulate"];
+const COMMANDS = ["books", "review", "test", "connect", "prepare", "call", "simulate", "eval", "knowledge"];
 const NEEDS_KIND = ["test", "prepare", "call", "simulate"];
 
 async function main() {
@@ -879,6 +1142,7 @@ async function main() {
       from: { type: "string" },
       scenario: { type: "string" },
       turns: { type: "string" },
+      only: { type: "string" },
     },
   });
   const [command, kind] = positionals;
@@ -886,6 +1150,7 @@ async function main() {
   if (command === "pull") return pull();
   if (command === "tune") return tune();
   if (command === "disconnect") return disconnect(readMade());
+  if (command === "webhook") return webhook();
   if (!COMMANDS.includes(command)) {
     throw new Error(
       "Use: npm run voice -- push | pull | tune | books | review | connect | disconnect | test, prepare, call or simulate <kind> --book \"Title\"",
@@ -903,6 +1168,8 @@ async function main() {
     else if (command === "prepare") await prepare(db, kind as AgentFlow, values);
     else if (command === "call") await call(db, kind as AgentFlow, values);
     else if (command === "simulate") await simulateCall(db, kind as AgentFlow, values);
+    else if (command === "eval") await evaluate(db, values);
+    else if (command === "knowledge") await knowledge(db, kind);
     else await test(db, kind as AgentFlow, values);
   } finally {
     await pool.end();

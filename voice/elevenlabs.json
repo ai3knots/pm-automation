@@ -2,148 +2,163 @@
   "tools": {
     "get_status": {
       "id": "tool_3501m8yks414fp1ajkdbh2xmg19y",
-      "local": "2ab2792905f9ece4",
-      "remote": "bb9975678ea46133"
+      "local": "eb0b26f9e92e94d4",
+      "remote": "b02a51742f755d2e"
     },
     "log_concern": {
       "id": "tool_4901m8yks602fyea70rzp4qj3vcj",
-      "local": "fc1b0bea18b1fd3f",
-      "remote": "d1c2e1139b7821e4"
+      "local": "2dae3dab6203c5de",
+      "remote": "fa8b3c9aff12f819"
     },
     "log_open_question": {
       "id": "tool_4401m8yks6qmecvbpxgy252231s6",
-      "local": "7835ea3dd66247b3",
-      "remote": "723a77fe26df0752"
+      "local": "cf2f2ee1b5fe4483",
+      "remote": "0501909fbffdf2ba"
     },
     "schedule_callback": {
       "id": "tool_7801m8yks8s4erka77kn5ngqps31",
-      "local": "5782763e7a18a6cc",
-      "remote": "4148febe86615043"
+      "local": "2f7b50eb30b025b8",
+      "remote": "2846a8d3983d223a"
     },
     "transfer_to_human": {
       "id": "tool_2301m8yks9gtffhsddm9agdg8fh5",
-      "local": "c5562f3ab7528abb",
-      "remote": "7c9cdefe9bde233a"
+      "local": "6922319e942a310f",
+      "remote": "ff95cdfec769acee"
     },
     "log_call_note": {
       "id": "tool_5501m8yksaadfc7s265g9xrae5dp",
-      "local": "cba0a8b248f17592",
-      "remote": "e5f4b73ad1b10a59"
+      "local": "84e89844496b4376",
+      "remote": "8e718e91b535762e"
     },
     "end_call": {
       "id": "tool_9101m8yksb1yfhb8z8yme847myt8",
-      "local": "b92e013c46c55182",
-      "remote": "6df65eb5d2144a0d"
+      "local": "3fe45b53ec04a613",
+      "remote": "cf11091095b1e2e3"
     },
     "propose_client_update": {
       "id": "tool_4301m8ykscrnez697rnwdrw2vxmw",
-      "local": "5ad501e7cab246a1",
-      "remote": "24c4155b32c2a07a"
+      "local": "d656de7b98928a54",
+      "remote": "6f5cf9d8537dd381"
     },
     "get_missing_questions": {
       "id": "tool_1701m8yksdg6ewmr0h87wj2hj0xy",
-      "local": "005351fcf1841036",
-      "remote": "6bfe8695c9bcd8d1"
+      "local": "ab885e13cda312fa",
+      "remote": "248051415778101d"
     },
     "propose_answer": {
       "id": "tool_7501m8ykse7nfsyrpdebhwc4se3w",
-      "local": "5b61de18263b6a61",
-      "remote": "44c2e293a7d50af2"
+      "local": "f2db872b783f36a0",
+      "remote": "4b61f4a949a0ae45"
     },
     "propose_correction": {
       "id": "tool_1901m8yksf08f6nvg8g226yp50kt",
-      "local": "fa6da28ccedcddfa",
-      "remote": "e09e873eb658dcb5"
+      "local": "bdb5960fffd8cf6a",
+      "remote": "36a3f94ac86700cd"
     },
     "propose_checkpoint": {
       "id": "tool_8701m8yksfr2ejkrhbsf9s57fdmv",
-      "local": "e5cdab86829a89a5",
-      "remote": "466e875d173c6fce"
+      "local": "eaa3b1425cd443b9",
+      "remote": "dcd747d8eca99862"
     },
     "flag_do_not_call": {
       "id": "tool_9801m918fd50fkjteqzk03tve83s",
-      "local": "83483407840c873b",
-      "remote": "e258ebbc891dd9f7"
+      "local": "4df8bb0f3dc7befb",
+      "remote": "5ac9158894d64a74"
     },
     "log_voicemail": {
       "id": "tool_0901m918fdywfwja8f4q87wgdt7a",
-      "local": "e879481c24c642e9",
-      "remote": "3c8d0aa0de82f674"
+      "local": "4015d044e2385327",
+      "remote": "eaccd6047045d170"
     },
     "capture_revision_feedback": {
       "id": "tool_5301m918ffryfa7rnxk9hzvv3c02",
-      "local": "104e2823c54d9186",
-      "remote": "f8c9ef42976dae00"
+      "local": "8b405befd898fdc2",
+      "remote": "6da46d7e2bf6f642"
     },
     "log_discovery": {
       "id": "tool_2501m918fgs5f67awcahf3s2cdh1",
-      "local": "c3794b5a3c916457",
-      "remote": "fbf62e57b9384041"
+      "local": "209d60f0a3de04c4",
+      "remote": "28c56719c1d63939"
     },
     "check_job": {
       "id": "tool_3401m9tbe1faf7ja9feepef60x4x",
-      "local": "8e5c19468d84a0f4",
-      "remote": "619dfb57c2c0e38f"
-    },
-    "get_agenda": {
-      "id": "tool_0701m9tbe29zfcybexyncrv8nkgh",
-      "local": "e3ecff874b680a6a",
-      "remote": "79c0296d0dcdd2fd"
+      "local": "f70d91de439ae488",
+      "remote": "eed8a9de1258cb5a"
     },
     "update_call_state": {
       "id": "tool_2301m9tbe3kcec7tx5r93haxfgct",
-      "local": "f7a5f3b37e2ad9ce",
-      "remote": "e0d5328fcf3f5483"
+      "local": "ae066368db12bbcb",
+      "remote": "61b8d258a2adf912"
     },
     "list_emails": {
       "id": "tool_2801m9tbe4e2er78r2tng5rpkwnv",
-      "local": "e1f3c0a5dc53139b",
-      "remote": "a7d1a4b24bbb87f7"
+      "local": "113b29d39f80a3f4",
+      "remote": "5ceb8e908ff1c027"
     },
     "read_email": {
       "id": "tool_0401m9tbe5wde7mv32wgcnenc24e",
-      "local": "bd099e1e8c03f46e",
-      "remote": "e6b26a72b08ba290"
+      "local": "22a02aa86a7a74ab",
+      "remote": "bb735f5fc8344624"
     },
     "list_files": {
       "id": "tool_5101m9tbe6pafv3sewb2k77cw9pg",
-      "local": "cb0b9f2672060d20",
-      "remote": "c276af1a4524a396"
+      "local": "b9c10fe66dad8c06",
+      "remote": "568e8ebfc256eded"
     },
     "read_file": {
       "id": "tool_1101m9tbe84be17a5srde3s99jqt",
-      "local": "ef90fc0880cabaf2",
-      "remote": "68c6466f0dbf6d97"
+      "local": "442edc09bb4cf153",
+      "remote": "5a7f873acbeab6a8"
     },
     "compare_files": {
       "id": "tool_1301m9tbe8yhfr8spd1awr8479at",
-      "local": "3612f0c4dd9adb65",
-      "remote": "a2a7e411f26146b1"
+      "local": "fc3a4bf5ac68ac5a",
+      "remote": "df8b81bfb624b936"
     },
     "check_forms": {
       "id": "tool_1301m9tbe9rsf2zst060zh8e4brm",
-      "local": "a6c1f0acf6e23311",
-      "remote": "f3f08bc639b293a9"
+      "local": "36b85221b7c58d62",
+      "remote": "0d088e6f9036daf0"
     },
     "read_form_answers": {
       "id": "tool_2901m9tbeajrettr1ejt9fcbgkgv",
-      "local": "0c0e8e82f6a44e6a",
-      "remote": "841eefe4494e5b30"
+      "local": "96c6b267b771a485",
+      "remote": "f86be5fd7f7f371a"
     },
     "look_up_listing": {
       "id": "tool_5901m9tbec1sf9gr444v8tanbggk",
-      "local": "7036f12a5858ade0",
-      "remote": "dad63a8f6c53074c"
+      "local": "47718713306ab923",
+      "remote": "e2364e9ab0e1f918"
     },
     "choose_book": {
       "id": "tool_6501m9tbeddyedxsxv6j6yq3kz0x",
-      "local": "302c0a4ef12d43e6",
-      "remote": "8b8b73bdc660bfb1"
+      "local": "44e5db7a342e7606",
+      "remote": "fc21302f0d2f40ac"
     },
     "send_follow_up": {
       "id": "tool_1701m9tns7d8fm2se9veshyc619e",
-      "local": "128e38eda7f89af0",
-      "remote": "4b9c272e4c516287"
+      "local": "088a50060675fef5",
+      "remote": "d888231fed33c38a"
+    },
+    "confirm_identity": {
+      "id": "tool_9001m9wsx96weqhtgttjx994a8qe",
+      "local": "a7f56baa1fa8a2e6",
+      "remote": "60a9c4d95255288e"
+    },
+    "get_next_topic": {
+      "id": "tool_1701m9wsx9ynfczvgm8mwr277s4d",
+      "local": "6465075333ba101c",
+      "remote": "cb6f2e3011427498"
+    },
+    "get_history": {
+      "id": "tool_8401m9wsxax7fk5s1e3n923jad81",
+      "local": "44e13eb1daa02800",
+      "remote": "e6f2ef0dcaf218be"
+    },
+    "close_call": {
+      "id": "tool_6501m9wsxbmjfys84hr3qrqwcz7s",
+      "local": "d7cc9cdb830e0ef9",
+      "remote": "5a5e385d6bbe7f96"
     }
   },
   "agents": {
@@ -164,9 +179,11 @@
     },
     "all_in_one": {
       "id": "agent_9201m9tbf2s5e20sfte220jb60m2",
-      "local": "bd2f8c40447b331b",
-      "remote": "bd2f8c40447b331b"
+      "local": "13339a727984be24",
+      "remote": "13339a727984be24"
     }
   },
-  "secretId": "LwNKDwDXwNlS1HBr5nBF"
+  "secretId": "LwNKDwDXwNlS1HBr5nBF",
+  "webhookId": "923a3bba78c74677a1785096c614daa4",
+  "knowledge": {}
 }

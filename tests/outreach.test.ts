@@ -384,8 +384,10 @@ describe("a client's simple question", () => {
       const result = await handleInbound(writing(db, provider, box), mail.id);
       expect(result.status).toBe("failed");
       expect(sent).toHaveLength(0);
-      const [run] = await db.select().from(aiRuns).where(eq(aiRuns.inputHash, mail.id));
-      expect(run.error).toBeTruthy();
+      const runs = await db.select().from(aiRuns).where(eq(aiRuns.inputHash, mail.id));
+      expect(runs.find((r) => r.job === "inbound")?.error).toBeTruthy();
+      // The sorting that did answer is still counted, under the fast model.
+      expect(runs.find((r) => r.job === "classify")).toMatchObject({ model: "test-fast", inputTokens: 10, outputTokens: 5 });
     }));
 });
 

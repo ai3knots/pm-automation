@@ -73,6 +73,11 @@ export const AUTOPILOT_LIMITS = {
   repliesPerThread: 2,
   /** Open estimated hours at which a person is not given more routine work. */
   workloadCeilingHours: 60,
+  /**
+   * Hours after any contact with a client (an email from anyone, a call that reached them, or an
+   * email or follow-up still waiting to go) before the AI contacts them again by itself.
+   */
+  contactCooldownHours: 20,
 } as const;
 
 export const AI_DECISIONS = ["executed", "queued", "dropped", "failed"] as const;
@@ -139,4 +144,22 @@ export type DigestDto = {
   attention: { bookTitle: string | null; summary: string; reason: string | null; decision: AiDecision }[];
   /** Right now, not on that day. */
   waitingNow: { suggestions: number; heldCalls: number };
+  /** Model errors on that day, by job. Each is a run that produced nothing. */
+  errors: { job: string; count: number }[];
+  /** Tokens used on that day, against the daily budget (AI_DAILY_TOKEN_BUDGET). */
+  tokens: { used: number; budget: number; reached: boolean };
+  /** How people decided what the AI left for them, over the last 14 days, by kind. */
+  decisions: DecisionRateRow[];
+};
+
+/** Of what the AI left for a person to decide, how much was approved and how much rejected. */
+export type DecisionRateRow = {
+  kind: string;
+  label: string;
+  approved: number;
+  rejected: number;
+  /** Still waiting for a person. */
+  pending: number;
+  /** Approved out of decided, 0 to 1. Null when nothing has been decided yet. */
+  approvalRate: number | null;
 };

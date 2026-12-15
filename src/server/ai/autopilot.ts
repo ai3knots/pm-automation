@@ -111,8 +111,16 @@ export type LoggedAction = {
   payload?: Record<string, unknown>;
   undo?: Record<string, unknown>;
   proposalId?: string | null;
+  /** What must never be done twice. A second action with the same key fails as a duplicate. */
+  key?: string;
   now?: Date;
 };
+
+/** Whether an error is the database refusing a second row with the same unique value. */
+export function isDuplicate(error: unknown) {
+  const e = error as { code?: string; cause?: { code?: string } } | null;
+  return e?.code === "23505" || e?.cause?.code === "23505";
+}
 
 /** Writes down something the AI did, or was stopped from doing. */
 export async function logAiAction(db: Db, action: LoggedAction) {
@@ -128,6 +136,7 @@ export async function logAiAction(db: Db, action: LoggedAction) {
       payload: action.payload,
       undo: action.undo,
       proposalId: action.proposalId ?? null,
+      idempotencyKey: action.key ?? null,
       ...(action.now ? { createdAt: action.now } : {}),
     })
     .returning({ id: aiActions.id });
@@ -245,8 +254,8 @@ export async function getAutopilot(db: Db, env: Env = process.env, now = new Dat
     recent: await listAiActions(db),
     calls: await listScheduledCalls(db),
     digest: {
-      today: await buildDigest(db, { now }),
-      yesterday: await buildDigest(db, { now, day: shiftDay(dateIn(businessTimeZone(), now), -1) }),
+      today: await buildDigest(db, { now, env }),
+      yesterday: await buildDigest(db, { now, env, day: shiftDay(dateIn(businessTimeZone(), now), -1) }),
     },
   };
 }

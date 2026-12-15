@@ -1,20 +1,34 @@
 // What the AI did on a day, in words a person can read in a minute. Counted from the log of
 // everything it did or was stopped from doing, so it cannot say more than happened.
-import { and, count, desc, eq, gte, inArray, lt, ne, sql } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, isNotNull, lt, ne, sql } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
-import { agentProposals, aiActions, projects, scheduledCalls } from "../../db/schema";
+import { agentProposals, aiActions, aiRuns, projects, scheduledCalls } from "../../db/schema";
 import {
   AUTOPILOT_KINDS,
   AUTOPILOT_LABELS,
   type AutopilotKind,
+  type DecisionRateRow,
   type DigestDto,
 } from "../../lib/ai-autopilot";
 import { zonedTime } from "../../lib/ai-calls";
+import { dailyTokenBudget } from "../../lib/ai-guard";
 import { dateIn } from "../../lib/dates";
 import { businessTimeZone } from "../time-zone";
+import { tokensUsedOn } from "./usage";
+
+type Env = Record<string, string | undefined>;
 
 const ATTENTION_SHOWN = 15;
+const DECISION_DAYS = 14;
+
+/** What the CRM leaves in the Agent inbox, in words. */
+const SUGGESTION_LABELS: Record<string, string> = {
+  email_draft: "Emails to approve",
+  task_suggestion: "Suggested cards",
+  card_change: "Suggested card changes",
+  scope_flag: "Points to look at",
+};
 
 /** A YYYY-MM-DD date moved by some days. */
 export function shiftDay(date: string, days: number) {
@@ -24,7 +38,10 @@ export function shiftDay(date: string, days: number) {
 }
 
 /** One day's digest. `day` is a YYYY-MM-DD in the business time zone; the default is today. */
-export async function buildDigest(db: Db, { day, now = new Date() }: { day?: string; now?: Date } = {}): Promise<DigestDto> {
+export async function buildDigest(
+  db: Db,
+  { day, now = new Date(), env = process.env }: { day?: string; now?: Date; env?: Env } = {},
+): Promise<DigestDto> {
   const zone = businessTimeZone();
   const date = day ?? dateIn(zone, now);
   const start = zonedTime(date, 0, zone);
@@ -68,7 +85,47 @@ export async function buildDigest(db: Db, { day, now = new Date() }: { day?: str
     .from(scheduledCalls)
     .where(eq(scheduledCalls.state, "held"));
 
-  return { date, kinds, attention, waitingNow: { suggestions, heldCalls } };
+  // Model errors: runs that produced nothing, by job.
+  const errors = await db
+    .select({ job: aiRuns.job, count: sql<number>`count(*)::int` })
+    .from(aiRuns)
+    .where(and(gte(aiRuns.createdAt, start), lt(aiRuns.createdAt, end), isNotNull(aiRuns.error)))
+    .groupBy(aiRuns.job)
+    .orderBy(desc(sql`count(*)`));
+
+  const used = await tokensUsedOn(db, { day: date });
+  const budget = dailyTokenBudget(env);
+
+  // What people did with what the CRM left them, over the two weeks up to that day.
+  const since = new Date(end.getTime() - DECISION_DAYS * 86_400_000);
+  const decided = await db
+    .select({ kind: sql<string>`${agentProposals.payload}->>'kind'`, status: agentProposals.status, n: sql<number>`count(*)::int` })
+    .from(agentProposals)
+    .where(and(eq(agentProposals.source, "system"), gte(agentProposals.createdAt, since), lt(agentProposals.createdAt, end)))
+    .groupBy(sql`${agentProposals.payload}->>'kind'`, agentProposals.status);
+  const decisions: DecisionRateRow[] = [...new Set(decided.map((d) => d.kind))].sort().map((kind) => {
+    const of = (status: string) => decided.find((d) => d.kind === kind && d.status === status)?.n ?? 0;
+    const approved = of("approved");
+    const rejected = of("rejected");
+    return {
+      kind,
+      label: SUGGESTION_LABELS[kind] ?? kind.replaceAll("_", " "),
+      approved,
+      rejected,
+      pending: of("pending"),
+      approvalRate: approved + rejected > 0 ? approved / (approved + rejected) : null,
+    };
+  });
+
+  return {
+    date,
+    kinds,
+    attention,
+    waitingNow: { suggestions, heldCalls },
+    errors,
+    tokens: { used, budget, reached: used >= budget },
+    decisions,
+  };
 }
 
 /** The digest as plain text, for the terminal. */
@@ -88,6 +145,20 @@ export function formatDigest(d: DigestDto) {
     lines.push("", "For a person to look at:");
     for (const a of d.attention) {
       lines.push(`- ${a.summary}${a.bookTitle ? ` (${a.bookTitle})` : ""}${a.reason ? `: ${a.reason}` : ""}`);
+    }
+  }
+  if (d.errors.length > 0) {
+    lines.push("", `Model errors: ${d.errors.map((e) => `${e.job} ${e.count}`).join(", ")}`);
+  }
+  lines.push(
+    "",
+    `Tokens: ${d.tokens.used.toLocaleString("en-US")} of ${d.tokens.budget.toLocaleString("en-US")}${d.tokens.reached ? ", so the AI stopped for the day" : ""}.`,
+  );
+  if (d.decisions.length > 0) {
+    lines.push("", `What people decided, last ${DECISION_DAYS} days:`);
+    for (const r of d.decisions) {
+      const rate = r.approvalRate === null ? "" : `, ${Math.round(r.approvalRate * 100)}% approved`;
+      lines.push(`- ${r.label}: ${r.approved} approved, ${r.rejected} rejected, ${r.pending} waiting${rate}`);
     }
   }
   lines.push("", `Waiting now: ${d.waitingNow.suggestions} suggestion${d.waitingNow.suggestions === 1 ? "" : "s"} in the Agent inbox, ${d.waitingNow.heldCalls} held call${d.waitingNow.heldCalls === 1 ? "" : "s"}.`);

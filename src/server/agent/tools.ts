@@ -5,7 +5,7 @@ import { and, count, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 
 import type { Db } from "../../db/client";
-import { agentSessions, briefs, clients, concerns, discoveryNotes } from "../../db/schema";
+import { agentProposals, agentSessions, briefs, clients, concerns, discoveryNotes } from "../../db/schema";
 import {
   type AgentToolName,
   CALL_VERSIONS,
@@ -31,7 +31,8 @@ import { pitchBlocks } from "../health";
 import { leadUpdate, projectUpdate } from "../validation";
 import { buildAgentContext } from "./context";
 import { addProposal } from "./proposals";
-import { buildAgenda, clientBooks, lastCalls, openLoops, sinceLastCall, updateCallState } from "./call-memory";
+import { ledgerFor, pendingFeedbackOn } from "../memory/ledger";
+import { buildAgenda, clientBooks, nextTopic, sinceLastCall, updateCallState } from "./call-memory";
 import { checkJob } from "./jobs";
 import { asAnswer, missingQuestions } from "./questions";
 import { agentEntry, followUp, whoHandles } from "./records";
@@ -100,27 +101,52 @@ async function namedWork(db: Db, projectId: string, said: string) {
 
 type ReadToolName = keyof typeof READ_TOOLS;
 
+type Ctx = Awaited<ReturnType<typeof buildAgentContext>>["context"];
+
+/**
+ * What June starts an all-in-one call with: where things stand, kept short. Earlier calls and
+ * emails are in get_history, and what to talk about comes one topic at a time. What a plan
+ * includes and how many rounds of changes there are stay out: those are the PM's to say.
+ */
+async function juneBriefing(call: Call, context: Ctx) {
+  const { db, session, now } = call;
+  const [books, since, agenda] = [
+    await clientBooks(db, session),
+    await sinceLastCall(db, session, now),
+    await buildAgenda(db, session, context, now),
+  ];
+  const open = agenda.filter((i) => !i.covered);
+  return {
+    ...context,
+    plans: context.plans.map(({ name, formats }) => ({ name, formats })),
+    deliverables: context.deliverables.map((d) => {
+      const { revisionRounds: _, ...rest } = d;
+      void _;
+      return rest;
+    }),
+    recentUpdates: context.recentUpdates.slice(0, 3),
+    books: books.map(({ title, stage, thisCall }) => ({ title, stage, thisCall })),
+    sinceLastCall: since.firstCall
+      ? since
+      : { ...since, updates: since.updates.slice(0, 4), emailsFromClient: since.emailsFromClient.slice(0, 3) },
+    thingsToCover: open.length,
+    firstTopic: open[0] ? { id: open[0].id, about: open[0].about } : null,
+    ...(context.rules.needsPerson ? { guidance: NEEDS_PERSON_GUIDANCE } : {}),
+  };
+}
+
+const setStage = (db: Db, session: Call["session"], stage: Call["session"]["stage"], now: Date) =>
+  db.update(agentSessions).set({ stage, updatedAt: now }).where(eq(agentSessions.id, session.id)).then(() => {
+    session.stage = stage;
+  });
+
 const CORE_TOOLS: Record<Exclude<AgentToolName, ReadToolName>, ToolRun> = {
-  get_status: tool(nothing, async ({ db, session, now }) => {
+  get_status: tool(nothing, async (call) => {
+    const { db, session, now } = call;
     const { context } = await buildAgentContext(db, session.projectId, { now });
     // A full call always knows the whole picture, and what happened since last time.
     // When something needs a person she is told so, not kept in the dark.
-    if (session.flow === "all_in_one") {
-      const [books, since, calls, loops] = [
-        await clientBooks(db, session),
-        await sinceLastCall(db, session, now),
-        await lastCalls(db, session),
-        await openLoops(db, session, now),
-      ];
-      return {
-        ...context,
-        books: books.map(({ title, stage, thisCall }) => ({ title, stage, thisCall })),
-        sinceLastCall: since,
-        lastCalls: calls,
-        openLoops: loops.map(({ about, kind, askedOn, done }) => ({ about, kind, askedOn, done })),
-        ...(context.rules.needsPerson ? { guidance: NEEDS_PERSON_GUIDANCE } : {}),
-      };
-    }
+    if (session.flow === "all_in_one") return juneBriefing(call, context);
     if (!context.rules.needsPerson) return context;
     // Something is wrong: a person should do the talking, so the agent is not briefed.
     const { today, client, book, team, callbackSlots, rules } = context;
@@ -146,6 +172,7 @@ const CORE_TOOLS: Record<Exclude<AgentToolName, ReadToolName>, ToolRun> = {
         now,
       );
       const needsPerson = severity === "major";
+      if (needsPerson && session.flow === "all_in_one") await setStage(db, session, "escalation", now);
       return { logged: true, needsPerson, offerCallback: needsPerson };
     },
   ),
@@ -165,6 +192,7 @@ const CORE_TOOLS: Record<Exclude<AgentToolName, ReadToolName>, ToolRun> = {
       await followUp(db, session, `${ANSWER_CARD}${title}`, now, {
         contact: values.for,
         description: [wording, whole].filter(Boolean).join("\n\n") || undefined,
+        origin: "client_request",
       });
       return { logged: true };
     },
@@ -176,6 +204,8 @@ const CORE_TOOLS: Record<Exclude<AgentToolName, ReadToolName>, ToolRun> = {
       const when = values.preferredTime ? ` (they asked for ${values.preferredTime})` : "";
       await followUp(db, session, `${CALLBACK_CARD}${values.about}${when}`, now, {
         contact: values.for,
+        // Asked for by the client, or arranged because someone else answered.
+        origin: session.verification === "verified" ? "client_request" : "team",
       });
       return { logged: true };
     },
@@ -191,7 +221,9 @@ const CORE_TOOLS: Record<Exclude<AgentToolName, ReadToolName>, ToolRun> = {
       const when = values.preferredTime ? ` (they asked for ${values.preferredTime})` : "";
       await followUp(db, session, `${TAKE_OVER_CARD}${HANDOVER_LABELS[values.reason]}${when}`, now, {
         contact: values.for,
+        origin: session.verification === "verified" ? "client_request" : "team",
       });
+      if (session.flow === "all_in_one") await setStage(db, session, "escalation", now);
       await endSession(db, session.id, "handed_over", now);
       await buildReport(db, session, now);
       return { handedOver: true };
@@ -292,6 +324,19 @@ const CORE_TOOLS: Record<Exclude<AgentToolName, ReadToolName>, ToolRun> = {
     z.strictObject({ work: words(250), feedback: words(2000) }),
     async ({ db, session, now }, values) => {
       const work = await namedWork(db, session.projectId, values.work);
+      // Feedback on this work already waiting from an earlier call is added to, not filed again.
+      const [earlier] = (await pendingFeedbackOn(db, session.projectId, work.id)).filter(Boolean);
+      if (earlier) {
+        const [row] = await db.select().from(agentProposals).where(eq(agentProposals.id, earlier.id));
+        if (row && row.sessionId !== session.id && row.payload.kind === "revision_feedback") {
+          const feedback = `${row.payload.feedback}\n\nAdded on a later call: ${values.feedback}`.slice(0, 4000);
+          await db
+            .update(agentProposals)
+            .set({ payload: { ...row.payload, feedback }, updatedAt: now })
+            .where(eq(agentProposals.id, row.id));
+          return { waitingForApproval: true, addedToEarlierFeedback: earlier.on };
+        }
+      }
       await addProposal(
         db,
         session,
@@ -358,18 +403,53 @@ const CORE_TOOLS: Record<Exclude<AgentToolName, ReadToolName>, ToolRun> = {
     return { logged: true };
   }),
 
-  check_job: tool(z.strictObject({ jobId: words(60) }), ({ db, session }, { jobId }) =>
-    checkJob(db, session.clientId, jobId),
+  check_job: tool(z.strictObject({ jobId: words(60) }), async ({ db, session, now }, { jobId }) => {
+    const job = await checkJob(db, session.clientId, jobId);
+    const state = session.callState ?? EMPTY_CALL_STATE;
+    if (job.state !== "queued" && job.state !== "running" && state.pendingJobs.includes(jobId)) {
+      const left = { ...state, pendingJobs: state.pendingJobs.filter((j) => j !== jobId) };
+      await db.update(agentSessions).set({ callState: left, updatedAt: now }).where(eq(agentSessions.id, session.id));
+      session.callState = left;
+    }
+    return job;
+  }),
+
+  confirm_identity: tool(nothing, async (call) => {
+    const { db, session, now } = call;
+    // No code: June asks, and the client says it is them. Then, and only then, the book.
+    await db
+      .update(agentSessions)
+      .set({ verification: "verified", stage: "conversation", connected: true, updatedAt: now })
+      .where(eq(agentSessions.id, session.id));
+    Object.assign(session, { verification: "verified", stage: "conversation", connected: true });
+    const { context } = await buildAgentContext(db, session.projectId, { now });
+    return { stage: "conversation", status: await juneBriefing(call, context) };
+  }),
+
+  get_next_topic: tool(nothing, async ({ db, session, now }) => {
+    const { context } = await buildAgentContext(db, session.projectId, { now });
+    if (session.stage === "escalation") await setStage(db, session, "conversation", now);
+    return { stage: session.stage, ...(await nextTopic(db, session, context, now)) };
+  }),
+
+  get_history: tool(nothing, async ({ db, session, now }) =>
+    ledgerFor(db, {
+      clientId: session.clientId,
+      projectId: session.projectId,
+      audience: "client_safe",
+      mode: session.mode,
+      exceptSessionId: session.id,
+      now,
+    }),
   ),
 
-  get_agenda: tool(nothing, async ({ db, session, now }) => {
-    const { context } = await buildAgentContext(db, session.projectId, { now });
-    const items = await buildAgenda(db, session, context, now);
-    const state = session.callState ?? EMPTY_CALL_STATE;
-    return {
-      items: items.map(({ id, about, covered }) => ({ id, about, covered })),
-      confirmedSoFar: state.confirmed,
-    };
+  close_call: tool(z.strictObject({ summary: words(1000) }), async ({ db, session, now }, { summary }) => {
+    // One tool for the note and the close, so they cannot arrive the wrong way round.
+    await agentEntry(db, session, summary, now, "call");
+    await setStage(db, session, "closing", now);
+    await endSession(db, session.id, "completed", now);
+    await buildReport(db, session, now);
+    return { stage: "closing", closed: true, next: "Say goodbye, let them say goodbye back, then end the call" };
   }),
 
   update_call_state: tool(

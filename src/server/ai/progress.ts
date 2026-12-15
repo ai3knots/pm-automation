@@ -64,7 +64,7 @@ async function news(db: Db, projectId: string, now: Date) {
     .from(formResponses)
     .where(and(eq(formResponses.projectId, projectId), gte(formResponses.submittedAt, since)));
   const mail = await db
-    .select({ id: emails.id, at: emails.occurredAt })
+    .select({ id: emails.id, at: emails.occurredAt, verified: emails.senderVerified })
     .from(emails)
     .where(
       and(
@@ -85,7 +85,12 @@ async function news(db: Db, projectId: string, now: Date) {
   ].sort((a, b) => a.at.getTime() - b.at.getTime());
   if (events.length === 0) return null;
   const key = createHash("sha256").update(events.map((e) => e.id).join(",")).digest("hex").slice(0, 32);
-  return { key, events: events.map((e) => `${e.at.toISOString().slice(0, 16).replace("T", " ")} UTC: ${e.what}`) };
+  return {
+    key,
+    events: events.map((e) => `${e.at.toISOString().slice(0, 16).replace("T", " ")} UTC: ${e.what}`),
+    // Anyone can send mail that looks like the client's: then nothing moves by itself.
+    unverified: mail.some((m) => m.verified !== true),
+  };
 }
 
 const keepClean = (text: string) => (sensitiveIn(text).length > 0 ? "(withheld)" : text);
@@ -162,7 +167,7 @@ export async function progressProject(
   const { pmId, amId, adminId } = await projectPeople(db, projectId);
   const fallback = pmId ?? amId ?? adminId;
   for (const action of answered.data.actions) {
-    notes.push(await carryOut(db, action, { projectId, now, env, pmId, amId, fallback }));
+    notes.push(await carryOut(db, action, { projectId, now, env, pmId, amId, fallback, unverified: found.unverified }));
   }
   await record({
     inputTokens: answered.inputTokens,
@@ -175,9 +180,10 @@ export async function progressProject(
 async function carryOut(
   db: Db,
   action: ProgressAction,
-  ctx: { projectId: string; now: Date; env: Env; pmId: string | null; amId: string | null; fallback: string | null },
+  ctx: { projectId: string; now: Date; env: Env; pmId: string | null; amId: string | null; fallback: string | null; unverified: boolean },
 ): Promise<string> {
   const { projectId, now, env } = ctx;
+  const unverifiedSource = ctx.unverified;
   if (action.type === "none") return "nothing to move";
   const rationale = keepClean(action.rationale);
   const evidence = action.evidence.map(keepClean);
@@ -190,6 +196,7 @@ async function carryOut(
       description: action.description,
       dueDate: action.dueDate,
       relatedCardId: action.relatedCardId,
+      unverifiedSource,
       now,
       env,
     });
@@ -242,7 +249,7 @@ async function carryOut(
     ...(action.dueDate !== undefined && { dueDate: action.dueDate }),
     ...(action.stage !== undefined && { stage: action.stage }),
   };
-  const verdict = await gateCard(db, { type: "update_card", projectId, cardId: action.cardId, changes, now, env });
+  const verdict = await gateCard(db, { type: "update_card", projectId, cardId: action.cardId, changes, unverifiedSource, now, env });
   if (verdict.verdict === "drop" || !verdict.card) {
     await logDropped(db, { projectId, kind: "card_changes", summary: "Stopped a change to a card", reasons: verdict.reasons, now });
     return "stopped a change";

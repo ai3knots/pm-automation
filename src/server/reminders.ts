@@ -220,6 +220,7 @@ async function raise(
   today: string,
   now: Date,
   env: Env,
+  aiAvailable = true,
 ): Promise<RaisedReminder | null> {
   const key = `${waiting.kind}:${waiting.subjectId}:${waiting.since}:${level}`;
   const [seen] = await db.select({ id: reminders.id }).from(reminders).where(eq(reminders.dedupeKey, key));
@@ -233,8 +234,10 @@ async function raise(
   if (!ownerId) return null;
 
   // When the AI assistant is on for reminder emails it writes this one itself, and sends it
-  // or leaves a draft. Otherwise the standard draft is left here, as before.
+  // or leaves a draft. Otherwise (or while the AI is paused or out of budget) the standard
+  // draft is left here, as before.
   const aiWrites =
+    aiAvailable &&
     level === 1 &&
     !!waiting.email &&
     !!waiting.client.email &&
@@ -329,12 +332,14 @@ export type ReminderOptions = {
   env?: Env;
   /** Skip the business-hours check, for a person running it by hand. */
   anyTime?: boolean;
+  /** False while the AI cannot write (paused after errors, or the day's budget is used). */
+  aiAvailable?: boolean;
 };
 
 /** Raises whatever reminders are due. Safe to run as often as you like. */
 export async function runReminders(
   db: Db,
-  { now = new Date(), env = process.env, anyTime = false }: ReminderOptions = {},
+  { now = new Date(), env = process.env, anyTime = false, aiAvailable = true }: ReminderOptions = {},
 ): Promise<RaisedReminder[]> {
   const timeZone = businessTimeZone();
   const hours: BusinessHours = parseBusinessHours(env.BUSINESS_HOURS || undefined);
@@ -347,7 +352,7 @@ export async function runReminders(
     if (level === 0) continue;
     // Both the nudge and, once it has stood twice as long, the escalation.
     for (const step of level === 2 ? ([1, 2] as const) : ([1] as const)) {
-      const made = await raise(db, waiting, step, today, now, env);
+      const made = await raise(db, waiting, step, today, now, env, aiAvailable);
       if (made) raised.push(made);
     }
   }

@@ -47,7 +47,7 @@ export const VOICE_TOOLS: Record<AgentToolName, VoiceTool> = {
   get_status: {
     name: "mph_get_status",
     description:
-      "Get what may be told to the client about their project: team, book, plans, dates, work in progress, what is waiting on them, what they have already told us, and times to offer for a callback. Call once the caller has confirmed who they are. If rules.needsPerson is true, do not discuss the project: offer a call from the team.",
+      "Get what may be told to the client about their project: team, book, plans, dates, work in progress, what is waiting on them, what they have already told us, approved notes about them (memory), times to offer for a callback and, on a June call, what changed since you last spoke and the first topic. Call once the caller has confirmed who they are. If rules.needsPerson is true, listen and reassure, answer simple questions about where things stand, never pitch, and offer a call from the team early.",
     params: {},
   },
   log_concern: {
@@ -202,16 +202,34 @@ export const VOICE_TOOLS: Record<AgentToolName, VoiceTool> = {
       "Check on something you started that was still being worked on (a jobId from an earlier tool). state done: use `result`. running or queued: carry on talking and check again a little later. failed: say you couldn't get to it and offer to have the team follow up.",
     params: { jobId: text("The jobId exactly as given.") },
   },
-  get_agenda: {
-    name: "mph_get_agenda",
+  confirm_identity: {
+    name: "mph_confirm_identity",
     description:
-      "What matters on this call, most pressing first: anything late, what is waiting on the client, emails without a reply, things earlier calls asked the team to do, brief questions, work due soon. Each item has an id and says whether it has been covered yet. Use it after the status, and again whenever you need to see what is left.",
+      "Call as soon as the person who answered says they are the client. It opens the call and gives you their status, so you don't need mph_get_status after it. Never call it for anyone else: if it isn't them, offer to call back and use mph_schedule_callback.",
     params: {},
+  },
+  get_next_topic: {
+    name: "mph_get_next_topic",
+    description:
+      "One topic at a time. Call when the current point is done and the client has nothing more on it: it marks that point covered and gives the next thing worth raising (topic.about), or null when there is nothing left. If readyFirst is there, it is a lookup you started earlier that has finished: give that first, then the topic. Raise only what it gives you, one at a time, and never one you would then answer yourself.",
+    params: {},
+  },
+  get_history: {
+    name: "mph_get_history",
+    description:
+      "Earlier calls and emails with this client, newest first: touchpoints (who emailed whom and when), commitments (what we said we would do and whether it went), openRequests (what they asked for before: open, may_be_settled or settled) and preferences. Use it when they mention an earlier call or email, or before raising anything from before. Never raise a may_be_settled request as still open: ask whether it was sorted.",
+    params: {},
+  },
+  close_call: {
+    name: "mph_close_call",
+    description:
+      "When the client has nothing more: saves a short factual note of the call and closes it, in one go. Then say goodbye warmly, let them say goodbye back, and use end_call. If they raise something new after this, carry on as normal: the call opens again.",
+    params: { summary: text("What the call covered and anything for the team to do, in a few sentences. No sensitive details. At most 1000 characters.") },
   },
   update_call_state: {
     name: "mph_update_call_state",
     description:
-      "Keep track of the call as it goes: mark agenda items as covered, and save a detail the client confirmed (read back and agreed), so you don't go over it again. Mark an item covered only once the client has heard it and it's dealt with (answered, passed on, or they said leave it); naming it in a list or summary doesn't count. Quick and silent: don't mention it.",
+      "Save a detail the client confirmed (read back and agreed), so you don't go over it again, or a note for the rest of this call. Topics are marked covered by mph_get_next_topic, so you rarely need covered here. It saves in the background: carry on talking and don't mention it.",
     params: {
       covered: text("Agenda item ids now covered, separated by commas, exactly as given.", { optional: true }),
       topic: text("What the confirmed detail is about, in a few words, such as 'trim size' or 'best way to reach them'.", {
@@ -304,7 +322,7 @@ export const VOICE_TOOLS: Record<AgentToolName, VoiceTool> = {
   send_follow_up: {
     name: "mph_send_follow_up",
     description:
-      "When the client wants something by email after the call: recap (a summary of this call), form_link (the link to one of their brief forms), reply_thread (an email they can reply to with a file or answer they'll send later), or plan_summary (what their plan includes, only if they ask). It is sent after the call, never during it. Say exactly what `say` tells you; never promise a time.",
+      "Only when the client asks, on this call, for something by email: recap (a summary of this call), form_link (the link to one of their brief forms), reply_thread (an email they can reply to with a file or answer they'll send later), or plan_summary (what their plan includes, only if they ask). The team checks it after the call before it goes. If alreadySent is there, tell them when it went instead. Say what `say` tells you; never promise a time.",
     params: {
       kind: choice("What they want emailed.", FOLLOW_UP_KINDS),
       detail: text("For reply_thread: what they'll send, in a few words, as said to them, such as 'your corrected chapter three'. Otherwise leave out.", {
@@ -325,7 +343,17 @@ export type Wiring = {
 export const toolUrl = (baseUrl: string, tool: AgentToolName) =>
   `${baseUrl.replace(/\/+$/, "")}/api/agent/tools/${tool}`;
 
-const SLOW_TOOLS: AgentToolName[] = ["read_file", "compare_files", "look_up_listing"];
+/** Tools that can take a few seconds: June always says something first, with a quiet typing sound. */
+const SLOW_TOOLS: AgentToolName[] = ["read_file", "compare_files", "look_up_listing", "list_emails", "check_job"];
+
+/** Bookkeeping June needs no answer from: she carries on talking while it saves. */
+const BACKGROUND_TOOLS: AgentToolName[] = ["update_call_state", "log_discovery"];
+
+/** Tools whose answer says which stage the call is in, which moves June's workflow on. */
+const STAGE_SETTERS: AgentToolName[] = ["confirm_identity", "get_next_topic", "close_call"];
+
+/** The call variable the workflow's edges read. */
+export const STAGE_VARIABLE = "call_stage";
 
 /** The tool_config ElevenLabs is given. */
 export function toolConfig(tool: AgentToolName, { baseUrl, secretId }: Wiring) {
@@ -336,9 +364,15 @@ export function toolConfig(tool: AgentToolName, { baseUrl, secretId }: Wiring) {
     name,
     description,
     response_timeout_secs: 20,
-    // Tools that can take a few seconds: June always says something first, so the
-    // caller never sits in silence.
-    ...(SLOW_TOOLS.includes(tool) ? { pre_tool_speech: "force" as const } : {}),
+    ...(SLOW_TOOLS.includes(tool)
+      ? { pre_tool_speech: "force" as const, tool_call_sound: "typing" as const, tool_call_sound_behavior: "auto" as const }
+      : {}),
+    ...(BACKGROUND_TOOLS.includes(tool) ? { execution_mode: "async" as const } : {}),
+    // Saying goodbye while the call closes must not be talked over and lost.
+    ...(tool === "close_call" ? { interruption_mode: "disable_during_tool" as const } : {}),
+    ...(STAGE_SETTERS.includes(tool)
+      ? { assignments: [{ dynamic_variable: STAGE_VARIABLE, value_path: "result.stage", source: "response" as const }] }
+      : {}),
     // The CRM's refusals are fixed, safe sentences, so the agent may read them.
     tool_error_handling_mode: "passthrough" as const,
     api_schema: {

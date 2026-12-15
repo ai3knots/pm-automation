@@ -8,6 +8,7 @@ import {
   agentProposals,
   agentSessions,
   briefs,
+  callFollowUps,
   clients,
   projects,
   staffUsers,
@@ -70,10 +71,20 @@ export async function addSystemProposal(
   projectId: string,
   payload: ProposalPayload,
   now = new Date(),
+  { key }: { key?: string } = {},
 ) {
+  // The same suggestion, still waiting, is not made twice: it is the one already there.
+  if (key) {
+    const waiting = await db
+      .select({ id: agentProposals.id, payload: agentProposals.payload })
+      .from(agentProposals)
+      .where(and(eq(agentProposals.projectId, projectId), eq(agentProposals.status, "pending"), eq(agentProposals.source, "system")));
+    const same = waiting.find((p) => (p.payload as { key?: string }).key === key);
+    if (same) return same.id;
+  }
   const [made] = await db
     .insert(agentProposals)
-    .values({ source: "system", sessionId: null, projectId, payload, createdAt: now })
+    .values({ source: "system", sessionId: null, projectId, payload: (key ? { ...payload, key } : payload) as ProposalPayload, createdAt: now })
     .returning({ id: agentProposals.id });
   return made.id;
 }
@@ -430,6 +441,11 @@ export async function decideProposal(db: Db, actor: StaffDto, proposalId: string
         decidedAt: new Date(),
       })
       .where(eq(agentProposals.id, proposal.id));
+    // A follow-up a client asked June for went, or will not, with its draft.
+    await tx
+      .update(callFollowUps)
+      .set({ state: approved ? "sent" : "stopped", updatedAt: new Date() })
+      .where(and(eq(callFollowUps.proposalId, proposal.id), eq(callFollowUps.state, "queued")));
     await recordChange(
       tx,
       actor,

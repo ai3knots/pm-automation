@@ -78,11 +78,14 @@ import {
   type CallDigest,
   type CallState,
   FILE_SOURCES,
+  CALL_STAGES,
+  CARD_ORIGINS,
   FOLLOW_UP_KINDS,
   FOLLOW_UP_STATES,
   JOB_KINDS,
   JOB_STATES,
 } from "../lib/june";
+import { KNOWLEDGE_AUDIENCES, KNOWLEDGE_STATES } from "../lib/knowledge";
 
 export const staffRole = pgEnum("staff_role", STAFF_ROLES);
 export const staffDepartment = pgEnum("department", DEPARTMENTS);
@@ -143,6 +146,10 @@ export const callDirection = pgEnum("call_direction", CALL_DIRECTIONS);
 export const agentJobKind = pgEnum("agent_job_kind", JOB_KINDS);
 export const followUpKind = pgEnum("follow_up_kind", FOLLOW_UP_KINDS);
 export const followUpState = pgEnum("follow_up_state", FOLLOW_UP_STATES);
+export const callStage = pgEnum("call_stage", CALL_STAGES);
+export const cardOrigin = pgEnum("card_origin", CARD_ORIGINS);
+export const knowledgeAudience = pgEnum("knowledge_audience", KNOWLEDGE_AUDIENCES);
+export const knowledgeState = pgEnum("knowledge_state", KNOWLEDGE_STATES);
 export const agentJobState = pgEnum("agent_job_state", JOB_STATES);
 export const clientFileSource = pgEnum("client_file_source", FILE_SOURCES);
 export const discoveryKind = pgEnum("discovery_kind", DISCOVERY_KINDS);
@@ -533,6 +540,8 @@ export const tasks = pgTable(
     agentSessionId: uuid("agent_session_id").references(() => agentSessions.id, {
       onDelete: "restrict",
     }),
+    // Why the agent made it: only a client's own request comes back on a later call.
+    agentOrigin: cardOrigin("agent_origin"),
     ...timestamps,
   },
   (t) => [
@@ -915,6 +924,10 @@ export const agentSessions = pgTable(
     callerNumber: text("caller_number"),
     // What has been covered so far on this call.
     callState: jsonb("call_state").$type<CallState>(),
+    // Where the call is: each stage may use only its own tools.
+    stage: callStage("stage").notNull().default("opening"),
+    // Someone spoke with June: a call that dropped as it connected does not count as a call.
+    connected: boolean("connected").notNull().default(false),
     // What the call amounted to, written after it, for the next call.
     digest: jsonb("digest").$type<CallDigest>(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
@@ -1204,9 +1217,12 @@ export const aiActions = pgTable(
     undoneById: uuid("undone_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
     // The suggestion made when it was queued instead.
     proposalId: uuid("proposal_id").references(() => agentProposals.id, { onDelete: "restrict" }),
+    // The same thing is never done twice: "reply:<emailId>", "followup:<rowId>"…
+    idempotencyKey: text("idempotency_key"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
+    uniqueIndex("ai_actions_idempotency_unique").on(t.idempotencyKey),
     index("ai_actions_created_idx").on(t.createdAt),
     index("ai_actions_project_idx").on(t.projectId, t.createdAt),
   ],
@@ -1359,6 +1375,32 @@ export const timelineEntries = pgTable(
 // A plain explanation of one brief question, which June may give when a client asks what it
 // means. A draft (written by the AI) is never heard on a call: only an admin's approval makes it
 // something June can use. One for each question, for every book.
+// What June and the AI may say about how the company works, in approved words. One
+// approved answer per topic; drafts are never used. Client-safe entries also go to
+// June's knowledge base in ElevenLabs.
+export const knowledgeEntries = pgTable(
+  "knowledge_entries",
+  {
+    id: id(),
+    topic: text("topic").notNull(),
+    audience: knowledgeAudience("audience").notNull().default("client_safe"),
+    question: text("question").notNull(),
+    answer: text("answer").notNull(),
+    state: knowledgeState("state").notNull().default("draft"),
+    draftedByAi: boolean("drafted_by_ai").notNull().default(false),
+    approvedById: uuid("approved_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("knowledge_entries_topic_unique").on(t.topic),
+    check(
+      "knowledge_entries_approval_complete",
+      sql`(${t.state} = 'approved') = (${t.approvedById} is not null and ${t.approvedAt} is not null)`,
+    ),
+  ],
+);
+
 export const briefQuestionHelp = pgTable(
   "brief_question_help",
   {

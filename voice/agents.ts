@@ -22,6 +22,8 @@ export const PLACEHOLDERS: Record<string, string> = {
   retry_window: VOICEMAIL_RETRY,
   // An outbound call rings the number on record; only an inbound call can be a stranger.
   caller_known: "yes",
+  // Where June's workflow starts. Her tools move it on.
+  call_stage: "opening",
   [TOKEN_VARIABLE]: "not-set",
 };
 
@@ -81,8 +83,13 @@ export const VOICE_AGENTS: Record<AgentFlow, VoiceAgent> = {
   },
   all_in_one: {
     name: "MPH CRM - June",
+    // The note and the close are one tool on this call: close_call.
     tools: [
-      ...EVERY_AGENT,
+      ...EVERY_AGENT.filter((t) => t !== "log_call_note" && t !== "end_call"),
+      "confirm_identity",
+      "get_next_topic",
+      "get_history",
+      "close_call",
       "get_missing_questions",
       "propose_answer",
       "propose_correction",
@@ -91,7 +98,6 @@ export const VOICE_AGENTS: Record<AgentFlow, VoiceAgent> = {
       "capture_revision_feedback",
       "log_discovery",
       "check_job",
-      "get_agenda",
       "update_call_state",
       "list_emails",
       "read_email",

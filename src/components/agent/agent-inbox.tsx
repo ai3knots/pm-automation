@@ -15,6 +15,7 @@ import { AutopilotPanel } from "./autopilot-panel";
 import { FlowSwitches } from "./flow-switches";
 import { ProposalCard } from "./proposal-card";
 import { QuestionHelpPanel } from "./question-help-panel";
+import { KnowledgePanel } from "./knowledge-panel";
 
 export function AgentInbox({
   initialInbox,
@@ -66,6 +67,9 @@ export function AgentInbox({
       </Section>
       <Section title="What June says about each question">
         <QuestionHelpPanel isAdmin={isAdmin} />
+      </Section>
+      <Section title="What June and the AI say about how we work">
+        <KnowledgePanel isAdmin={isAdmin} />
       </Section>
       <Section title="Switches">
         <FlowSwitches

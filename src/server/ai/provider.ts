@@ -4,6 +4,8 @@
 import { createPartFromBase64, createPartFromUri, GoogleGenAI, type Part } from "@google/genai";
 import { z } from "zod";
 
+import { aiTimeoutMs } from "../../lib/ai-guard";
+
 export type AiRequest = {
   model: string;
   system: string;
@@ -65,53 +67,104 @@ export function geminiProvider(env: Env = process.env): AiProvider {
   const apiKey = env.GEMINI_API_KEY?.trim();
   if (!apiKey) throw new AiError("GEMINI_API_KEY is not set");
   const client = new GoogleGenAI({ apiKey });
+  const timeoutMs = aiTimeoutMs(env);
   return {
-    async generate({ model, system, input, schema, files = [], tools = [] }) {
-      const uploaded: string[] = [];
-      try {
-        const parts: Part[] = [{ text: input }];
-        for (const file of files) {
-          if (file.bytes.length <= INLINE_BYTES) {
-            parts.push(createPartFromBase64(Buffer.from(file.bytes).toString("base64"), file.mimeType));
-            continue;
-          }
-          const blob = new Blob([new Uint8Array(file.bytes)], { type: file.mimeType });
-          const stored = await client.files.upload({ file: blob, config: { mimeType: file.mimeType } });
-          if (!stored.uri || !stored.name) throw new AiError("The file could not be uploaded");
-          uploaded.push(stored.name);
-          parts.push(createPartFromUri(stored.uri, file.mimeType));
+    generate: (request) => withTimeout((signal) => ask(request, signal), timeoutMs),
+  };
+
+  /** One answer. The signal stops it when it has taken too long. */
+  async function ask(
+    { model, system, input, schema, files = [], tools = [] }: AiRequest,
+    abortSignal: AbortSignal,
+  ): Promise<AiResponse> {
+    const uploaded: string[] = [];
+    try {
+      const parts: Part[] = [{ text: input }];
+      for (const file of files) {
+        if (file.bytes.length <= INLINE_BYTES) {
+          parts.push(createPartFromBase64(Buffer.from(file.bytes).toString("base64"), file.mimeType));
+          continue;
         }
-        const response = await client.models.generateContent({
-          model,
-          contents: [{ role: "user", parts }],
-          config: {
-            systemInstruction: system,
-            responseMimeType: "application/json",
-            responseJsonSchema: schema,
-            temperature: 0.2,
-            ...(tools.length
-              ? {
-                  tools: tools.map((t) => (t === "web_search" ? { googleSearch: {} } : { urlContext: {} })),
-                }
-              : {}),
-          },
-        });
-        const usage = response.usageMetadata;
-        const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
-        const sources = chunks.flatMap((c) => (c.web?.uri ? [{ url: c.web.uri, title: c.web.title ?? null }] : []));
-        return {
-          ...(tools.length ? { sources } : {}),
-          text: response.text ?? "",
+        const blob = new Blob([new Uint8Array(file.bytes)], { type: file.mimeType });
+        const stored = await client.files.upload({ file: blob, config: { mimeType: file.mimeType } });
+        if (!stored.uri || !stored.name) throw new AiError("The file could not be uploaded");
+        uploaded.push(stored.name);
+        parts.push(createPartFromUri(stored.uri, file.mimeType));
+      }
+      const response = await client.models.generateContent({
+        model,
+        contents: [{ role: "user", parts }],
+        config: {
+          systemInstruction: system,
+          responseMimeType: "application/json",
+          responseJsonSchema: schema,
+          temperature: 0.2,
+          abortSignal,
+          ...(tools.length
+            ? {
+                tools: tools.map((t) => (t === "web_search" ? { googleSearch: {} } : { urlContext: {} })),
+              }
+            : {}),
+        },
+      });
+      const usage = response.usageMetadata;
+      const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+      const sources = chunks.flatMap((c) => (c.web?.uri ? [{ url: c.web.uri, title: c.web.title ?? null }] : []));
+      return {
+        ...(tools.length ? { sources } : {}),
+        text: response.text ?? "",
         inputTokens: usage?.promptTokenCount ?? null,
         // The model's thinking is billed as output.
         outputTokens:
           usage?.candidatesTokenCount != null || usage?.thoughtsTokenCount != null
             ? (usage?.candidatesTokenCount ?? 0) + (usage?.thoughtsTokenCount ?? 0)
             : null,
-        };
-      } finally {
-        // An uploaded copy is not left with the AI company once it has been read.
-        for (const name of uploaded) await client.files.delete({ name }).catch(() => {});
+      };
+    } finally {
+      // An uploaded copy is not left with the AI company once it has been read.
+      for (const name of uploaded) await client.files.delete({ name }).catch(() => {});
+    }
+  }
+}
+
+/**
+ * Gives up on an answer that takes too long, so one slow call cannot hold the worker. The work
+ * is told to stop too, through the signal.
+ */
+export async function withTimeout<T>(work: (signal: AbortSignal) => Promise<T>, ms: number): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new AiError(`The model did not answer within ${Math.round(ms / 1000)} seconds`));
+    }, ms);
+  });
+  try {
+    return await Promise.race([work(controller.signal), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * The provider as the worker uses it: each answer is counted by the breaker, and while the
+ * breaker has paused the AI, nothing is asked at all. `onAnswer` is told whether it worked.
+ */
+export function guardedProvider(
+  inner: AiProvider,
+  guard: { paused: () => boolean; onAnswer: (ok: boolean) => void },
+): AiProvider {
+  return {
+    async generate(request) {
+      if (guard.paused()) throw new AiError("The AI is paused after several errors in a row");
+      try {
+        const answer = await inner.generate(request);
+        guard.onAnswer(true);
+        return answer;
+      } catch (error) {
+        guard.onAnswer(false);
+        throw error;
       }
     },
   };

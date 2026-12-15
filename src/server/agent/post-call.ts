@@ -8,9 +8,10 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { eq } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
-import { agentSessions } from "../../db/schema";
+import { agentEvents, agentSessions } from "../../db/schema";
 import { AppError } from "../errors";
-import { recordAnalysis } from "./report";
+import { buildReport, recordAnalysis } from "./report";
+import { endSession } from "./sessions";
 
 /** How old a signed message may be. */
 const TOLERANCE_SECONDS = 30 * 60;
@@ -34,6 +35,8 @@ type PostCall = {
   data?: {
     conversation_id?: string;
     status?: string;
+    /** For a call that could not start: why, in the platform's words. */
+    failure_reason?: string | null;
     transcript?: { role?: string; message?: string | null }[];
     analysis?: {
       evaluation_criteria_results?: Record<
@@ -52,15 +55,27 @@ export async function receivePostCall(db: Db, body: string, now = new Date()) {
   } catch {
     throw new AppError(400, "Not JSON");
   }
-  if (message.type !== "post_call_transcription") return { taken: false, why: "not a transcript" };
+  const kind = message.type;
+  if (kind !== "post_call_transcription" && kind !== "call_initiation_failure") return { taken: false, why: "not a transcript" };
   const conversation = message.data?.conversation_id;
   if (!conversation || !/^[A-Za-z0-9_-]{4,100}$/.test(conversation)) return { taken: false, why: "no conversation" };
   const [session] = await db
-    .select({ id: agentSessions.id })
+    .select()
     .from(agentSessions)
     .where(eq(agentSessions.platformConversationId, conversation));
   // A call of some other agent in the workspace: not ours to keep.
   if (!session) return { taken: false, why: "not one of ours" };
+  if (kind === "call_initiation_failure") {
+    // Never answered, busy or refused: the call did not happen, so it is not a call to remember.
+    if (!session.endedAt) await endSession(db, session.id, "stopped", now);
+    await db.insert(agentEvents).values({
+      sessionId: session.id,
+      tool: "stop_session",
+      outcome: "allowed",
+      detail: `The call did not connect${message.data?.failure_reason ? `: ${String(message.data.failure_reason).slice(0, 120)}` : ""}`,
+    });
+    return { taken: true };
+  }
   const transcript = (message.data?.transcript ?? []).flatMap((turn) =>
     turn.message
       ? [{ speaker: turn.role === "agent" ? ("agent" as const) : ("caller" as const), text: turn.message }]
@@ -71,6 +86,13 @@ export async function receivePostCall(db: Db, body: string, now = new Date()) {
     result: r.result,
     rationale: r.rationale,
   }));
+  const spoke = transcript.some((line) => line.speaker === "caller");
+  if (spoke && !session.connected) await db.update(agentSessions).set({ connected: true }).where(eq(agentSessions.id, session.id));
+  // The call ended without June closing it (the line dropped, or they hung up): closed here.
+  if (!session.endedAt) {
+    await endSession(db, session.id, spoke ? "completed" : "stopped", now);
+    if (spoke) await buildReport(db, { ...session, connected: true }, now);
+  }
   await recordAnalysis(db, session.id, { transcript, judgements }, now);
   return { taken: true };
 }

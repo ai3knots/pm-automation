@@ -26,6 +26,10 @@ export type Made = {
   secretId?: string;
   tools: Partial<Record<AgentToolName, { id: string; local: string; remote: string }>>;
   agents: Partial<Record<AgentFlow, { id: string; local: string; remote: string }>>;
+  /** June's knowledge base: one text document per approved entry, by topic. */
+  knowledge?: Record<string, { id: string; hash: string }>;
+  /** Our own post-call webhook in the workspace, for June's calls. */
+  webhookId?: string;
 };
 
 const file = new URL("./elevenlabs.json", import.meta.url);
@@ -56,6 +60,7 @@ export async function pointTools(made: Made, baseUrl: string) {
 
 type Conversation = {
   status: string;
+  metadata?: { call_duration_secs?: number } | null;
   transcript?: { role: string; message: string | null }[];
   analysis?: {
     evaluation_criteria_results?: Record<
@@ -70,6 +75,8 @@ export async function readAnalysis(conversationId: string) {
   const found = await eleven<Conversation>("GET", `/v1/convai/conversations/${conversationId}`);
   if (found.status !== "done" || !found.analysis) return null;
   return {
+    // How long the line was open: a call that drops as it connects lasts a second or two.
+    durationSecs: found.metadata?.call_duration_secs,
     transcript: (found.transcript ?? []).flatMap((turn) =>
       turn.message
         ? [{ speaker: turn.role === "agent" ? ("agent" as const) : ("caller" as const), text: turn.message }]
@@ -83,7 +90,10 @@ export async function readAnalysis(conversationId: string) {
   };
 }
 
-/** Rings a number over the SIP trunk. Answers once the call is picked up or has failed. */
+/**
+ * Rings a number over the SIP trunk. Answers at once with the conversation's ID, so the
+ * call is tied to its session even if it drops as it connects.
+ */
 export const dialSip = (call: {
   agentId: string;
   phoneNumberId: string;
@@ -97,6 +107,7 @@ export const dialSip = (call: {
       agent_id: call.agentId,
       agent_phone_number_id: call.phoneNumberId,
       to_number: call.to,
+      async: true,
       conversation_initiation_client_data: { dynamic_variables: call.variables },
       telephony_call_config: { ringing_timeout_secs: 45 },
     },

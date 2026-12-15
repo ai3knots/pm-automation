@@ -1,9 +1,12 @@
 // What the AI has cost, from what was recorded on each run. Tokens are counted; dollars only
 // when the prices are given (AI_PRICES), because prices change and are the company's to set.
-import { and, gte, sql } from "drizzle-orm";
+import { and, gte, lt, sql } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
 import { aiRuns } from "../../db/schema";
+import { zonedTime } from "../../lib/ai-calls";
+import { dateIn } from "../../lib/dates";
+import { businessTimeZone } from "../time-zone";
 
 type Env = Record<string, string | undefined>;
 
@@ -54,6 +57,55 @@ export async function summariseUsage(db: Db, since: Date, env: Env = process.env
   });
 }
 
+/**
+ * One model call's tokens, under the model that really answered. Used for the steps that are
+ * not a job of their own (the sorting of an email, the second check of a draft), so that every
+ * token is counted, and counted once.
+ */
+export async function recordUsage(
+  db: Db,
+  input: {
+    job: string;
+    projectId: string;
+    key: string;
+    model: string;
+    promptVersion: string;
+    tokens: { input: number | null; output: number | null };
+    now: Date;
+  },
+) {
+  await db.insert(aiRuns).values({
+    job: input.job,
+    projectId: input.projectId,
+    inputHash: input.key,
+    model: input.model,
+    promptVersion: input.promptVersion,
+    inputTokens: input.tokens.input,
+    outputTokens: input.tokens.output,
+    createdAt: input.now,
+  });
+}
+
+/** The start and end of a YYYY-MM-DD day in the business time zone. */
+export function businessDay(date: string) {
+  const zone = businessTimeZone();
+  const next = new Date(`${date}T12:00:00Z`);
+  next.setUTCDate(next.getUTCDate() + 1);
+  return { start: zonedTime(date, 0, zone), end: zonedTime(next.toISOString().slice(0, 10), 0, zone) };
+}
+
+/** Tokens in and out recorded on a business day (today by default), across every job. */
+export async function tokensUsedOn(db: Db, { day, now = new Date() }: { day?: string; now?: Date } = {}) {
+  const { start, end } = businessDay(day ?? dateIn(businessTimeZone(), now));
+  const [row] = await db
+    .select({
+      used: sql<number>`coalesce(sum(coalesce(${aiRuns.inputTokens}, 0) + coalesce(${aiRuns.outputTokens}, 0)), 0)::int`,
+    })
+    .from(aiRuns)
+    .where(and(gte(aiRuns.createdAt, start), lt(aiRuns.createdAt, end)));
+  return row?.used ?? 0;
+}
+
 /** A plain table for the terminal. */
 export function formatUsage(rows: UsageRow[]) {
   if (rows.length === 0) return "No AI runs in that time.";
@@ -64,7 +116,6 @@ export function formatUsage(rows: UsageRow[]) {
   const total = rows.reduce((t, r) => ({ in: t.in + r.inputTokens, out: t.out + r.outputTokens, cost: t.cost + (r.cost ?? 0), priced: t.priced && r.cost !== null }), { in: 0, out: 0, cost: 0, priced: true });
   lines.push(
     `Total: ${total.in} tokens in, ${total.out} out${total.priced ? `, about $${total.cost.toFixed(4)}` : ". Set AI_PRICES to see dollars (US dollars per million tokens, per model)."}`,
-    "The short checking step before an email is sent is not counted here.",
   );
   return lines.join("\n");
 }

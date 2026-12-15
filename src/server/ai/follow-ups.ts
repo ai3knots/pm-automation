@@ -6,7 +6,7 @@
 import { and, asc, eq, isNotNull } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
-import { agentSessions, aiRuns, callFollowUps, clients, projectPlans, projects } from "../../db/schema";
+import { agentProposals, agentSessions, aiRuns, callFollowUps, clients, projectPlans, projects, tasks } from "../../db/schema";
 import { BRIEF_TYPE_LABELS, type BriefType, PUBLISHING_PLATFORM_LABELS } from "../../lib/intake";
 import { FOLLOW_UP_RULES, type FollowUpKind } from "../../lib/june";
 import { redactText } from "../../lib/screen";
@@ -14,6 +14,8 @@ import { agentEntry, followUp } from "../agent/records";
 import type { AgentServices } from "../agent/services";
 import type { SessionRow } from "../agent/sessions";
 import { addSystemProposal } from "../agent/proposals";
+import { ANSWER_CARD, CALLBACK_CARD, FOR_CLIENT } from "../agent/report";
+import { sameFollowUpLately } from "../memory/ledger";
 import { formLink } from "../forms";
 import { autonomyFor } from "./autopilot";
 import { writeAndGate } from "./outreach";
@@ -62,7 +64,7 @@ export async function requestFollowUp(db: Db, session: SessionRow, services: Age
     await followUp(db, session, `Send the client ${LABELS[asked.kind]}${detail ? `: ${detail}` : ""}`, now, {
       description: `They asked for it on a call. It wasn't emailed by itself: ${why}.`,
     });
-    return { noted: true, emailed: false, say: "I've asked the team to send that to you." };
+    return { noted: true, emailed: false, say: "I've passed that on to the team." };
   };
 
   const already = await db.select().from(callFollowUps).where(eq(callFollowUps.sessionId, session.id));
@@ -70,6 +72,26 @@ export async function requestFollowUp(db: Db, session: SessionRow, services: Age
     return { noted: true, emailed: true, say: "That's already noted to be sent after our call." };
   }
   if (already.length >= FOLLOW_UP_RULES.perCall) return passOn("the call had already asked for as many emails as one call may");
+  // Asked for on an earlier call too: said so, not sent again.
+  const earlier = await sameFollowUpLately(db, {
+    clientId: session.clientId,
+    mode: session.mode,
+    kind: asked.kind,
+    briefType: asked.briefType ?? null,
+    exceptSessionId: session.id,
+    now,
+  });
+  if (earlier) {
+    return {
+      noted: false,
+      emailed: false,
+      alreadySent: earlier.on,
+      say:
+        earlier.state === "sent"
+          ? `That was emailed to you on ${earlier.on}. If you can't find it, I can pass that on to the team.`
+          : `That's already with the team from our call on ${earlier.on}.`,
+    };
+  }
 
   const client = await clientOf(db, session.projectId);
   if (!client?.email) return passOn("there is no email address on record");
@@ -93,15 +115,30 @@ export async function requestFollowUp(db: Db, session: SessionRow, services: Age
     updatedAt: now,
   });
   await agentEntry(db, session, `To email after the call: ${LABELS[asked.kind]}`, now);
-  const checkedFirst = mode !== "auto" || asked.kind === "plan_summary";
-  return {
-    noted: true,
-    emailed: true,
-    // Even on automatic, a check may hold it for a person, so nothing here says when.
-    say: checkedFirst
-      ? "The team will check it and send it to you."
-      : "It'll be emailed to you after our call, once it's been checked.",
-  };
+  // Even on automatic a check may hold it for a person, so nothing here says when or that it will go.
+  return { noted: true, emailed: true, say: "I've noted that. The team will check it and email it to you." };
+}
+
+/** What the client asked for on this call that is now with the team, as the client would read it. */
+async function withTheTeam(db: Db, sessionId: string) {
+  const cards = await db
+    .select({ title: tasks.title, description: tasks.description })
+    .from(tasks)
+    .where(and(eq(tasks.agentSessionId, sessionId), eq(tasks.agentOrigin, "client_request")));
+  const lines = cards.map((c) => {
+    const said = c.description?.startsWith(FOR_CLIENT) ? c.description.slice(FOR_CLIENT.length).split("\n\n")[0] : null;
+    if (said) return said;
+    if (c.title.startsWith(CALLBACK_CARD)) return `A call back about ${c.title.slice(CALLBACK_CARD.length)}`;
+    return c.title.startsWith(ANSWER_CARD) ? c.title.slice(ANSWER_CARD.length) : c.title;
+  });
+  const feedback = await db
+    .select({ payload: agentProposals.payload })
+    .from(agentProposals)
+    .where(eq(agentProposals.sessionId, sessionId));
+  for (const { payload } of feedback) {
+    if (payload.kind === "revision_feedback") lines.push(`Your feedback on ${payload.work}`);
+  }
+  return [...new Set(lines.map((l) => redactText(l).text))].slice(0, 8);
 }
 
 /** What the client asked for, as the checker is told it. */
@@ -121,14 +158,14 @@ export async function standardFor(db: Db, row: typeof callFollowUps.$inferSelect
 
   switch (row.kind) {
     case "recap": {
-      const digest = session.digest;
       const confirmed = (session.callState?.confirmed ?? []).map((c) => `${c.topic}: ${c.fact}`);
+      // Built from what the call left on record, in plain words that promise nothing.
+      const withTeam = await withTheTeam(db, session.id);
       const parts = [
         hello,
         `Thanks for talking with June about "${client.book}". Here is a short recap.`,
         confirmed.length ? `What you confirmed:\n${list(confirmed)}` : "",
-        digest?.weSaidWeWould.length ? `What the team is doing next:\n${list(digest.weSaidWeWould)}` : "",
-        digest?.openQuestions.length ? `Still being looked into:\n${list(digest.openQuestions)}` : "",
+        withTeam.length ? `With the team to look at:\n${list(withTeam)}` : "",
         "If anything here doesn't look right, just reply to this email.",
       ].filter(Boolean);
       return {
@@ -215,6 +252,11 @@ export async function sendCallFollowUps(db: Db, services: AgentServices, now = n
       now.getTime() - session.endedAt!.getTime() >= FOLLOW_UP_RULES.waitForDigestMinutes * 60_000;
     if (row.kind === "recap" && !waitedEnough) continue;
     done += 1;
+    // A simulated call tests June; it never emails the client.
+    if (session.mode === "simulated") {
+      await settle(db, row, { state: "stopped", error: "From a simulated call; nothing is emailed" }, now);
+      continue;
+    }
 
     const standard = await standardFor(db, row, session, services.env);
     const client = await clientOf(db, row.projectId);
@@ -248,6 +290,7 @@ export async function sendCallFollowUps(db: Db, services: AgentServices, now = n
           mustWait: row.kind === "plan_summary" ? PLAN_SUMMARY_WAITS : undefined,
           requested: requestedLine(row),
           escalated: true,
+          key: `followup:${row.id}`,
         },
       );
       await record({ inputTokens: written.tokens.input, outputTokens: written.tokens.output, result: { outcomes: written.outcomes } });

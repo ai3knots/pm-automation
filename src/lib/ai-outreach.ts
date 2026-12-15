@@ -6,7 +6,7 @@ import { z } from "zod";
 import { formatDate } from "./dates";
 import { screenText } from "./screen";
 
-export const OUTREACH_PROMPT_VERSION = "outreach-1";
+export const OUTREACH_PROMPT_VERSION = "outreach-2";
 
 /** What kind of email this is. Only these three can ever go without a person. */
 export const EMAIL_INTENTS = ["nudge", "scheduling_offer", "reply"] as const;
@@ -71,6 +71,11 @@ export const outreachAction = z.discriminatedUnion("type", [
     intent: z.enum(EMAIL_INTENTS),
     subject: z.string().min(1).max(120),
     body: z.string().min(1).max(1500),
+    /**
+     * The approved knowledge topic the email explains how we work from, if any. The gate checks
+     * it is a real approved topic; a process answer without one waits for a person.
+     */
+    knowledgeTopic: z.string().max(60).nullable().optional(),
     ...reasoning,
   }),
   z.strictObject({

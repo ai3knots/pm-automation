@@ -140,7 +140,7 @@ export async function clientForms(db: Db, clientId: string) {
         briefType: b.type,
         status: BRIEF_STATUS_LABELS[b.status],
         ...(replies[0] ? { lastSent: day(replies[0].at) } : {}),
-        ...(b.status === "not_sent" || b.status === "sent" ? {} : { stillMissing: missing.map((f) => f.label) }),
+        ...(b.status === "not_sent" || b.status === "sent" ? {} : { stillMissing: missing.map((f) => ({ question: f.label, field: f.key, writtenOnly: Boolean(f.writtenOnly) })) }),
         ...(files.length ? { files: files.map((f) => ({ fileId: f.id, name: f.name })) } : {}),
       };
     });

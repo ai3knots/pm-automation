@@ -4,10 +4,22 @@
 //   execute  every check passed and the kind of action is on "auto"
 //   queue    a person decides: it goes to the Agent inbox
 //   drop     it must not happen at all, even with a person's click
-import { and, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, not, or, sql } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
-import { aiActions, clients, concerns, emails, projects, scheduledCalls, staffUsers, tasks } from "../../db/schema";
+import {
+  agentProposals,
+  agentSessions,
+  aiActions,
+  callFollowUps,
+  clients,
+  concerns,
+  emails,
+  projects,
+  scheduledCalls,
+  staffUsers,
+  tasks,
+} from "../../db/schema";
 import { CALL_LIMITS, DEFAULT_CALL_HOURS } from "../../lib/ai-calls";
 import { type Candidate, ROUTINE_WORK } from "../../lib/ai-assignment";
 import { MAX_AI_CARDS_PER_DAY, MAX_DAYS_AHEAD } from "../../lib/ai-progress";
@@ -46,7 +58,74 @@ export type Verdict = {
   /** Where it would go, from the client's record. Never from the AI. */
   to: string | null;
   mode: AutopilotMode;
+  /** It was done (or left for a person) already, under the same key: nothing more to do. */
+  done?: boolean;
 };
+
+/** Whether something with this key was already done, or is waiting for a person. */
+export async function alreadyActed(db: Db, key: string) {
+  const [row] = await db
+    .select({ id: aiActions.id })
+    .from(aiActions)
+    .where(and(eq(aiActions.idempotencyKey, key), inArray(aiActions.decision, ["executed", "queued"])))
+    .limit(1);
+  return !!row;
+}
+
+/**
+ * Why the AI should not contact this client by itself right now, or null. Any email in or out,
+ * a call that reached them, inside the cooldown; or an email or a call follow-up still waiting
+ * to go. Only for what the AI starts itself: never for a reply, or for what they asked for on a call.
+ */
+export async function recentContact(db: Db, clientId: string, now: Date) {
+  const hours = AUTOPILOT_LIMITS.contactCooldownHours;
+  const since = new Date(now.getTime() - hours * 3_600_000);
+  const books = (await db.select({ id: projects.id }).from(projects).where(eq(projects.clientId, clientId))).map((b) => b.id);
+  const theirs = books.length ? or(eq(emails.clientId, clientId), inArray(emails.projectId, books)) : eq(emails.clientId, clientId);
+  const [mail] = await db
+    .select({ state: emails.state })
+    .from(emails)
+    .where(
+      and(
+        theirs,
+        inArray(emails.state, ["sent", "received"]),
+        not(and(eq(emails.state, "received"), eq(emails.automatic, true))!),
+        gte(emails.occurredAt, since),
+      ),
+    )
+    .limit(1);
+  if (mail) {
+    return `${mail.state === "received" ? "The client emailed us" : "We emailed the client"} in the last ${hours} hours`;
+  }
+  const [call] = await db
+    .select({ id: agentSessions.id })
+    .from(agentSessions)
+    .where(
+      and(
+        eq(agentSessions.clientId, clientId),
+        eq(agentSessions.mode, "phone"),
+        eq(agentSessions.connected, true),
+        gte(agentSessions.endedAt, since),
+      ),
+    )
+    .limit(1);
+  if (call) return `June spoke with the client in the last ${hours} hours`;
+  if (books.length) {
+    const drafts = await db
+      .select({ payload: agentProposals.payload })
+      .from(agentProposals)
+      .where(and(inArray(agentProposals.projectId, books), eq(agentProposals.status, "pending")));
+    if (drafts.some((d) => d.payload.kind === "email_draft")) return "An email to the client is waiting for approval";
+  }
+  const [followUp] = await db
+    .select({ id: callFollowUps.id })
+    .from(callFollowUps)
+    .innerJoin(agentSessions, eq(agentSessions.id, callFollowUps.sessionId))
+    .where(and(eq(agentSessions.clientId, clientId), inArray(callFollowUps.state, ["waiting", "queued"])))
+    .limit(1);
+  if (followUp) return "An email the client asked for on a call is still to go";
+  return null;
+}
 
 export type EmailRequest = {
   projectId: string;
@@ -73,6 +152,10 @@ export type EmailRequest = {
   needsPerson: boolean;
   /** Asked last, and only if everything else passed: a second model reads the text. */
   rubric: () => Promise<{ ok: boolean; problems: string[] }>;
+  /** What must never be done twice, such as "reply:<emailId>". */
+  key?: string;
+  /** The approved knowledge topics, and the one the writer says it used. */
+  knowledge?: { topics: string[]; used: string | null };
   now: Date;
   env?: Env;
 };
@@ -120,6 +203,9 @@ export async function gateEmail(db: Db, request: EmailRequest): Promise<Verdict>
     .where(eq(projects.id, request.projectId));
   if (!row) return drop(["The book was not found"]);
   if (row.state !== "active") return drop(["The book is not active"]);
+  if (request.key && (await alreadyActed(db, request.key))) {
+    return { ...drop(["This was already done"]), done: true };
+  }
 
   const autonomy = await autonomyFor(db, kind, request.projectId, env);
   if (autonomy.mode === "off") return drop([autonomy.why ?? "This kind of action is switched off"]);
@@ -176,6 +262,13 @@ export async function gateEmail(db: Db, request: EmailRequest): Promise<Verdict>
     }
     if (a.classification.confidence < REPLY_CONFIDENCE) waits.push("The sorting was not sure enough");
     if (a.classification.upset) waits.push("The client sounds upset");
+    // How we work is explained only in words an admin approved.
+    if (a.classification.intent === "question_process") {
+      const used = request.knowledge?.used ?? null;
+      if (!used || !(request.knowledge?.topics ?? []).includes(used)) {
+        waits.push("It is a question about how we work that approved knowledge does not cover");
+      }
+    }
     const [{ sent }] = await db
       .select({ sent: sql<number>`count(*)::int` })
       .from(aiActions)
@@ -205,6 +298,9 @@ export async function gateEmail(db: Db, request: EmailRequest): Promise<Verdict>
     if (last && businessDaysSince(dateIn(zone, last.at), dateIn(zone, now)) < AUTOPILOT_LIMITS.emailGapBusinessDays) {
       waits.push("An automatic email went about this book too recently");
     }
+    // Across every channel: what the AI starts itself waits while the client has just been in touch.
+    const contact = await recentContact(db, row.clientId, now);
+    if (contact) waits.push(`Too soon after other contact: ${contact}`);
   }
   const [{ today }] = await db
     .select({ today: sql<number>`count(*)::int` })
@@ -244,7 +340,14 @@ export async function gateEscalation(db: Db, projectId: string, env: Env = proce
 // itself; anything else about it waits for a person. Nothing else about a card is the AI's to
 // change, and there is no way for it to ask.
 
-export type CardRequest =
+/** What every card request may also say: it came from an email whose sender was not verified. */
+type CardSource = {
+  /** Then nothing changes by itself: a person decides. */
+  unverifiedSource?: boolean;
+};
+
+export type CardRequest = CardSource &
+  (
   | {
       type: "create_card";
       projectId: string;
@@ -262,7 +365,8 @@ export type CardRequest =
       changes: { startDate?: string | null; dueDate?: string | null; stage?: "todo" | "in_progress" };
       now: Date;
       env?: Env;
-    };
+    }
+  );
 
 export type CardVerdict = Verdict & { card: typeof tasks.$inferSelect | null; related: typeof tasks.$inferSelect | null };
 
@@ -288,6 +392,8 @@ export async function gateCard(db: Db, request: CardRequest): Promise<CardVerdic
   const farthest = addDays(today, MAX_DAYS_AHEAD);
   const waits: string[] = [];
   if (autonomy.mode !== "auto") waits.push(autonomy.why ?? "This kind of action waits for a person");
+  // Anyone can send an email that looks like the client: one nobody could verify moves nothing by itself.
+  if (request.unverifiedSource) waits.push("It follows an email whose sender could not be verified");
   const inRange = (d: string | null | undefined) => d == null || (d >= today && d <= farthest);
 
   const [recent] = await db
@@ -536,5 +642,10 @@ export async function gateCall(
       ),
     );
   if (here > 0) return { verdict: "wait", reasons: ["This client was called in the last day"], raise: false };
+  // A call the AI queued itself waits while the client has just been in touch some other way.
+  if (!approved) {
+    const contact = await recentContact(db, row.clientId, now);
+    if (contact) return { verdict: "wait", reasons: [`Too soon after other contact: ${contact}`], raise: false };
+  }
   return { verdict: "place", reasons: [], raise: false };
 }

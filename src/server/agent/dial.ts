@@ -18,7 +18,10 @@ import { recordAnalysis } from "./report";
 import { endSession, startScheduledSession } from "./sessions";
 
 type Env = Record<string, string | undefined>;
-type Analysis = Parameters<typeof recordAnalysis>[2];
+type Analysis = Parameters<typeof recordAnalysis>[2] & { durationSecs?: number };
+
+/** A line open this briefly, with nobody heard, dropped as it connected. */
+const DROPPED_SECONDS = 5;
 
 /** The voice platform, as far as placing and following a call goes. */
 export interface Dialer {
@@ -32,6 +35,9 @@ export interface Dialer {
 }
 
 const MAX_PER_ROUND = 3;
+
+/** A call that dropped as it connected, with nobody heard, is tried once more this soon. */
+export const DROPPED_RETRY_SECONDS = 45;
 
 /** A card for the people on the book, when a call could not go or could not reach the client. */
 async function tell(db: Db, projectId: string, title: string, description: string, now: Date) {
@@ -122,6 +128,34 @@ export async function collectCalls(db: Db, dialer: Dialer, { now = new Date(), e
     }
     // Closed first: only one call of a kind may be live for a book, and the retry is a new one.
     await db.update(scheduledCalls).set({ state: "done", reason: "Not reached", updatedAt: now }).where(eq(scheduledCalls.id, call.id));
+    // Picked up and gone again with nobody heard: the line dropped. One quick try, still in hours.
+    const dropped =
+      !session.connected &&
+      session.endReason !== "voicemail" &&
+      !talked &&
+      analysis?.durationSecs !== undefined &&
+      analysis.durationSecs <= DROPPED_SECONDS;
+    const soon = new Date(now.getTime() + DROPPED_RETRY_SECONDS * 1000);
+    if (dropped && call.attempt === 1 && soon < call.latestAt) {
+      const made = await db
+        .insert(scheduledCalls)
+        .values({
+          projectId: call.projectId,
+          flow: call.flow,
+          attempt: call.attempt + 1,
+          earliestAt: soon,
+          latestAt: call.latestAt,
+          reason: "The call dropped as it connected; trying once more",
+          approvedById: call.approvedById,
+          createdAt: now,
+        })
+        .onConflictDoNothing()
+        .returning({ id: scheduledCalls.id });
+      if (made.length > 0) {
+        notes.push("retrying a dropped call");
+        continue;
+      }
+    }
     const retried = call.attempt < CALL_LIMITS.triesPerWeek && (await retryNextDay(db, call, info?.zone || businessTimeZone(), now, env));
     if (retried) {
       await db.update(scheduledCalls).set({ reason: "Not reached; one more try is queued" }).where(eq(scheduledCalls.id, call.id));

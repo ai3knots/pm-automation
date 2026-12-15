@@ -5,7 +5,7 @@
 import { and, desc, eq, gt, inArray, isNotNull, ne } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
-import { agentSessions, emails, formResponses, projects, tasks } from "../../db/schema";
+import { agentSessions, emails, formResponses, projects } from "../../db/schema";
 import type { AgentContext } from "../../lib/agent";
 import { dateIn } from "../../lib/dates";
 import { STAGE_LABELS } from "../../lib/domain";
@@ -14,12 +14,12 @@ import { CALL_STATE_LIMITS, type CallState, EMPTY_CALL_STATE } from "../../lib/j
 import { redactText } from "../../lib/screen";
 import { listClientSafeEntries } from "../status";
 import { businessTimeZone } from "../time-zone";
+import { ledgerFor } from "../memory/ledger";
+import { checkJob, type JobView } from "./jobs";
 import { missingQuestions } from "./questions";
-import { ANSWER_CARD, CALLBACK_CARD, TAKE_OVER_CARD } from "./report";
 import type { SessionRow } from "./sessions";
 
 const DAY = 86_400_000;
-const LOOP_DAYS = 60;
 const UNANSWERED_DAYS = 21;
 const DUE_SOON_DAYS = 14;
 
@@ -48,6 +48,8 @@ async function previousCall(db: Db, session: SessionRow) {
         ne(agentSessions.id, session.id),
         isNotNull(agentSessions.endedAt),
         eq(agentSessions.mode, session.mode),
+        // A call that dropped as it connected was not a conversation.
+        eq(agentSessions.connected, true),
       ),
     )
     .orderBy(desc(agentSessions.endedAt))
@@ -99,6 +101,7 @@ export async function lastCalls(db: Db, session: SessionRow, limit = 3) {
       and(
         eq(agentSessions.clientId, session.clientId),
         ne(agentSessions.id, session.id),
+        eq(agentSessions.mode, session.mode),
         isNotNull(agentSessions.digest),
       ),
     )
@@ -120,39 +123,6 @@ export async function lastCalls(db: Db, session: SessionRow, limit = 3) {
   );
 }
 
-const PREFIXES = [ANSWER_CARD, CALLBACK_CARD, TAKE_OVER_CARD];
-
-/** What earlier calls asked the team to do, and whether it is done. */
-export async function openLoops(db: Db, session: SessionRow, now = new Date()) {
-  const rows = await db
-    .select({ id: tasks.id, title: tasks.title, stage: tasks.stage, at: tasks.createdAt })
-    .from(tasks)
-    .innerJoin(agentSessions, eq(tasks.agentSessionId, agentSessions.id))
-    .where(
-      and(
-        eq(agentSessions.clientId, session.clientId),
-        ne(agentSessions.id, session.id),
-        gt(tasks.createdAt, new Date(now.getTime() - LOOP_DAYS * DAY)),
-        ne(tasks.stage, "cancelled"),
-      ),
-    )
-    .orderBy(desc(tasks.createdAt));
-  return rows
-    .filter((r) => !/^Voicemail left/.test(r.title))
-    .map((r) => {
-      const prefix = PREFIXES.find((p) => r.title.startsWith(p));
-      return {
-        id: r.id,
-        kind: prefix === CALLBACK_CARD ? "callback" : prefix === TAKE_OVER_CARD ? "handover" : "question",
-        about: masked(prefix ? r.title.slice(prefix.length) : r.title),
-        askedOn: day(r.at),
-        done: r.stage === "completed",
-      };
-    })
-    .sort((a, b) => Number(a.done) - Number(b.done))
-    .slice(0, 8);
-}
-
 export type AgendaItem = {
   id: string;
   kind:
@@ -160,7 +130,7 @@ export type AgendaItem = {
     | "late"
     | "waiting_on_client"
     | "unanswered_email"
-    | "open_loop"
+    | "client_request"
     | "brief_questions"
     | "due_soon";
   about: string;
@@ -183,8 +153,9 @@ export async function buildAgenda(
 ): Promise<AgendaItem[]> {
   const covered = new Set((session.callState ?? EMPTY_CALL_STATE).covered);
   const items: Omit<AgendaItem, "covered">[] = [];
+  // Records keep their own ID, so an item is the same item however its wording changes.
   const add = (kind: AgendaItem["kind"], about: string, key = about) =>
-    items.push({ id: `${kind}:${slug(key)}`, kind, about });
+    items.push({ id: `${kind}:${/^[0-9a-f-]{36}$/.test(key) ? key : slug(key)}`, kind, about });
 
   if (context.rules.needsPerson) add("needs_person", "Something on the account needs a person: listen, reassure, offer a call from the team", "account");
   for (const d of context.deliverables) {
@@ -205,8 +176,17 @@ export async function buildAgenda(
     }
   }
 
-  for (const loop of await openLoops(db, session, now)) {
-    if (!loop.done) add("open_loop", `From an earlier call, still open: ${loop.about}`, loop.id);
+  // Only what the client asked for on an earlier call and nothing since may have settled.
+  const ledger = await ledgerFor(db, {
+    clientId: session.clientId,
+    projectId: session.projectId,
+    audience: "client_safe",
+    mode: session.mode,
+    exceptSessionId: session.id,
+    now,
+  });
+  for (const request of ledger.openRequests) {
+    if (request.status === "open") add("client_request", `They asked on ${request.askedOn}: ${request.about}`, request.id);
   }
 
   const { remaining } = await missingQuestions(db, session.projectId);
@@ -244,4 +224,40 @@ export async function updateCallState(db: Db, session: SessionRow, change: CallS
   await db.update(agentSessions).set({ callState: state, updatedAt: now }).where(eq(agentSessions.id, session.id));
   session.callState = state;
   return state;
+}
+
+/** Slow work started earlier on this call that has now finished, taken off the list. */
+async function finishedJobs(db: Db, session: SessionRow, state: CallState) {
+  const ready: JobView[] = [];
+  const still: string[] = [];
+  for (const id of state.pendingJobs) {
+    const job = await checkJob(db, session.clientId, id).catch(() => null);
+    if (!job) continue;
+    if (job.state === "queued" || job.state === "running") still.push(id);
+    else ready.push(job);
+  }
+  return { ready, still };
+}
+
+/**
+ * One topic at a time: marks the one in hand as covered, brings up any slow lookup that
+ * has finished (to give before anything new), and gives the next thing that matters.
+ */
+export async function nextTopic(db: Db, session: SessionRow, context: AgentContext, now = new Date()) {
+  const state: CallState = structuredClone(session.callState ?? EMPTY_CALL_STATE);
+  if (state.current && !state.covered.includes(state.current)) state.covered.push(state.current);
+  const { ready, still } = await finishedJobs(db, session, state);
+  state.pendingJobs = still;
+  session.callState = state;
+  const items = (await buildAgenda(db, session, context, now)).filter((i) => !i.covered);
+  const next = items[0] ?? null;
+  state.current = next?.id ?? null;
+  await db.update(agentSessions).set({ callState: state, updatedAt: now }).where(eq(agentSessions.id, session.id));
+  session.callState = state;
+  return {
+    ...(ready.length ? { readyFirst: ready.map((j) => j.result ?? { error: j.error }) } : {}),
+    topic: next ? { id: next.id, about: next.about } : null,
+    left: Math.max(items.length - 1, 0),
+    stillWorking: still.length,
+  };
 }

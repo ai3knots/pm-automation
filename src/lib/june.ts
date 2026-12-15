@@ -28,6 +28,21 @@ export const FOLLOW_UP_RULES = {
   attempts: 3,
 } as const;
 
+/**
+ * The stages of a call, each a node of June's workflow in ElevenLabs. The CRM keeps the
+ * stage on the session and lets each stage use only its own tools (STAGE_TOOLS).
+ */
+export const CALL_STAGES = ["opening", "conversation", "escalation", "closing"] as const;
+export type CallStage = (typeof CALL_STAGES)[number];
+
+/**
+ * Why a voice agent made a card. Only a client's own request comes back to June on a
+ * later call; cards for the team about a call (reviews, listing checks, a follow-up that
+ * could not be emailed) never do.
+ */
+export const CARD_ORIGINS = ["client_request", "team"] as const;
+export type CardOrigin = (typeof CARD_ORIGINS)[number];
+
 /** Where a client's file came from. */
 export const FILE_SOURCES = ["email", "form", "version", "upload"] as const;
 
@@ -60,6 +75,8 @@ export type CallState = {
   /** Background work still running for this call. */
   pendingJobs: string[];
   notes: string[];
+  /** The agenda item being talked about now. The next topic marks it covered. */
+  current?: string | null;
 };
 
 export const EMPTY_CALL_STATE: CallState = { covered: [], confirmed: [], pendingJobs: [], notes: [] };

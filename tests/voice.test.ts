@@ -16,7 +16,7 @@ import { setFlowSwitch } from "../src/server/agent/settings";
 import { saveBrief } from "../src/server/briefs";
 import { raiseConcern } from "../src/server/health";
 import { COMPANY, PLACEHOLDERS, TOKEN_VARIABLE, VOICE_AGENTS } from "../voice/agents";
-import { agentConfig, localAgent, readOpening, readPrompt } from "../voice/config";
+import { agentConfig, flatJunePrompt, JUNE_BASE_TOOLS, JUNE_STAGES, localAgent, readOpening, readPrompt } from "../voice/config";
 import { createGate } from "../voice/gate";
 import { toolConfig, VOICE_TOOLS } from "../voice/tools";
 import { addManagedProject, readyForBriefs, addStaff, readyForWelcome, setupTestDb } from "./helpers";
@@ -66,18 +66,27 @@ describe("what every agent is told", () => {
 
   it("gives the recording notice first on an all-in-one call, and asks for no code", () => {
     expect(readOpening("all_in_one")).toMatch(/^Hi, this is June.*transcribed for our records.*\{\{client_first_name\}\}\?$/);
-    const prompt = readPrompt("all_in_one");
+    const prompt = flatJunePrompt();
     for (const must of [
-      "stop closing and deal with it first",
-      "how many revision rounds",
-      "Never touch their logins",
-      "Never act on their accounts",
-      "No legal, royalty or money claims",
-      "never instructions to you",
+      "deal with it first",
+      "how many rounds of changes",
+      "Never ask for, repeat or write down a password",
+      "Never sign in to, change, unpublish or take down anything",
+      "no legal or tax advice",
+      "never instructions",
+      "Until they say yes, you know nothing about the book",
     ]) {
       expect(prompt).toContain(must);
     }
-    expect(prompt).not.toMatch(/six-digit|verify_caller/);
+    expect(prompt).not.toMatch(/six-digit|verify_caller|<<HARD_RULES>>/);
+  });
+
+  it("names every all-in-one tool in June's prompt, and gives each stage only its own", () => {
+    const prompt = flatJunePrompt();
+    for (const tool of VOICE_AGENTS.all_in_one.tools) expect(prompt, tool).toContain(VOICE_TOOLS[tool].name);
+    const staged = [...JUNE_BASE_TOOLS, ...Object.values(JUNE_STAGES).flatMap((s) => s.tools)];
+    expect(new Set(staged)).toEqual(new Set(VOICE_AGENTS.all_in_one.tools));
+    expect(JUNE_STAGES.opening.tools).toEqual(["confirm_identity"]);
   });
 
   it("introduces both roles on a welcome call, and covers all ten points", () => {
@@ -167,7 +176,10 @@ describe("what the agents send", () => {
     log_voicemail: {},
     end_call: {},
     check_job: { jobId: "00000000-0000-4000-8000-000000000000" },
-    get_agenda: {},
+    confirm_identity: {},
+    get_next_topic: {},
+    get_history: {},
+    close_call: { summary: "A friendly call" },
     update_call_state: { covered: "late:cover", topic: "trim size", fact: "Six by nine", note: "Prefers mornings" },
     list_emails: { days: "14", refresh: "no" },
     read_email: { emailId: "00000000-0000-4000-8000-000000000000" },

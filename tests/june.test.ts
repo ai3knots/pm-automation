@@ -73,7 +73,7 @@ function fakeServices(extra: Partial<AgentServices> = {}) {
   return { services, sent };
 }
 
-async function phoneCall(db: Db, extra: Partial<AgentServices> = {}) {
+async function phoneCall(db: Db, extra: Partial<AgentServices> & { keepClosed?: boolean } = {}) {
   const { pm, client, project } = await addManagedProject(db, "The Lighthouse Keeper");
   const admin = await addStaff(db, "admin");
   for (const flow of AGENT_FLOWS) await setFlowSwitch(db, admin, flow, { enabled: true });
@@ -87,6 +87,8 @@ async function phoneCall(db: Db, extra: Partial<AgentServices> = {}) {
   );
   const { services, sent } = fakeServices(extra);
   const call = (tool: string, input: unknown = {}) => callTool(db, { token, tool, input }, { env, services });
+  // The client says it is them: the call opens.
+  if (!extra.keepClosed) await call("confirm_identity");
   return { pm, admin, client, project, sessionId, token, call, sent, services };
 }
 
@@ -94,13 +96,40 @@ const sessionRow = async (db: Db, id: string) =>
   (await db.select().from(agentSessions).where(eq(agentSessions.id, id)))[0];
 
 describe("who is on the line", () => {
-  it("asks for no code: a phone call can use its tools at once", () =>
+  it("asks for no code: nothing about the book until the client says it is them", () =>
     rolledBack(async (db) => {
-      const { call, sent, sessionId } = await phoneCall(db);
-      expect((await sessionRow(db, sessionId)).verification).toBe("verified");
-      await expect(call("get_status")).resolves.toHaveProperty("book");
+      const { call, sent, sessionId } = await phoneCall(db, { keepClosed: true });
+      const before = await sessionRow(db, sessionId);
+      expect([before.verification, before.stage, before.connected]).toEqual(["pending", "opening", false]);
+      await expect(call("get_status")).rejects.toMatchObject({ status: 403 });
+      await expect(call("get_history")).rejects.toMatchObject({ status: 403 });
+      const opened = (await call("confirm_identity")) as { stage: string; status: { book: unknown } };
+      expect(opened.stage).toBe("conversation");
+      expect(opened.status).toHaveProperty("book");
+      const after = await sessionRow(db, sessionId);
+      expect([after.verification, after.stage, after.connected]).toEqual(["verified", "conversation", true]);
       await expect(call("verify_caller_start")).rejects.toMatchObject({ status: 404 });
       expect(sent).toHaveLength(0);
+    }));
+
+  it("lets a wrong person only leave: a callback, and nothing about the book", () =>
+    rolledBack(async (db) => {
+      const { call, sessionId } = await phoneCall(db, { keepClosed: true });
+      await expect(call("schedule_callback", { about: "another time" })).resolves.toEqual({ logged: true });
+      await expect(call("read_file", { fileId: randomUUID() })).rejects.toMatchObject({ status: 403 });
+      const [card] = await db.select().from(tasks).where(eq(tasks.agentSessionId, sessionId));
+      expect(card.agentOrigin).toBe("team");
+    }));
+
+  it("closes in one go, and opens again for one more thing", () =>
+    rolledBack(async (db) => {
+      const { call, sessionId } = await phoneCall(db);
+      await expect(call("close_call", { summary: "A friendly call." })).resolves.toMatchObject({ closed: true });
+      expect((await sessionRow(db, sessionId)).endReason).toBe("completed");
+      await expect(call("close_call", { summary: "Again." })).rejects.toMatchObject({ status: 401 });
+      await expect(call("log_open_question", { question: "Can the cover be darker?" })).resolves.toEqual({ logged: true });
+      const reopened = await sessionRow(db, sessionId);
+      expect([reopened.endedAt, reopened.stage]).toEqual([null, "conversation"]);
     }));
 
   it("gives an all-in-one call a longer token", () =>
@@ -158,6 +187,7 @@ describe("reading the client's files", () => {
     const cover = (await keep("cover.png", "image/png", "not really a picture"))!;
     const { services } = fakeServices({ ai });
     const { token } = await startSimulatedSession(db, admin, { projectId: project.id, flow: "all_in_one" }, { env });
+    await callTool(db, { token, tool: "confirm_identity", input: {} }, { env });
     const call = (tool: string, input: unknown = {}) => callTool(db, { token, tool, input }, { env, services });
     const cleanUp = async () => {
       for (const f of await db.select().from(clientFiles).where(eq(clientFiles.clientId, client.id))) {
@@ -207,6 +237,7 @@ describe("reading the client's files", () => {
         // Another client's call cannot reach them.
         const other = await addManagedProject(db, "Someone Else's Book");
         const theirs = await startSimulatedSession(db, admin, { projectId: other.project.id, flow: "all_in_one" }, { env });
+        await callTool(db, { token: theirs.token, tool: "confirm_identity", input: {} }, { env });
         await expect(
           callTool(db, { token: theirs.token, tool: "read_file", input: { fileId: draft.id } }, { env }),
         ).rejects.toMatchObject({ status: 404 });
@@ -275,6 +306,7 @@ describe("reading the client's forms", () => {
         }),
       });
       const { token } = await startSimulatedSession(db, admin, { projectId: project.id, flow: "all_in_one" }, { env });
+      await callTool(db, { token, tool: "confirm_identity", input: {} }, { env });
       const call = (tool: string, input: unknown = {}) => callTool(db, { token, tool, input }, { env, services });
 
       const { forms } = (await call("check_forms")) as { forms: { briefType: string; files?: { fileId: string; name: string }[] }[] };
@@ -366,6 +398,7 @@ describe("checking the public listing", () => {
       };
       const { services } = fakeServices({ ai: () => ({ provider, config: { enabled: true, analysisModel: "m", fastModel: "f" } }) });
       const { token } = await startSimulatedSession(db, admin, { projectId: project.id, flow: "all_in_one" }, { env });
+      await callTool(db, { token, tool: "confirm_identity", input: {} }, { env });
       const call = (tool: string, input: unknown = {}) => callTool(db, { token, tool, input }, { env, services });
 
       const result = (await call("look_up_listing", { asin: "b0abcdefgh" })) as {
@@ -528,6 +561,7 @@ describe("reading the client's mail", () => {
         }),
       });
       const { token } = await startSimulatedSession(db, admin, { projectId: project.id, flow: "all_in_one" }, { env });
+      await callTool(db, { token, tool: "confirm_identity", input: {} }, { env });
       const call = (tool: string, input: unknown = {}) => callTool(db, { token, tool, input }, { env, services });
 
       const listed = (await call("list_emails", { refresh: "yes" })) as {
@@ -574,6 +608,7 @@ describe("reading the client's mail", () => {
       // Another client's call cannot reach it.
       const other = await addManagedProject(db, "Someone Else's Book");
       const theirs = await startSimulatedSession(db, admin, { projectId: other.project.id, flow: "all_in_one" }, { env });
+      await callTool(db, { token: theirs.token, tool: "confirm_identity", input: {} }, { env });
       await expect(
         callTool(db, { token: theirs.token, tool: "read_email", input: { emailId: mail.emailId } }, { env, services }),
       ).rejects.toMatchObject({ status: 404 });
@@ -806,27 +841,27 @@ type Remembered = {
   rules: { needsPerson: boolean };
   guidance?: string;
   sinceLastCall: Record<string, unknown>;
-  lastCalls: Record<string, unknown>[];
-  openLoops: Record<string, unknown>[];
+  firstTopic: { id: string; about: string } | null;
+  plans: Record<string, unknown>[];
 };
+type History = {
+  touchpoints: { channel: string; by: string; about: string }[];
+  commitments: { what: string; source: string; status: string }[];
+  openRequests: { id: string; kind: string; about: string; status: string }[];
+};
+type Next = { topic: { id: string; about: string } | null; left: number; readyFirst?: unknown[] };
 
 describe("what June remembers", () => {
-  async function verifiedCall(db: Db) {
-    const call = await phoneCall(db);
-    await db.update(agentSessions).set({ verification: "verified" }).where(eq(agentSessions.id, call.sessionId));
-    return call;
-  }
-
   it("knows it is the first call, then what changed since the last one and what was promised", () =>
     rolledBack(async (db) => {
-      const first = await verifiedCall(db);
+      const first = await phoneCall(db);
       const status = (await first.call("get_status")) as Record<string, unknown>;
       expect(status.sinceLastCall).toEqual({ firstCall: true });
       expect(status.books).toEqual([{ title: "The Lighthouse Keeper", stage: expect.any(String) as unknown, thisCall: true }]);
 
       // The first call asks for a callback, writes its digest, and ends.
       await first.call("schedule_callback", { about: "their trim size" });
-      await first.call("end_call");
+      await first.call("close_call", { summary: "Asked about trim size." });
       const lastWeek = new Date(Date.now() - 7 * 86_400_000);
       await db
         .update(agentSessions)
@@ -842,6 +877,9 @@ describe("what June remembers", () => {
           },
         })
         .where(eq(agentSessions.id, first.sessionId));
+      // A call that dropped as it connected since then does not count as a call.
+      const dropped = await startPhoneSession(db, first.admin, { projectId: first.project.id, flow: "all_in_one" }, "+12025550199", { env });
+      await db.update(agentSessions).set({ endedAt: new Date(Date.now() - 3 * 86_400_000), endReason: "stopped" }).where(eq(agentSessions.id, dropped.sessionId));
 
       // Since then: an email from the client, and news on the book.
       await db.insert(emails).values({
@@ -863,49 +901,73 @@ describe("what June remembers", () => {
         clientSafe: true,
       });
 
-      const { sessionId, token } = await startPhoneSession(
-        db,
-        first.admin,
-        { projectId: first.project.id, flow: "all_in_one" },
-        "+12025550199",
-        { env },
-      );
-      await db.update(agentSessions).set({ verification: "verified" }).where(eq(agentSessions.id, sessionId));
-      const call = (tool: string, input: unknown = {}) =>
-        callTool(db, { token, tool, input }, { env, services: first.services });
-      const next = (await call("get_status")) as Remembered;
-      expect(next.sinceLastCall).toMatchObject({
+      const { token } = await startPhoneSession(db, first.admin, { projectId: first.project.id, flow: "all_in_one" }, "+12025550199", { env });
+      const call = (tool: string, input: unknown = {}) => callTool(db, { token, tool, input }, { env, services: first.services });
+      const opened = (await call("confirm_identity")) as { status: Remembered };
+      expect(opened.status.sinceLastCall).toMatchObject({
         firstCall: false,
         daysAgo: 7,
         emailsFromClient: ["Chapter 3 changes"],
         updates: expect.arrayContaining([expect.objectContaining({ what: "The editorial review started" })]) as unknown,
       });
-      expect(next.lastCalls[0]).toMatchObject({ weSaidWeWould: ["Ask the PM about trim size"] });
-      expect(next.openLoops).toEqual([
-        expect.objectContaining({ kind: "callback", about: "their trim size", done: false }),
-      ]);
+      // What a plan includes is the PM's to say.
+      for (const plan of opened.status.plans) expect(plan).not.toHaveProperty("included");
 
-      // The agenda brings up the unanswered email and the open callback, and remembers what was covered.
-      const agenda = (await call("get_agenda")) as { items: { id: string; about: string; covered: boolean }[] };
-      const email = agenda.items.find((i) => i.id.startsWith("unanswered_email:"))!;
-      expect(email.about).toContain("Chapter 3 changes");
-      expect(agenda.items.some((i) => i.id.startsWith("open_loop:"))).toBe(true);
-      await call("update_call_state", { covered: email.id, topic: "trim size", fact: "Six by nine inches" });
-      const again = (await call("get_agenda")) as { items: { id: string; covered: boolean }[]; confirmedSoFar: unknown[] };
-      expect(again.items.find((i) => i.id === email.id)?.covered).toBe(true);
-      expect(again.confirmedSoFar).toEqual([{ topic: "trim size", fact: "Six by nine inches" }]);
+      const history = (await call("get_history")) as History;
+      expect(history.commitments).toEqual(expect.arrayContaining([expect.objectContaining({ what: "Ask the PM about trim size", source: "call" })]));
+      expect(history.openRequests).toEqual([expect.objectContaining({ kind: "callback", about: "their trim size", status: "open" })]);
+      expect(history.touchpoints).toEqual(expect.arrayContaining([expect.objectContaining({ channel: "email_in", by: "client" })]));
+
+      // One topic at a time: each is marked covered when the next is asked for, and never comes back.
+      const seen: string[] = [];
+      let next = (await call("get_next_topic")) as Next;
+      while (next.topic) {
+        expect(seen).not.toContain(next.topic.id);
+        seen.push(next.topic.id);
+        next = (await call("get_next_topic")) as Next;
+      }
+      expect(seen.some((id) => id.startsWith("unanswered_email:"))).toBe(true);
+      expect(seen.some((id) => id.startsWith("client_request:"))).toBe(true);
+      expect(next.left).toBe(0);
+    }));
+
+  it("leaves out a request something since may have settled, and a team card", () =>
+    rolledBack(async (db) => {
+      const first = await phoneCall(db);
+      await first.call("log_open_question", { question: "Can the spine be wider?", forClient: "Whether your spine can be wider" });
+      await first.call("close_call", { summary: "One question." });
+      // A card for the team about the call, never the client's own request.
+      await db.insert(tasks).values({ projectId: first.project.id, title: "Check the welcome call", agentSessionId: first.sessionId, agentOrigin: "team", priority: "high", estimatedHours: 0.5, assigneeId: first.pm.id, dueDate: "2026-12-15" });
+      await db.insert(emails).values({
+        state: "sent",
+        address: "writer@example.com",
+        subject: "About your spine",
+        messageId: "<reply@example.com>",
+        clientId: first.client.id,
+        projectId: first.project.id,
+        occurredAt: new Date(Date.now() + 1000),
+      });
+      const { token } = await startPhoneSession(db, first.admin, { projectId: first.project.id, flow: "all_in_one" }, "+12025550199", { env });
+      const call = (tool: string, input: unknown = {}) => callTool(db, { token, tool, input }, { env, services: first.services });
+      await call("confirm_identity");
+      const history = (await call("get_history")) as History;
+      expect(history.openRequests).toEqual([
+        expect.objectContaining({ about: "Whether your spine can be wider", status: "may_be_settled" }),
+      ]);
+      const topics: string[] = [];
+      for (let next = (await call("get_next_topic")) as Next; next.topic; next = (await call("get_next_topic")) as Next) topics.push(next.topic.about);
+      expect(topics.join(" ")).not.toMatch(/spine|welcome call/i);
     }));
 
   it("still knows the whole picture when the account needs a person, and is told so", () =>
     rolledBack(async (db) => {
-      const { call, pm, project } = await verifiedCall(db);
+      const { call, pm, project } = await phoneCall(db);
       await raiseConcern(db, pm, project.id, { summary: "Unhappy about delays", severity: "major" });
       const status = (await call("get_status")) as Remembered;
       expect(status.book.title).toBe("The Lighthouse Keeper");
       expect(status.rules.needsPerson).toBe(true);
       expect(status.guidance).toContain("offer a call from the team");
-      const agenda = (await call("get_agenda")) as { items: { id: string }[] };
-      expect(agenda.items[0].id).toBe("needs_person:account");
+      expect(status.firstTopic?.id).toBe("needs_person:account");
     }));
 
   it("writes a masked digest of the call for next time", () =>
@@ -989,5 +1051,28 @@ describe("word from ElevenLabs that a call ended", () => {
       const row = await sessionRow(db, sessionId);
       expect(row.transcript?.map((l) => l.speaker)).toEqual(["agent", "caller"]);
       expect(JSON.stringify(row.transcript)).not.toContain("hunter2");
+    }));
+});
+
+describe("feedback across calls", () => {
+  it("adds to feedback on the same work still waiting from an earlier call, instead of filing it twice", () =>
+    rolledBack(async (db) => {
+      const first = await phoneCall(db);
+      const { readyForWelcome } = await import("./helpers");
+      await readyForWelcome(db, first.pm, first.project.id);
+      const title = "Cover";
+      await first.call("capture_revision_feedback", { work: title, feedback: "A warmer colour" });
+      await first.call("close_call", { summary: "Feedback." });
+      const { token } = await startPhoneSession(db, first.admin, { projectId: first.project.id, flow: "all_in_one" }, "+12025550199", { env });
+      const call = (tool: string, input: unknown = {}) => callTool(db, { token, tool, input }, { env, services: first.services });
+      await call("confirm_identity");
+      await expect(call("capture_revision_feedback", { work: title, feedback: "And a bigger title" })).resolves.toMatchObject({
+        addedToEarlierFeedback: expect.any(String) as unknown,
+      });
+      const { agentProposals } = await import("../src/db/schema");
+      const waiting = await db.select().from(agentProposals).where(eq(agentProposals.projectId, first.project.id));
+      const feedback = waiting.filter((p) => p.payload.kind === "revision_feedback");
+      expect(feedback).toHaveLength(1);
+      expect(feedback[0].payload).toMatchObject({ feedback: expect.stringContaining("And a bigger title") as unknown });
     }));
 });

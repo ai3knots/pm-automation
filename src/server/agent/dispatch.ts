@@ -4,7 +4,8 @@ import { count, eq } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
 import { agentEvents, agentSessions } from "../../db/schema";
-import { AGENT_TOOLS, type AgentToolName, FLOW_LIMITS, FLOW_TOOLS, WAYS_OUT } from "../../lib/agent";
+import { AGENT_TOOLS, type AgentToolName, FLOW_LIMITS, FLOW_TOOLS, STAGE_TOOLS, WAYS_OUT } from "../../lib/agent";
+import { EMPTY_CALL_STATE } from "../../lib/june";
 import { AppError } from "../errors";
 import { refreshReport } from "./report";
 import { type AgentServices, defaultServices } from "./services";
@@ -27,6 +28,27 @@ const LATE: readonly string[] = [
   "propose_checkpoint",
 ] satisfies AgentToolName[];
 
+/**
+ * After June closes an all-in-one call, the client may still say "oh, one more thing". For a
+ * few minutes the call opens again for anything but another close, back in conversation.
+ */
+export const REOPEN_SECONDS = 300;
+const mayReopen = (session: SessionRow, name: string, now: Date) =>
+  session.flow === "all_in_one" &&
+  session.endReason === "completed" &&
+  session.stage === "closing" &&
+  name !== "close_call" &&
+  now.getTime() - session.endedAt!.getTime() <= REOPEN_SECONDS * 1000;
+
+/** Work too slow for the call, left running: the job is kept so the next topic can bring it up. */
+function startedJob(result: unknown): string | null {
+  if (!result || typeof result !== "object") return null;
+  const r = result as { jobId?: unknown; state?: unknown; stillChecking?: unknown };
+  if (typeof r.stillChecking === "string") return r.stillChecking;
+  if (typeof r.jobId === "string" && (r.state === "queued" || r.state === "running")) return r.jobId;
+  return null;
+}
+
 const stillWriting = (session: SessionRow, name: string, now: Date) =>
   (session.endReason === "completed" || session.endReason === "handed_over") &&
   LATE.includes(name) &&
@@ -46,11 +68,30 @@ export async function performTool(
 ) {
   const result = await TOOLS[name]({ db, root, session, now, services }, input);
   await db.insert(agentEvents).values({ sessionId: session.id, tool: name, outcome: "allowed" });
+  // Someone is on the line: only a voicemail is left without anyone answering.
+  if (!session.connected && name !== "log_voicemail") {
+    await db.update(agentSessions).set({ connected: true }).where(eq(agentSessions.id, session.id));
+    session.connected = true;
+  }
+  const job = startedJob(result);
+  if (job && session.flow === "all_in_one") {
+    const state = structuredClone(session.callState ?? EMPTY_CALL_STATE);
+    if (!state.pendingJobs.includes(job)) state.pendingJobs.push(job);
+    await db.update(agentSessions).set({ callState: state }).where(eq(agentSessions.id, session.id));
+    session.callState = state;
+  }
   return result;
 }
 
 async function permit(db: Db, session: SessionRow, name: string, env: AgentEnv | undefined, now: Date) {
   if (session.expiresAt <= now) throw new AppError(401, "That session has run out of time");
+  if (session.endedAt && mayReopen(session, name, now)) {
+    await db
+      .update(agentSessions)
+      .set({ endedAt: null, endReason: null, stage: "conversation", updatedAt: now })
+      .where(eq(agentSessions.id, session.id));
+    Object.assign(session, { endedAt: null, endReason: null, stage: "conversation" });
+  }
   if (session.endedAt && !stillWriting(session, name, now)) {
     throw new AppError(401, "That call has ended");
   }
@@ -69,6 +110,11 @@ async function permit(db: Db, session: SessionRow, name: string, env: AgentEnv |
   if (WAYS_OUT.includes(name)) return name;
   if (session.verification !== "verified") {
     throw new AppError(403, "The caller has not been verified");
+  }
+  // A caller already known (an inbound call from the number on record) starts in conversation.
+  const stage = session.stage === "opening" ? "conversation" : session.stage;
+  if (session.flow === "all_in_one" && !STAGE_TOOLS[stage].includes(name)) {
+    throw new AppError(403, "That is not for this part of the call");
   }
   return name;
 }

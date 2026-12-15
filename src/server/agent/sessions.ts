@@ -172,7 +172,10 @@ async function startSession(
       projectId,
       flow,
       mode,
-      verification: "verified",
+      // June asks whoever answers whether it is the client before she says anything about the
+      // book: that answer is what verifies an all-in-one call. The others were verified by
+      // whoever placed them.
+      verification: flow === "all_in_one" ? "pending" : "verified",
       startedById: actor?.id ?? null,
       now,
     });
@@ -236,7 +239,7 @@ export async function changeSession(db: Db, actor: StaffDto, sessionId: string, 
         .where(and(eq(agentEvents.sessionId, session.id), eq(agentEvents.tool, "get_status")))
         .limit(1);
       // A call that got going is still written up.
-      if (used) await buildReport(tx, session, new Date());
+      if (used || session.connected) await buildReport(tx, session, new Date());
     } else {
       if (!session.transcript) throw new AppError(409, "There is no transcript to delete");
       await tx.update(agentSessions).set({ transcript: null }).where(eq(agentSessions.id, session.id));

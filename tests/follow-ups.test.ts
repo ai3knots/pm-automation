@@ -103,14 +103,14 @@ describe("asking on a call", () => {
       const { services: s } = services(null);
       await expect(requestFollowUp(db, session, s, { kind: "reply_thread", detail: "my chapter three" }, NOW)).resolves.toMatchObject({
         emailed: true,
-        say: "It'll be emailed to you after our call, once it's been checked.",
+        say: "I've noted that. The team will check it and email it to you.",
       });
       await expect(requestFollowUp(db, session, s, { kind: "reply_thread" }, NOW)).resolves.toMatchObject({
         say: "That's already noted to be sent after our call.",
       });
       await setMode(db, admin, "call_follow_up", { mode: "suggest" });
       await expect(requestFollowUp(db, session, s, { kind: "recap" }, NOW)).resolves.toMatchObject({
-        say: "The team will check it and send it to you.",
+        say: "I've noted that. The team will check it and email it to you.",
       });
       expect(await db.select().from(callFollowUps).where(eq(callFollowUps.projectId, project.id))).toHaveLength(2);
     }));
@@ -125,7 +125,7 @@ describe("asking on a call", () => {
       await setMode(db, admin, "call_follow_up", { mode: "off" });
       await expect(requestFollowUp(db, session, s, { kind: "recap" }, NOW)).resolves.toMatchObject({
         emailed: false,
-        say: "I've asked the team to send that to you.",
+        say: "I've passed that on to the team.",
       });
       expect(await db.select().from(callFollowUps)).toHaveLength(0);
       const cards = (await db.select().from(tasks).where(eq(tasks.projectId, project.id))).map((t) => t.title);
@@ -183,6 +183,19 @@ describe("after the call", () => {
       expect(mail).toMatchObject({ state: "sent", automatic: true });
     }));
 
+  it("never emails from a simulated call", () =>
+    rolledBack(async (db) => {
+      const { session, end } = await setUp(db);
+      await db.update(agentSessions).set({ mode: "simulated" }).where(eq(agentSessions.id, session.id));
+      const { services: s, sent } = services(writer("Hello Ada, here is the email to reply to.", []));
+      await requestFollowUp(db, session, s, { kind: "reply_thread", detail: "your corrected chapter three" }, NOW);
+      await end(NOW);
+      await sendCallFollowUps(db, s, NOW);
+      expect(sent).toHaveLength(0);
+      const [row] = await db.select().from(callFollowUps).where(eq(callFollowUps.sessionId, session.id));
+      expect(row.state).toBe("stopped");
+    }));
+
   it("waits a while for the call's digest before writing the recap", () =>
     rolledBack(async (db) => {
       const { session, end } = await setUp(db);
@@ -225,5 +238,38 @@ describe("after the call", () => {
         to: "client@example.invalid",
         text: expect.stringContaining("https://forms.test/cover") as unknown,
       });
+    }));
+});
+
+describe("across calls", () => {
+  it("does not send again what an earlier call already asked for, and says when it went", () =>
+    rolledBack(async (db) => {
+      const { session, project } = await setUp(db);
+      const { services: s } = services(null);
+      await requestFollowUp(db, session, s, { kind: "form_link", briefType: "cover_design" }, NOW);
+      await db.update(callFollowUps).set({ state: "sent" }).where(eq(callFollowUps.projectId, project.id));
+      const { session: later } = await createSession(db, { projectId: project.id, flow: "all_in_one", mode: "phone", verification: "verified", now: NOW });
+      await expect(requestFollowUp(db, later, s, { kind: "form_link", briefType: "cover_design" }, NOW)).resolves.toMatchObject({
+        emailed: false,
+        alreadySent: "2026-11-04",
+      });
+      // Another form, or a recap of this call, is its own email.
+      await expect(requestFollowUp(db, later, s, { kind: "recap" }, NOW)).resolves.toMatchObject({ emailed: true });
+      expect(await db.select().from(callFollowUps).where(eq(callFollowUps.sessionId, later.id))).toHaveLength(1);
+    }));
+
+  it("never says in its own words that something will be done or is on its way", () =>
+    rolledBack(async (db) => {
+      const { session, admin } = await setUp(db);
+      const { services: s } = services(null);
+      const said: string[] = [];
+      for (const kind of ["recap", "reply_thread"] as const) said.push(((await requestFollowUp(db, session, s, { kind }, NOW)) as { say: string }).say);
+      await setMode(db, admin, "call_follow_up", { mode: "off" });
+      const { session: off } = await createSession(db, { projectId: session.projectId, flow: "all_in_one", mode: "phone", verification: "verified", now: NOW });
+      said.push(((await requestFollowUp(db, off, s, { kind: "recap" }, NOW)) as { say: string }).say);
+      for (const line of said) {
+        expect(line).not.toMatch(/on its way|will be (sent|made|done)|definitely|by (today|tomorrow|monday|friday)/i);
+        expect(checkOutboundText(line, { facts: "" }).problems.filter((p) => /contains/.test(p))).toEqual([]);
+      }
     }));
 });
