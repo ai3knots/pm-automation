@@ -8,7 +8,7 @@ import { getClient } from "@/server/leads";
 import { orNotFound } from "@/server/or-not-found";
 import { loadProject } from "@/server/page-data";
 import { listPlans } from "@/server/plans";
-import { canReview } from "@/server/reviews";
+import { canReview } from "@/lib/client-task";
 import { businessTimeZone } from "@/server/time-zone";
 
 export async function generateMetadata({ params }: PageProps<"/projects/[id]/handoff">): Promise<Metadata> {

@@ -17,7 +17,6 @@ import { addPlan, updatePlan } from "../src/server/plans";
 import { updateProject } from "../src/server/projects";
 import { createTask } from "../src/server/tasks";
 import { logInteraction } from "../src/server/timeline";
-import { listVersions, updateVersion } from "../src/server/versions";
 import { addManagedProject, addStaff, setupTestDb } from "./helpers";
 
 const rolledBack = setupTestDb();
@@ -49,11 +48,6 @@ async function planted(db: Db) {
     dueDate: "2026-12-20",
     clientNextStep: "Cover concept coming for your approval",
     description: "SECRET-internal-next-step",
-  });
-  const [version] = await listVersions(db, cover.id);
-  await updateVersion(db, pm, version.id, {
-    note: "SECRET-version-note",
-    fileUrl: "https://files.example.com/SECRET-file.pdf",
   });
   await addClientWork(db, pm, project.id, {
     type: "other",
@@ -149,15 +143,12 @@ describe("the view a voice agent gets", () => {
       expect(JSON.stringify(withheld)).not.toContain("SECRET");
     }));
 
-  it("gives revision rounds only where a policy is recorded", () =>
+  it("omits revisionRounds from deliverables since revisions are unlimited", () =>
     rolledBack(async (db) => {
       const { pm, project } = await addManagedProject(db);
       await addClientWork(db, pm, project.id, { type: "cover" });
-      const rounds = async () =>
-        (await buildAgentContext(db, project.id)).context.deliverables[0].revisionRounds;
-      expect(await rounds()).toBeUndefined();
-      await updateProject(db, pm, project.id, { revisionPolicy: "limited", revisionRounds: 2 });
-      expect(await rounds()).toEqual({ used: 0, allowed: 2, unlimited: false });
+      const deliverable = (await buildAgentContext(db, project.id)).context.deliverables[0];
+      expect("revisionRounds" in deliverable).toBe(false);
     }));
 
   it("says our late work first, then what waits on the client", () =>
@@ -331,14 +322,11 @@ describe("promises from the sale", () => {
 });
 
 describe("how work is named to a client", () => {
-  it("says no version until there is a second one", () => {
-    const work = { type: "cover", name: null, version: 1 } as const;
-    expect(spokenTitle(work)).toBe("Cover design");
-    expect(spokenTitle({ ...work, version: 2 })).toBe("Cover design, second version");
-    expect(spokenTitle({ ...work, version: 9 })).toBe("Cover design, version 9");
-    expect(spokenTitle({ type: "illustrations", name: "Harbor map", version: 1 })).toBe(
+  it("names the deliverable cleanly without version numbers", () => {
+    expect(spokenTitle({ type: "cover", name: null })).toBe("Cover design");
+    expect(spokenTitle({ type: "illustrations", name: "Harbor map" })).toBe(
       "Illustrations: Harbor map",
     );
-    expect(spokenTitle({ type: "other", name: "Author website", version: 1 })).toBe("Author website");
+    expect(spokenTitle({ type: "other", name: "Author website" })).toBe("Author website");
   });
 });

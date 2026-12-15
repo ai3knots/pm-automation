@@ -119,11 +119,7 @@ async function juneBriefing(call: Call, context: Ctx) {
   return {
     ...context,
     plans: context.plans.map(({ name, formats }) => ({ name, formats })),
-    deliverables: context.deliverables.map((d) => {
-      const { revisionRounds: _, ...rest } = d;
-      void _;
-      return rest;
-    }),
+    deliverables: context.deliverables,
     recentUpdates: context.recentUpdates.slice(0, 3),
     books: books.map(({ title, stage, thisCall }) => ({ title, stage, thisCall })),
     sinceLastCall: since.firstCall

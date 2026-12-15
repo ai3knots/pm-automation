@@ -110,10 +110,6 @@ export async function buildAgentContext(
       overdue: !paused && d.overdue,
       clientNextStep: screened(`Client next step on ${workTitle({ ...d, name })}`, d.clientNextStep),
     };
-    const { policy, allowed, used } = full.rounds;
-    if (policy === "unlimited" || (policy === "limited" && allowed !== null)) {
-      view.revisionRounds = { used, allowed, unlimited: policy === "unlimited" };
-    }
     return { id: full.id, type: d.type, view };
   });
 

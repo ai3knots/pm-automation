@@ -19,7 +19,7 @@ import type { StaffDto } from "../lib/domain";
 import { isAdmin, managesAccounts } from "../lib/roles";
 import { SCREEN_REASON_LABELS, screenText } from "../lib/screen";
 import { AppError } from "./errors";
-import { canReview } from "./reviews";
+import { canReview } from "../lib/client-task";
 import { recordChange, requireProject } from "./timeline";
 import { callPrepUpdate, discoveryAdd, parse, parseId } from "./validation";
 

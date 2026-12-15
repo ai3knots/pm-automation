@@ -42,11 +42,13 @@ function Count({ label, value, problem }: { label: string; value: number; proble
 function Summary({ items }: { items: QueueItem[] }) {
   const count = (test: (item: QueueItem) => unknown) => items.filter(test).length;
   return (
-    <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-4">
+    <dl className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-3">
       <Count label="Overdue" value={count((i) => i.overdue)} problem />
       <Count label="Due today" value={count((i) => i.dueToday)} />
-      <Count label="Reviews and sends" value={count((i) => i.review)} />
-      <Count label="Over allowance" value={count((i) => i.rounds)} problem />
+      <Count
+        label="Concerns and suggestions"
+        value={count((i) => i.kind === "concern" || i.kind === "proposals")}
+      />
     </dl>
   );
 }

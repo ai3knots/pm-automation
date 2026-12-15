@@ -10,7 +10,7 @@ import { saveBrief } from "../src/server/briefs";
 import { updateLead } from "../src/server/leads";
 import { updateProject } from "../src/server/projects";
 import { runReminders } from "../src/server/reminders";
-import { reviewClientWork } from "../src/server/reviews";
+import { updateTask } from "../src/server/tasks";
 import { addManagedProject, addStaff, setupTestDb } from "./helpers";
 
 const rolledBack = setupTestDb();
@@ -130,8 +130,8 @@ describe("client work", () => {
     rolledBack(async (db) => {
       const { pm, project } = await setUp(db);
       const work = await addClientWork(db, pm, project.id, { type: "proofreading" });
-      await reviewClientWork(db, pm, work.id, { action: "submit", version: 1 });
-      // Submitted just now. Two business days on, at least a day has passed.
+      await updateTask(db, pm, work.id, { stage: "review" });
+      // Moved into review just now. Four days on, at least one business day has passed.
       const later = new Date(Date.now() + 4 * 24 * 60 * 60 * 1000);
       const raised = await runReminders(db, { now: later, env: ENV, anyTime: true });
       expect(raised.some((r) => r.kind === "review_waiting" && r.level === 1 && !r.draft)).toBe(true);

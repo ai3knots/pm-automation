@@ -25,8 +25,6 @@ import {
   CLIENT_STATUS_LABELS,
   type ClientStatus,
   type ProjectState,
-  REVIEW_STATE_LABELS,
-  type ReviewState,
   STATE_LABELS,
 } from "@/lib/domain";
 import { HEALTH_LABELS, type HealthRating } from "@/lib/health";
@@ -46,19 +44,8 @@ export const CLIENT_STATUS_LOOK: Record<ClientStatus, Look> = {
   in_progress: ["ours", PencilLine],
   internal_review: ["ours", Eye],
   with_client: ["theirs", Send],
-  changes_requested: ["ours", RotateCcw],
   approved: ["done", CircleCheck],
   on_hold: ["idle", PauseCircle],
-};
-
-const REVIEW_LOOK: Record<ReviewState, Look> = {
-  awaiting_review: ["ours", Eye],
-  ready_to_send: ["ours", Send],
-  returned: ["ours", RotateCcw],
-  sent: ["theirs", Send],
-  client_approved: ["done", CircleCheck],
-  client_changes: ["ours", RotateCcw],
-  lapsed: ["idle", CircleSlash],
 };
 
 const STATE_LOOK: Record<ProjectState, Look> = {
@@ -112,9 +99,6 @@ function badge([tone, icon]: Look, label: string) {
 
 export const ClientStatusBadge = ({ status }: { status: ClientStatus }) =>
   badge(CLIENT_STATUS_LOOK[status], CLIENT_STATUS_LABELS[status]);
-
-export const ReviewStateBadge = ({ state }: { state: ReviewState }) =>
-  badge(REVIEW_LOOK[state], REVIEW_STATE_LABELS[state]);
 
 export const ProjectStateBadge = ({ state }: { state: ProjectState }) =>
   badge(STATE_LOOK[state], STATE_LABELS[state]);

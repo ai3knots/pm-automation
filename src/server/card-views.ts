@@ -33,8 +33,6 @@ import { listAttachments } from "./attachments";
 import { listComments } from "./comments";
 import { asClientWork, isClientWork } from "./client-tasks";
 import { requireProjectView } from "./project-access";
-import { waitingFor } from "./task-dependencies";
-import { currentVersionEvents } from "./review-state";
 import { getCardOptions, listProjectTasks, readableBy, readersOf, requireCard, selectTasks } from "./tasks";
 import { businessTimeZone } from "./time-zone";
 import { isOverdue } from "./urgency";
@@ -50,13 +48,9 @@ async function cardWork(
     .from(tasks)
     .where(and(isClientWork, where))
     .orderBy(asc(tasks.createdAt));
-  const events = await currentVersionEvents(
-    db,
-    rows.map((row) => row.id),
-  );
   const today = dateIn(businessTimeZone(), now);
   // Picked field by field: the task holds staff notes and the client's next step.
-  return rows.map((row) => asClientWork(row, events.get(row.id))).map((d) => ({
+  return rows.map((row) => asClientWork(row)).map((d) => ({
     id: d.id,
     title: workTitle(d),
     status: d.status,
@@ -185,7 +179,6 @@ export async function getCardPage(
     task,
     project: { id: task.projectId, bookTitle: task.bookTitle },
     partOf: related[0] ?? null,
-    waitingFor: task.stage === "completed" || task.stage === "cancelled" ? [] : ((await waitingFor(db, [task.id])).get(task.id) ?? []),
     activity: await activityOf(db, task.id),
     comments: await listComments(db, actor, task.id),
     attachments: await listAttachments(db, actor, task.id),

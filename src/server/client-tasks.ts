@@ -1,17 +1,10 @@
 // Client work is a task the client hears about. This reads it as the client is told
-// it: a status, who has the next move, versions and rounds. Tasks add and edit it.
+// it: a status and who has the next move. Tasks add and edit it.
 import { and, asc, eq, inArray, isNotNull, ne } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import type { Db } from "../db/client";
-import {
-  clients,
-  projectPlans,
-  projects,
-  type RecordChange,
-  staffUsers,
-  tasks,
-} from "../db/schema";
+import { clients, projects, type RecordChange, staffUsers, tasks } from "../db/schema";
 import { type ClientStatus, clientStatus, whoseMove } from "../lib/client-task";
 import { dateIn, formatDate } from "../lib/dates";
 import {
@@ -19,17 +12,12 @@ import {
   CLIENT_STATUS_LABELS,
   CLIENT_WORK_TYPE_LABELS,
   type ClientWorkType,
-  type ReviewKind,
-  REVISION_PATH_LABELS,
-  type RevisionPath,
   type ClientWorkDto,
   type WaitingOn,
   WAITING_ON_LABELS,
 } from "../lib/domain";
 import type { TaskStage } from "../lib/task-board";
 import { AppError } from "./errors";
-import { currentVersionEvents, reviewState } from "./review-state";
-import { roundSummaries } from "./round-state";
 import { businessTimeZone } from "./time-zone";
 import { parseId } from "./validation";
 import { compareUrgency, isOverdue } from "./urgency";
@@ -45,50 +33,35 @@ export type ClientWorkRow = {
   projectId: string;
   type: ClientWorkType;
   name: string | null;
-  version: number;
   status: ClientStatus;
   waitingOn: WaitingOn;
   dueDate: string | null;
   clientNextStep: string | null;
   ownerId: string | null;
-  planId: string | null;
-  revisionPath: RevisionPath | null;
   waitingSince: string | null;
   stage: TaskStage;
-  resumeStage: TaskStage | null;
   createdAt: Date;
 };
 
-/** `events` are those on the task's current version. */
-export function asClientWork(
-  task: typeof tasks.$inferSelect,
-  events: ReviewKind[] = [],
-): ClientWorkRow {
+export function asClientWork(task: typeof tasks.$inferSelect): ClientWorkRow {
   const type = task.clientType!;
-  // A cancelled one reads as it did before.
-  const shown = task.stage === "cancelled" ? (task.resumeStage ?? "in_progress") : task.stage;
   return {
     id: task.id,
     projectId: task.projectId,
     type,
     name: nameIn(type, task.title),
-    version: task.version!,
-    status: clientStatus(task.stage, events, task.resumeStage),
-    waitingOn: whoseMove(shown),
+    status: clientStatus(task.stage),
+    waitingOn: whoseMove(task.stage),
     dueDate: task.dueDate,
     clientNextStep: task.clientNextStep,
     ownerId: task.assigneeId,
-    planId: task.planId,
-    revisionPath: task.revisionPath,
     waitingSince: task.waitingSince,
     stage: task.stage,
-    resumeStage: task.resumeStage,
     createdAt: task.createdAt,
   };
 }
 
 const owner = alias(staffUsers, "owner");
-const pm = alias(staffUsers, "pm");
 
 function selectClientWork(db: Db) {
   return db
@@ -96,23 +69,19 @@ function selectClientWork(db: Db) {
       task: tasks,
       clientName: clients.name,
       ownerName: owner.name,
-      pmName: pm.name,
     })
     .from(tasks)
     .innerJoin(projects, eq(tasks.projectId, projects.id))
     .innerJoin(clients, eq(projects.clientId, clients.id))
     .innerJoin(owner, eq(tasks.assigneeId, owner.id))
-    .leftJoin(pm, eq(projects.pmId, pm.id))
     .$dynamic();
 }
 
 function toDto(
   { task, ...names }: Awaited<ReturnType<typeof selectClientWork>>[number],
   today: string,
-  events: Awaited<ReturnType<typeof currentVersionEvents>>,
-  rounds: Awaited<ReturnType<typeof roundSummaries>>,
 ): ClientWorkDto {
-  const d = asClientWork(task, events.get(task.id));
+  const d = asClientWork(task);
   const cancelled = d.stage === "cancelled";
   // Who has the next move: the client, or on the team side the task's owner.
   const ownerName = {
@@ -125,7 +94,6 @@ function toDto(
     projectId: d.projectId,
     type: d.type,
     name: d.name,
-    version: d.version,
     status: d.status,
     waitingOn: d.waitingOn,
     ownerName,
@@ -135,10 +103,6 @@ function toDto(
     overdue: !cancelled && isOverdue(d, today),
     ownerId: d.ownerId,
     cancelled,
-    review: reviewState(d.status, events.get(d.id)),
-    planId: d.planId,
-    revisionPath: d.revisionPath,
-    rounds: rounds.get(d.id)!,
   };
 }
 
@@ -149,7 +113,6 @@ export function clientSafe(d: ClientWorkDto): ClientSafeWorkDto {
     projectId: d.projectId,
     type: d.type,
     name: d.name,
-    version: d.version,
     status: d.status,
     waitingOn: d.waitingOn,
     ownerName: d.ownerName,
@@ -178,28 +141,15 @@ export async function listClientWork(
         includeCancelled ? undefined : ne(tasks.stage, "cancelled"),
       ),
     )
-    .orderBy(asc(tasks.clientType), asc(tasks.version), asc(tasks.createdAt));
+    .orderBy(asc(tasks.clientType), asc(tasks.createdAt));
   const today = todayAt(now);
-  const found = rows.map((row) => row.task.id);
-  const events = await currentVersionEvents(db, found);
-  const rounds = await roundSummaries(db, found);
-  return rows.map((row) => toDto(row, today, events, rounds));
+  return rows.map((row) => toDto(row, today));
 }
 
 export async function getClientWork(db: Db, id: string) {
   const [row] = await selectClientWork(db).where(and(eq(tasks.id, parseId(id)), isClientWork));
   if (!row) throw new AppError(404, "Client work not found");
-  const events = await currentVersionEvents(db, [row.task.id]);
-  const rounds = await roundSummaries(db, [row.task.id]);
-  return toDto(row, todayAt(new Date()), events, rounds);
-}
-
-/** Client work can only be covered by a purchase that stands, on its own project. */
-export async function checkPlan(db: Db, projectId: string, planId: string) {
-  const [plan] = await db.select().from(projectPlans).where(eq(projectPlans.id, planId));
-  if (plan?.projectId !== projectId || plan.status === "cancelled") {
-    throw new AppError(400, "That is not a current purchase on this project");
-  }
+  return toDto(row, todayAt(new Date()));
 }
 
 /** Unapproved client work someone is waiting on, most urgent first. */
@@ -217,31 +167,17 @@ export function checkName(type: ClientWorkType, name: string | null | undefined)
 
 const FIELD_LABELS = {
   type: "Type",
-  version: "Version",
   status: "Status",
   waitingOn: "Waiting on",
   waitingSince: "Waiting since",
   dueDate: "Due date",
   clientNextStep: "Client next step",
-  planId: "Covered by purchase",
-  revisionPath: "Revision path",
 } as const;
 
-export async function describeChanges(db: Db, changes: RecordChange[]) {
-  const planIds = changes
-    .filter((c) => c.field === "planId")
-    .flatMap((c) => [c.from, c.to])
-    .filter((v): v is string => typeof v === "string");
-  const plans = planIds.length
-    ? await db.select().from(projectPlans).where(inArray(projectPlans.id, planIds))
-    : [];
+export async function describeChanges(_db: Db, changes: RecordChange[]) {
   const format = (field: string, value: RecordChange["from"]) => {
     if (value === null) return "none";
     switch (field) {
-      case "planId":
-        return plans.find((p) => p.id === value)?.name ?? "unknown";
-      case "revisionPath":
-        return REVISION_PATH_LABELS[value as RevisionPath];
       case "type":
         return CLIENT_WORK_TYPE_LABELS[value as ClientWorkType];
       case "status":
@@ -264,16 +200,3 @@ export async function describeChanges(db: Db, changes: RecordChange[]) {
     })
     .join("; ");
 }
-
-/** Locked, so two people saving at once cannot record the wrong earlier value. */
-export async function lockClientWork(db: Db, id: string) {
-  const [task] = await db
-    .select()
-    .from(tasks)
-    .where(and(eq(tasks.id, parseId(id)), isClientWork))
-    .for("update");
-  if (!task) throw new AppError(404, "Client work not found");
-  const events = await currentVersionEvents(db, [task.id]);
-  return asClientWork(task, events.get(task.id));
-}
-

@@ -3,7 +3,9 @@
 // ever turned into suggestions for a person to approve.
 import { z } from "zod";
 
-export const ANALYSIS_PROMPT_VERSION = "analysis-1";
+import { sourceRef } from "./comment-sources";
+
+export const ANALYSIS_PROMPT_VERSION = "analysis-2";
 
 /** What a flag is about. */
 export const FLAG_KINDS = [
@@ -59,6 +61,20 @@ export const analysisResult = z.object({
       }),
     )
     .max(MAX_TASKS),
+  suggestedComments: z
+    .array(
+      z.object({
+        cardId: text(60),
+        message: text(1200),
+        reason: text(300),
+        evidence,
+        mentions: z.array(z.enum(["owner", "pm", "am", "members"])).max(4).optional().default(["owner"]),
+        sources: z.array(sourceRef).max(4).optional().default([]),
+      }),
+    )
+    .max(MAX_TASKS)
+    .optional()
+    .default([]),
 });
 
 export type AnalysisResult = z.infer<typeof analysisResult>;

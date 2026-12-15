@@ -7,11 +7,10 @@ import { useId } from "react";
 import { DueDate } from "@/components/due-date";
 import { EmptyState } from "@/components/layout/empty-state";
 import { Section } from "@/components/layout/section";
-import { ProblemBadge, ReviewStateBadge } from "@/components/status";
+import { ProblemBadge } from "@/components/status";
 import { TaskStageButton } from "@/components/tasks/task-stage-button";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { describeRounds } from "@/lib/domain";
 import type { QueueItem } from "@/lib/queue";
 
 /** The page where this can be dealt with. */
@@ -22,9 +21,6 @@ const placeOf = (item: QueueItem) => {
     : `/projects/${item.projectId}/tasks/${item.id}`;
 };
 
-const actionOf = (item: QueueItem) =>
-  item.review === "awaiting_review" ? "Review" : item.review ? "Open to send" : "Open";
-
 function Row({ item }: { item: QueueItem }) {
   const titleId = useId();
   return (
@@ -34,10 +30,6 @@ function Row({ item }: { item: QueueItem }) {
           {item.kind === "task" && <Badge variant="secondary">Task</Badge>}
           {item.kind === "concern" && <ProblemBadge>Major concern</ProblemBadge>}
           {item.kind === "proposals" && <Badge variant="secondary">Voice agent</Badge>}
-          {item.review && <ReviewStateBadge state={item.review} />}
-          {item.rounds && (
-            <ProblemBadge>Over allowance: {describeRounds(item.rounds)}</ProblemBadge>
-          )}
         </div>
         <Link id={titleId} href={placeOf(item)} className="font-semibold wrap-anywhere hover:underline">
           {item.title}
@@ -55,14 +47,12 @@ function Row({ item }: { item: QueueItem }) {
         </p>
       </div>
       <div className="flex items-center gap-2">
-        {item.kind === "task" ? (
-          item.canFinish && (
-            <TaskStageButton taskId={item.id} taskTitle={item.title} to="completed" label="Complete" />
-          )
+        {item.canFinish ? (
+          <TaskStageButton taskId={item.id} taskTitle={item.title} to="completed" label="Complete" />
         ) : (
-          <Button asChild size="sm" variant={item.review === "awaiting_review" ? "default" : "outline"}>
+          <Button asChild size="sm" variant="outline">
             <Link href={placeOf(item)} aria-describedby={titleId}>
-              {actionOf(item)}
+              Open
             </Link>
           </Button>
         )}
@@ -75,13 +65,13 @@ export function NeedsYou({ items }: { items: QueueItem[] }) {
   return (
     <Section
       title="Needs you"
-      description="Major concerns first, then late work, today, reviews and allowances."
+      description="Major concerns first, then late work, today and voice agent suggestions."
     >
       {items.length === 0 ? (
         <EmptyState
           icon={PartyPopper}
           title="Nothing is overdue or due today."
-          description="Nothing is waiting for your review either."
+          description="No open concerns or voice agent suggestions either."
         />
       ) : (
         <ul className="divide-y">

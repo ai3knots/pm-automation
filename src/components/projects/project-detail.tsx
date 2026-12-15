@@ -2,9 +2,19 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { Pencil } from "lucide-react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense } from "react";
 
 import { FormDialog } from "@/components/form-dialog";
 import { FormError } from "@/components/form-fields";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Skeleton } from "@/components/ui/skeleton";
 import { BriefingSection } from "@/components/ai/briefing-view";
 import { AgentPreviewSection } from "@/components/health/agent-preview";
 import type { BriefingDto } from "@/lib/ai-briefing";
@@ -19,6 +29,7 @@ import {
   type CardOptionsDto,
   PROJECT_STAGES,
   type ProjectDto,
+  type ProjectEmailDto,
   type ProjectStatusDto,
   STAGE_LABELS,
   STATE_LABELS,
@@ -46,6 +57,53 @@ function stageTone({ stage, state }: ProjectDto): Tone {
 }
 
 /** The status view: where is this book, and what happens next? */
+function EmailViewerDialog({ projectId, timeZone }: { projectId: string; timeZone: string }) {
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const emailId = searchParams.get("email");
+  const email = useQuery({
+    queryKey: ["projects", projectId, "email", emailId],
+    queryFn: () => api<ProjectEmailDto>(`/projects/${projectId}/emails/${emailId}`),
+    enabled: !!emailId,
+  });
+
+  if (!emailId) return null;
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) router.replace(`/projects/${projectId}`, { scroll: false });
+      }}
+    >
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle className="wrap-anywhere">
+            {email.data?.subject || "Client email"}
+          </DialogTitle>
+          {email.data && (
+            <DialogDescription>
+              {email.data.direction === "from_client" ? "From client" : "To client"} ·{" "}
+              {email.data.address} · {formatDateTime(email.data.occurredAt, timeZone)}
+              {email.data.direction === "from_client" && email.data.verified === false && (
+                <> · Sender not verified</>
+              )}
+            </DialogDescription>
+          )}
+        </DialogHeader>
+        {email.error ? (
+          <FormError error={email.error} />
+        ) : !email.data ? (
+          <Skeleton className="h-32 w-full" />
+        ) : (
+          <div className="rounded-lg border bg-muted/20 p-3 text-sm wrap-anywhere whitespace-pre-wrap">
+            {email.data.body || "No body recorded."}
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function ProjectDetail(props: {
   selfId: string;
   initialProject: ProjectDto;
@@ -98,6 +156,9 @@ export function ProjectDetail(props: {
 
   return (
     <div className="flex flex-col gap-6">
+      <Suspense fallback={null}>
+        <EmailViewerDialog projectId={id} timeZone={timeZone} />
+      </Suspense>
       <ProjectHeading
         project={project}
         actions={

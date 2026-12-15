@@ -50,9 +50,6 @@ const LOCK = 84720013;
 const every = Math.max(10, Number(process.env.WORKER_INTERVAL_SECONDS) || 60) * 1000;
 const heartbeat = process.env.WORKER_HEARTBEAT_FILE || join(tmpdir(), "pm-worker-heartbeat");
 
-/** Version links found unreadable, so they are not fetched again while the worker runs. */
-const unreadableLinks = new Set<string>();
-
 const log = (line: string) => console.log(`${new Date().toISOString()}  ${line}`);
 
 /** A service that is not set up is left out, and said so once. */
@@ -194,8 +191,8 @@ function jobs(db: Db): Job[] {
             run: async () => {
               const services = defaultServices(process.env);
               const { expired, retried, ran } = await sweepJobs(db, services);
-              // Versions we sent are listed too, so a call can talk about both sides.
-              const sentVersions = await registerSentVersions(db, { forms: services.forms(), env: process.env, skip: unreadableLinks });
+              // Attachments marked sent to clients are listed too, so a call can talk about both sides.
+              const sentVersions = await registerSentVersions(db, { env: process.env });
               // New client files are read ahead, so a call has them at once.
               const files = await readNewFiles(db, services);
               // What clients asked June to email them, once their call is over.

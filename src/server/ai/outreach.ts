@@ -8,10 +8,11 @@
 // The AI sees only what a voice agent would be allowed to say (the client-safe view), the
 // client-safe ledger June reads too, approved knowledge, and the email thread. It never chooses
 // who an email goes to.
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, notInArray } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
-import { aiRuns, emails, projects, reminders } from "../../db/schema";
+import { aiRuns, emails, projects, reminders, staffUsers, tasks } from "../../db/schema";
+import { CLIENT_WORK_TYPE_LABELS } from "../../lib/domain";
 import { fence } from "../../lib/ai-fence";
 import {
   ANSWERABLE_INTENTS,
@@ -26,11 +27,22 @@ import { hardRulesBlock } from "../../lib/hard-rules";
 import { sensitiveIn } from "../../lib/screen";
 import { buildAgentContext } from "../agent/context";
 import { addSystemProposal } from "../agent/proposals";
+import { verifyCommentSources } from "../comment-sources";
+import { findRecentAiThread } from "../comments";
 import { approvedKnowledge, knowledgeBlock } from "../knowledge";
 import type { Mailbox } from "../mail";
 import { ledgerFor } from "../memory/ledger";
 import { reminderTemplate } from "../reminders";
-import { logDropped, queueEmail, queueEscalation, raiseEscalation, sendAutoEmail } from "./actions";
+import { projectPeople } from "../system-cards";
+import {
+  commentAiCard,
+  logDropped,
+  queueCardComment,
+  queueEmail,
+  queueEscalation,
+  raiseEscalation,
+  sendAutoEmail,
+} from "./actions";
 import { isHandsOff } from "./autopilot";
 import { rubricCheck } from "./checker";
 import { alreadyActed, gateEmail, gateEscalation, kindFor, threadRoot } from "./policy";
@@ -463,24 +475,76 @@ export async function handleInbound(
     // Anything a machine may not answer gets a person right away, by the rules and not by the model.
     if ((!answerable && cls.intent !== "thanks_or_fyi") || unverified) {
       const g = await gateEscalation(db, projectId, w.env);
-      const request = {
-        projectId,
-        to: "both" as const,
-        title: unverified ? "Email that could not be verified" : `Client email needs you: ${INBOUND_INTENT_LABELS[cls.intent]}`,
-        summary: unverified
-          ? "An email arrived from the client’s address but the mail service could not prove who sent it. Please read it before anyone acts on it."
-          : `The client wrote about ${INBOUND_INTENT_LABELS[cls.intent]}${cls.upset ? " and sounds upset" : ""}. Please read it and reply.`,
-        rationale: "The AI assistant does not answer this kind of email by itself.",
-        now,
-      };
-      if (g.verdict === "execute") {
-        await raiseEscalation(db, request);
-        escalated = true;
-        notes.push("raised a card");
-      } else if (g.verdict === "queue") {
-        await queueEscalation(db, { ...request, reasons: g.reasons, mode: g.mode });
-        escalated = true;
-        notes.push("suggested a card");
+      const matched =
+        !unverified && cls.intent === "decision_or_approval"
+          ? await matchOpenDeliverable(db, projectId, `${mail.subject}\n${mail.body}`)
+          : null;
+      if (matched) {
+        const excerpt = mail.body.replace(/\s+/g, " ").trim().slice(0, 300);
+        const safeExcerpt = sensitiveIn(excerpt).length > 0 ? "Client sent a decision or feedback by email." : excerpt;
+        const message = `Client email (${mail.subject || "no subject"}): ${safeExcerpt}`;
+        const { pmId, amId } = await projectPeople(db, projectId);
+        const wantedIds = [...new Set([matched.assigneeId, pmId, amId].filter((v): v is string => !!v))];
+        const active = wantedIds.length
+          ? await db
+              .select({ id: staffUsers.id, name: staffUsers.name })
+              .from(staffUsers)
+              .where(and(inArray(staffUsers.id, wantedIds), eq(staffUsers.isActive, true)))
+          : [];
+        const sources = await verifyCommentSources(db, projectId, [{ kind: "email", emailId: mail.id }]);
+        const parentId = await findRecentAiThread(db, matched.id);
+        const key = `email-comment:${mail.id}`;
+        if (g.verdict === "execute") {
+          await commentAiCard(db, {
+            card: matched,
+            parentId,
+            message,
+            mentionIds: active.map((s) => s.id),
+            sources,
+            rationale: "Grounded client decision or feedback from email on the matching deliverable.",
+            key,
+            now,
+          });
+          escalated = true;
+          notes.push("commented on deliverable");
+        } else if (g.verdict === "queue") {
+          await queueCardComment(db, {
+            card: matched,
+            parentId,
+            message,
+            mentionIds: active.map((s) => s.id),
+            mentionNames: active.map((s) => s.name),
+            sources,
+            rationale: "The AI assistant does not answer this kind of email by itself.",
+            evidence: [sources[0]?.label ?? "Client email"],
+            reasons: g.reasons,
+            mode: g.mode,
+            key,
+            now,
+          });
+          escalated = true;
+          notes.push("suggested a comment");
+        }
+      } else {
+        const request = {
+          projectId,
+          to: "both" as const,
+          title: unverified ? "Email that could not be verified" : `Client email needs you: ${INBOUND_INTENT_LABELS[cls.intent]}`,
+          summary: unverified
+            ? "An email arrived from the client’s address but the mail service could not prove who sent it. Please read it before anyone acts on it."
+            : `The client wrote about ${INBOUND_INTENT_LABELS[cls.intent]}${cls.upset ? " and sounds upset" : ""}. Please read it and reply.`,
+          rationale: "The AI assistant does not answer this kind of email by itself.",
+          now,
+        };
+        if (g.verdict === "execute") {
+          await raiseEscalation(db, request);
+          escalated = true;
+          notes.push("raised a card");
+        } else if (g.verdict === "queue") {
+          await queueEscalation(db, { ...request, reasons: g.reasons, mode: g.mode });
+          escalated = true;
+          notes.push("suggested a card");
+        }
       }
     }
 
@@ -543,6 +607,31 @@ export async function handleNewMail(w: Omit<Writing, "projectId">, limit = 5) {
     if (result.status !== "skipped") results.push({ emailId: id, result });
   }
   return results;
+}
+
+/** Matches an inbound email to a single open client-work card when the reference is unambiguous. */
+async function matchOpenDeliverable(db: Db, projectId: string, text: string) {
+  const open = await db
+    .select()
+    .from(tasks)
+    .where(
+      and(
+        eq(tasks.projectId, projectId),
+        isNotNull(tasks.clientType),
+        notInArray(tasks.stage, ["completed", "cancelled"]),
+      ),
+    );
+  if (open.length === 0) return null;
+  const hay = text.toLowerCase();
+  const matches = open.filter((card) => {
+    const title = card.title.toLowerCase();
+    const label = CLIENT_WORK_TYPE_LABELS[card.clientType!].toLowerCase();
+    return hay.includes(title) || hay.includes(label);
+  });
+  if (matches.length === 1) return matches[0];
+  const waiting = open.filter((card) => card.stage === "waiting");
+  if (waiting.length === 1) return waiting[0];
+  return null;
 }
 
 /** One reminder the CRM raised for the client: the AI writes the email, or falls back to the standard draft. */

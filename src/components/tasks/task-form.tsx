@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import {
@@ -23,7 +23,6 @@ import {
   type TaskDto,
 } from "@/lib/domain";
 import { changedFields } from "@/lib/forms";
-import type { PlanDto } from "@/lib/intake-types";
 import { TASK_PRIORITIES, TASK_PRIORITY_LABELS } from "@/lib/task-board";
 import { useUnsavedWarning } from "@/lib/unsaved";
 
@@ -69,22 +68,11 @@ export function TaskForm({
     relatedTaskId: task?.relatedTaskId ?? "",
     clientType: task?.client?.type ?? "",
     clientNextStep: task?.client?.told?.nextStep ?? "",
-    planId: task?.client?.told?.planId ?? "",
   });
   const [values, setValues] = useState<Record<keyof typeof initial, string>>(initial);
   const [chosen, setChosen] = useState(Boolean(clientWork));
   const client = task ? task.client !== null : chosen;
   useUnsavedWarning(Object.keys(changedFields(values, initial)).length > 0);
-
-  // Only needed where there is more than one purchase to choose between.
-  const plans = useQuery({
-    queryKey: ["projects", projectId, "plans"],
-    queryFn: () => api<PlanDto[]>(`/projects/${projectId}/plans`),
-    enabled: client,
-  });
-  const current = plans.data?.filter(
-    (plan) => plan.status !== "cancelled" || plan.id === initial.planId,
-  );
 
   const save = useMutation({
     mutationFn: () => {
@@ -96,7 +84,6 @@ export function TaskForm({
         relatedTaskId,
         clientType,
         clientNextStep,
-        planId,
         ...rest
       }: Partial<typeof values> = task ? changedFields(values, initial) : values;
       const orNone = (value: string | undefined) =>
@@ -123,7 +110,7 @@ export function TaskForm({
           startDate: orNone(startDate),
           dueDate: orNone(dueDate),
           ...(client
-            ? { clientType, clientNextStep, planId: orNone(planId) }
+            ? { clientType, clientNextStep }
             : { relatedTaskId: orNone(relatedTaskId) }),
         },
       });
@@ -186,7 +173,7 @@ export function TaskForm({
         )}
         <p className="text-sm text-muted-foreground">
           {client
-            ? "The name, end date and client next step may be told to the client. The description is for staff."
+            ? "Everyone on the project can read its cards. The name, end date and client next step may be told to the client; the description is for staff."
             : "Everyone on the project can read its cards. Never part of what a client hears."}
         </p>
         {client && (
@@ -244,14 +231,6 @@ export function TaskForm({
             {...field("dueDate")}
           />
         </div>
-        {client && current && current.length > 0 && (
-          <SelectField
-            label="Covered by purchase (sets the revision allowance)"
-            noneLabel="Work it out from the project"
-            options={current.map((plan) => ({ value: plan.id, label: plan.name }))}
-            {...field("planId")}
-          />
-        )}
         <SelectField
           label="Owner"
           options={owners.map((person) => ({ value: person.id, label: person.name }))}
@@ -275,7 +254,7 @@ export function TaskForm({
             {...field("relatedTaskId")}
           />
         )}
-        <FormError error={save.error ?? plans.error} />
+        <FormError error={save.error} />
         <SubmitButton pending={save.isPending} className="self-start">
           {task ? "Save changes" : client ? "Add client work" : "Add task"}
         </SubmitButton>

@@ -7,8 +7,10 @@ import { agentProposals, aiRuns, tasks } from "../src/db/schema";
 import { buildAnalysisInput } from "../src/server/ai/analysis-input";
 import { analyseProject, suggestionKey } from "../src/server/ai/analyse";
 import { type AiProvider, type AiRequest, AiError } from "../src/server/ai/provider";
+import { addClientWork } from "../scripts/client-work";
 import { decideProposal } from "../src/server/agent/proposals";
 import { saveBrief } from "../src/server/briefs";
+import { listComments } from "../src/server/comments";
 import { saveHandoff } from "../src/server/handoff";
 import { addPlan } from "../src/server/plans";
 import { updateProject } from "../src/server/projects";
@@ -236,4 +238,35 @@ describe("reading a handoff", () => {
     );
     expect(suggestionKey("scope_flag", "Audiobook")).not.toBe(suggestionKey("task_suggestion", "Audiobook"));
   });
+
+  it("queues grounded suggestedComments on existing deliverable cards and posts on approval", () =>
+    rolledBack(async (db) => {
+      const { pm, project } = await setUp(db);
+      const cover = await addClientWork(db, pm, project.id, { type: "cover" });
+      const { provider } = fake({
+        summary: "Cover brief notes are ready.",
+        flags: [],
+        suggestedTasks: [],
+        suggestedComments: [
+          {
+            cardId: cover.id,
+            message: "Author requested matte finish and bold serif title.",
+            reason: "Recorded in the cover brief.",
+            evidence: ["Cover brief: style"],
+            mentions: ["owner"],
+            sources: [{ kind: "handoff", quote: "Matte finish" }],
+          },
+        ],
+      });
+      expect(await analyseProject(db, provider, CONFIG, project.id, { now: NOW })).toMatchObject({
+        status: "done",
+        suggestions: 1,
+      });
+      const [proposal] = await db.select().from(agentProposals).where(eq(agentProposals.projectId, project.id));
+      expect(proposal.payload).toMatchObject({ kind: "card_comment", taskId: cover.id });
+      await decideProposal(db, pm, proposal.id, { decision: "approve" });
+      expect(await listComments(db, pm, cover.id)).toMatchObject([
+        { authorType: "ai", sources: [{ kind: "handoff", label: "Sales handoff", quote: "Matte finish" }] },
+      ]);
+    }));
 });

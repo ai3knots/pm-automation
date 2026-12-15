@@ -1,6 +1,5 @@
 // What the API returns for purchases, briefs, book details and the handoff.
 import type { PlanCategory, PlanCode, PurchaseStatus } from "./catalog";
-import type { RevisionPolicy } from "./domain";
 import type { HandoffFieldKey } from "./handoff";
 import type {
   BookCategory,
@@ -30,8 +29,6 @@ export type PackagePlanDto = {
   id: string;
   name: string;
   status: PurchaseStatus;
-  revisionPolicy: RevisionPolicy | null;
-  revisionRounds: number | null;
   inclusions: string[];
   platforms: PublishingPlatform[] | null;
   platformCount: number | null;

@@ -50,7 +50,7 @@ export const DEFAULT_AUTOPILOT_MODE: AutopilotMode = "auto";
 
 /** What the AI is never allowed to do, whatever the switches say. Shown on the screen and tested. */
 export const AUTOPILOT_NEVER = [
-  "Record a client’s approval, change request or revision round",
+  "Record a client’s approval or change request",
   "Change a plan, a price or an agreed amount",
   "Read or write passwords and other vault answers",
   "Set a health rating or close a concern",

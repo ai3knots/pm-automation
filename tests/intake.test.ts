@@ -183,12 +183,6 @@ describe("plan catalog", () => {
     );
   });
 
-  it("gives publishing and ghostwriting unlimited revisions, and states none for marketing", () => {
-    for (const plan of plans) {
-      expect(plan.revisionPolicy).toBe(plan.category === "marketing" ? null : "unlimited");
-    }
-  });
-
   it("carries no guarantee or media claim in anything a client might hear", () => {
     const clientFacing = plans.map(({ name, description, inclusions }) => ({
       name,
@@ -207,7 +201,6 @@ describe("purchased plans", () => {
       expect(bought).toMatchObject({
         listPriceMinCents: 179900,
         agreedPriceCents: null,
-        revisionPolicy: "unlimited",
         status: "active",
       });
       expect((await listBriefs(db, project.id)).map((b) => [b.type, b.status])).toEqual([
@@ -276,7 +269,7 @@ describe("the package", () => {
       const withPlan = await status();
       expect(withPlan.project).toMatchObject({ package: null, platforms: null });
       expect(withPlan.plans).toMatchObject([
-        { name: "Global Publishing Plan", revisionPolicy: "unlimited", platformCount: 10 },
+        { name: "Global Publishing Plan", platformCount: 10 },
       ]);
       expect(withPlan.plans[0].platforms).toContain("apple_books");
       expect(JSON.stringify(withPlan.plans)).not.toMatch(/price|150000|planCode/i);

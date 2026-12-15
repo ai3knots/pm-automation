@@ -12,7 +12,7 @@ import { briefs, handoffs, tasks } from "../../db/schema";
 import { BRIEF_FIELDS, isAnswered } from "../../lib/brief-fields";
 import { PLAN_CATALOG } from "../../lib/catalog";
 import { dateIn } from "../../lib/dates";
-import { CLIENT_WORK_TYPE_LABELS, REVISION_POLICY_LABELS } from "../../lib/domain";
+import { CLIENT_WORK_TYPE_LABELS } from "../../lib/domain";
 import {
   BOOK_FORMAT_LABELS,
   BRIEF_TYPE_LABELS,
@@ -37,7 +37,6 @@ export type AnalysisInput = {
     formats: string[];
     platforms: string[];
     platformCount: number | null;
-    revisions: string | null;
     inclusions: string[];
   }[];
   handoff: {
@@ -49,6 +48,7 @@ export type AnalysisInput = {
     futureRequirements: string[];
   } | null;
   briefs: {
+    briefType: string;
     brief: string;
     status: string;
     answers: { question: string; answer: string }[];
@@ -56,7 +56,7 @@ export type AnalysisInput = {
     unanswered: string[];
   }[];
   /** Client work the plans started, so none of it is suggested again. */
-  clientWork: { title: string; type: string; stage: string }[];
+  clientWork: { id: string; title: string; type: string; stage: string }[];
   /** Cards the team already has open, for the same reason. */
   openCards: string[];
 };
@@ -98,9 +98,6 @@ export async function buildAnalysisInput(db: Db, projectId: string, now = new Da
       formats: PLAN_CATALOG[p.planCode].formats.map((f) => BOOK_FORMAT_LABELS[f]),
       platforms: (p.platforms ?? []).map((platform) => PUBLISHING_PLATFORM_LABELS[platform]),
       platformCount: p.platformCount,
-      revisions: p.revisionPolicy
-        ? `${REVISION_POLICY_LABELS[p.revisionPolicy]}${p.revisionRounds ? ` (${p.revisionRounds})` : ""}`
-        : null,
       inclusions: cleanList(`What ${p.name} includes`, p.inclusions),
     }));
 
@@ -132,6 +129,7 @@ export async function buildAnalysisInput(db: Db, projectId: string, now = new Da
     // Nothing to read, and nothing asked of the client yet: leave it out.
     if (given.length === 0 && (brief.status === "not_sent" || brief.status === "not_needed")) continue;
     briefInput.push({
+      briefType: brief.type,
       brief: BRIEF_TYPE_LABELS[brief.type],
       status: brief.status.replaceAll("_", " "),
       answers: given,
@@ -148,11 +146,12 @@ export async function buildAnalysisInput(db: Db, projectId: string, now = new Da
   );
   const clientWork = (
     await db
-      .select({ title: tasks.title, type: tasks.clientType, stage: tasks.stage })
+      .select({ id: tasks.id, title: tasks.title, type: tasks.clientType, stage: tasks.stage })
       .from(tasks)
       .where(and(open, isNotNull(tasks.clientType)))
       .orderBy(asc(tasks.createdAt))
   ).map((t) => ({
+    id: t.id,
     title: t.title,
     type: CLIENT_WORK_TYPE_LABELS[t.type!],
     stage: TASK_STAGE_LABELS[t.stage],

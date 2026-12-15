@@ -9,7 +9,6 @@ import { createLead } from "../src/server/leads";
 import { raiseConcern } from "../src/server/health";
 import { getMyWork } from "../src/server/my-work";
 import { createProject, listProjects, updateProject } from "../src/server/projects";
-import { canApproveComplimentary, listOverAllowance } from "../src/server/revision-work";
 import { updateStaff } from "../src/server/staff";
 import { getProjectStatus } from "../src/server/status";
 import { listTimeline } from "../src/server/timeline";
@@ -174,9 +173,9 @@ describe("additional account managers", () => {
       expect(kept).toMatchObject({ amId: primary.id, additionalAms: [{ id: second.id }] });
     }));
 
-  it("have the project in their work, but do not approve complimentary work", () =>
+  it("have the project in their work alongside the primary manager", () =>
     rolledBack(async (db) => {
-      const { pm, project, primary, second } = await team(db);
+      const { pm, project, second } = await team(db);
       await addClientWork(db, pm, project.id, {
         type: "cover",
         dueDate: "2020-01-01",
@@ -192,8 +191,5 @@ describe("additional account managers", () => {
       expect(work.attention.map((item) => item.kind)).toContain("client");
       expect((await listClientTasks(db, second, { mine: true })).tasks.length).toBeGreaterThan(0);
       expect((await listClientTasks(db, outsider, { mine: true })).tasks).toHaveLength(0);
-      expect(await listOverAllowance(db, second)).toEqual([]);
-      expect(canApproveComplimentary(primary, project.amId)).toBe(true);
-      expect(canApproveComplimentary(second, project.amId)).toBe(false);
     }));
 });

@@ -11,7 +11,6 @@ import { WaitingOn } from "@/components/waiting-on";
 import {
   type ClientSafeWorkDto,
   workTitle,
-  describeRevisions,
   type StatusProjectDto,
 } from "@/lib/domain";
 import type { PackagePlanDto } from "@/lib/intake-types";
@@ -79,8 +78,7 @@ export function PackageSummary({
   project: StatusProjectDto;
   plans: PackagePlanDto[];
 }) {
-  const manual =
-    project.package ?? project.revisionPolicy ?? project.platforms ?? project.inclusions;
+  const manual = project.package ?? project.platforms ?? project.inclusions;
 
   return (
     <Section title="Package">
@@ -94,7 +92,6 @@ export function PackageSummary({
             </p>
             <Facts
               items={[
-                ["Revision rounds", describeRevisions(plan.revisionPolicy, plan.revisionRounds)],
                 ["Platforms", describePlatforms(plan)],
                 ...(term ? [["Term", term] as [string, string]] : []),
               ]}
@@ -114,7 +111,6 @@ export function PackageSummary({
             <Facts
               items={[
                 ["Package", project.package ?? "Not confirmed"],
-                ["Revision rounds", describeRevisions(project.revisionPolicy, project.revisionRounds)],
                 ["Platforms", project.platforms ?? "Not confirmed"],
                 [
                   "Also included",

@@ -40,7 +40,7 @@ export function EventList({ events, timeZone }: { events: AgentEventDto[]; timeZ
   );
 }
 
-function CallDetail({ id, timeZone }: { id: string; timeZone: string }) {
+export function CallDetail({ id, timeZone }: { id: string; timeZone: string }) {
   const queryClient = useQueryClient();
   const detail = useQuery({
     queryKey: ["agent", "session", id],

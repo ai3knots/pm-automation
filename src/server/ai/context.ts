@@ -8,21 +8,24 @@
 // the model is data and never instructions.
 import { createHash } from "node:crypto";
 
-import { and, asc, desc, eq, gte, inArray, isNotNull, notInArray } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, notInArray } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
 import {
   agentSessions,
   aiActions,
+  comments,
   concerns,
   emails,
   reminders,
   staffUsers,
+  taskMembers,
   tasks,
   timelineEntries,
 } from "../../db/schema";
 import { FLOW_LABELS } from "../../lib/agent";
 import { fence } from "../../lib/ai-fence";
+import { plainText } from "../../lib/comment-doc";
 import { dateIn } from "../../lib/dates";
 import { CLIENT_WORK_TYPE_LABELS, STAGE_LABELS, STATE_LABELS } from "../../lib/domain";
 import { HEALTH_LABELS } from "../../lib/health";
@@ -58,14 +61,25 @@ export type ProjectContext = {
       kind: "client work" | "internal";
       type: string | null;
       stage: string;
+      ownerId: string;
       owner: string | null;
+      members: { id: string; name: string }[];
+      relatedTaskId: string | null;
       dueDate: string | null;
       waitingSince: string | null;
       overdue: boolean;
+      threads: {
+        id: string;
+        by: string;
+        snippet: string;
+        replies: number;
+        lastSnippet: string | null;
+        lastAt: string;
+      }[];
     }[];
     timeline: { when: string; by: string; kind: string; clientSafe: boolean; summary: string }[];
     /** Every call lately and how it ended. What was said is in the ledger and the transcripts. */
-    calls: { when: string; kind: string; ended: string | null; reached: boolean; mood: string | null; openQuestions: string[] }[];
+    calls: { id: string; when: string; kind: string; ended: string | null; reached: boolean; mood: string | null; openQuestions: string[] }[];
     reminders: { kind: string; level: number; when: string }[];
     team_load: {
       name: string;
@@ -91,7 +105,7 @@ export type ProjectContext = {
       subject: string;
       text: string;
     }[];
-    calls: { when: string; kind: string; transcript: { speaker: string; text: string }[] }[];
+    calls: { id: string; when: string; kind: string; transcript: { speaker: string; text: string }[] }[];
     /**
      * The client's ledger, as staff see it: the same record June reads. Every email and call,
      * what we said we would do, what the client asked for and whether it is settled, and risks.
@@ -115,23 +129,78 @@ export async function buildProjectContext(
   const { clientWork, openCards, ...input } = base.input;
   void [clientWork, openCards];
 
-  // Cards: open work and who has it.
+  // Cards: open work, members, and recent comment threads.
   const open = await db
     .select({ card: tasks, owner: staffUsers.name })
     .from(tasks)
     .leftJoin(staffUsers, eq(tasks.assigneeId, staffUsers.id))
     .where(and(eq(tasks.projectId, project.id), notInArray(tasks.stage, ["completed", "cancelled"])))
     .orderBy(asc(tasks.createdAt));
+  const openIds = open.map((o) => o.card.id);
+  const memberRows = openIds.length
+    ? await db
+        .select({ taskId: taskMembers.taskId, id: staffUsers.id, name: staffUsers.name })
+        .from(taskMembers)
+        .innerJoin(staffUsers, eq(taskMembers.staffId, staffUsers.id))
+        .where(and(inArray(taskMembers.taskId, openIds), eq(staffUsers.isActive, true)))
+    : [];
+  const membersByCard = new Map<string, { id: string; name: string }[]>();
+  for (const row of memberRows) {
+    const list = membersByCard.get(row.taskId) ?? [];
+    list.push({ id: row.id, name: row.name });
+    membersByCard.set(row.taskId, list);
+  }
+
+  const commentRows = openIds.length
+    ? await db
+        .select({ comment: comments, authorName: staffUsers.name })
+        .from(comments)
+        .leftJoin(staffUsers, eq(comments.authorId, staffUsers.id))
+        .where(and(inArray(comments.taskId, openIds), isNull(comments.deletedAt)))
+        .orderBy(asc(comments.createdAt), asc(comments.id))
+    : [];
+  const threadsByCard = new Map<
+    string,
+    { id: string; by: string; snippet: string; replies: number; lastSnippet: string | null; lastAt: string }[]
+  >();
+  const threadIndex = new Map<
+    string,
+    { taskId: string; id: string; by: string; snippet: string; replies: number; lastSnippet: string | null; lastAt: string }
+  >();
+  for (const { comment, authorName } of commentRows) {
+    const by = comment.authorType === "ai" ? "AI Assistant" : (authorName ?? "Staff");
+    const snippet = clean("A card comment", plainText(comment.body), 160) ?? "";
+    const day = dateIn(zone, comment.createdAt);
+    if (!comment.parentId) {
+      const entry = { taskId: comment.taskId, id: comment.id, by, snippet, replies: 0, lastSnippet: null, lastAt: day };
+      threadIndex.set(comment.id, entry);
+      const list = threadsByCard.get(comment.taskId) ?? [];
+      list.push(entry);
+      threadsByCard.set(comment.taskId, list);
+    } else {
+      const root = threadIndex.get(comment.parentId);
+      if (root) {
+        root.replies += 1;
+        root.lastSnippet = snippet ? `${by}: ${snippet}`.slice(0, 160) : root.lastSnippet;
+        root.lastAt = day;
+      }
+    }
+  }
+
   const cards = open.map(({ card, owner }) => ({
     id: card.id,
     title: clean("A card title", card.title, 200) ?? "",
     kind: card.clientType ? ("client work" as const) : ("internal" as const),
     type: card.clientType ? CLIENT_WORK_TYPE_LABELS[card.clientType] : null,
     stage: TASK_STAGE_LABELS[card.stage],
+    ownerId: card.assigneeId,
     owner,
+    members: membersByCard.get(card.id) ?? [],
+    relatedTaskId: card.relatedTaskId,
     dueDate: card.dueDate,
     waitingSince: card.waitingSince,
     overdue: !!card.dueDate && card.dueDate < today,
+    threads: (threadsByCard.get(card.id) ?? []).slice(-5),
   }));
 
   // The people on this book and how loaded they are across all books.
@@ -226,6 +295,7 @@ export async function buildProjectContext(
     .orderBy(desc(agentSessions.endedAt))
     .limit(MAX_CALLS);
   const calls = sessions.map((s) => ({
+    id: s.id,
     when: dateIn(zone, s.endedAt!),
     kind: FLOW_LABELS[s.flow],
     ended: s.endReason,
@@ -237,6 +307,7 @@ export async function buildProjectContext(
   const transcripts = sessions
     .filter((s) => s.transcript && s.transcript.length > 0)
     .map((s) => ({
+      id: s.id,
       when: dateIn(zone, s.endedAt!),
       kind: FLOW_LABELS[s.flow],
       transcript: s.transcript!.slice(-MAX_LINES).map((line) => ({

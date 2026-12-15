@@ -50,8 +50,6 @@ function statusProject(project: ProjectDto): StatusProjectDto {
     bookTitle: project.bookTitle,
     genre: project.genre,
     package: project.package,
-    revisionPolicy: project.revisionPolicy,
-    revisionRounds: project.revisionRounds,
     platforms: project.platforms,
     inclusions: project.inclusions,
     pmId: project.pmId,
@@ -94,8 +92,6 @@ export async function getProjectStatus(
   // One answer about the package: purchases replace anything typed in by hand.
   const manualCleared = {
     package: null,
-    revisionPolicy: null,
-    revisionRounds: null,
     platforms: null,
     inclusions: null,
   };

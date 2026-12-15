@@ -15,7 +15,6 @@ import {
   PROJECT_COLOR_LABELS,
   PROJECT_ICON_LABELS,
   type ProjectDto,
-  REVISION_POLICY_LABELS,
   STAGE_LABELS,
   STATE_LABELS,
   type StaffDto,
@@ -23,7 +22,6 @@ import {
 import { formatMoney } from "../lib/money";
 import { checkRole } from "./assignees";
 import { AppError } from "./errors";
-import { revisionRule } from "./revisions";
 import { diff, recordChange } from "./timeline";
 import { parse, parseId, projectCreate, projectUpdate } from "./validation";
 
@@ -178,7 +176,6 @@ export async function createProject(db: Db, actor: StaffDto, input: unknown) {
       .insert(projects)
       .values({
         ...columns,
-        ...revisionRule({ revisionPolicy: null, revisionRounds: null }, columns),
         createdById: actor.id,
       })
       .returning();
@@ -196,8 +193,6 @@ const FIELD_LABELS = {
   bookTitle: "Book title",
   genre: "Genre",
   package: "Package",
-  revisionPolicy: "Revision rule",
-  revisionRounds: "Revision rounds",
   platforms: "Platforms",
   inclusions: "Also included",
   pmId: "PM",
@@ -219,7 +214,6 @@ const FIELD_LABELS = {
 const VALUE_LABELS: Partial<Record<string, Record<string, string>>> = {
   stage: STAGE_LABELS,
   state: STATE_LABELS,
-  revisionPolicy: REVISION_POLICY_LABELS,
   icon: PROJECT_ICON_LABELS,
   color: PROJECT_COLOR_LABELS,
 };
@@ -281,7 +275,7 @@ export async function updateProject(db: Db, actor: StaffDto, id: string, input: 
     if (!current) throw new AppError(404, "Project not found");
 
     const { additionalAmIds, ...columns } = values;
-    const next = { ...columns, ...revisionRule(current, columns) };
+    const next = { ...columns };
     const currentOthers = ((await additionalAmsOf(tx, [current.id])).get(current.id) ?? [])
       .map((person) => person.id)
       .sort();

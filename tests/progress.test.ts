@@ -4,13 +4,14 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { addClientWork } from "../scripts/client-work";
 import type { Db } from "../src/db/client";
-import { agentProposals, aiActions, aiRuns, emails, tasks, timelineEntries } from "../src/db/schema";
+import { agentProposals, aiActions, aiRuns, comments, emails, tasks, timelineEntries } from "../src/db/schema";
 import { progressAction } from "../src/lib/ai-progress";
 import { undoAiAction } from "../src/server/ai/actions";
 import { setHandsOff, setMaster, setMode } from "../src/server/ai/autopilot";
 import { PROGRESS_PROMPT, progressProject } from "../src/server/ai/progress";
 import type { AiProvider, AiRequest } from "../src/server/ai/provider";
 import { decideProposal } from "../src/server/agent/proposals";
+import { listComments, listMyMentions } from "../src/server/comments";
 import { updateProject } from "../src/server/projects";
 import { createTask } from "../src/server/tasks";
 import { addManagedProject, addStaff, setupTestDb } from "./helpers";
@@ -300,5 +301,96 @@ describe("changing dates and stages", () => {
       expect(await run(db, failing, project.id)).toMatchObject({ status: "failed" });
       expect(await run(db, failing, project.id)).toMatchObject({ status: "skipped", reason: "retry later" });
       expect((await db.select().from(aiRuns).where(eq(aiRuns.projectId, project.id)))[0].error).toBeTruthy();
+    }));
+
+  it("comments on an existing card with verified sources and tags its owner, and can be undone", () =>
+    rolledBack(async (db) => {
+      const { pm, am, admin, project } = await setUp(db);
+      const designer = await addStaff(db, "employee", { name: "Ivy Designer" });
+      const cover = await addClientWork(db, pm, project.id, { type: "cover", ownerId: designer.id });
+      counter += 1;
+      const [mail] = await db
+        .insert(emails)
+        .values({
+          state: "received",
+          address: "client@example.invalid",
+          subject: "Cover note",
+          body: "Please make the sky a bit warmer.",
+          messageId: `<news-${counter}@example.invalid>`,
+          senderVerified: true,
+          projectId: project.id,
+          occurredAt: new Date(NOW.getTime() - 2 * 3_600_000),
+        })
+        .returning();
+
+      const { provider } = scripted([
+        {
+          type: "comment_card",
+          cardId: cover.id,
+          parentCommentId: null,
+          message: "Client asked for a warmer sky on the cover.",
+          mentions: ["owner", "am"],
+          sources: [
+            { kind: "email", emailId: mail.id, quote: "warmer" },
+            // Cross-project or bogus ID must be dropped by verifyCommentSources.
+            { kind: "call", sessionId: "00000000-0000-4000-8000-000000000000" },
+          ],
+          rationale: "Keep cover feedback inside the Cover card.",
+          evidence: [`Email ${mail.id}`],
+        },
+      ]);
+
+      expect(await progressProject(db, provider, CONFIG, project.id, { now: NOW, env: ENV })).toMatchObject({
+        status: "done",
+        notes: ["commented on a card"],
+      });
+
+      const list = await listComments(db, pm, cover.id);
+      expect(list).toHaveLength(1);
+      expect(list[0]).toMatchObject({
+        authorType: "ai",
+        sources: [{ kind: "email", emailId: mail.id, quote: "warmer" }],
+      });
+      expect((await listMyMentions(db, designer)).map((m) => m.commentId)).toEqual([list[0].id]);
+      expect((await listMyMentions(db, am)).map((m) => m.commentId)).toEqual([list[0].id]);
+
+      // Undoing the action removes the AI comment.
+      const [action] = await db.select().from(aiActions).where(eq(aiActions.projectId, project.id));
+      await undoAiAction(db, pm, action.id);
+      expect(await listComments(db, pm, cover.id)).toEqual([]);
+
+      // In suggest mode, a comment waits in Agent inbox and posts on approval.
+      await setMode(db, admin, "card_changes", { mode: "suggest" });
+      counter += 1;
+      await db.insert(emails).values({
+        state: "received",
+        address: "client@example.invalid",
+        subject: "Cover font",
+        body: "Use serif font.",
+        messageId: `<news-${counter}@example.invalid>`,
+        senderVerified: true,
+        projectId: project.id,
+        occurredAt: new Date(NOW.getTime() - 60_000),
+      });
+      const queued = scripted([
+        {
+          type: "comment_card",
+          cardId: cover.id,
+          message: "Use serif font on the title.",
+          mentions: ["owner"],
+          sources: [{ kind: "email", emailId: mail.id }],
+          rationale: "Client requested serif typography.",
+          evidence: ["Client email"],
+        },
+      ]);
+      expect(await progressProject(db, queued.provider, CONFIG, project.id, { now: NOW, env: ENV })).toMatchObject({
+        status: "done",
+        notes: ["suggested a comment"],
+      });
+      const [proposal] = await db.select().from(agentProposals).where(eq(agentProposals.projectId, project.id));
+      expect(proposal.payload).toMatchObject({ kind: "card_comment", taskId: cover.id });
+      await decideProposal(db, pm, proposal.id, { decision: "approve" });
+      expect(await listComments(db, pm, cover.id)).toHaveLength(1);
+      expect(await db.select().from(comments).where(eq(comments.taskId, cover.id))).toHaveLength(1);
     }));
 });

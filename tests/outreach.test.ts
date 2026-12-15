@@ -3,6 +3,7 @@
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { addClientWork } from "../scripts/client-work";
 import type { Db } from "../src/db/client";
 import {
   agentProposals,
@@ -312,6 +313,34 @@ describe("a client's simple question", () => {
       expect(asked.every((r) => r.system === CLASSIFIER_PROMPT)).toBe(true);
       const cards = await db.select().from(tasks).where(eq(tasks.projectId, project.id));
       expect(cards.some((t) => t.title.includes("could not be verified"))).toBe(true);
+    }));
+
+  it("comments on the matching open deliverable card when a verified client emails a decision", () =>
+    rolledBack(async (db) => {
+      const { project, pm } = await setUp(db);
+      const cover = await addClientWork(db, pm, project.id, { type: "cover" });
+      const mail = await clientWrites(db, project.id, "For the cover, please make the title larger.");
+      const { provider } = scripted({
+        intent: "decision_or_approval",
+        upset: false,
+        actions: [{ ...REPLY, body: "Hello Ada, thank you — the team will review your cover feedback." }],
+      });
+      const { box } = mailbox();
+
+      await handleInbound(writing(db, provider, box), mail.id);
+
+      const escalationCards = (await db.select().from(tasks).where(eq(tasks.projectId, project.id))).filter((t) =>
+        t.title.startsWith("Client email needs you"),
+      );
+      expect(escalationCards).toHaveLength(0);
+
+      const { listComments } = await import("../src/server/comments");
+      const comments = await listComments(db, pm, cover.id);
+      expect(comments).toHaveLength(1);
+      expect(comments[0]).toMatchObject({
+        authorType: "ai",
+        sources: [{ kind: "email", emailId: mail.id }],
+      });
     }));
 
   it("waits when a concern is open, and when the book is marked hands off", () =>

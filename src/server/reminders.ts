@@ -4,7 +4,7 @@
 // nudge that goes unanswered for as long again is escalated to the PM and the AM.
 //
 // Nothing here emails or rings anyone. The CRM raises cards and drafts; people decide.
-import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull } from "drizzle-orm";
 
 import type { Db } from "../db/client";
 import {
@@ -12,9 +12,7 @@ import {
   clients,
   projects,
   reminders,
-  taskVersions,
   tasks,
-  versionEvents,
 } from "../db/schema";
 import { dateIn, formatDate } from "../lib/dates";
 import { spokenTitle } from "../lib/domain";
@@ -34,7 +32,6 @@ import { autonomyFor } from "./ai/autopilot";
 import { asClientWork } from "./client-tasks";
 import { formLink } from "./forms";
 import { FORM_TITLES } from "./forms/send";
-import { currentVersionEvents } from "./review-state";
 import { addSystemCard, projectPeople } from "./system-cards";
 import { businessTimeZone } from "./time-zone";
 
@@ -152,27 +149,21 @@ async function whatIsWaiting(db: Db, timeZone: string, env: Env): Promise<Waitin
         eq(projects.state, "active"),
       ),
     );
-  const events = await currentVersionEvents(
-    db,
-    work.map((w) => w.task.id),
-  );
-  const submitted = await submittedOn(db, work.filter((w) => w.task.stage === "review").map((w) => w.task.id), timeZone);
   for (const { task, bookTitle, name, email } of work) {
-    const item = asClientWork(task, events.get(task.id));
+    const item = asClientWork(task);
     const title = spokenTitle(item);
+    if (!task.waitingSince) continue;
     if (task.stage === "review") {
-      const since = submitted.get(task.id);
-      if (!since) continue;
       found.push({
         kind: "review_waiting",
         subjectId: task.id,
-        since,
+        since: task.waitingSince,
         projectId: task.projectId,
         bookTitle,
         what: `the ${title}, waiting for internal review`,
         client: { name, email },
       });
-    } else if (task.waitingSince) {
+    } else {
       found.push({
         kind: "client_waiting",
         subjectId: task.id,
@@ -186,7 +177,7 @@ async function whatIsWaiting(db: Db, timeZone: string, env: Env): Promise<Waitin
               name,
               book: bookTitle,
               title,
-              sent: item.status === "with_client",
+              sent: !item.clientNextStep,
               nextStep: item.clientNextStep,
             })
           : undefined,
@@ -194,21 +185,6 @@ async function whatIsWaiting(db: Db, timeZone: string, env: Env): Promise<Waitin
     }
   }
   return found;
-}
-
-/** The day each piece of work in review was last submitted. */
-async function submittedOn(db: Db, ids: string[], timeZone: string) {
-  const days = new Map<string, string>();
-  if (ids.length === 0) return days;
-  const rows = await db
-    .select({ taskId: taskVersions.taskId, at: versionEvents.createdAt })
-    .from(versionEvents)
-    .innerJoin(taskVersions, eq(versionEvents.versionId, taskVersions.id))
-    .innerJoin(tasks, and(eq(taskVersions.taskId, tasks.id), eq(taskVersions.number, tasks.version)))
-    .where(and(inArray(taskVersions.taskId, ids), eq(versionEvents.kind, "submitted")))
-    .orderBy(desc(versionEvents.sequence));
-  for (const { taskId, at } of rows) if (!days.has(taskId)) days.set(taskId, dateIn(timeZone, at));
-  return days;
 }
 
 class AlreadyRaised extends Error {}

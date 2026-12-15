@@ -9,8 +9,10 @@ import { isOnAccountTeam, type StaffDto } from "../../lib/domain";
 import { isAdmin } from "../../lib/roles";
 import type { AutopilotMode } from "../../lib/ai-autopilot";
 import { AI_FOOTER, type SendIntent } from "../../lib/ai-outreach";
+import type { CommentSource } from "../../lib/comment-sources";
 import { dateIn } from "../../lib/dates";
 import { addSystemProposal } from "../agent/proposals";
+import { addAiComment, deleteComment } from "../comments";
 import { AppError } from "../errors";
 import { type Mailbox, sendEmail } from "../mail";
 import { joinProject } from "../project-access";
@@ -466,6 +468,7 @@ export async function undoAiAction(db: Db, actor: StaffDto, actionId: string) {
     | { type: "cancel_card"; cardId: string }
     | { type: "restore_card"; cardId: string; before: CardChange; after: CardChange }
     | { type: "restore_owner"; cardId: string; before: string; after: string }
+    | { type: "delete_comment"; cardId: string; commentId: string }
     | { type: "cancel_call"; callId: string };
   if (undo.type === "cancel_call") {
     const [call] = await db.select().from(scheduledCalls).where(eq(scheduledCalls.id, undo.callId)).for("update");
@@ -473,6 +476,16 @@ export async function undoAiAction(db: Db, actor: StaffDto, actionId: string) {
     if (call.state !== "queued" && call.state !== "held") throw new AppError(409, "That call has already been placed, so it was left alone");
     const when = new Date();
     await db.update(scheduledCalls).set({ state: "cancelled", reason: `Cancelled by ${actor.name}`, updatedAt: when }).where(eq(scheduledCalls.id, call.id));
+    await db.update(aiActions).set({ undoneAt: when, undoneById: actor.id }).where(eq(aiActions.id, action.id));
+    return;
+  }
+  if (undo.type === "delete_comment") {
+    const when = new Date();
+    try {
+      await deleteComment(db, actor, undo.commentId);
+    } catch (error) {
+      if (!(error instanceof AppError && error.status === 404)) throw error;
+    }
     await db.update(aiActions).set({ undoneAt: when, undoneById: actor.id }).where(eq(aiActions.id, action.id));
     return;
   }
@@ -573,4 +586,107 @@ export async function queueAssignment(
     });
     return proposalId;
   });
+}
+
+/** Posts a grounded AI comment (with @mentions) on an existing card, with undo support. */
+export async function commentAiCard(
+  db: Db,
+  input: {
+    card: Card;
+    parentId?: string | null;
+    message: string;
+    mentionIds: string[];
+    sources: CommentSource[];
+    rationale: string;
+    key?: string;
+    now: Date;
+  },
+) {
+  return once(
+    db,
+    input.key,
+    async (tx) => {
+      const created = await addAiComment(tx, {
+        projectId: input.card.projectId,
+        taskId: input.card.id,
+        parentId: input.parentId ?? null,
+        message: input.message,
+        mentionIds: input.mentionIds,
+        sources: input.sources,
+        now: input.now,
+      });
+      await logAiAction(tx, {
+        projectId: input.card.projectId,
+        kind: "card_changes",
+        mode: "auto",
+        decision: "executed",
+        summary: `Commented on "${input.card.title}"`,
+        reason: input.rationale,
+        payload: { type: "comment_card", cardId: input.card.id, commentId: created.id },
+        undo: { type: "delete_comment", cardId: input.card.id, commentId: created.id },
+        key: input.key,
+        now: input.now,
+      });
+      return created.id as string | null;
+    },
+    async () => null,
+  );
+}
+
+/** Leaves a grounded AI comment on an existing card in Agent inbox for approval. */
+export async function queueCardComment(
+  db: Db,
+  input: {
+    card: Card;
+    parentId?: string | null;
+    message: string;
+    mentionIds: string[];
+    mentionNames: string[];
+    sources: CommentSource[];
+    rationale: string;
+    evidence: string[];
+    reasons: string[];
+    mode: AutopilotMode;
+    key?: string;
+    now: Date;
+  },
+) {
+  return once(
+    db,
+    input.key,
+    async (tx) => {
+      const proposalId = await addSystemProposal(
+        tx,
+        input.card.projectId,
+        {
+          kind: "card_comment",
+          key: input.key,
+          taskId: input.card.id,
+          work: input.card.title,
+          parentCommentId: input.parentId ?? null,
+          message: input.message,
+          mentionIds: input.mentionIds,
+          mentionNames: input.mentionNames,
+          sources: input.sources,
+          reason: input.rationale,
+          evidence: input.evidence,
+        },
+        input.now,
+        input.key ? { key: input.key } : {},
+      );
+      await logAiAction(tx, {
+        projectId: input.card.projectId,
+        kind: "card_changes",
+        mode: input.mode,
+        decision: "queued",
+        summary: `Suggested a comment on "${input.card.title}"`,
+        reason: input.reasons.join("; "),
+        proposalId,
+        key: input.key,
+        now: input.now,
+      });
+      return proposalId;
+    },
+    () => proposalUnder(db, input.key!),
+  );
 }

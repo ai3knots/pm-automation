@@ -1,18 +1,20 @@
-// The client work a plan starts with, what it follows, and what finishing it sets off.
+// The client work a plan starts with.
 import { and, eq, isNotNull } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
-import { taskDependencies, tasks } from "../src/db/schema";
+import { tasks } from "../src/db/schema";
 import { PLAN_CATALOG, PLAN_CODES } from "../src/lib/catalog";
 import { addPlan } from "../src/server/plans";
-import { getCardPage } from "../src/server/card-views";
-import { addDependency } from "../src/server/task-dependencies";
-import { addManagedProject, addStaff, approveByClient, sendToClient, setupTestDb } from "./helpers";
+import { addManagedProject, addStaff, setupTestDb } from "./helpers";
 
 const rolledBack = setupTestDb();
 
-const buy = (db: Parameters<typeof addPlan>[0], by: Parameters<typeof addPlan>[1], projectId: string, planCode: string) =>
-  addPlan(db, by, projectId, { planCode });
+const buy = (
+  db: Parameters<typeof addPlan>[0],
+  by: Parameters<typeof addPlan>[1],
+  projectId: string,
+  planCode: string,
+) => addPlan(db, by, projectId, { planCode });
 
 const work = (db: Parameters<typeof addPlan>[0], projectId: string) =>
   db
@@ -50,13 +52,10 @@ describe("the work a purchase starts with", () => {
       expect(await work(db, other.project.id)).toHaveLength(0);
     }));
 
-  it("lists only work that names itself or its type, and only keys that exist", () => {
+  it("lists unique keys per plan in the catalog", () => {
     for (const code of PLAN_CODES) {
       const keys = PLAN_CATALOG[code].clientWork.map((w) => w.key);
       expect(new Set(keys).size).toBe(keys.length);
-      for (const item of PLAN_CATALOG[code].clientWork) {
-        for (const before of item.after ?? []) expect(keys).toContain(before);
-      }
     }
   });
 
@@ -67,86 +66,6 @@ describe("the work a purchase starts with", () => {
       await buy(db, pm, project.id, "publishing_kickstarter");
       // Two separate purchases are two sets: each covers its own work.
       expect(await work(db, project.id)).toHaveLength(10);
-    }));
-});
-
-describe("what a card follows", () => {
-  it("is shown while it is unfinished, and never stops a move", () =>
-    rolledBack(async (db) => {
-      const { pm, project } = await addManagedProject(db);
-      await buy(db, pm, project.id, "publishing_nationwide");
-      const made = await work(db, project.id);
-      const publishing = made.find((t) => t.title === "Publishing")!;
-      const page = await getCardPage(db, pm, publishing.id);
-      expect(page.waitingFor.sort()).toEqual(["Cover", "Editorial review"]);
-      // Advice only: it can be started anyway.
-      await db.update(tasks).set({ stage: "in_progress" }).where(eq(tasks.id, publishing.id));
-    }));
-
-  it("refuses work that waits for itself, in a circle, or on another project", () =>
-    rolledBack(async (db) => {
-      const { pm, project } = await addManagedProject(db);
-      await buy(db, pm, project.id, "publishing_nationwide");
-      const made = await work(db, project.id);
-      const id = (title: string) => made.find((t) => t.title === title)!.id;
-      await expect(addDependency(db, id("Cover"), id("Cover"))).rejects.toThrow(/itself/);
-      // Publishing already follows Cover.
-      await expect(addDependency(db, id("Cover"), id("Publishing"))).rejects.toThrow(/itself/);
-      const other = await addManagedProject(db, "Other Book");
-      await buy(db, other.pm, other.project.id, "publishing_nationwide");
-      const theirs = (await work(db, other.project.id))[0];
-      await expect(addDependency(db, id("Cover"), theirs.id)).rejects.toThrow(/same project/);
-      const internal = (
-        await db.insert(tasks).values({
-          projectId: project.id, title: "Internal", assigneeId: pm.id, createdById: pm.id, estimatedHours: 1, priority: "medium",
-        }).returning()
-      )[0];
-      await expect(addDependency(db, id("Cover"), internal.id)).rejects.toThrow(/client work/);
-    }));
-});
-
-describe("what finishing client work sets off", () => {
-  const titlesOf = async (db: Parameters<typeof addPlan>[0], projectId: string) =>
-    (await db.select({ title: tasks.title, clientType: tasks.clientType }).from(tasks).where(eq(tasks.projectId, projectId)))
-      .filter((t) => t.clientType === null)
-      .map((t) => t.title);
-
-  it("tells the PM pre-publishing can start when the cover is approved, and publishing when all it follows is", () =>
-    rolledBack(async (db) => {
-      const { pm, project } = await addManagedProject(db);
-      await buy(db, pm, project.id, "publishing_nationwide");
-      const made = await work(db, project.id);
-      const id = (title: string) => made.find((t) => t.title === title)!.id;
-
-      await sendToClient(db, id("Cover"));
-      await approveByClient(db, id("Cover"));
-      let cards = await titlesOf(db, project.id);
-      expect(cards).toContain("Start pre-publishing preparations: Test Book");
-      expect(cards.some((t) => t.startsWith("Publishing can start"))).toBe(false);
-
-      await sendToClient(db, id("Editorial review"));
-      await approveByClient(db, id("Editorial review"));
-      cards = await titlesOf(db, project.id);
-      expect(cards).toContain("Publishing can start: Test Book");
-      const card = (await db.select().from(tasks).where(eq(tasks.title, "Publishing can start: Test Book")))[0];
-      expect(card.assigneeId).toBe(pm.id);
-      expect(card.clientType).toBeNull();
-      const stillWaiting = await db.select().from(taskDependencies);
-      expect(stillWaiting.length).toBeGreaterThan(0);
-    }));
-
-  it("does not repeat a card that is still open", () =>
-    rolledBack(async (db) => {
-      const { pm, project } = await addManagedProject(db);
-      await buy(db, pm, project.id, "publishing_nationwide");
-      await buy(db, pm, project.id, "publishing_kickstarter");
-      const covers = (await work(db, project.id)).filter((t) => t.title === "Cover");
-      for (const cover of covers) {
-        await sendToClient(db, cover.id);
-        await approveByClient(db, cover.id);
-      }
-      const cards = (await titlesOf(db, project.id)).filter((t) => t.startsWith("Start pre-publishing"));
-      expect(cards).toHaveLength(1);
     }));
 });
 

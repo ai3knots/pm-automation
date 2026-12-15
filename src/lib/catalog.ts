@@ -1,7 +1,7 @@
 // The service plans, taken from the client-facing proposals. Prices are reference
 // (list) prices in US cents; what a client agreed to pay is stored on their purchase.
 // A purchase copies the plan's terms, so editing this file never rewrites past sales.
-import type { ClientWorkType, RevisionPolicy } from "./domain";
+import type { ClientWorkType } from "./domain";
 import type { BookFormat, BriefType, PublishingPlatform } from "./intake";
 
 export const PLAN_CODES = [
@@ -28,15 +28,13 @@ export const PURCHASE_STATUS_LABELS: Record<PurchaseStatus, string> = {
 
 /**
  * One piece of client work a plan starts with. It is created in To Do with no date,
- * for the project's PM to date. `after` names the work it normally follows: advice
- * only, shown on the card, and never a block.
+ * for the project's PM to date.
  */
 export type ClientWorkTemplate = {
   key: string;
   type: ClientWorkType;
   /** The name the client hears. Left out, the type's own name. */
   name?: string;
-  after?: readonly string[];
 };
 
 export type PlanDefinition = {
@@ -46,9 +44,6 @@ export type PlanDefinition = {
   description: string;
   listPrice: { minCents: number; maxCents: number };
   durationMonths: number | null;
-  /** Null: the proposal states no revision rule. */
-  revisionPolicy: RevisionPolicy | null;
-  revisionRounds: number | null;
   inclusions: readonly string[];
   platforms: readonly PublishingPlatform[] | null;
   platformCount: number | null;
@@ -90,23 +85,22 @@ const PUBLISHING_CORE = [
 
 const PUBLISHING_WORK: readonly ClientWorkTemplate[] = [
   { key: "editorial_review", type: "editorial_review" },
-  { key: "proofreading", type: "proofreading", after: ["editorial_review"] },
-  { key: "formatting", type: "formatting", after: ["editorial_review"] },
+  { key: "proofreading", type: "proofreading" },
+  { key: "formatting", type: "formatting" },
   { key: "cover", type: "cover" },
-  { key: "publishing", type: "publishing", after: ["editorial_review", "cover"] },
+  { key: "publishing", type: "publishing" },
 ];
 
-// The milestone names are a first proposal for the business to review. The plan's
-// unlimited revisions are rounds on each piece, so there is no piece called Revisions.
+// The milestone names are a first proposal for the business to review.
 const GHOSTWRITING_WORK: readonly ClientWorkTemplate[] = [
   { key: "outline", type: "manuscript", name: "Outline" },
-  { key: "chapters", type: "manuscript", name: "Chapter drafts", after: ["outline"] },
-  { key: "draft", type: "manuscript", name: "Full manuscript draft", after: ["chapters"] },
-  { key: "editorial_review", type: "editorial_review", after: ["draft"] },
-  { key: "proofreading", type: "proofreading", after: ["editorial_review"] },
-  { key: "formatting", type: "formatting", after: ["editorial_review"] },
+  { key: "chapters", type: "manuscript", name: "Chapter drafts" },
+  { key: "draft", type: "manuscript", name: "Full manuscript draft" },
+  { key: "editorial_review", type: "editorial_review" },
+  { key: "proofreading", type: "proofreading" },
+  { key: "formatting", type: "formatting" },
   { key: "cover", type: "cover" },
-  { key: "publishing", type: "publishing", after: ["editorial_review", "cover"] },
+  { key: "publishing", type: "publishing" },
 ];
 
 const VISIBILITY_ITEMS = [
@@ -127,8 +121,6 @@ export const PLAN_CATALOG: Record<PlanCode, PlanDefinition> = {
     description: "The most complete publishing plan, on 10 platforms.",
     listPrice: dollars(1799),
     durationMonths: null,
-    revisionPolicy: "unlimited",
-    revisionRounds: null,
     inclusions: [
       "Professional editing",
       "Professional formatting to international publishing standards",
@@ -174,8 +166,6 @@ export const PLAN_CATALOG: Record<PlanCode, PlanDefinition> = {
     description: "Full publishing on 5 platforms, with a premium ISBN.",
     listPrice: dollars(999),
     durationMonths: null,
-    revisionPolicy: "unlimited",
-    revisionRounds: null,
     inclusions: [...PUBLISHING_CORE, "Premium ISBN and barcode", "Dedicated project manager"],
     platforms: FIVE_PLATFORMS,
     platformCount: 5,
@@ -193,8 +183,6 @@ export const PLAN_CATALOG: Record<PlanCode, PlanDefinition> = {
     description: "Full publishing on 5 platforms.",
     listPrice: dollars(699),
     durationMonths: null,
-    revisionPolicy: "unlimited",
-    revisionRounds: null,
     inclusions: [...PUBLISHING_CORE, "ISBN and barcode", "Dedicated project manager"],
     platforms: FIVE_PLATFORMS,
     platformCount: 5,
@@ -212,8 +200,6 @@ export const PLAN_CATALOG: Record<PlanCode, PlanDefinition> = {
     description: "Writing, editing, design and publication on Amazon.",
     listPrice: dollars(1099),
     durationMonths: null,
-    revisionPolicy: "unlimited",
-    revisionRounds: null,
     inclusions: [
       "Writing, up to 70-80 pages",
       "Meetings and storyline discussions",
@@ -247,8 +233,6 @@ export const PLAN_CATALOG: Record<PlanCode, PlanDefinition> = {
     description: "Twelve months of marketing, advertising and PR.",
     listPrice: dollars(6000, 8000),
     durationMonths: 12,
-    revisionPolicy: null,
-    revisionRounds: null,
     inclusions: [
       ...VISIBILITY_ITEMS,
       "Test marketing",
@@ -276,8 +260,6 @@ export const PLAN_CATALOG: Record<PlanCode, PlanDefinition> = {
     description: "Six months of visibility marketing.",
     listPrice: dollars(4000, 6000),
     durationMonths: 6,
-    revisionPolicy: null,
-    revisionRounds: null,
     inclusions: VISIBILITY_ITEMS,
     platforms: null,
     platformCount: 15,
@@ -295,8 +277,6 @@ export const PLAN_CATALOG: Record<PlanCode, PlanDefinition> = {
     description: "Publishing with author branding and an initial promotion.",
     listPrice: dollars(1499, 1999),
     durationMonths: null,
-    revisionPolicy: null,
-    revisionRounds: null,
     inclusions: [
       "Editing and proofreading",
       "Interior formatting and typesetting",

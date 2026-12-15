@@ -2,11 +2,11 @@
 // record. The page is found and read through the AI's web search (no scraper of our
 // own); Google Books cross-checks an ISBN. Everything read is public and is reported
 // as seen, never guessed. Nothing here signs in anywhere or changes anything.
-import { and, desc, eq, inArray, like, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, like, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import type { Db } from "../../db/client";
-import { aiRuns, bookDetails, clientFiles, projects, tasks, taskVersions } from "../../db/schema";
+import { aiRuns, attachments, bookDetails, clientFiles, projects, tasks } from "../../db/schema";
 import { dateIn } from "../../lib/dates";
 import { BOOK_FORMAT_LABELS } from "../../lib/intake";
 import { redactText } from "../../lib/screen";
@@ -264,9 +264,16 @@ export function aiCoverChecker(use: { db: Db; services: AgentServices; projectId
       .select({ file: clientFiles })
       .from(clientFiles)
       // Compared as text: other kinds of file keep other references there.
-      .innerJoin(taskVersions, eq(sql`${taskVersions.id}::text`, clientFiles.sourceRef))
-      .innerJoin(tasks, eq(tasks.id, taskVersions.taskId))
-      .where(and(eq(clientFiles.source, "version"), eq(clientFiles.projectId, use.projectId), eq(tasks.clientType, "cover")))
+      .innerJoin(attachments, eq(sql`${attachments.id}::text`, clientFiles.sourceRef))
+      .innerJoin(tasks, eq(tasks.id, attachments.taskId))
+      .where(
+        and(
+          eq(clientFiles.source, "version"),
+          eq(clientFiles.projectId, use.projectId),
+          eq(tasks.clientType, "cover"),
+          isNull(attachments.removedAt),
+        ),
+      )
       .orderBy(desc(clientFiles.receivedAt))
       .limit(1);
     if (!ours) return { note: "We have no cover we sent on file to compare with" };

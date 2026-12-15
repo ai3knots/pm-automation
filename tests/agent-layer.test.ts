@@ -21,6 +21,7 @@ import { redactTranscript } from "../src/lib/screen";
 import { callTool } from "../src/server/agent/dispatch";
 import { handleAgentRequest } from "../src/server/agent/http";
 import { getInbox, getSessionDetail } from "../src/server/agent/inbox";
+import { listComments } from "../src/server/comments";
 import { decideProposal } from "../src/server/agent/proposals";
 import { callReadiness } from "../src/server/agent/readiness";
 import { awaitingAnalysis, recordAnalysis } from "../src/server/agent/report";
@@ -494,9 +495,9 @@ describe("what a call learns", () => {
       expect((await pending(db, pm)).map((p) => p.proposed)).toContain("Phone");
     }));
 
-  it("takes revision feedback for a person, without counting a round", () =>
+  it("takes revision feedback for a person, posting a grounded comment on the deliverable", () =>
     rolledBack(async (db) => {
-      const { pm, project, call } = await setUp(db, "status_update");
+      const { pm, project, sessionId, call } = await setUp(db, "status_update");
       const map = await addClientWork(db, pm, project.id, {
         type: "illustrations",
         name: "Harbor map",
@@ -512,12 +513,30 @@ describe("what a call learns", () => {
       ).resolves.toEqual({ waitingForApproval: true });
       expect(await tasksOf(db, project.id)).toHaveLength(0);
       const proposal = (await pending(db, pm)).find((p) => p.proposed === "Larger lettering")!;
+      expect(proposal.targetTaskId).toBe(map.id);
+      expect(proposal.sources).toMatchObject([{ kind: "call", sessionId }]);
+
       await decideProposal(db, pm, proposal.id, { decision: "approve" });
-      expect(await tasksOf(db, project.id)).toMatchObject([
-        { description: "Larger lettering", priority: "high", relatedTaskId: map.id },
+      expect(await tasksOf(db, project.id)).toHaveLength(0);
+      const comments = await listComments(db, pm, map.id);
+      expect(comments).toMatchObject([
+        {
+          authorType: "ai",
+          parentId: null,
+          sources: [{ kind: "call", sessionId }],
+        },
       ]);
+
+      // A second approved feedback on the same deliverable replies into the same thread.
+      await call("capture_revision_feedback", { work: "harbor map", feedback: "Darker ink" });
+      const second = (await pending(db, pm)).find((p) => p.proposed === "Darker ink")!;
+      await decideProposal(db, pm, second.id, { decision: "approve" });
+      const threaded = await listComments(db, pm, map.id);
+      expect(threaded).toHaveLength(2);
+      expect(threaded.some((c) => c.parentId === comments[0].id)).toBe(true);
+
       const after = await getClientWork(db, map.id);
-      expect([after.status, after.version]).toEqual([map.status, map.version]);
+      expect(after.status).toBe(map.status);
     }));
 });
 

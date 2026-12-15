@@ -25,11 +25,8 @@ const shown = (offset) => {
 };
 const PAST = -12;
 const LATER = 44;
-const V1_DUE = 39;
-const V2_DUE = 61;
+const COVER_DUE = 61;
 const SENT_DUE = 70;
-const REDO_DUE = 80;
-const V3_DUE = 89;
 const check = (name, ok, extra = "") => {
   if (!ok) failures++;
   console.log(`${ok ? "PASS" : "FAIL"} ${name}${extra ? ` (${extra})` : ""}`);
@@ -206,8 +203,6 @@ try {
   await choose(dialog, "Stage", "Production");
   await dialog.getByLabel("Genre").fill("Fantasy");
   await dialog.getByLabel("Package name").fill("Standard eBook");
-  await choose(dialog, "Revision rule", "A set number");
-  await dialog.getByLabel("Revision rounds included").fill("2");
   await dialog.getByLabel("Platforms included").fill("Amazon KDP");
   await dialog.getByRole("button", { name: "Save changes" }).click();
   await dialog.waitFor({ state: "hidden" });
@@ -215,16 +210,9 @@ try {
   await packageCard.getByText("Amazon KDP").waitFor();
   check("package inclusions are shown, with unfilled ones not confirmed",
     (await packageCard.getByRole("definition").allInnerTexts()).join("|") ===
-      "Standard eBook|2|Amazon KDP|Not confirmed");
+      "Standard eBook|Amazon KDP|Not confirmed");
   const timeline = page.getByRole("region", { name: "Timeline" });
   await timeline.getByText(/Stage changed from Onboarding to Production/).waitFor();
-  await page.getByRole("button", { name: "Edit project" }).click();
-  dialog = page.getByRole("dialog");
-  await choose(dialog, "Revision rule", "Unlimited");
-  await dialog.getByRole("button", { name: "Save changes" }).click();
-  await dialog.waitFor({ state: "hidden" });
-  await packageCard.getByRole("definition").filter({ hasText: "Unlimited" }).waitFor();
-  check("revisions can be set to unlimited", true);
 
   const bookUrl = page.url();
   await page.getByRole("button", { name: "Edit project" }).click();
@@ -273,7 +261,7 @@ try {
     await choose(form, "Owner", "Nadia PM");
     await form.getByLabel("End date").fill(iso(PAST));
   });
-  await rowWith(clientWork, "Cover v1", "To Do", shown(PAST), "Overdue").waitFor();
+  await rowWith(clientWork, "Cover", "To Do", shown(PAST), "Overdue").waitFor();
   check("past due date shows as overdue", true);
   check("the setup list goes once there is client work", (await setup.count()) === 0);
 
@@ -284,7 +272,7 @@ try {
     await dialog.getByRole("button", { name: "Save changes" }).click();
     await dialog.waitFor({ state: "hidden" });
   }
-  await openWork("Cover v1");
+  await openWork("Cover");
   const coverUrl = page.url();
   await editCard((form) => form.getByLabel("End date").fill(iso(LATER)));
   await openProject(bookUrl);
@@ -296,8 +284,8 @@ try {
   for (const [type, name] of [["Other", "Copyright registration"], ["Illustrations", "Chapter art"]]) {
     await addWork(type, (form) => form.getByLabel("Name the client hears *").fill(name));
   }
-  await clientWork.getByRole("link", { name: "Copyright registration v1", exact: true }).waitFor();
-  await clientWork.getByRole("link", { name: "Illustrations: Chapter art v1", exact: true }).waitFor();
+  await clientWork.getByRole("link", { name: "Copyright registration", exact: true }).waitFor();
+  await clientWork.getByRole("link", { name: "Illustrations: Chapter art", exact: true }).waitFor();
   check("named client work of new and other types is listed", true);
 
   const bottleneck = page.getByRole("region", { name: "Current bottleneck" });
@@ -310,7 +298,7 @@ try {
   await bottleneck.getByText("We will send the concept").waitFor();
   const card = await bottleneck.innerText();
   check("bottleneck shows owner, dates and the client next step",
-    /Cover v1/.test(card) && /Team: Nadia PM/.test(card) && /since \d+ \w{3} \d{4}/.test(card) &&
+    /Cover/.test(card) && /Team: Nadia PM/.test(card) && /since \d+ \w{3} \d{4}/.test(card) &&
     card.includes(shown(LATER)) && /We will send the concept/.test(card) && !card.includes("PRIVATE"), card.replace(/\s+/g, " "));
   const walkId = page.url().split("/").pop();
   const walkStatus = await (await context.request.get(`${base}/api/projects/${walkId}/status`)).text();
@@ -323,12 +311,12 @@ try {
   await openProject(bookUrl);
   await clientWork.getByText("Cancelled (1)").waitFor();
   check("cancelled client work leaves the bottleneck",
-    (await bottleneck.getByText("Cover v1").count()) === 0);
+    (await bottleneck.getByText("Cover").count()) === 0);
   await openProject(coverUrl);
   await page.getByRole("button", { name: "Restore" }).click();
-  await page.getByRole("button", { name: "Submit for review" }).waitFor();
+  await page.getByRole("region", { name: "What the client is told" }).waitFor();
   await openProject(bookUrl);
-  await bottleneck.getByText("Cover v1").waitFor();
+  await bottleneck.getByText("Cover").waitFor();
   check("cancelled client work can be restored", true);
 
   const tasks = page.getByRole("region", { name: "Internal tasks" });
@@ -376,13 +364,13 @@ try {
     await page.getByRole("heading", { name: title }).waitFor();
   }
   await openSample("The Salt Road");
-  await rowWith(clientWork, /Cover v1.*In Progress.*Team.*8 Dec 2026/).waitFor();
+  await rowWith(clientWork, /Cover.*In Progress.*Team.*8 Dec 2026/).waitFor();
   check("sample A answers when the cover is due", true);
   await openSample("Quiet Orchard");
-  await rowWith(clientWork, /Cover v2.*Waiting for Feedback.*25 Nov 2026.*Overdue/).waitFor();
+  await rowWith(clientWork, /Cover.*Waiting for Feedback.*25 Nov 2026.*Overdue/).waitFor();
   check("sample B shows we are waiting on the client", true);
   await openSample("Northbound");
-  await rowWith(clientWork, /Editorial review v1.*20 Nov 2026.*Overdue.*PM confirms a new date/).waitFor();
+  await rowWith(clientWork, /Editorial review.*20 Nov 2026.*Overdue.*PM confirms a new date/).waitFor();
   // Make the admin its AM, so that it appears in their My work.
   await page.getByRole("button", { name: "Edit project" }).click();
   dialog = page.getByRole("dialog");
@@ -404,7 +392,7 @@ try {
 
   await go("My work");
   const attention = page.getByRole("region", { name: "Needs you" });
-  await rowWith(attention, "Editorial review v1", "Northbound", "Overdue").waitFor();
+  await rowWith(attention, "Editorial review", "Northbound", "Overdue").waitFor();
   check("My work updates when I take on a project", true);
 
   await go("Projects");
@@ -512,7 +500,7 @@ try {
   await packageCard.getByText("Global Publishing Plan", { exact: true }).waitFor();
   const packageText = await packageCard.innerText();
   check("the Package card comes from purchased plans, without prices",
-    packageText.includes(silverName) && /Unlimited/.test(packageText) &&
+    packageText.includes(silverName) &&
     /Apple Books/.test(packageText) && !packageText.includes("$"), packageText.replace(/\s+/g, " ").slice(0, 220));
   await page.screenshot({ path: `${shots}/overview.png` });
   const endStatus = await (await context.request.get(`${base}/api/projects/${endId}/status`)).text();
@@ -765,257 +753,37 @@ try {
   await health.getByText("Health: green").waitFor();
   check("resolving the concern lifts the hold, and the book can be rated", true);
 
-  // ---- Version history ----
+  // ---- Client work stages & visibility ----
   const endUrl = `${base}/projects/${endId}`;
   await openProject(endUrl);
-  // The purchased plan started this cover, with no date; the version history needs one.
-  await openWork("Cover v1");
-  await editCard((form) => form.getByLabel("End date").fill(iso(V1_DUE)));
-  await page.getByRole("button", { name: "Start new version" }).click();
-  dialog = page.getByRole("dialog");
-  await dialog.getByLabel(/What is changing/).fill("Bigger title");
-  await dialog.getByLabel(/File link/).fill("javascript:alert(1)");
-  await dialog.getByRole("button", { name: "Start version 2" }).click();
-  await dialog.getByRole("alert").filter({ hasText: /web address/ }).waitFor();
-  check("a file link that is not a web address is refused", true);
-  await dialog.getByLabel(/File link/).fill("https://example.com/cover-v2");
-  await dialog.getByLabel(/Due date/).fill(iso(V2_DUE));
-  await dialog.getByRole("button", { name: "Start version 2" }).click();
-  await dialog.waitFor({ state: "hidden" });
-  await page.getByText("Client, v2", { exact: true }).waitFor();
-  const second = page.getByRole("listitem", { name: "Version 2" });
-  await second.getByText("Bigger title").waitFor();
-  check("a new version is started, and the first is kept",
-    (await page.getByRole("listitem", { name: "Version 1" }).count()) === 1 &&
-    (await second.getByText("Current").count()) === 1 &&
-    (await second.getByRole("link").getAttribute("rel")) === "noopener noreferrer");
-  await page.screenshot({ path: `${shots}/versions.png`, fullPage: true });
-  await openProject(endUrl);
-  await page.getByRole("region", { name: "Timeline" }).getByText(new RegExp(`Cover v2 started:.*${shown(V1_DUE)} to ${shown(V2_DUE)}`)).waitFor();
-  check("the old due date stays on the timeline", true);
-
-  // ---- Internal review ----
-  await openWork("Cover v2");
+  await openWork("Cover");
   const workUrl = page.url();
-  const panel = page.getByRole("region", { name: "Review and approval" });
-  await panel.getByRole("button", { name: "Submit for review" }).click();
-  await panel.getByText("Awaiting internal review").waitFor();
-  check("a version is submitted for review", true);
+  await editCard(async (form) => {
+    await form.getByLabel("End date").fill(iso(COVER_DUE));
+    await form.getByLabel(/Client next step/).fill("Approve the cover or ask for changes");
+    await form.getByLabel("Description (staff only)").fill("PRIVATE designer note");
+  });
+  await saving(() => choose(page, "Stage", "QA / Review Internal"));
   await go("My work");
-  await rowWith(attention, "End To End Book", "Awaiting internal review")
-    .getByRole("link", { name: "Cover v2", exact: true }).click();
-  await page.waitForURL("**/tasks/**");
-  await page.waitForLoadState("networkidle");
-  check("My work leads to what is waiting for review", page.url() === workUrl);
-
-  await panel.getByRole("button", { name: "Approve" }).click();
-  dialog = page.getByRole("dialog");
-  check("no cover check is ticked in advance", (await dialog.getByRole("checkbox", { checked: true }).count()) === 0);
-  check("the reviewer sees the version's note and file link beside the checks",
-    (await dialog.getByText("Bigger title").count()) === 1 &&
-    (await dialog.getByRole("link", { name: /cover-v2/ }).count()) === 1);
-  await dialog.getByRole("button", { name: "Approve" }).click();
-  await dialog.getByRole("alert").filter({ hasText: /give a reason/ }).waitFor();
-  check("a cover cannot be approved with checks unmet and no reason", true);
-  for (const label of ["The client’s instructions were followed", "The design fits the genre", "Spelling is correct",
-    "Author and title information is accurate", "The design appears professionally publishable"]) {
-    await dialog.getByRole("checkbox", { name: label }).click();
-  }
-  await dialog.getByText("5 of 6 passed").waitFor();
-  await page.screenshot({ path: `${shots}/review-sheet.png` });
-  await dialog.getByLabel(/Reason for approving with 1 not passed/).fill("PRIVATE eBook only");
-  await dialog.getByRole("button", { name: "Approve" }).click();
-  await dialog.waitFor({ state: "hidden" });
-  await panel.getByText("Approved, not yet sent").waitFor();
-  const version2 = page.getByRole("listitem", { name: "Version 2" });
-  await version2.getByText(/Approved without: Front and back covers are consistent. Reason: PRIVATE eBook only/).waitFor();
-  check("approval with a reason is recorded, and the version is fixed",
-    (await version2.getByRole("button", { name: "Edit note and link" }).count()) === 0);
-
-  await panel.getByRole("button", { name: "Mark sent to client" }).click();
-  dialog = page.getByRole("dialog");
-  await dialog.getByLabel(/Client’s response due/).fill(iso(SENT_DUE));
-  await dialog.getByLabel(/Client next step/).fill("Approve the cover or ask for changes");
-  await dialog.getByRole("button", { name: "Mark as sent" }).click();
-  await dialog.waitFor({ state: "hidden" });
-  await panel.getByText("Sent to the client", { exact: true }).waitFor();
+  await openProject(workUrl);
+  await saving(() => choose(page, "Stage", "Waiting for Feedback"));
   const facts = page.getByRole("region", { name: "What the client is told" });
   const definition = (text) => facts.getByRole("definition").filter({ hasText: text });
   await definition("With client").waitFor();
-  check("sending moves it to the client", (await definition(shown(SENT_DUE)).count()) === 1);
+  check("moving to waiting puts it with the client", (await definition(shown(COVER_DUE)).count()) === 1);
   const afterSend = await (await context.request.get(`${base}/api/projects/${endId}/status`)).text();
-  check("review reasons are not in project status",
+  check("client next step reaches status without private descriptions",
     afterSend.includes("Approve the cover or ask for changes") && !afterSend.includes("PRIVATE"));
-  await page.screenshot({ path: `${shots}/review.png`, fullPage: true });
 
-  const withThem = await choices("Stage");
-  check("with the client, the card cannot be taken back into review by hand",
-    !withThem.includes("To Do") && !withThem.includes("QA / Review Internal"), withThem.join(", "));
-
-  async function decide(trigger, fill, submit) {
-    await panel.getByRole("button", { name: trigger, exact: true }).click();
-    dialog = page.getByRole("dialog");
-    await fill(dialog);
-    await dialog.getByRole("button", { name: submit }).click();
-  }
-
-  await decide("Client asked for changes", async (d) => d.getByLabel(/What they asked for/).fill("PRIVATE bigger title"), "Record change request");
-  await dialog.getByRole("alert").filter({ hasText: /how the client told you/ }).waitFor();
-  check("a client decision needs to say how they told us", true);
-  await told(dialog, "Email");
-  await dialog.getByLabel(/Our due date/).fill(iso(REDO_DUE));
-  await dialog.getByRole("button", { name: "Record change request" }).click();
-  await dialog.waitFor({ state: "hidden" });
-  await panel.getByText("Client asked for changes, needs a new version").waitFor();
-  await definition("Changes requested").waitFor();
-  check("a change request puts it back with the team", (await definition(shown(REDO_DUE)).count()) === 1);
-
-  await decide("Withdraw this decision", async (d) => d.getByLabel(/Why it is being withdrawn/).fill("Wrong book"), "Withdraw decision");
-  await dialog.waitFor({ state: "hidden" });
-  await definition("With client").waitFor();
-  check("withdrawing restores the earlier date and next step",
-    (await definition(shown(SENT_DUE)).count()) === 1 &&
-    (await definition("Approve the cover or ask for changes").count()) === 1);
-
-  await decide("Client approved", async (d) => told(d, "Phone call"), "Record approval");
-  await dialog.waitFor({ state: "hidden" });
-  await panel.getByText("Approved by the client").waitFor();
+  await saving(() => choose(page, "Stage", "Completed"));
   await definition(/^Approved$/).waitFor();
-  const history = page.getByRole("list", { name: "Review of version 2" });
-  const text = await history.innerText();
-  check("who approved which version, how and when, is on record",
-    /Client approved, phone call on \d+ \w{3} \d{4}, \d\d:\d\d\. Recorded by Test Admin/.test(text) &&
-    /Client asked for changes, email on/.test(text) && /Client decision withdrawn/.test(text),
-    text.replace(/\s+/g, " ").slice(-300));
   const approved = await (await context.request.get(`${base}/api/projects/${endId}/status`)).text();
-  check("status says approved, without what was written about it",
+  check("status says approved, without private text",
     approved.includes('"status":"approved"') && !approved.includes("PRIVATE"));
-  await page.screenshot({ path: `${shots}/decisions.png`, fullPage: true });
 
-  await page.getByRole("button", { name: "Start new version" }).click();
-  dialog = page.getByRole("dialog");
-  await dialog.getByLabel(/Due date/).fill(iso(V3_DUE));
-  await dialog.getByRole("button", { name: "Start version 3" }).click();
-  await dialog.waitFor({ state: "hidden" });
-  await panel.getByText("Not yet submitted for internal review.").waitFor();
-  const fresh = await choices("Stage");
-  check("a new version cannot be completed by hand", !fresh.includes("Completed"), fresh.join(", "));
-  await choose(page, "Stage", "Waiting for Feedback");
-  dialog = page.getByRole("dialog");
-  await dialog.getByLabel(/What we need from the client/).waitFor();
-  check("waiting on the client by hand only asks for something, and sends nothing",
-    (await dialog.getByRole("button", { name: "Mark as sent" }).count()) === 0);
-  await page.keyboard.press("Escape");
-  await dialog.waitFor({ state: "hidden" });
-  await panel.getByRole("button", { name: "Submit for review" }).click();
-  await panel.getByRole("button", { name: "Return" }).click();
-  dialog = page.getByRole("dialog");
-  await dialog.getByLabel(/What needs fixing/).fill("Title is misspelled");
-  await dialog.getByRole("button", { name: "Return to the team" }).click();
-  await dialog.waitFor({ state: "hidden" });
-  await panel.getByText("Returned, needs a new version").waitFor();
-  await page.getByRole("button", { name: "Start new version" }).click();
-  dialog = page.getByRole("dialog");
-  check("after a return, the client's date is carried into the new version",
-    (await dialog.getByLabel(/Due date/).inputValue()) === iso(V3_DUE));
-  await page.keyboard.press("Escape");
-  await dialog.waitFor({ state: "hidden" });
-
-  // ---- Revision rounds ----
-  await openProject(`${endUrl}/plans`);
-  await silver.getByRole("button", { name: "Edit" }).click();
-  dialog = page.getByRole("dialog");
-  await choose(dialog, "Revision rule", "A set number");
-  await dialog.getByLabel("Revision rounds included").fill("0");
-  await dialog.getByRole("button", { name: "Save changes" }).click();
-  await dialog.waitFor({ state: "hidden" });
-  await openProject(workUrl);
-  const rounds = page.getByRole("region", { name: "Revision rounds" });
-  await rounds.getByText(/0 used, unlimited \(Global Publishing Plan\)/).waitFor();
-  check("without a chosen purchase, the publishing plan sets the allowance", true);
-  await editCard((form) =>
-    choose(form, "Covered by purchase (sets the revision allowance)", silverName));
-  await rounds.getByText(/0 used, none included/).waitFor();
-  check("client work can point to a particular purchase", true);
-
-  await page.getByRole("button", { name: "Start new version" }).click();
-  dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Start version 4" }).click();
-  await dialog.waitFor({ state: "hidden" });
-  await panel.getByRole("button", { name: "Submit for review" }).click();
-  await panel.getByRole("button", { name: "Approve", exact: true }).click();
-  dialog = page.getByRole("dialog");
-  for (const box of await dialog.getByRole("checkbox").all()) await box.click();
-  await dialog.getByRole("button", { name: "Approve" }).click();
-  await dialog.waitFor({ state: "hidden" });
-  await panel.getByRole("button", { name: "Mark sent to client" }).click();
-  dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Mark as sent" }).click();
-  await dialog.waitFor({ state: "hidden" });
-  await panel.getByRole("button", { name: "Client asked for changes", exact: true }).click();
-  dialog = page.getByRole("dialog");
-  const notice = await dialog.getByRole("note", { name: "Revision round" }).innerText();
-  check("the form warns before a request that goes beyond the allowance",
-    /revision round 1\. None are included, so it is beyond the allowance/.test(notice), notice);
-  await told(dialog, "Message");
-  await dialog.getByLabel(/What they asked for/).fill("PRIVATE warmer colours\nPRIVATE bigger name");
-  await dialog.getByText("One revision round with 2 changes to tick off:").waitFor();
-  await page.screenshot({ path: `${shots}/change-request.png` });
-  await dialog.getByRole("button", { name: "Record change request" }).click();
-  await dialog.waitFor({ state: "hidden" });
-  await rounds.getByRole("alert").filter({ hasText: /1 round beyond the allowance/ }).waitFor();
-  const roundOne = rounds.getByRole("listitem", { name: "Round 1" });
-  check("it is recorded and flagged, with one item per requested change",
-    (await roundOne.getByRole("list", { name: "Changes in round 1" }).getByRole("listitem").count()) === 2 &&
-    (await roundOne.getByText("Beyond allowance").count()) === 1);
-  const warmer = { name: "Done: PRIVATE warmer colours" };
-  await saving(() => roundOne.getByRole("checkbox", warmer).click());
-  await page.reload();
-  await page.waitForLoadState("networkidle");
-  check("a ticked change stays ticked", await roundOne.getByRole("checkbox", warmer).isChecked());
-  await roundOne.getByLabel(/Add a change to round 1/).fill("PRIVATE new tagline");
-  await roundOne.getByRole("button", { name: "Add change", exact: true }).click();
-  await roundOne.getByText("PRIVATE new tagline").waitFor();
-  check("requested changes can be ticked off and added to, still as one round",
-    (await rounds.getByText(/1 used, none included/).count()) === 1);
-
-  await go("My work");
-  await rowWith(attention, "End To End Book", "Over allowance: 1 used, none included").waitFor();
-  check("My work flags the overage", true);
-  await openProject(workUrl);
-  await roundOne.getByRole("button", { name: "Make complimentary" }).click();
-  dialog = page.getByRole("dialog");
-  await dialog.getByLabel(/What is being given at no charge/).fill("PRIVATE goodwill round");
-  await dialog.getByRole("button", { name: "Approve as complimentary" }).click();
-  await dialog.waitFor({ state: "hidden" });
-  await roundOne.getByText(/approved by Test Admin/).waitFor();
-  check("approving it as complimentary is documented and clears the flag",
-    (await rounds.getByRole("alert").count()) === 0);
-  const roundStatus = await (await context.request.get(`${base}/api/projects/${endId}/status`)).text();
-  check("rounds, requested changes and complimentary notes stay out of project status",
-    !/PRIVATE|complimentary|rounds":\{/i.test(roundStatus));
-  await page.screenshot({ path: `${shots}/rounds.png`, fullPage: true });
-
-  await openProject(endUrl);
-  // The purchased plan started the editorial review too.
-  await openWork("Editorial review v1");
-  const pathLabel = "Client’s revision path after the editorial review";
-  check("no revision path is offered before the client has the review",
-    (await rounds.getByLabel(pathLabel).count()) === 0);
-  await panel.getByRole("button", { name: "Submit for review" }).click();
-  await panel.getByRole("button", { name: "Approve", exact: true }).click();
-  dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Approve" }).click();
-  await dialog.waitFor({ state: "hidden" });
-  await panel.getByRole("button", { name: "Mark sent to client" }).click();
-  dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Mark as sent" }).click();
-  await dialog.waitFor({ state: "hidden" });
-  await saving(() => choose(rounds, pathLabel, "Team-assisted revisions"));
-  await page.reload();
-  await page.waitForLoadState("networkidle");
-  check("the client's revision path is recorded",
-    (await rounds.getByLabel(pathLabel).innerText()).includes("Team-assisted revisions"));
+  await saving(() => choose(page, "Stage", "Waiting for Feedback"));
+  await editCard((form) => form.getByLabel("End date").fill(iso(SENT_DUE)));
+  await page.screenshot({ path: `${shots}/review.png`, fullPage: true });
 
   // ---- Boards ----
   const clients = await (await context.request.get(`${base}/api/leads`)).json();
@@ -1057,35 +825,15 @@ try {
   await cardIn("In Progress", v1).waitFor();
   check("dragging a card to In Progress saves it", true);
 
-  await hold(cardIn("In Progress", v1), column("Completed"));
-  await column("Completed").getByText("The client has to have it first").waitFor();
-  check("a column a card cannot go to says why", true);
-  await page.mouse.up();
-  await cardIn("In Progress", v1).waitFor();
-  check("dropping there changes nothing", (await cardIn("Completed", v1).count()) === 0);
+  await saving(() => drag(cardIn("In Progress", v1), column(QA)));
+  await cardIn(QA, v1).waitFor();
+  check("dragging to review moves it to QA / Review Internal", true);
 
-  await drag(cardIn("In Progress", v1), column(QA));
-  await cardIn(QA, v1).getByText("Awaiting internal review").waitFor();
-  check("dragging to review submits it", true);
-
-  await cardIn(QA, v1).getByRole("button", { name: "Review: Cover" }).click();
-  dialog = page.getByRole("dialog");
-  await dialog.getByRole("checkbox").first().waitFor();
-  for (const box of await dialog.getByRole("checkbox").all()) await box.click();
-  await dialog.getByRole("button", { name: "Approve" }).click();
-  await dialog.waitFor({ state: "hidden" });
-  await cardIn(QA, v1).getByText("Approved, not yet sent").waitFor();
-  check("the review can be done from its card", true);
-
-  await drag(cardIn(QA, v1), column(THEIRS));
-  dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Mark as sent" }).waitFor();
-  const waiting = await (await context.request.get(`${base}/api/projects/${boardBook.id}/client-work`)).json();
-  check("dragging to the client's column asks for the same details as the button, before saving",
-    waiting[0].status === "internal_review", waiting[0].status);
-  await dialog.getByRole("button", { name: "Mark as sent" }).click();
-  await dialog.waitFor({ state: "hidden" });
+  await saving(() => drag(cardIn(QA, v1), column(THEIRS)));
   await cardIn(THEIRS, v1).waitFor();
+  const waiting = await (await context.request.get(`${base}/api/projects/${boardBook.id}/client-work`)).json();
+  check("dragging to the client's column puts it with the client",
+    waiting[0].status === "with_client", waiting[0].status);
 
   // By keyboard: pick up, one column to the right, drop.
   await cardIn(THEIRS, v1).getByRole("button", { name: `Drag ${v1}` }).focus();
@@ -1093,24 +841,12 @@ try {
     await page.keyboard.press(key);
     await page.waitForTimeout(250);
   }
-  dialog = page.getByRole("dialog", { name: "Client approved Cover" });
-  await dialog.waitFor();
-  check("a card can be moved with the keyboard", true);
-  await told(dialog, "Email");
-  await dialog.getByRole("button", { name: "Record approval" }).click();
-  await dialog.waitFor({ state: "hidden" });
   await cardIn("Completed", v1).waitFor();
+  check("a card can be moved with the keyboard", true);
 
   await cardIn("Completed", v1).getByRole("button", { name: `Move ${v1} to…` }).click();
-  const closed = page.getByRole("menuitem", { name: /^QA/ });
-  check("the Move menu says why a column is closed",
-    (await closed.getAttribute("aria-disabled")) === "true" &&
-    /Start a new version instead/.test(await closed.innerText()));
-  await page.getByRole("menuitem", { name: /^In Progress/ }).click();
-  dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Start version 2" }).click();
-  await dialog.waitFor({ state: "hidden" });
-  await cardIn("In Progress", v1).getByText("Client, v2").waitFor();
+  await saving(() => page.getByRole("menuitem", { name: /^In Progress/ }).click());
+  await cardIn("In Progress", v1).waitFor();
   check("the Move menu does what dragging does", true);
   await page.screenshot({ path: `${shots}/client-work-board.png` });
 
@@ -1154,18 +890,14 @@ try {
   await composer.getByLabel("Summary").fill("");
   await page.setViewportSize({ width: 1280, height: 900 });
 
-  // Whatever asks, the server keeps to the same gates as the screens.
+  // Account management can move client work across stages directly.
   const edit2 = await post(`/projects/${boardBook.id}/tasks`, clientCard("editorial_review", "Editorial review"));
-  await post(`/tasks/${edit2.id}/review`, { action: "submit", version: 1 });
-  await post(`/tasks/${edit2.id}/review`, { action: "approve", version: 1 });
   for (const stage of ["in_progress", "waiting", "completed"]) {
-    const forced = await context.request.patch(`${base}/api/tasks/${edit2.id}`, {
+    const moved = await context.request.patch(`${base}/api/tasks/${edit2.id}`, {
       headers: { origin: base }, data: { stage },
     });
-    check(`approved work cannot be moved to ${stage} by the stage alone`, forced.status() === 409, forced.status());
+    check(`account management can move client work to ${stage}`, moved.ok(), moved.status());
   }
-  await openProject(`${base}/projects/${boardBook.id}/tasks/${edit2.id}`);
-  await panel.getByRole("button", { name: "Mark sent to client" }).waitFor();
 
   // ---- Voice agents: the walk-through plays the platform ----
   await go("Agent inbox");
@@ -1264,7 +996,7 @@ try {
   await signIn(pm);
   await page.waitForURL("**/my-work");
   const myProjects = page.getByRole("region", { name: "My projects" });
-  await rowWith(myProjects, new RegExp(`Walkthrough Book.*Cover v1.*Nadia PM.*${shown(LATER)}`)).waitFor();
+  await rowWith(myProjects, new RegExp(`Walkthrough Book.*Cover.*Nadia PM.*${shown(LATER)}`)).waitFor();
   await rowWith(attention, "Chase the designer", "Walkthrough Book", "Due today").waitFor();
   check("a task due today is listed once", (await page.getByText("Chase the designer").count()) === 1);
   check("PM's My work shows their project, bottleneck and today's task",
@@ -1460,17 +1192,14 @@ try {
   await openProject(base + workCard);
   const theirChoices = await choices("Stage");
   check("an employee gets no client panel, and cannot send or complete client work",
-    (await panel.count()) === 0 &&
+    (await page.getByRole("region", { name: "What the client is told" }).count()) === 0 &&
     !theirChoices.includes("Completed") && !theirChoices.includes("Waiting for Feedback"),
     theirChoices.join(", "));
   await saving(() => choose(page, "Stage", "QA / Review Internal"));
-  await page.getByText("Awaiting internal review").first().waitFor();
-  check("an employee can hand their client work in for review", true);
-  for (const path of [`/tasks/${given1.id}/client`, `/tasks/${given1.id}/versions`, `/tasks/${given1.id}/revisions`, `/projects/${walkId}/client-work`]) {
-    const refusedRead = await context.request.get(`${base}/api${path}`);
-    check(`an employee is refused the client side of their own card (${path.split("/").pop()})`,
-      refusedRead.status() === 403, refusedRead.status());
-  }
+  await page.getByRole("region", { name: "Activity" }).getByText(/to QA \/ Review Internal/).waitFor();
+  check("an employee can move their client work to internal review", true);
+  const refusedRead = await context.request.get(`${base}/api/projects/${walkId}/client-work`);
+  check("an employee is refused client-work board access", refusedRead.status() === 403, refusedRead.status());
 
   const uninvited = await context.request.post(`${base}/api/projects/${walkId}/tasks`, {
     headers: { origin: base }, data: { title: "Sneaked in", estimatedHours: 1, priority: "low" },

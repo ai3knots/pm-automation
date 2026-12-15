@@ -1,9 +1,6 @@
 import { z } from "zod";
 
 import {
-  COVER_CHECKS,
-  type CoverCheckKey,
-  DECISION_CHANNELS,
   CLIENT_WORK_TYPES,
   LOGGABLE_KINDS,
   MAX_TAG_LENGTH,
@@ -13,10 +10,7 @@ import {
   PROJECT_ICONS,
   PROJECT_STAGES,
   PROJECT_STATES,
-  REVISION_PATHS,
-  REVISION_POLICIES,
   STAFF_ROLES,
-  REVISION_ITEM_STATUSES,
   uniqueTags,
 } from "../lib/domain";
 import { AGENT_FLOWS, DISCOVERY_KINDS, DISCOVERY_TOPICS } from "../lib/agent";
@@ -77,14 +71,6 @@ const projectFields = {
   bookTitle: requiredText("Book title"),
   genre: optionalText,
   package: optionalText,
-  revisionPolicy: z.enum(REVISION_POLICIES).nullable().optional(),
-  revisionRounds: z
-    .number("Revision rounds must be a number")
-    .int("Revision rounds must be a whole number")
-    .min(0, "Revision rounds cannot be negative")
-    .max(99, "Revision rounds is too large")
-    .nullable()
-    .optional(),
   platforms: optionalText,
   inclusions: optionalTextUpTo(1000),
   pmId: optionalId,
@@ -129,100 +115,10 @@ export const projectCreate = z.strictObject({ clientId: z.uuid("Choose a client"
 // A project cannot be moved to another client.
 export const projectUpdate = z.strictObject(projectFields).partial();
 
-export const revisionItemCreate = z.strictObject({
-  description: z
-    .string("Say what they asked for")
-    .trim()
-    .min(1, "Say what they asked for")
-    .max(2000, "Text is too long"),
-});
-export const revisionItemUpdate = z.strictObject({ status: z.enum(REVISION_ITEM_STATUSES) });
-export const complimentaryApprove = z.strictObject({
-  note: z
-    .string("Say what is being given at no charge")
-    .trim()
-    .min(1, "Say what is being given at no charge")
-    .max(2000, "Text is too long"),
-  roundEventId: z.uuid().optional(),
-});
-export const complimentaryWithdraw = z.strictObject({
-  note: z
-    .string("Say why it is being withdrawn")
-    .trim()
-    .min(1, "Say why it is being withdrawn")
-    .max(2000, "Text is too long"),
-});
-
-// A web address only, so a stored link can never run script when clicked.
-const fileUrl = z
-  .union([
-    z.url({ protocol: /^https?$/, error: "Enter a web address starting with http or https" }).max(2000),
-    z.literal("").transform(() => null),
-    z.null(),
-  ])
-  .optional();
-export const versionCreate = z.strictObject({
-  note: optionalTextUpTo(2000),
-  fileUrl,
-  dueDate: optionalDate,
-  clientNextStep: optionalText,
-});
-export const versionUpdate = z.strictObject({ note: optionalTextUpTo(2000), fileUrl });
-
-const coverChecks = z.strictObject(
-  Object.fromEntries(
-    COVER_CHECKS.map((c) => [c.key, z.boolean("Answer every cover check")]),
-  ) as Record<CoverCheckKey, z.ZodBoolean>,
-);
-// The version the person was looking at, so nobody decides on one they have not seen.
-const seen = { version: z.number().int().min(1) };
-const clientSaid = {
-  channel: z.enum(DECISION_CHANNELS, "Say how the client told you"),
-  // Left out means now.
-  saidAt: pastTime.optional(),
-};
 const reason = (message: string) =>
   z.string(message).trim().min(1, message).max(2000, "Text is too long");
-export const reviewAction = z.discriminatedUnion("action", [
-  z.strictObject({ action: z.literal("submit"), ...seen }),
-  z.strictObject({
-    action: z.literal("approve"),
-    ...seen,
-    checks: coverChecks.optional(),
-    overrideReason: optionalTextUpTo(1000),
-    comment: optionalTextUpTo(2000),
-  }),
-  z.strictObject({
-    action: z.literal("return"),
-    ...seen,
-    comment: reason("Say what needs fixing"),
-  }),
-  z.strictObject({
-    action: z.literal("send"),
-    ...seen,
-    dueDate: optionalDate,
-    clientNextStep: optionalText,
-  }),
-  z.strictObject({
-    action: z.literal("client_approve"),
-    ...seen,
-    ...clientSaid,
-    comment: optionalTextUpTo(2000),
-  }),
-  z.strictObject({
-    action: z.literal("client_changes"),
-    ...seen,
-    ...clientSaid,
-    comment: reason("Say what they asked for"),
-    dueDate: optionalDate,
-    clientNextStep: optionalText,
-  }),
-  z.strictObject({
-    action: z.literal("client_withdraw"),
-    ...seen,
-    comment: reason("Say why it is being withdrawn"),
-  }),
-]);
+
+export const attachmentSentUpdate = z.strictObject({ sent: z.boolean() });
 
 const people = z.array(z.uuid()).max(30, "That is too many people").optional();
 const taskFields = {
@@ -243,7 +139,6 @@ const taskFields = {
   // The rest is for client work only. Giving a type makes the card client-facing.
   clientType: z.enum(CLIENT_WORK_TYPES, "Choose a type").optional(),
   clientNextStep: optionalText,
-  planId: optionalId,
 };
 export const taskCreate = z.strictObject({ ...taskFields, memberIds: people });
 export const taskUpdate = z
@@ -251,15 +146,17 @@ export const taskUpdate = z
   .partial()
   .extend({
     stage: z.enum(TASK_STAGES).optional(),
-    // Chosen only once an editorial review has reached the client.
-    revisionPath: z.enum(REVISION_PATHS).nullable().optional(),
     // Said as additions and removals, so that one save cannot undo another's.
     addMemberIds: people,
     removeMemberIds: people,
   });
 
 // What the comment holds is checked part by part by readCommentDoc.
-export const commentCreate = z.strictObject({ body: z.unknown() });
+export const commentCreate = z.strictObject({
+  body: z.unknown(),
+  parentId: z.uuid().nullable().optional(),
+});
+export const commentUpdate = z.strictObject({ body: z.unknown() });
 
 export const interactionCreate = z.strictObject({
   kind: z.enum(LOGGABLE_KINDS, "Choose a kind"),

@@ -13,6 +13,7 @@ import {
   aiActions,
   callFollowUps,
   clients,
+  comments,
   concerns,
   emails,
   projects,
@@ -22,7 +23,7 @@ import {
 } from "../../db/schema";
 import { CALL_LIMITS, DEFAULT_CALL_HOURS } from "../../lib/ai-calls";
 import { type Candidate, ROUTINE_WORK } from "../../lib/ai-assignment";
-import { MAX_AI_CARDS_PER_DAY, MAX_DAYS_AHEAD } from "../../lib/ai-progress";
+import { MAX_AI_CARDS_PER_DAY, MAX_AI_COMMENTS_PER_DAY, MAX_DAYS_AHEAD } from "../../lib/ai-progress";
 import { AUTOPILOT_LIMITS, type AutopilotKind, type AutopilotMode } from "../../lib/ai-autopilot";
 import {
   ANSWERABLE_INTENTS,
@@ -366,9 +367,23 @@ export type CardRequest = CardSource &
       now: Date;
       env?: Env;
     }
+  | {
+      type: "comment_card";
+      projectId: string;
+      cardId: string;
+      parentCommentId?: string | null;
+      message: string;
+      key?: string;
+      now: Date;
+      env?: Env;
+    }
   );
 
-export type CardVerdict = Verdict & { card: typeof tasks.$inferSelect | null; related: typeof tasks.$inferSelect | null };
+export type CardVerdict = Verdict & {
+  card: typeof tasks.$inferSelect | null;
+  related: typeof tasks.$inferSelect | null;
+  parentCommentId?: string | null;
+};
 
 const OPEN = ["todo", "in_progress", "waiting", "review", "on_hold"] as const;
 
@@ -407,7 +422,9 @@ export async function gateCard(db: Db, request: CardRequest): Promise<CardVerdic
         gte(aiActions.createdAt, new Date(now.getTime() - 24 * 3_600_000)),
         request.type === "create_card"
           ? sql`${aiActions.payload}->>'type' = 'create_card'`
-          : sql`${aiActions.payload}->>'cardId' = ${request.cardId}`,
+          : request.type === "comment_card"
+            ? sql`${aiActions.payload}->>'type' = 'comment_card'`
+            : sql`${aiActions.payload}->>'cardId' = ${request.cardId}`,
       ),
     );
 
@@ -438,6 +455,43 @@ export async function gateCard(db: Db, request: CardRequest): Promise<CardVerdic
     if (same) return refuse(["A card with that name is already open"]);
     if (recent.n >= MAX_AI_CARDS_PER_DAY) waits.push("The AI has added several cards to this book today");
     return { verdict: waits.length === 0 ? "execute" : "queue", reasons: waits, to: null, mode: autonomy.mode === "auto" ? "auto" : autonomy.mode, card: null, related };
+  }
+
+  if (request.type === "comment_card") {
+    if (screenText(request.message).length > 0) {
+      return refuse(["The comment text reads like sensitive details"]);
+    }
+    const [card] = await db
+      .select()
+      .from(tasks)
+      .where(and(eq(tasks.id, request.cardId), eq(tasks.projectId, projectId)));
+    if (!card) return refuse(["The card was not found on this book"]);
+    if (!(OPEN as readonly string[]).includes(card.stage)) return refuse(["The card is finished or cancelled"]);
+    if (request.key && (await alreadyActed(db, request.key))) {
+      return refuse(["This update was already commented on"]);
+    }
+    let resolvedParentId: string | null = null;
+    if (request.parentCommentId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(request.parentCommentId)) {
+      const [parent] = await db
+        .select({ id: comments.id, taskId: comments.taskId, parentId: comments.parentId })
+        .from(comments)
+        .where(eq(comments.id, request.parentCommentId));
+      if (parent && parent.taskId === card.id) {
+        resolvedParentId = parent.parentId ?? parent.id;
+      }
+    }
+    if (recent.n >= MAX_AI_COMMENTS_PER_DAY) {
+      waits.push("The AI has posted several comments on this book today");
+    }
+    return {
+      verdict: waits.length === 0 ? "execute" : "queue",
+      reasons: waits,
+      to: null,
+      mode: autonomy.mode === "auto" ? "auto" : autonomy.mode,
+      card,
+      related: null,
+      parentCommentId: resolvedParentId,
+    };
   }
 
   const [card] = await db

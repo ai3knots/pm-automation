@@ -31,7 +31,7 @@ export function Mentions({ mentions }: { mentions: MentionDto[] }) {
               <span className="wrap-anywhere">
                 {mention.authorName} mentioned you on{" "}
                 <Link
-                  href={`/projects/${mention.projectId}/tasks/${mention.taskId}`}
+                  href={`/projects/${mention.projectId}/tasks/${mention.taskId}#comment-${mention.commentId}`}
                   className="font-semibold hover:underline"
                 >
                   {mention.taskTitle}

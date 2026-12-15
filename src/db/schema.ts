@@ -38,6 +38,7 @@ import { PLAN_CATEGORIES, PLAN_CODES, PURCHASE_STATUSES } from "../lib/catalog";
 import { LEAD_EVENT_KINDS, LEAD_STATUSES } from "../lib/leads";
 import { REMINDER_KINDS } from "../lib/reminders";
 import type { CommentDoc } from "../lib/comment-doc";
+import type { CommentSource } from "../lib/comment-sources";
 import { TASK_PRIORITIES, TASK_STAGES } from "../lib/task-board";
 import {
   CHECKPOINTS,
@@ -62,14 +63,7 @@ import {
   PROJECT_ICONS,
   PROJECT_STAGES,
   PROJECT_STATES,
-  COMPLIMENTARY_KINDS,
-  type CoverChecks,
-  DECISION_CHANNELS,
-  REVIEW_KINDS,
-  REVISION_PATHS,
-  REVISION_POLICIES,
   STAFF_ROLES,
-  REVISION_ITEM_STATUSES,
   TIMELINE_KINDS,
 } from "../lib/domain";
 import { DEPARTMENTS } from "../lib/roles";
@@ -104,22 +98,8 @@ export const timelineKind = pgEnum("timeline_kind", TIMELINE_KINDS);
 // "ai" is the CRM's AI assistant acting on its own, as the timeline says.
 export const recorderType = pgEnum("recorder_type", ["staff", "system", "agent", "ai"]);
 
-export const revisionItemStatus = pgEnum("task_status", REVISION_ITEM_STATUSES);
 export const taskStage = pgEnum("task_stage", TASK_STAGES);
 export const taskPriority = pgEnum("task_priority", TASK_PRIORITIES);
-
-export const revisionPolicy = pgEnum("revision_policy", REVISION_POLICIES);
-export const reviewKind = pgEnum("review_kind", REVIEW_KINDS);
-export const decisionChannel = pgEnum("decision_channel", DECISION_CHANNELS);
-export const revisionPath = pgEnum("revision_path", REVISION_PATHS);
-export const complimentaryKind = pgEnum("complimentary_kind", COMPLIMENTARY_KINDS);
-
-/** What a client decision replaced, so that withdrawing it can put things back. */
-export type BeforeDecision = {
-  waitingSince: string | null;
-  dueDate: string | null;
-  clientNextStep: string | null;
-};
 
 export const bookCategory = pgEnum("book_category", BOOK_CATEGORIES);
 export const bookFormat = pgEnum("book_format", BOOK_FORMATS);
@@ -160,14 +140,7 @@ export const reminderKind = pgEnum("reminder_kind", REMINDER_KINDS);
 
 /** One changed field, kept so an earlier value (such as a due date) is never lost. */
 export type RecordChange = {
-  entity:
-    | "project"
-    | "version"
-    | "revision"
-    | "task"
-    | "plan"
-    | "handoff"
-    | "concern";
+  entity: "project" | "task" | "plan" | "handoff" | "concern";
   entityId: string;
   field: string;
   from: string | number | null;
@@ -339,9 +312,6 @@ export const projects = pgTable(
     bookTitle: text("book_title").notNull(),
     genre: text("genre"),
     package: text("package"),
-    // Package inclusions. Null means not confirmed.
-    revisionPolicy: revisionPolicy("revision_policy"),
-    revisionRounds: integer("revision_rounds"),
     platforms: text("platforms"),
     inclusions: text("inclusions"),
     pmId: uuid("pm_id").references(() => staffUsers.id, { onDelete: "restrict" }),
@@ -368,15 +338,9 @@ export const projects = pgTable(
     index("projects_client_idx").on(t.clientId),
     index("projects_pm_idx").on(t.pmId),
     index("projects_am_idx").on(t.amId),
-    check("projects_revision_rounds_valid", sql`${t.revisionRounds} >= 0`),
     check("projects_dates_in_order", sql`${t.endDate} >= ${t.startDate}`),
     check("projects_budget_valid", sql`${t.budgetCents} >= 0`),
     check("projects_estimated_hours_valid", sql`${t.estimatedHours} >= 0`),
-    // A number of rounds goes with "limited", and only with it.
-    check(
-      "projects_revision_rounds_match_policy",
-      sql`(${t.revisionPolicy} is not distinct from 'limited') = (${t.revisionRounds} is not null)`,
-    ),
   ],
 );
 
@@ -398,106 +362,8 @@ export const projectAccountManagers = pgTable(
   ],
 );
 
-// One record per version of a client-facing task. `tasks.version` is the current number.
-export const taskVersions = pgTable(
-  "task_versions",
-  {
-    id: id(),
-    taskId: uuid("task_id")
-      .notNull()
-      .references((): AnyPgColumn => tasks.id, { onDelete: "restrict" }),
-    number: integer("number").notNull(),
-    // Staff only.
-    note: text("note"),
-    fileUrl: text("file_url"),
-    // Null for versions that existed before history was kept.
-    createdById: uuid("created_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
-    ...timestamps,
-  },
-  (t) => [
-    uniqueIndex("task_versions_number_unique").on(t.taskId, t.number),
-    check("task_versions_number_positive", sql`${t.number} >= 1`),
-  ],
-);
-
-// What happened to each version, from submission to the client's answer. Append-only:
-// a database trigger rejects update, delete and truncate. A mistake is followed by
-// another event.
-export const versionEvents = pgTable(
-  "version_events",
-  {
-    id: id(),
-    // Gives a definite order, even for events written in one transaction.
-    sequence: integer("sequence").generatedAlwaysAsIdentity(),
-    versionId: uuid("version_id")
-      .notNull()
-      .references(() => taskVersions.id, { onDelete: "restrict" }),
-    kind: reviewKind("kind").notNull(),
-    actorId: uuid("actor_id")
-      .notNull()
-      .references(() => staffUsers.id, { onDelete: "restrict" }),
-    comment: text("comment"),
-    // Recorded when a cover is approved.
-    checks: jsonb("checks").$type<CoverChecks>(),
-    overrideReason: text("override_reason"),
-    // For client decisions, which staff record: how and when the client said it.
-    channel: decisionChannel("channel"),
-    saidAt: timestamp("said_at", { withTimezone: true }),
-    before: jsonb("before").$type<BeforeDecision>(),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [index("version_events_version_idx").on(t.versionId, t.sequence)],
-);
-
-// The changes asked for in one revision round (a client's change request).
-export const revisionItems = pgTable(
-  "revision_items",
-  {
-    id: id(),
-    position: integer("position").generatedAlwaysAsIdentity(),
-    eventId: uuid("event_id")
-      .notNull()
-      .references(() => versionEvents.id, { onDelete: "restrict" }),
-    description: text("description").notNull(),
-    status: revisionItemStatus("status").notNull().default("open"),
-    ...timestamps,
-  },
-  (t) => [index("revision_items_event_idx").on(t.eventId)],
-);
-
-// Work done at no charge, and who approved it (SOP slide 7). Append-only: an
-// approval is taken back by a "withdrawn" entry that points to it.
-export const complimentaryEvents = pgTable(
-  "complimentary_events",
-  {
-    id: id(),
-    sequence: integer("sequence").generatedAlwaysAsIdentity(),
-    taskId: uuid("task_id")
-      .notNull()
-      .references((): AnyPgColumn => tasks.id, { onDelete: "restrict" }),
-    // The revision round it covers, if it covers one.
-    roundEventId: uuid("round_event_id").references(() => versionEvents.id, {
-      onDelete: "restrict",
-    }),
-    kind: complimentaryKind("kind").notNull(),
-    withdrawsId: uuid("withdraws_id").references((): AnyPgColumn => complimentaryEvents.id, {
-      onDelete: "restrict",
-    }),
-    actorId: uuid("actor_id")
-      .notNull()
-      .references(() => staffUsers.id, { onDelete: "restrict" }),
-    // What was given free, or why the approval was withdrawn.
-    note: text("note").notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [
-    index("complimentary_events_task_idx").on(t.taskId),
-    uniqueIndex("complimentary_events_one_withdrawal").on(t.withdrawsId),
-  ],
-);
-
-// Task cards: internal work for staff, never part of project status. A card is
-// cancelled, never deleted, so that the timeline entries about it still make sense.
+// Task cards: internal work for staff, or client-facing work (when `client_type` is set).
+// A card is cancelled, never deleted, so that the timeline entries about it still make sense.
 export const tasks = pgTable(
   "tasks",
   {
@@ -525,16 +391,7 @@ export const tasks = pgTable(
     // fields below it are for those tasks only.
     clientType: clientWorkType("client_type"),
     clientNextStep: text("client_next_step"),
-    version: integer("version"),
-    // The purchase that covers it, where there is more than one to choose from.
-    planId: uuid("plan_id").references((): AnyPgColumn => projectPlans.id, {
-      onDelete: "restrict",
-    }),
-    // For an editorial review: how the client chose to handle the revisions.
-    revisionPath: revisionPath("revision_path"),
     waitingSince: date("waiting_since", { mode: "string" }),
-    // The stage to go back to from On Hold or Cancelled.
-    resumeStage: taskStage("resume_stage"),
     createdById: uuid("created_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
     // Set when a voice agent made the card on a call.
     agentSessionId: uuid("agent_session_id").references(() => agentSessions.id, {
@@ -551,11 +408,11 @@ export const tasks = pgTable(
     check("tasks_estimated_hours_positive", sql`${t.estimatedHours} > 0`),
     check(
       "tasks_client_fields_on_client_work_only",
-      sql`${t.clientType} is not null or (${t.clientNextStep} is null and ${t.version} is null and ${t.planId} is null and ${t.revisionPath} is null and ${t.waitingSince} is null and ${t.resumeStage} is null)`,
+      sql`${t.clientType} is not null or (${t.clientNextStep} is null and ${t.waitingSince} is null)`,
     ),
     check(
       "tasks_client_work_shape",
-      sql`${t.clientType} is null or (${t.version} is not null and ${t.version} >= 1 and ${t.relatedTaskId} is null)`,
+      sql`${t.clientType} is null or ${t.relatedTaskId} is null`,
     ),
   ],
 );
@@ -578,32 +435,11 @@ export const taskMembers = pgTable(
   ],
 );
 
-/**
- * Client work that comes after other client work on the same project. Advice only:
- * it shows what a card is waiting for and tells the PM when work can start, and
- * never stops anyone moving a card. Both ends are on one project; the service checks.
- */
-export const taskDependencies = pgTable(
-  "task_dependencies",
-  {
-    taskId: uuid("task_id")
-      .notNull()
-      .references(() => tasks.id, { onDelete: "restrict" }),
-    dependsOnId: uuid("depends_on_id")
-      .notNull()
-      .references(() => tasks.id, { onDelete: "restrict" }),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [
-    primaryKey({ columns: [t.taskId, t.dependsOnId] }),
-    index("task_dependencies_after_idx").on(t.dependsOnId),
-    check("task_dependencies_not_itself", sql`${t.taskId} <> ${t.dependsOnId}`),
-  ],
-);
+export const commentAuthorType = pgEnum("comment_author_type", ["staff", "ai"]);
 
 /**
- * What staff say to each other on a card. Internal, and not history: unlike the
- * timeline, a comment can be deleted, so a mistake in one can be removed.
+ * What staff (or the AI assistant) say on a card. Internal, and not history:
+ * unlike the timeline, a comment can be deleted, so a mistake in one can be removed.
  */
 export const comments = pgTable(
   "comments",
@@ -612,13 +448,23 @@ export const comments = pgTable(
     taskId: uuid("task_id")
       .notNull()
       .references(() => tasks.id, { onDelete: "restrict" }),
-    authorId: uuid("author_id")
-      .notNull()
-      .references(() => staffUsers.id, { onDelete: "restrict" }),
+    parentId: uuid("parent_id").references((): AnyPgColumn => comments.id, {
+      onDelete: "cascade",
+    }),
+    authorType: commentAuthorType("author_type").notNull().default("staff"),
+    authorId: uuid("author_id").references(() => staffUsers.id, { onDelete: "restrict" }),
     body: jsonb("body").$type<CommentDoc>().notNull(),
+    sources: jsonb("sources").$type<CommentSource[]>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    editedAt: timestamp("edited_at", { withTimezone: true }),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
   },
-  (t) => [index("comments_task_idx").on(t.taskId)],
+  (t) => [
+    index("comments_task_idx").on(t.taskId),
+    index("comments_parent_idx").on(t.parentId),
+    check("comments_no_self_parent", sql`${t.parentId} <> ${t.id}`),
+    check("comments_author_matches_type", sql`(${t.authorType} = 'staff') = (${t.authorId} is not null)`),
+  ],
 );
 
 /** Who a comment calls on, until they set it aside. */
@@ -661,11 +507,19 @@ export const attachments = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     removedAt: timestamp("removed_at", { withTimezone: true }),
     removedById: uuid("removed_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    sentToClientAt: timestamp("sent_to_client_at", { withTimezone: true }),
+    sentToClientById: uuid("sent_to_client_by_id").references(() => staffUsers.id, {
+      onDelete: "restrict",
+    }),
   },
   (t) => [
     index("attachments_task_idx").on(t.taskId),
     check("attachments_size_positive", sql`${t.sizeBytes} > 0`),
     check("attachments_removal_is_whole", sql`(${t.removedAt} is null) = (${t.removedById} is null)`),
+    check(
+      "attachments_sent_is_whole",
+      sql`(${t.sentToClientAt} is null) = (${t.sentToClientById} is null)`,
+    ),
   ],
 );
 
@@ -796,8 +650,6 @@ export const projectPlans = pgTable(
     listPriceMaxCents: integer("list_price_max_cents").notNull(),
     // What this client actually agreed to pay. Null means not confirmed.
     agreedPriceCents: integer("agreed_price_cents"),
-    revisionPolicy: revisionPolicy("revision_policy"),
-    revisionRounds: integer("revision_rounds"),
     inclusions: text("inclusions").array().notNull(),
     // Platforms named in the plan. Some plans give only a count.
     platforms: publishingPlatform("platforms").array(),
@@ -814,10 +666,6 @@ export const projectPlans = pgTable(
   (t) => [
     index("project_plans_project_idx").on(t.projectId),
     check("project_plans_price_valid", sql`${t.agreedPriceCents} >= 0`),
-    check(
-      "project_plans_revision_rounds_match_policy",
-      sql`(${t.revisionPolicy} is not distinct from 'limited') = (${t.revisionRounds} is not null)`,
-    ),
   ],
 );
 

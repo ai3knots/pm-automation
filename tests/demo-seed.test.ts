@@ -73,16 +73,6 @@ describe("demo data", () => {
         for (const status of CLIENT_STATUSES) {
           expect(cards.map((d) => d.status)).toContain(status);
         }
-        for (const review of [
-          "awaiting_review",
-          "ready_to_send",
-          "returned",
-          "sent",
-          "client_approved",
-          "client_changes",
-        ]) {
-          expect(cards.map((d) => d.review)).toContain(review);
-        }
         for (const waitingOn of ["team", "client"]) {
           expect(cards.some((d) => d.overdue && d.waitingOn === waitingOn)).toBe(true);
         }
@@ -91,9 +81,6 @@ describe("demo data", () => {
         expect(queue.some((i) => i.overdue)).toBe(true);
         expect(queue.some((i) => i.dueToday)).toBe(true);
         expect(queue.some((i) => i.kind === "task")).toBe(true);
-        expect(queue.some((i) => i.review === "awaiting_review")).toBe(true);
-        expect(queue.some((i) => i.review === "ready_to_send")).toBe(true);
-        expect(queue.some((i) => i.rounds)).toBe(true);
         expect(queue.some((i) => i.kind === "concern")).toBe(true);
         expect(queue.some((i) => i.kind === "proposals")).toBe(true);
 
@@ -236,7 +223,7 @@ describe("demo data", () => {
         const cover = cards.find((c) => c.title === "Prepare the print-ready cover file")!;
         expect(cover.stage).toBe("completed");
         const work = (await liveClientWork(db)).find((d) => d.id === cover.relatedTaskId)!;
-        expect(work.review).not.toBe("client_approved");
+        expect(work.status).not.toBe("approved");
       }),
     slow,
   );

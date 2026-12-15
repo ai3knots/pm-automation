@@ -10,6 +10,7 @@ import {
   agentProposals,
   agentSessions,
   aiActions,
+  attachments,
   callFollowUps,
   clients,
   concerns,
@@ -18,9 +19,7 @@ import {
   projectBriefings,
   projects,
   scheduledCalls,
-  taskVersions,
   tasks,
-  versionEvents,
 } from "../../db/schema";
 import type { ProposalPayload } from "../../lib/agent";
 import { dateIn } from "../../lib/dates";
@@ -205,11 +204,17 @@ export async function ledgerFor(db: Db, scope: Scope): Promise<Ledger> {
   // Work sent to the client, and forms they filled in: either may answer a request.
   const sentWork = bookIds.length
     ? await db
-        .select({ at: versionEvents.createdAt, taskId: taskVersions.taskId })
-        .from(versionEvents)
-        .innerJoin(taskVersions, eq(taskVersions.id, versionEvents.versionId))
-        .innerJoin(tasks, eq(tasks.id, taskVersions.taskId))
-        .where(and(inArray(tasks.projectId, bookIds), eq(versionEvents.kind, "sent_to_client"), gt(versionEvents.createdAt, since)))
+        .select({ at: attachments.sentToClientAt, taskId: attachments.taskId })
+        .from(attachments)
+        .innerJoin(tasks, eq(tasks.id, attachments.taskId))
+        .where(
+          and(
+            inArray(tasks.projectId, bookIds),
+            isNotNull(attachments.sentToClientAt),
+            isNull(attachments.removedAt),
+            gt(attachments.sentToClientAt, since),
+          ),
+        )
     : [];
   const forms = bookIds.length
     ? await db
@@ -284,8 +289,8 @@ export async function ledgerFor(db: Db, scope: Scope): Promise<Ledger> {
     if (r.stage === "completed") return { ...base, status: "settled" as const, settledBy: "The team finished it" };
     const reply = ordered.find((t) => t.channel === "email_out" && t.at > r.at);
     if (reply) return { ...base, status: "may_be_settled" as const, settledBy: `We emailed them on ${reply.on}` };
-    const work = sentWork.find((w) => w.at > r.at);
-    if (work) return { ...base, status: "may_be_settled" as const, settledBy: `Work was sent to them on ${day(work.at)}` };
+    const work = sentWork.find((w) => w.at! > r.at);
+    if (work) return { ...base, status: "may_be_settled" as const, settledBy: `Work was sent to them on ${day(work.at!)}` };
     const form = forms.find((f) => f.at > r.at);
     if (form) return { ...base, status: "may_be_settled" as const, settledBy: `They sent a form on ${day(form.at)}` };
     return { ...base, status: "open" as const };

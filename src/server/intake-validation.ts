@@ -1,7 +1,6 @@
 import { z } from "zod";
 
 import { PLAN_CODES, PURCHASE_STATUSES } from "../lib/catalog";
-import { REVISION_POLICIES } from "../lib/domain";
 import {
   BOOK_CATEGORIES,
   BOOK_FORMATS,
@@ -70,8 +69,6 @@ export const planUpdate = z
     agreedPriceCents: cents,
     startsOn: optionalDate,
     endsOn: optionalDate,
-    revisionPolicy: z.enum(REVISION_POLICIES).nullable(),
-    revisionRounds: z.number().int().min(0).max(99).nullable(),
     status: z.enum(PURCHASE_STATUSES),
   })
   .partial();

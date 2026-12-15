@@ -3,6 +3,7 @@
 // server agree. Anything not named in AgentContext stays inside.
 import type { FlagKind, FlagSeverity } from "./ai-analysis";
 import type { AutopilotDto } from "./ai-autopilot";
+import type { CommentSource } from "./comment-sources";
 import type { HealthRating } from "./health";
 import type { BriefType } from "./intake";
 import type { CallReport, Readiness } from "./call-review";
@@ -26,6 +27,7 @@ export const PROPOSAL_KINDS = [
   "scope_flag",
   "task_suggestion",
   "card_change",
+  "card_comment",
   "memory_note",
 ] as const;
 export const PROPOSAL_STATUSES = ["pending", "approved", "rejected"] as const;
@@ -315,8 +317,6 @@ export type AgentContext = {
     dueDate: string | null;
     overdue: boolean;
     clientNextStep: string | null;
-    /** Left out when no revision rule is recorded for it. */
-    revisionRounds?: { used: number; allowed: number | null; unlimited: boolean };
   }[];
   /** What is waiting for the client to do. */
   clientActions: string[];
@@ -445,6 +445,20 @@ export type ProposalPayload =
       reason: string;
       evidence: string[];
     }
+  // A grounded comment (and @mentions) on an existing card that waited for human approval.
+  | {
+      kind: "card_comment";
+      key?: string;
+      taskId: string;
+      work: string;
+      parentCommentId?: string | null;
+      message: string;
+      mentionIds: string[];
+      mentionNames: string[];
+      sources: CommentSource[];
+      reason: string;
+      evidence: string[];
+    }
   // Something worth remembering about the client between calls. Once approved, June is given
   // the note on later calls. `evidence` says where in the call it came from.
   | { kind: "memory_note"; note: string; evidence: string };
@@ -472,6 +486,10 @@ export type ProposalDto = {
   decidedAt: string | null;
   /** Whether this person may approve or reject it. */
   canDecide: boolean;
+  /** Grounded source references (call transcript, email, brief, handoff) backing this suggestion. */
+  sources?: CommentSource[];
+  /** Target card on the project, when the suggestion acts on an existing card. */
+  targetTaskId?: string | null;
 };
 
 export type AgentSessionDto = {

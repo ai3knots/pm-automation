@@ -3,34 +3,8 @@ import { notFound } from "next/navigation";
 
 import { requireStaff } from "@/auth/session";
 import { CardView } from "@/components/tasks/card-view";
-import { getDb } from "@/db";
-import type { StaffDto } from "@/lib/domain";
 import { managesAccounts } from "@/lib/roles";
-import { getClientWork } from "@/server/client-tasks";
-import { loadCard, loadProject } from "@/server/page-data";
-import { canReview } from "@/server/reviews";
-import { getRevisions } from "@/server/revision-work";
-import { businessTimeZone } from "@/server/time-zone";
-import { listVersions } from "@/server/versions";
-
-/** Versions, decisions and rounds: read only for account management, so never sent to others. */
-async function loadClientPanel(staff: StaffDto, projectId: string, taskId: string) {
-  const db = getDb();
-  const [project, work, versions, revisions] = await Promise.all([
-    loadProject(projectId),
-    getClientWork(db, taskId),
-    listVersions(db, taskId),
-    getRevisions(db, staff, taskId),
-  ]);
-  return {
-    project,
-    work,
-    versions,
-    revisions,
-    canReview: canReview(staff, project.pmId),
-    timeZone: businessTimeZone(),
-  };
-}
+import { loadCard } from "@/server/page-data";
 
 export async function generateMetadata({
   params,
@@ -50,7 +24,6 @@ export default async function CardPage({ params }: PageProps<"/projects/[id]/tas
       viewer={{ id: staff.id, role: staff.role }}
       seesProject={manages}
       initialCard={card}
-      clientPanel={manages && card.task.client ? await loadClientPanel(staff, id, taskId) : null}
     />
   );
 }

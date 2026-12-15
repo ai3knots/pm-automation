@@ -69,7 +69,7 @@ describe("what every agent is told", () => {
     const prompt = flatJunePrompt();
     for (const must of [
       "deal with it first",
-      "how many rounds of changes",
+      "Never describe what their package includes.",
       "Never ask for, repeat or write down a password",
       "Never sign in to, change, unpublish or take down anything",
       "no legal or tax advice",

@@ -27,6 +27,8 @@ export function proposalTitle(payload: ProposalPayload) {
       return `Add a card: ${payload.title}`;
     case "card_change":
       return `Change a card: ${payload.work}`;
+    case "card_comment":
+      return `Comment on: ${payload.work}`;
     case "memory_note":
       return "Something for June to remember about the client";
   }

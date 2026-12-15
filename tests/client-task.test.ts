@@ -1,165 +1,93 @@
-// A client-facing task: no way of moving it may get round PM approval or the
-// client's own answer.
+// A client-facing task uses the same stages as an internal task, while keeping
+// client-facing stages, field edits, and clientNextStep behind account roles.
 import { describe, expect, it } from "vitest";
 
 import {
-  type ClientCard,
-  clientMove,
+  canReview,
+  CLIENT_MANAGED_STAGES,
+  clientMoveRefusal,
   clientStatus,
-  type ClientViewer,
-  resumeStageAfter,
   whoseMove,
 } from "../src/lib/client-task";
-import type { ReviewState } from "../src/lib/domain";
 import { TASK_STAGES, type TaskStage } from "../src/lib/task-board";
 
-const pm: ClientViewer = { manages: true, reviews: true, works: false };
-const am: ClientViewer = { manages: true, reviews: false, works: false };
-const worker: ClientViewer = { manages: false, reviews: false, works: true };
-const outsider: ClientViewer = { manages: false, reviews: false, works: false };
+const pm = { id: "pm-1", role: "project_manager_sales" as const };
+const am = { id: "am-1", role: "upseller" as const };
+const admin = { id: "admin-1", role: "ceo" as const };
+const worker = { id: "worker-1", role: "employee" as const };
+const outsider = { id: "outsider-1", role: "employee" as const };
 
-const card = (stage: TaskStage, over: Partial<ClientCard> = {}): ClientCard => ({
+const card = (stage: TaskStage) => ({
+  ownerId: worker.id,
+  members: [{ id: "member-1" }],
   stage,
-  resumeStage: null,
-  review: null,
-  canSubmit: true,
-  ...over,
 });
 
-const REVIEWS: (ReviewState | null)[] = [
-  null,
-  "awaiting_review",
-  "ready_to_send",
-  "returned",
-  "sent",
-  "client_approved",
-  "client_changes",
-  "lapsed",
-];
-
-/** Every combination of where a card is, where it is dragged and who drags it. */
-const every = TASK_STAGES.flatMap((stage) =>
-  [null, ...TASK_STAGES].flatMap((resumeStage) =>
-    REVIEWS.flatMap((review) =>
-      [true, false].flatMap((canSubmit) =>
-        TASK_STAGES.flatMap((to) =>
-          [pm, am, worker, outsider].map((viewer) => ({
-            from: { stage, resumeStage, review, canSubmit },
-            to,
-            viewer,
-            move: clientMove({ stage, resumeStage, review, canSubmit }, viewer, to),
-          })),
-        ),
-      ),
-    ),
-  ),
-);
-
-describe("the gates on a client-facing task", () => {
-  it("completes only through the client's approval, or by restoring one already completed", () => {
-    for (const { from, to, move } of every) {
-      if (to !== "completed" || move.kind === "refused") continue;
-      if (move.kind === "form") {
-        expect(move.form).toBe("client_approve");
-        expect(from).toMatchObject({ stage: "waiting", review: "sent" });
-      } else {
-        expect(move.kind).toBe("save");
-        expect(from.resumeStage).toBe("completed");
-        expect(["on_hold", "cancelled"]).toContain(from.stage);
+describe("client task stage permissions", () => {
+  it("lets account management move any client task between any two stages", () => {
+    for (const viewer of [pm, am, admin]) {
+      for (const from of TASK_STAGES) {
+        for (const to of TASK_STAGES) {
+          if (from === to) {
+            expect(clientMoveRefusal(viewer, card(from), to)).toMatch(/Already in/);
+          } else {
+            expect(clientMoveRefusal(viewer, card(from), to)).toBeNull();
+          }
+        }
       }
     }
   });
 
-  it("sends only work the PM has approved", () => {
-    const sends = every.filter(({ move }) => move.kind === "form" && move.form === "send");
-    expect(sends.length).toBeGreaterThan(0);
-    for (const { from } of sends) {
-      expect(from).toMatchObject({ stage: "review", review: "ready_to_send" });
-    }
-  });
-
-  it("lets nobody but the PM or an admin return or withdraw", () => {
-    for (const { move, viewer } of every) {
-      if (move.kind === "form" && (move.form === "return" || move.form === "withdraw_decision")) {
-        expect(viewer).toBe(pm);
+  it("lets assigned non-account workers move between team stages only", () => {
+    const teamStages: TaskStage[] = ["todo", "in_progress", "review"];
+    for (const from of teamStages) {
+      for (const to of teamStages) {
+        if (from === to) {
+          expect(clientMoveRefusal(worker, card(from), to)).toMatch(/Already in/);
+        } else {
+          expect(clientMoveRefusal(worker, card(from), to)).toBeNull();
+          expect(clientMoveRefusal({ id: "member-1", role: "employee" }, card(from), to)).toBeNull();
+        }
+      }
+      for (const managed of CLIENT_MANAGED_STAGES) {
+        expect(clientMoveRefusal(worker, card(from), managed)).not.toBeNull();
       }
     }
   });
 
-  it("lets a person working on it move it, submit it and nothing more", () => {
-    for (const { move, viewer } of every) {
-      if (viewer === outsider) expect(move.kind).toBe("refused");
-      if (viewer === worker) expect(move.kind).not.toBe("form");
+  it("blocks non-account workers from moving a card out of client-managed stages", () => {
+    for (const managed of CLIENT_MANAGED_STAGES) {
+      for (const to of TASK_STAGES) {
+        expect(clientMoveRefusal(worker, card(managed), to)).not.toBeNull();
+      }
     }
-    expect(clientMove(card("todo"), worker, "in_progress")).toEqual({ kind: "save" });
-    expect(clientMove(card("in_progress"), worker, "review")).toEqual({ kind: "submit" });
-    expect(clientMove(card("in_progress"), worker, "on_hold").kind).toBe("refused");
   });
 
-  it("asks what is needed when work waits on the client before anything is sent", () => {
-    expect(clientMove(card("in_progress"), am, "waiting")).toEqual({
-      kind: "form",
-      form: "ask_client",
-    });
-    expect(clientMove(card("waiting"), am, "in_progress")).toEqual({ kind: "save" });
-    expect(clientMove(card("waiting"), am, "completed").kind).toBe("refused");
+  it("blocks non-members without account duties", () => {
+    expect(clientMoveRefusal(outsider, card("todo"), "in_progress")).not.toBeNull();
   });
 
-  it("can wait for something towards the client's changes, and carry on", () => {
-    const asked = { review: "client_changes", canSubmit: false } as const;
-    expect(clientMove(card("in_progress", asked), am, "waiting")).toEqual({
-      kind: "form",
-      form: "ask_client",
-    });
-    expect(clientMove(card("waiting", asked), am, "in_progress")).toEqual({ kind: "save" });
-    expect(clientMove(card("waiting", asked), am, "completed").kind).toBe("refused");
-  });
-
-  it("records the client's answer once it has been sent", () => {
-    const sent = card("waiting", { review: "sent", canSubmit: false });
-    expect(clientMove(sent, am, "completed")).toEqual({ kind: "form", form: "client_approve" });
-    expect(clientMove(sent, am, "in_progress")).toEqual({ kind: "form", form: "client_changes" });
-    expect(clientMove(sent, am, "todo").kind).toBe("refused");
-  });
-
-  it("goes back from being set aside to where it was", () => {
-    const paused = card("on_hold", { resumeStage: "review", review: "lapsed" });
-    expect(clientMove(paused, am, "review")).toEqual({ kind: "save" });
-    expect(clientMove(paused, am, "in_progress")).toMatchObject({ kind: "refused" });
-    expect(clientMove(card("cancelled", { resumeStage: "todo" }), am, "in_progress")).toEqual({
-      kind: "save",
-    });
-  });
-
-  it("remembers the stage it left when set aside, and forgets it afterwards", () => {
-    expect(resumeStageAfter("review", "on_hold", null)).toBe("review");
-    expect(resumeStageAfter("on_hold", "cancelled", "review")).toBe("review");
-    expect(resumeStageAfter("on_hold", "review", "review")).toBeNull();
-    expect(resumeStageAfter("todo", "in_progress", null)).toBeNull();
+  it("lets managers, account leads, and the project PM review", () => {
+    expect(canReview(admin, null)).toBe(true);
+    expect(canReview(pm, pm.id)).toBe(true);
+    expect(canReview(pm, null)).toBe(false);
+    expect(canReview(am, am.id)).toBe(true);
+    expect(canReview(am, null)).toBe(false);
+    expect(canReview(worker, worker.id)).toBe(false);
   });
 });
 
 describe("what a client-facing task reads as", () => {
-  const sent = ["submitted", "approved", "sent_to_client"] as const;
-
-  it("reads the stage as the status a client would be told", () => {
-    expect(clientStatus("todo")).toBe("not_started");
-    expect(clientStatus("in_progress")).toBe("in_progress");
-    expect(clientStatus("review", ["submitted"])).toBe("internal_review");
-    expect(clientStatus("waiting", [...sent])).toBe("with_client");
-    expect(clientStatus("waiting")).toBe("in_progress");
-    expect(clientStatus("in_progress", [...sent, "client_changes_requested"])).toBe(
-      "changes_requested",
-    );
-    expect(clientStatus("waiting", [...sent, "client_changes_requested"])).toBe(
-      "changes_requested",
-    );
-    expect(
-      clientStatus("waiting", [...sent, "client_changes_requested", "client_decision_withdrawn"]),
-    ).toBe("with_client");
-    expect(clientStatus("completed", [...sent, "client_approved"])).toBe("approved");
-    expect(clientStatus("on_hold")).toBe("on_hold");
-    expect(clientStatus("cancelled", [], "review")).toBe("internal_review");
+  it("maps every stage 1:1 to a client-safe status", () => {
+    expect(TASK_STAGES.map(clientStatus)).toEqual([
+      "not_started",
+      "in_progress",
+      "internal_review",
+      "with_client",
+      "approved",
+      "on_hold",
+      "on_hold",
+    ]);
   });
 
   it("says whose move it is from the stage alone", () => {

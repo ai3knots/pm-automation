@@ -83,13 +83,42 @@ describe("tasks", () => {
 
   it.each([
     [", client_next_step", ", 'Reply to us'"],
-    [", version", ", 1"],
     [", waiting_since", ", current_date"],
   ])("keep what the client is told off internal cards (%s)", async (column, value) => {
     await expect(addTask(column, value)).rejects.toThrow(/tasks_client_fields_on_client_work_only/);
   });
 
-  it("must give client work a version", async () => {
-    await expect(addTask(", client_type", ", 'cover'")).rejects.toThrow(/tasks_client_work_shape/);
+  it("refuses a parent task on client work", async () => {
+    const parent = await addTask();
+    // Wait until a client task has no related_task_id; addTask inserts one internal task.
+    const parentId = (
+      await db.query("select id from tasks where project_id = $1 limit 1", [projectId])
+    ).rows[0].id;
+    expect(parent).toBeDefined();
+    await expect(
+      db.query(
+        `insert into tasks (project_id, assignee_id, title, priority, estimated_hours, client_type, related_task_id)
+         values ($1, (select assignee_id from tasks where id = $2), 'Cover', 'medium', 1, 'cover', $2)`,
+        [projectId, parentId],
+      ),
+    ).rejects.toThrow(/tasks_client_work_shape/);
+  });
+
+  it("keeps sent-to-client markers whole on attachments", async () => {
+    const staff = await db.query(
+      "insert into staff_users (name, email, role) values ('A', 'att-schema@example.com', 'ceo') returning id",
+    );
+    const task = await db.query(
+      `insert into tasks (project_id, assignee_id, title, priority, estimated_hours, client_type)
+       values ($1, $2, 'Cover', 'medium', 1, 'cover') returning id`,
+      [projectId, staff.rows[0].id],
+    );
+    await expect(
+      db.query(
+        `insert into attachments (task_id, uploaded_by_id, name, content_type, size_bytes, storage_name, sent_to_client_at)
+         values ($1, $2, 'cover.png', 'image/png', 10, 's1', now())`,
+        [task.rows[0].id, staff.rows[0].id],
+      ),
+    ).rejects.toThrow(/attachments_sent_is_whole/);
   });
 });

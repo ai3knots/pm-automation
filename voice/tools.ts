@@ -165,7 +165,7 @@ export const VOICE_TOOLS: Record<AgentToolName, VoiceTool> = {
   capture_revision_feedback: {
     name: "mph_capture_revision_feedback",
     description:
-      "Send the client's feedback on a piece of work, in full, after reading it back. The Project Manager reviews it. It does not approve anything or start a revision round.",
+      "Send the client's feedback on a piece of work, in full, after reading it back. The Project Manager reviews it. It does not approve anything on the card.",
     params: {
       work: text("The title of the work, exactly as the project status gives it."),
       feedback: text("Everything they want changed or said about it, in their meaning. At most 2000 characters."),

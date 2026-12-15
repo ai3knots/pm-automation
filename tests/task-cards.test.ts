@@ -15,7 +15,6 @@ import { getClientWork } from "../src/server/client-tasks";
 import { getMyWork } from "../src/server/my-work";
 import { getCardOptions, createTask, listProjectTasks, updateTask } from "../src/server/tasks";
 import { listTimeline } from "../src/server/timeline";
-import { listVersions } from "../src/server/versions";
 import { addManagedProject, addStaff, sendToClient, setupTestDb } from "./helpers";
 
 const rolledBack = setupTestDb();
@@ -214,7 +213,6 @@ describe("changing a card", () => {
       await sendToClient(db, cover.id);
       const state = async () => ({
         work: await getClientWork(db, cover.id),
-        versions: await listVersions(db, cover.id),
       });
       const before = await state();
 
@@ -223,7 +221,7 @@ describe("changing a card", () => {
         await updateTask(db, pm, made.id, { stage });
       }
       expect(await state()).toEqual(before);
-      expect(before.work.review).toBe("sent");
+      expect(before.work.status).toBe("with_client");
     }));
 
   it("refuses client work from another project", () =>

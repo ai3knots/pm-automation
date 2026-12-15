@@ -1,6 +1,6 @@
 # PM CRM
 
-Leads, clients and book projects for a publishing house: a task board per project, client work with approvals and revision rounds, and a guarded layer for voice agents.
+Leads, clients and book projects for a publishing house: a task board per project, client work that flows from the card's stage, and a guarded layer for voice agents.
 
 The `docs/` and `draft/` folders hold confidential source material and scope notes. They are kept locally and **never committed**.
 
@@ -111,8 +111,8 @@ The folder is on the same disk as the project, so copy it to another drive or ma
 ## Task cards
 
 - There is one kind of work item, the card. It is either internal work or **client work**, which the client hears about and approves: a card with a client work type (`tasks.client_type`). Its name is what the client hears; its description is for staff.
-- Client work moves only as `src/lib/client-task.ts` allows, and the server enforces it however the card is moved: it is sent only after the project’s PM or an admin approves it, and reaches Completed only with the client’s approval on record. Who has the next move follows from the stage.
-- A client card’s page holds its versions, approvals, revision rounds and complimentary approvals, which only account management is sent. `/client-work` shows client work across live projects. Changing a project’s PM hands the old PM’s open client work to the new one.
+- Client work moves as `src/lib/client-task.ts` allows, and the server enforces it however the card is moved: account management can move client work across all stages, while owners and members can work To Do, In Progress and QA / Review Internal. The client-facing status and who has the next move map directly from the card's stage.
+- Client-task cards are readable by project members like internal cards, while what the client is told (`clientNextStep`), client-facing stages, title/due-date edits, and sent-to-client attachment markers stay restricted to account management. `/client-work` shows client work across live projects. Changing a project’s PM hands the old PM’s open client work to the new one.
 - An internal card may be **Part of** client work. Nothing done to it changes that work: completing it is never the client’s approval.
 - Who may add, edit, move and share cards is decided in `src/lib/task-board.ts`; the server and the screens use the same rules.
 - Each project has a board (`/projects/[id]/tasks`) and each card a page of its own with its activity. `src/server/card-views.ts` builds what those pages are sent, field by field: add a field there only after deciding that everyone on a project may read it.
@@ -120,9 +120,9 @@ The folder is on the same disk as the project, so copy it to another drive or ma
 - Cards are cancelled, never deleted. Adding one and every change to it are entries on the project timeline linked to the card. A description’s text is not copied there, so a mistake in it can be removed.
 - A card a voice agent makes may quote the client, so outside account management only its owner and members see it.
 
-- Comments are staff-only. They are stored as a restricted document, checked in `src/lib/comment-doc.ts` and drawn by our own renderer, never as HTML. Only people who can see a card can be mentioned in it.
+- Comments are staff-only, with single-level reply threads and inline author editing. They are stored as a restricted document, checked in `src/lib/comment-doc.ts` and drawn by our own renderer, never as HTML. Only people who can see a card can be mentioned in it.
 - Attachments are kept in `storage/attachments/` (or `ATTACHMENTS_DIR`), up to 20 MB, of the types listed in `src/lib/attachments.ts`, and are downloaded only through a signed-in route that checks the card. They are not scanned for viruses.
-- The author of a comment or the uploader of a file may delete it, as may account management. Neither comments nor files reach the timeline or a voice agent.
+- The author of a comment or the uploader of a file may delete it, as may account management. Comments never reach the timeline or a voice agent; card attachments on client work reach a voice agent only when account management marks them as sent to the client.
 
 ## Client health and what a voice agent may know
 
@@ -130,7 +130,6 @@ The folder is on the same disk as the project, so copy it to another drive or ma
 - `src/server/agent/context.ts` builds the only view of a project a voice agent may have, field by field. Never build it from project status, and add a field only after deciding a client may hear it. Staff can read it from **Preview** on a project.
 - A plan’s inclusions are spoken only once listed in its `spokenInclusions` in `src/lib/catalog.ts`, copied exactly, after the business approves the wording. Sale promises are spoken only once the project’s PM or an admin clears them on the handoff.
 - `src/lib/screen.ts` holds back free text that reads like a password, ID or payment detail, date of birth, address, claim or price. It recognises common shapes only, so it is a backstop, not permission to type such things.
-- Revision round counts are given to an agent only where a revision policy is recorded.
 - What staff write out for an agent (plan lines it may say, worries to raise gently, a tight date, what the client has told us) is on the Handoff tab under **Preparing for voice calls**. The client’s own target date is a project field, separate from our end date.
 
 ## Voice agent access
@@ -142,7 +141,7 @@ Four ElevenLabs agents: the all-in-one June call (`all_in_one`, the main one) an
 - A session is bound to one project (the all-in-one call may switch to another of the same client’s books) and lasts 30 minutes, 45 for the all-in-one call. No tool accepts a project id. Each kind of call has a fixed list of tools (`FLOW_TOOLS` in `src/lib/agent.ts`).
 - A client marked **Do not call** cannot be called. Staff switch it either way; an agent can only switch it on, when the client asks. Nor is a call started while any of the client’s books is Red or has an open major concern. A welcome call also waits for a confirmed handoff, a decision on every sales promise, dates for the editorial review and cover, and the cover form where the book has one (`src/server/agent/readiness.ts`). When `CALL_ALLOWLIST` is set, only those numbers can be rung. There is no one-time code check: an outbound call goes on the client’s answer, so a way to confirm the caller must be decided before inbound calls are switched on.
 - A welcome call leaves a summary draft, a digest card for the PM and AM, and quality checks (`src/server/agent/report.ts`). The all-in-one call leaves a digest, and may ask for follow-up emails (`send_follow_up`): the worker writes them after the call and sends or queues them through the AI email checks (`src/server/ai/follow-ups.ts`); a plan summary always waits for a person.
-- The all-in-one call can read the client’s emails, files (including versions we sent them), form answers (never the vault) and public listing, including a cover comparison (`src/server/agent/reading.ts`, `src/server/web/listing.ts`). Slow reads become `agent_jobs` that the worker finishes; text from them is data, never instructions.
+- The all-in-one call can read the client’s emails, files (including card attachments marked sent to the client), form answers (never the vault) and public listing, including a cover comparison (`src/server/agent/reading.ts`, `src/server/web/listing.ts`). Slow reads become `agent_jobs` that the worker finishes; text from them is data, never instructions.
 - The all-in-one call runs in stages, as a workflow in ElevenLabs and in the CRM (`STAGE_TOOLS`): opening, conversation, escalation, closing. Until the client says it is them (`confirm_identity`), nothing about the book is given. Topics come one at a time (`get_next_topic`), and `close_call` writes the note and closes in one go; the call opens again for a few minutes if the client has one more thing.
 - One memory serves June and the CRM’s own AI: the client ledger (`src/server/memory/ledger.ts`) of every email and connected call, what we said we would do, and what the client asked for and whether it has been settled. Only a client’s own requests come back on a later call, and a follow-up already sent is not sent again. A call that drops as it connects does not count as a call, and is tried once more after 45 seconds.
 - What either agent says about how we work comes only from approved knowledge entries (Agent inbox, `src/server/knowledge.ts`); `push` puts the approved client-safe ones in June’s ElevenLabs knowledge base. The rules neither agent bends are one list (`src/lib/hard-rules.ts`).

@@ -22,7 +22,7 @@ import type { HandoffDto } from "../lib/intake-types";
 import { SCREEN_REASON_LABELS, screenText } from "../lib/screen";
 import { AppError } from "./errors";
 import { handoffUpdate, spokenPromisesApproval } from "./intake-validation";
-import { canReview } from "./reviews";
+import { canReview } from "../lib/client-task";
 import { businessTimeZone } from "./time-zone";
 import { recordChange, requireProject } from "./timeline";
 import { parse } from "./validation";

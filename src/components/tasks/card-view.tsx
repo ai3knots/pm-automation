@@ -7,10 +7,9 @@ import { useState } from "react";
 
 import { AttachmentsSection } from "@/components/attachments/attachments-section";
 import { AttachButton } from "@/components/attachments/upload";
-import { type CardForm, FORM_TITLES, MoveForm } from "@/components/board/move-form";
 import { CommentsSection } from "@/components/comments/comments-section";
 import { DueDate } from "@/components/due-date";
-import { FormDialog, FormPanel } from "@/components/form-dialog";
+import { FormDialog } from "@/components/form-dialog";
 import { FormError, SelectField } from "@/components/form-fields";
 import { type Crumb, PageHeader } from "@/components/layout/page-header";
 import { Section } from "@/components/layout/section";
@@ -18,9 +17,8 @@ import { ClientStatusBadge, PriorityBadge, TaskStageBadge } from "@/components/s
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { ClientPanel, type ClientPanelData } from "@/components/versions/client-panel";
 import { api } from "@/lib/api";
-import { clientMove, clientViewer } from "@/lib/client-task";
+import { clientMoveRefusal } from "@/lib/client-task";
 import { formatDate, formatDateTime } from "@/lib/dates";
 import { type CardPageDto, CLIENT_WORK_TYPE_LABELS } from "@/lib/domain";
 import { managesAccounts, type StaffRole } from "@/lib/roles";
@@ -85,14 +83,11 @@ export function CardView({
   viewer,
   seesProject,
   initialCard,
-  clientPanel,
 }: {
   viewer: { id: string; role: StaffRole };
   /** Whether this person may open the project's own pages, not just its board. */
   seesProject: boolean;
   initialCard: CardPageDto;
-  /** For client work, and only for account management. */
-  clientPanel: ClientPanelData | null;
 }) {
   const queryClient = useQueryClient();
   const { id } = initialCard.task;
@@ -103,7 +98,6 @@ export function CardView({
     initialData: initialCard,
   });
   const { task, project, partOf, options } = data;
-  const [form, setForm] = useState<CardForm | null>(null);
 
   const change = useMutation({
     mutationFn: (values: { stage?: TaskStage; priority?: TaskPriority }) =>
@@ -112,29 +106,13 @@ export function CardView({
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
   });
 
-  // Client work moves by its own rules, and some moves need something recorded.
-  const moveTo = (to: TaskStage) =>
-    task.client &&
-    clientMove(
-      { stage: task.stage, ...task.client },
-      clientViewer(viewer, { ...task, client: task.client }),
-      to,
-    );
-  const allowed = (to: TaskStage) => {
-    const client = moveTo(to);
-    return client ? client.kind !== "refused" : moveRefusal(viewer, task, to) === null;
-  };
-  function go(to: TaskStage) {
-    const client = moveTo(to);
-    if (client?.kind === "form") setForm(client.form);
-    else change.mutate({ stage: to });
-  }
+  const refusal = (to: TaskStage) =>
+    task.client ? clientMoveRefusal(viewer, task, to) : moveRefusal(viewer, task, to);
+  const allowed = (to: TaskStage) => refusal(to) === null;
 
   const done = task.stage === "completed";
   const toggleTo: TaskStage = done ? "todo" : "completed";
-  // Client work is completed by recording the client's approval, and nothing else.
-  const approval = task.client !== null && moveTo("completed")?.kind === "form";
-  const canToggle = !task.client && task.stage !== "cancelled" && allowed(toggleTo);
+  const canToggle = task.stage !== "cancelled" && allowed(toggleTo);
   const stages = TASK_STAGES.filter((s) => s === task.stage || allowed(s));
   const editable = canEditCard(viewer, task);
   const editsDetails = task.client ? managesAccounts(viewer.role) : editable;
@@ -167,12 +145,7 @@ export function CardView({
           </>
         }
         actions={
-          approval ? (
-            <Button variant="outline" onClick={() => setForm("client_approve")}>
-              <CircleCheck data-icon="inline-start" aria-hidden="true" />
-              Record client approval
-            </Button>
-          ) : canToggle && (
+          canToggle && (
             <Button
               variant={done ? "default" : "outline"}
               aria-pressed={done}
@@ -237,7 +210,7 @@ export function CardView({
               disabled={change.isPending}
               options={stages.map((value) => ({ value, label: TASK_STAGE_LABELS[value] }))}
               value={task.stage}
-              onChange={(value) => go(value as TaskStage)}
+              onChange={(value) => change.mutate({ stage: value as TaskStage })}
             />
           </div>
         )}
@@ -275,21 +248,6 @@ export function CardView({
         </div>
       </div>
 
-      {form && (
-        <FormPanel
-          title={FORM_TITLES[form](task.title)}
-          side
-          open
-          onOpenChange={(next) => !next && setForm(null)}
-        >
-          {(close) => (
-            <MoveForm form={form} taskId={task.id} projectId={project.id} onDone={close} />
-          )}
-        </FormPanel>
-      )}
-
-      {clientPanel && <ClientPanel task={task} initial={clientPanel} />}
-
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="flex min-w-0 flex-col gap-6">
           <Section title="Description">
@@ -326,14 +284,14 @@ export function CardView({
             </Section>
           )}
           <AttachmentsSection card={data} />
-          <CommentsSection card={data} />
+          <CommentsSection card={data} viewerId={viewer.id} viewerRole={viewer.role} />
           <Section title="Details">
             <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-3">
               {task.client && (
                 <Fact term="Client work">{CLIENT_WORK_TYPE_LABELS[task.client.type]}</Fact>
               )}
-              {data.waitingFor.length > 0 && (
-                <Fact term="Waiting for">{data.waitingFor.join(", ")}</Fact>
+              {task.client?.told && (
+                <Fact term="Client next step">{task.client.told.nextStep ?? "Not set"}</Fact>
               )}
               <Fact term="Owner">{task.ownerName}</Fact>
               <Fact term="Members">

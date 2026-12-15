@@ -6,9 +6,11 @@ import { and, desc, eq, isNotNull, max, sql } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
 import { clients, emails, projects, timelineEntries } from "../../db/schema";
+import type { ProjectEmailDto } from "../../lib/domain";
 import { redactText, SCREEN_REASON_LABELS, sensitiveIn } from "../../lib/screen";
 import { AppError } from "../errors";
 import { keepFile } from "../files/registry";
+import { parseId } from "../validation";
 import { type IncomingMail, parseMail } from "./parse";
 
 export type Outgoing = {
@@ -315,3 +317,27 @@ export async function checkMailOnce(db: Db, mailbox: Mailbox, now = new Date()) 
 
 export const listEmails = (db: Db, limit = 20) =>
   db.select().from(emails).orderBy(desc(emails.occurredAt)).limit(limit);
+
+/** One email on a project, for account management to inspect from an AI citation. */
+export async function getProjectEmail(
+  db: Db,
+  projectId: string,
+  emailId: string,
+): Promise<ProjectEmailDto> {
+  const [row] = await db
+    .select()
+    .from(emails)
+    .where(and(eq(emails.id, parseId(emailId)), eq(emails.projectId, parseId(projectId))));
+  if (!row) throw new AppError(404, "Email not found");
+  return {
+    id: row.id,
+    projectId: row.projectId!,
+    direction: row.state === "received" ? "from_client" : "to_client",
+    subject: row.subject,
+    body: row.body ?? "",
+    address: row.address,
+    occurredAt: row.occurredAt.toISOString(),
+    verified: row.state === "received" ? row.senderVerified : null,
+    automatic: row.automatic,
+  };
+}

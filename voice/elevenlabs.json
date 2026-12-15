@@ -72,8 +72,8 @@
     },
     "capture_revision_feedback": {
       "id": "tool_5301m918ffryfa7rnxk9hzvv3c02",
-      "local": "8b405befd898fdc2",
-      "remote": "6da46d7e2bf6f642"
+      "local": "dd070a1798d36c0c",
+      "remote": "54794e1fbdb18cb3"
     },
     "log_discovery": {
       "id": "tool_2501m918fgs5f67awcahf3s2cdh1",
@@ -164,18 +164,18 @@
   "agents": {
     "status_update": {
       "id": "agent_3501m8yksgfhebfatff4w96cfbp9",
-      "local": "a5d51b3fc343d67e",
-      "remote": "a5d51b3fc343d67e"
+      "local": "5c84d6f2f59e6d36",
+      "remote": "5c84d6f2f59e6d36"
     },
     "brief_gathering": {
       "id": "agent_7801m8ykskadfvebzmysjgcesv8m",
-      "local": "2e131ac7f62c29b1",
-      "remote": "2e131ac7f62c29b1"
+      "local": "9e62c0ac9014c5e9",
+      "remote": "9e62c0ac9014c5e9"
     },
     "welcome_call": {
       "id": "agent_8901m8yksnzafj98de0x1vp1bfpq",
-      "local": "aa5b0831efb8bafb",
-      "remote": "aa5b0831efb8bafb"
+      "local": "41fa02bc8d6e18ef",
+      "remote": "41fa02bc8d6e18ef"
     },
     "all_in_one": {
       "id": "agent_9201m9tbf2s5e20sfte220jb60m2",
@@ -185,5 +185,102 @@
   },
   "secretId": "LwNKDwDXwNlS1HBr5nBF",
   "webhookId": "923a3bba78c74677a1785096c614daa4",
-  "knowledge": {}
+  "knowledge": {
+    "brief_cover": {
+      "id": "PsBmewe4VMdxyrRLva8U",
+      "hash": "e9f41fc385d90c2b"
+    },
+    "brief_editing": {
+      "id": "ZDP0be5EzRvsqBOnhoOg",
+      "hash": "9f518571bd058b63"
+    },
+    "brief_formatting": {
+      "id": "0epfKYXDfIBxKQI5drDX",
+      "hash": "dc3778bc12e3c868"
+    },
+    "brief_forms": {
+      "id": "Uef8g3Diwxry9e7VQ260",
+      "hash": "1fbaf3837280ce44"
+    },
+    "brief_illustration": {
+      "id": "4Npc1Vw8opDaurp6Gerq",
+      "hash": "b2491d2daee20613"
+    },
+    "call_recording": {
+      "id": "IQSpiwF71buam8yQO7Lv",
+      "hash": "b39b7f7b6338d871"
+    },
+    "company_services": {
+      "id": "Mjh2SfRoJ2ks4O0tvyBp",
+      "hash": "1a9106089dc31240"
+    },
+    "dates_timelines": {
+      "id": "ZXWyOeqIyuUHmS4TmmKf",
+      "hash": "699c0210210101f4"
+    },
+    "giving_feedback": {
+      "id": "KpCTjVXEgMDFZ5fQi54N",
+      "hash": "967a77c4c8b99aa5"
+    },
+    "listing_changes": {
+      "id": "LIutUrOCIv1MbxVcLHIe",
+      "hash": "2e83cc34f8e42d0c"
+    },
+    "listings_isbn": {
+      "id": "b1ikrxHgTgl6Uwi32EN3",
+      "hash": "71e63a1a4c42515f"
+    },
+    "never_passwords": {
+      "id": "f1uhALHZuJ3hV5qUz7ti",
+      "hash": "2e7180ac905201ea"
+    },
+    "prices_plans": {
+      "id": "LkJA9F2A1dLHnLlW92Ox",
+      "hash": "07a50829cf2e972f"
+    },
+    "revisions": {
+      "id": "JEyJveizpDCyyj3SlgQb",
+      "hash": "dcb2d943a863ed7c"
+    },
+    "sending_files": {
+      "id": "8PpgQiEH2VEs7LoF9O5O",
+      "hash": "cc87e7a9b2e322b2"
+    },
+    "stage_assessment": {
+      "id": "ESpEIGnd7994HGSSaIP9",
+      "hash": "5e6220082cf17582"
+    },
+    "stage_finalization": {
+      "id": "XOatc5wzHRP8XrHESa5Z",
+      "hash": "45a970fcdf70b674"
+    },
+    "stage_onboarding": {
+      "id": "ENfvOy55XNK5GUI7ir8t",
+      "hash": "e3e92b90076c2a33"
+    },
+    "stage_production": {
+      "id": "Z7rqIWjuTBCBVXBpoWt5",
+      "hash": "f789bfe68202ed05"
+    },
+    "stage_published": {
+      "id": "xi4UymWmAWIRaeJ7K7Pd",
+      "hash": "300005b43b14dde1"
+    },
+    "stage_publishing": {
+      "id": "rO4pYlZCVVLQTgqZbzdV",
+      "hash": "3d55baa4f4a744b2"
+    },
+    "stop_calls": {
+      "id": "BsKBRDhYi0Kmt9bLnfpj",
+      "hash": "7f4dec03ea93cddb"
+    },
+    "team_pm_am": {
+      "id": "CBswDXl4UcCG0BXjBYiH",
+      "hash": "1e066d081b11b11c"
+    },
+    "who_is_june": {
+      "id": "EEJqI3kAmLQGv7lqUf9R",
+      "hash": "eed4de1b9e9f3570"
+    }
+  }
 }

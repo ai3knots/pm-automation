@@ -2,16 +2,13 @@
 // Safe to run again: rows that already exist are left as they are.
 import { existsSync } from "node:fs";
 
-import { COVER_CHECKS, type CoverChecks } from "../lib/domain";
 import { createDb, createPool } from "./client";
 import {
   clients,
-  taskVersions,
   projects,
   staffUsers,
   tasks,
   timelineEntries,
-  versionEvents,
 } from "./schema";
 
 if (existsSync(".env.local")) process.loadEnvFile(".env.local");
@@ -23,10 +20,10 @@ const pm = uid(1, 1);
 const am = uid(1, 2);
 
 const samples = [
-  { n: 1, client: "Sample Client A", title: "The Salt Road", revisionPolicy: "unlimited" as const },
-  { n: 2, client: "Sample Client B", title: "Quiet Orchard", revisionPolicy: "unlimited" as const },
+  { n: 1, client: "Sample Client A", title: "The Salt Road", platforms: "Amazon KDP, Apple Books" },
+  { n: 2, client: "Sample Client B", title: "Quiet Orchard", platforms: "Amazon KDP, Apple Books" },
   // Left unconfirmed, to show how a missing answer looks.
-  { n: 3, client: "Sample Client C", title: "Northbound", revisionPolicy: null },
+  { n: 3, client: "Sample Client C", title: "Northbound", platforms: null },
 ];
 
 async function main() {
@@ -63,8 +60,7 @@ async function main() {
             pmId: pm,
             amId: am,
             stage: "production" as const,
-            revisionPolicy: s.revisionPolicy,
-            platforms: s.revisionPolicy === null ? null : "Amazon KDP, Apple Books",
+            platforms: s.platforms,
           })),
         )
         .onConflictDoNothing();
@@ -97,7 +93,6 @@ async function main() {
               projectId: uid(3, 2),
               title: "Cover",
               clientType: "cover" as const,
-              version: 2,
               stage: "waiting" as const,
               waitingSince: "2026-11-18",
               dueDate: "2026-11-25",
@@ -115,39 +110,10 @@ async function main() {
               clientNextStep: "PM confirms a new date",
             },
           ].map((task) => ({
-            version: 1,
             ...task,
             assigneeId: pm,
             priority: "medium" as const,
             estimatedHours: 1,
-          })),
-        )
-        .onConflictDoNothing();
-
-      await tx
-        .insert(taskVersions)
-        .values(
-          [1, 1, 2, 1].map((number, i) => ({
-            id: uid(7, i + 1),
-            taskId: uid(4, i + 1),
-            number,
-          })),
-        )
-        .onConflictDoNothing();
-
-      // The second cover was reviewed and sent, which is why it is with the client.
-      await tx
-        .insert(versionEvents)
-        .values(
-          (["submitted", "approved", "sent_to_client"] as const).map((kind, i) => ({
-            id: uid(8, i + 1),
-            versionId: uid(7, 3),
-            kind,
-            actorId: pm,
-            checks:
-              kind === "approved"
-                ? (Object.fromEntries(COVER_CHECKS.map((c) => [c.key, true])) as CoverChecks)
-                : undefined,
           })),
         )
         .onConflictDoNothing();

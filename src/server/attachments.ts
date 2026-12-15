@@ -1,17 +1,18 @@
 // Files on task cards. Anyone who can read a card may add one and download it.
 // Removing one deletes the file and keeps the record of who added and removed it.
-// Like comments, they are internal and no part of what a voice agent is given.
+// Like comments, they are internal and no part of what a voice agent is given,
+// unless an account manager explicitly marks a file on client work as sent to the client.
 import { and, asc, eq, isNull } from "drizzle-orm";
 
 import type { Db } from "../db/client";
-import { attachments, comments, staffUsers } from "../db/schema";
+import { attachments, clientFiles, comments, staffUsers, tasks } from "../db/schema";
 import { cleanFileName, extensionOf, FILE_TYPES, fileRefusal } from "../lib/attachments";
 import type { AttachmentDto, StaffDto } from "../lib/domain";
 import { managesAccounts } from "../lib/roles";
 import { readStoredFile, removeStoredFile, storeFile } from "./attachment-store";
 import { AppError } from "./errors";
 import { requireCard } from "./tasks";
-import { parseId } from "./validation";
+import { attachmentSentUpdate, parse, parseId } from "./validation";
 
 /** Whoever added a file, or an account manager, may remove it. */
 const canRemove = (actor: StaffDto, uploaderId: string) =>
@@ -23,6 +24,12 @@ export async function listAttachments(
   actor: StaffDto,
   taskId: string,
 ): Promise<AttachmentDto[]> {
+  const [card] = await db
+    .select({ clientType: tasks.clientType })
+    .from(tasks)
+    .where(eq(tasks.id, taskId));
+  const isClient = card?.clientType !== null && card?.clientType !== undefined;
+  const manages = managesAccounts(actor.role);
   const rows = await db
     .select({ file: attachments, uploadedBy: staffUsers.name })
     .from(attachments)
@@ -38,6 +45,8 @@ export async function listAttachments(
     at: file.createdAt.toISOString(),
     uploadedBy,
     canRemove: canRemove(actor, file.uploadedById),
+    sentToClientAt: file.sentToClientAt?.toISOString() ?? null,
+    canMarkSent: manages && isClient && file.commentId === null,
   }));
 }
 
@@ -53,7 +62,9 @@ export async function addAttachment(db: Db, actor: StaffDto, taskId: string, upl
   const card = await requireCard(db, actor, taskId);
   if (commentId) {
     const [comment] = await db.select().from(comments).where(eq(comments.id, commentId));
-    if (comment?.taskId !== card.id) throw new AppError(404, "Comment not found");
+    if (!comment || comment.taskId !== card.id || comment.deletedAt !== null) {
+      throw new AppError(404, "Comment not found");
+    }
     if (comment.authorId !== actor.id) {
       throw new AppError(403, "Files can be added to a comment only by its author");
     }
@@ -100,6 +111,47 @@ export async function openAttachment(db: Db, actor: StaffDto, id: string) {
   return { name: file.name, contentType: file.contentType, bytes };
 }
 
+async function unindexSentFile(db: Db, attachmentId: string) {
+  const removed = await db
+    .delete(clientFiles)
+    .where(and(eq(clientFiles.source, "version"), eq(clientFiles.sourceRef, attachmentId)))
+    .returning({ storageName: clientFiles.storageName });
+  for (const row of removed) {
+    if (row.storageName) await removeStoredFile(row.storageName);
+  }
+}
+
+export async function markAttachmentSent(
+  db: Db,
+  actor: StaffDto,
+  id: string,
+  input: unknown,
+) {
+  if (!managesAccounts(actor.role)) {
+    throw new AppError(403, "Only account management can mark files as sent to the client");
+  }
+  const { sent } = parse(attachmentSentUpdate, input);
+  const file = await requireAttachment(db, actor, id);
+  const [card] = await db
+    .select({ clientType: tasks.clientType })
+    .from(tasks)
+    .where(eq(tasks.id, file.taskId));
+  if (!card?.clientType) {
+    throw new AppError(400, "Only files on client work can be marked as sent to the client");
+  }
+  if (file.commentId !== null) {
+    throw new AppError(400, "Attach the file to the card, not a comment, to mark it sent");
+  }
+  const sentToClientAt = sent ? (file.sentToClientAt ?? new Date()) : null;
+  const sentToClientById = sent ? (file.sentToClientById ?? actor.id) : null;
+  await db
+    .update(attachments)
+    .set({ sentToClientAt, sentToClientById })
+    .where(eq(attachments.id, file.id));
+  if (!sent) await unindexSentFile(db, file.id);
+  return { id: file.id, sentToClientAt: sentToClientAt?.toISOString() ?? null };
+}
+
 export async function removeAttachment(db: Db, actor: StaffDto, id: string) {
   const file = await requireAttachment(db, actor, id);
   if (!canRemove(actor, file.uploadedById)) {
@@ -109,6 +161,7 @@ export async function removeAttachment(db: Db, actor: StaffDto, id: string) {
     .update(attachments)
     .set({ removedAt: new Date(), removedById: actor.id })
     .where(eq(attachments.id, file.id));
+  await unindexSentFile(db, file.id);
   await removeStoredFile(file.storageName);
   return { id: file.id };
 }

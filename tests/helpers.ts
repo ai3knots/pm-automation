@@ -11,14 +11,13 @@ import { afterAll, beforeAll } from "vitest";
 import { addClientWork } from "../scripts/client-work";
 import { createDb, createPool, type Db } from "../src/db/client";
 import { handoffs } from "../src/db/schema";
-import { COVER_CHECKS, type StaffDto, type StaffRole } from "../src/lib/domain";
+import { type StaffDto, type StaffRole } from "../src/lib/domain";
 import { needsDepartment } from "../src/lib/roles";
-import { getClientWork } from "../src/server/client-tasks";
 import { saveBrief } from "../src/server/briefs";
 import { createLead } from "../src/server/leads";
 import { createProject, updateProject } from "../src/server/projects";
-import { reviewClientWork } from "../src/server/reviews";
 import { insertStaff } from "../src/server/staff";
+import { updateTask } from "../src/server/tasks";
 
 if (existsSync(".env.local")) process.loadEnvFile(".env.local");
 // Whoever may be emailed or rung on this machine has no say in what tests expect.
@@ -65,27 +64,16 @@ export function addStaff(db: Db, as: StaffRole | keyof typeof SHORT, extra: obje
   });
 }
 
-/** Takes client work's current version through internal review and marks it sent. */
+/** Moves client work to Waiting for Feedback (with any extra fields). */
 export async function sendToClient(db: Db, taskId: string, sent: object = {}) {
   const admin = await addStaff(db, "admin");
-  const { version, type } = await getClientWork(db, taskId);
-  const step = (values: object) =>
-    reviewClientWork(db, admin, taskId, { version, ...values });
-  const checks = Object.fromEntries(COVER_CHECKS.map((c) => [c.key, true]));
-  await step({ action: "submit" });
-  await step({ action: "approve", ...(type === "cover" ? { checks } : {}) });
-  return step({ action: "send", ...sent });
+  return updateTask(db, admin, taskId, { stage: "waiting", ...sent });
 }
 
-/** Records the client's approval of client work that is with them. */
+/** Moves client work to Completed (client approved). */
 export async function approveByClient(db: Db, taskId: string) {
   const staff = await addStaff(db, "am");
-  const { version } = await getClientWork(db, taskId);
-  return reviewClientWork(db, staff, taskId, {
-    action: "client_approve",
-    version,
-    channel: "email",
-  });
+  return updateTask(db, staff, taskId, { stage: "completed" });
 }
 
 export async function addProject(db: Db, bookTitle = "Test Book") {

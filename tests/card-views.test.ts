@@ -47,7 +47,7 @@ async function loaded(db: Db) {
     type: "cover",
     dueDate: "2020-01-01",
     clientNextStep: "PLANTED client step",
-    description: "PLANTED internal step",
+    description: "Team notes on the cover card",
   });
   await raiseConcern(db, pm, project.id, { summary: "PLANTED concern", severity: "major" });
   await logInteraction(db, pm, project.id, { kind: "note", summary: "PLANTED note" });
@@ -84,8 +84,11 @@ describe("a board, as someone limited to task work gets it", () => {
           "estimatedHours", "icon", "id", "pmName", "stage", "startDate", "state", "tags",
         ],
       );
-      expect(board.tasks.map((t) => t.title)).toEqual([card.title]);
-      expect(board.people).toMatchObject([{ name: "Worker", departments: ["writing"] }]);
+      expect(board.tasks.map((t) => t.title)).toEqual(["Cover", card.title]);
+      expect(board.people).toMatchObject([
+        { name: "Pat Manager", departments: [] },
+        { name: "Worker", departments: ["writing"] },
+      ]);
       expect(board.options).toMatchObject({ canCreate: false, owners: [], members: [] });
       expect(JSON.stringify(board)).not.toMatch(WITHHELD);
     }));
@@ -101,12 +104,12 @@ describe("a board, as someone limited to task work gets it", () => {
       const { pm, worker, project, made } = await loaded(db);
       const work = await getMyWork(db, worker);
       expect(work.boards).toMatchObject([
-        { id: project.id, bookTitle: "The Visible Book", openCards: 1 },
+        { id: project.id, bookTitle: "The Visible Book", openCards: 2 },
       ]);
       expect(work.projects).toEqual([]);
       expect(JSON.stringify(work)).not.toMatch(VALUES);
       await updateTask(db, pm, made.id, { stage: "completed" });
-      expect(await listMyBoards(db, worker)).toMatchObject([{ openCards: 0 }]);
+      expect(await listMyBoards(db, worker)).toMatchObject([{ openCards: 1 }]);
       expect((await getMyWork(db, pm)).boards).toEqual([]);
     }));
 });

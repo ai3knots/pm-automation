@@ -163,8 +163,8 @@ export function TaskBoardView({
       <FormError error={error} />
       <h2 className="sr-only">Board</h2>
       <p className="text-sm text-muted-foreground">
-        Cards marked Client are work the client hears about. They move only as review and the
-        client’s answers allow.
+        Cards marked Client are work the client hears about. Account management controls moving them
+        to Waiting for Feedback or Completed.
       </p>
       <div className="grid grid-cols-2 items-end gap-3 sm:flex sm:flex-wrap">
         <div className="col-span-2 pb-2 sm:w-fit">

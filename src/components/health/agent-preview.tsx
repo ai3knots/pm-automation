@@ -164,12 +164,6 @@ function Preview({ projectId }: { projectId: string }) {
               {d.title}: {d.status}.{" "}
               {d.dueDate ? `Due ${formatDate(d.dueDate)}${d.overdue ? " (late)" : ""}.` : "No date to give."}
               {d.clientNextStep && ` Next step for the client: ${d.clientNextStep.replace(/\.$/, "")}.`}
-              {d.revisionRounds &&
-                ` Revision rounds used: ${d.revisionRounds.used}${
-                  d.revisionRounds.unlimited || d.revisionRounds.allowed === null
-                    ? " (unlimited)"
-                    : ` of ${d.revisionRounds.allowed}`
-                }.`}
             </li>
           ))}
         </ul>

@@ -37,11 +37,11 @@ describe("the three sample questions", () => {
   it('B, waiting on the client: "Why has nothing happened lately?"', () =>
     rolledBack(async (db) => {
       const { pm, project } = await addProject(db, "Quiet Orchard");
-      const cover = await add(db, pm, project.id, { version: 2 });
+      const cover = await add(db, pm, project.id, {});
       await sendToClient(db, cover.id, { dueDate: "2026-11-25" });
       const { clientWork } = await getProjectStatus(db, project.id, NOW);
       expect(clientWork).toMatchObject([
-        { version: 2, status: "with_client", waitingOn: "client", overdue: true },
+        { status: "with_client", waitingOn: "client", overdue: true },
       ]);
     }));
 

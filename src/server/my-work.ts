@@ -19,8 +19,6 @@ import { listMyMentions } from "./comments";
 import { blockers, listClientWork } from "./client-tasks";
 import { listConcernAlerts } from "./health";
 import { listProjects } from "./projects";
-import { listReviewQueue } from "./reviews";
-import { listOverAllowance } from "./revision-work";
 import { listOpenTasks, listOpenTasksFor } from "./tasks";
 import { businessTimeZone } from "./time-zone";
 import { compareUrgency } from "./urgency";
@@ -39,8 +37,7 @@ function compareWork(a: WorkProjectDto, b: WorkProjectDto) {
 async function myCards(db: Db, staff: StaffDto, now: Date): Promise<MyTaskDto[]> {
   return (await listOpenTasksFor(db, staff.id, now)).map((task) => ({
     ...task,
-    // Client work is finished only by recording the client's approval.
-    canFinish: task.client === null && moveRefusal(staff, task, "completed") === null,
+    canFinish: task.client ? managesAccounts(staff.role) : moveRefusal(staff, task, "completed") === null,
   }));
 }
 
@@ -54,8 +51,6 @@ async function getTaskWork(db: Db, staff: StaffDto, now: Date): Promise<MyWorkDt
     concerns: [],
     proposals: [],
     briefings: [],
-    overAllowance: [],
-    reviews: [],
     attention: [],
     projects: [],
     tasks: await myCards(db, staff, now),
@@ -96,7 +91,7 @@ export async function getMyWork(db: Db, staff: StaffDto, now = new Date()): Prom
                 who: d.ownerName,
                 dueDate: d.dueDate,
                 overdue: d.overdue,
-                canFinish: false,
+                canFinish: true,
               },
             ]
           : [],
@@ -125,8 +120,6 @@ export async function getMyWork(db: Db, staff: StaffDto, now = new Date()): Prom
     concerns: await listConcernAlerts(db, staff),
     proposals: await listProposalAlerts(db, staff),
     briefings: await listBriefings(db, projects.map((p) => p.id)),
-    overAllowance: await listOverAllowance(db, staff),
-    reviews: await listReviewQueue(db, staff),
     attention: [...dueWork, ...dueTasks].sort(compareUrgency),
     projects: projects
       .map((project) => {

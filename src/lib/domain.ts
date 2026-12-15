@@ -3,6 +3,7 @@
 import type { ProposalAlert } from "./agent";
 import type { BriefingDto } from "./ai-briefing";
 import type { CommentDoc } from "./comment-doc";
+import type { CommentSource } from "./comment-sources";
 import type { ConcernAlert } from "./health";
 import type { PackagePlanDto } from "./intake-types";
 import type { LeadStatus } from "./leads";
@@ -31,48 +32,16 @@ export const CLIENT_WORK_TYPES = [
   "publishing",
   "other",
 ] as const;
-/** How revisions are limited. No value means not confirmed. */
-export const REVISION_POLICIES = ["unlimited", "limited"] as const;
 /** Where client work stands, as it is told. It follows from the task's stage and is never stored. */
 export const CLIENT_STATUSES = [
   "not_started",
   "in_progress",
   "internal_review",
   "with_client",
-  "changes_requested",
   "approved",
   "on_hold",
 ] as const;
 export const WAITING_ON = ["team", "client", "nobody"] as const;
-export const REVISION_ITEM_STATUSES = ["open", "done", "cancelled"] as const;
-/** What happened to a version: internal review, then the client's answer. */
-export const REVIEW_KINDS = [
-  "submitted",
-  "approved",
-  "returned",
-  "sent_to_client",
-  "client_approved",
-  "client_changes_requested",
-  // Takes back a client decision that was recorded in error.
-  "client_decision_withdrawn",
-] as const;
-/** How the client chose to handle revisions after the editorial review (SOP slide 7). */
-export const REVISION_PATHS = ["author", "team_assisted"] as const;
-export const COMPLIMENTARY_KINDS = ["approved", "withdrawn"] as const;
-/** How the client told us. */
-export const DECISION_CHANNELS = ["call", "email", "message", "meeting"] as const;
-
-/** The internal quality checks on a cover, from slide 9 of the SOP. */
-export const COVER_CHECKS = [
-  { key: "instructionsFollowed", label: "The client’s instructions were followed" },
-  { key: "fitsGenre", label: "The design fits the genre" },
-  { key: "spellingCorrect", label: "Spelling is correct" },
-  { key: "authorAndTitleAccurate", label: "Author and title information is accurate" },
-  { key: "frontAndBackConsistent", label: "Front and back covers are consistent" },
-  { key: "professionallyPublishable", label: "The design appears professionally publishable" },
-] as const;
-export type CoverCheckKey = (typeof COVER_CHECKS)[number]["key"];
-export type CoverChecks = Record<CoverCheckKey, boolean>;
 export const TIMELINE_KINDS = ["call", "email", "message", "note", "record_change"] as const;
 /** The kinds a person can log. "record_change" is written by the system's own rules only. */
 export const LOGGABLE_KINDS = ["call", "email", "message", "note"] as const;
@@ -80,93 +49,9 @@ export const LOGGABLE_KINDS = ["call", "email", "message", "note"] as const;
 export type ProjectStage = (typeof PROJECT_STAGES)[number];
 export type ProjectState = (typeof PROJECT_STATES)[number];
 export type ClientWorkType = (typeof CLIENT_WORK_TYPES)[number];
-export type RevisionPolicy = (typeof REVISION_POLICIES)[number];
-
-export const REVISION_POLICY_LABELS: Record<RevisionPolicy, string> = {
-  unlimited: "Unlimited",
-  limited: "A set number",
-};
-
-/** "Not confirmed", "Unlimited", "None included" or the number of rounds. */
-export function describeRevisions(policy: RevisionPolicy | null, rounds: number | null) {
-  if (policy === "unlimited") return "Unlimited";
-  if (policy === null || rounds === null) return "Not confirmed";
-  return rounds === 0 ? "None included" : String(rounds);
-}
 export type ClientStatus = (typeof CLIENT_STATUSES)[number];
 export type WaitingOn = (typeof WAITING_ON)[number];
 export type TimelineKind = (typeof TIMELINE_KINDS)[number];
-export type RevisionItemStatus = (typeof REVISION_ITEM_STATUSES)[number];
-export type ReviewKind = (typeof REVIEW_KINDS)[number];
-export type DecisionChannel = (typeof DECISION_CHANNELS)[number];
-export type RevisionPath = (typeof REVISION_PATHS)[number];
-
-export const REVISION_PATH_LABELS: Record<RevisionPath, string> = {
-  author: "Author revisions",
-  team_assisted: "Team-assisted revisions",
-};
-
-/** Revision rounds used on one piece of client work, against what covers it. */
-export type RoundSummary = {
-  used: number;
-  policy: RevisionPolicy | null;
-  /** The number included, when the policy is "limited". */
-  allowed: number | null;
-  /** Which purchase the allowance comes from. Null: not confirmed. */
-  source: string | null;
-  /** Rounds beyond the allowance that have not been approved as complimentary. */
-  over: number;
-};
-
-/** "2 of 3 used", "1 used, none included", "4 used, unlimited" and so on. */
-export function describeRounds({ used, policy, allowed }: RoundSummary) {
-  if (policy === "unlimited") return `${used} used, unlimited`;
-  if (policy === "limited" && allowed !== null) {
-    return allowed === 0 ? `${used} used, none included` : `${used} of ${allowed} used`;
-  }
-  return `${used} used, allowance not confirmed`;
-}
-/** Where the current version stands. Null: not yet submitted. */
-export type ReviewState =
-  | "awaiting_review"
-  | "ready_to_send"
-  | "returned"
-  | "sent"
-  | "client_approved"
-  | "client_changes"
-  | "lapsed";
-
-export const DECISION_CHANNEL_LABELS: Record<DecisionChannel, string> = {
-  call: "Phone call",
-  email: "Email",
-  message: "Message",
-  meeting: "Meeting",
-};
-
-export const REVIEW_KIND_LABELS: Record<ReviewKind, string> = {
-  submitted: "Submitted for review",
-  approved: "Approved internally",
-  returned: "Returned to the team",
-  sent_to_client: "Sent to the client",
-  client_approved: "Client approved",
-  client_changes_requested: "Client asked for changes",
-  client_decision_withdrawn: "Client decision withdrawn",
-};
-export const REVIEW_STATE_LABELS: Record<ReviewState, string> = {
-  awaiting_review: "Awaiting internal review",
-  ready_to_send: "Approved, not yet sent",
-  returned: "Returned, needs a new version",
-  sent: "Sent to the client",
-  client_approved: "Approved by the client",
-  client_changes: "Client asked for changes, needs a new version",
-  lapsed: "Approval no longer applies",
-};
-
-export const REVISION_ITEM_STATUS_LABELS: Record<RevisionItemStatus, string> = {
-  open: "Open",
-  done: "Done",
-  cancelled: "Cancelled",
-};
 
 export const CLIENT_WORK_TYPE_LABELS: Record<ClientWorkType, string> = {
   editorial_review: "Editorial review",
@@ -179,24 +64,17 @@ export const CLIENT_WORK_TYPE_LABELS: Record<ClientWorkType, string> = {
   other: "Other",
 };
 
-/** "Cover v2", "Illustrations: Chapter art v1", or for "other" just its name. */
-export function workTitle(d: { type: ClientWorkType; name: string | null; version: number }) {
+/** "Cover", "Illustrations: Chapter art", or for "other" just its name. */
+export function workTitle(d: { type: ClientWorkType; name: string | null }) {
   const type = CLIENT_WORK_TYPE_LABELS[d.type];
-  const title = !d.name ? type : d.type === "other" ? d.name : `${type}: ${d.name}`;
-  return `${title} v${d.version}`;
+  return !d.name ? type : d.type === "other" ? d.name : `${type}: ${d.name}`;
 }
 
-const ORDINALS = ["second", "third", "fourth", "fifth"];
-
-/** The same work as said to a client: "Cover design", not "Cover v1". */
-export function spokenTitle(d: { type: ClientWorkType; name: string | null; version: number }) {
+/** The same work as said to a client: "Cover design", not "Cover". */
+export function spokenTitle(d: { type: ClientWorkType; name: string | null }) {
   const kind =
     d.type === "cover" ? "Cover design" : d.type === "other" ? "Other work" : CLIENT_WORK_TYPE_LABELS[d.type];
-  const title = !d.name ? kind : d.type === "other" ? d.name : `${kind}: ${d.name}`;
-  // A first version is just the work; a later one is worth saying.
-  if (d.version < 2) return title;
-  const which = ORDINALS[d.version - 2];
-  return which ? `${title}, ${which} version` : `${title}, version ${d.version}`;
+  return !d.name ? kind : d.type === "other" ? d.name : `${kind}: ${d.name}`;
 }
 
 export const CLIENT_STATUS_LABELS: Record<ClientStatus, string> = {
@@ -204,7 +82,6 @@ export const CLIENT_STATUS_LABELS: Record<ClientStatus, string> = {
   in_progress: "In progress",
   internal_review: "Internal review",
   with_client: "With client",
-  changes_requested: "Changes requested",
   approved: "Approved",
   on_hold: "On hold",
 };
@@ -349,10 +226,6 @@ export type ProjectDto = {
   bookTitle: string;
   genre: string | null;
   package: string | null;
-  /** Package inclusions. Null means not confirmed; zero rounds means none. */
-  revisionPolicy: RevisionPolicy | null;
-  /** Set only when the policy is "limited". */
-  revisionRounds: number | null;
   platforms: string | null;
   inclusions: string | null;
   pmId: string | null;
@@ -404,8 +277,6 @@ export type StatusProjectDto = Pick<
   | "bookTitle"
   | "genre"
   | "package"
-  | "revisionPolicy"
-  | "revisionRounds"
   | "platforms"
   | "inclusions"
   | "pmId"
@@ -424,7 +295,6 @@ export type ClientSafeWorkDto = {
   type: ClientWorkType;
   /** Tells apart work of one type. Required for "other". */
   name: string | null;
-  version: number;
   status: ClientStatus;
   waitingOn: WaitingOn;
   /** Who has the next move. Null if nobody, or no one is assigned. */
@@ -442,93 +312,6 @@ export type ClientSafeWorkDto = {
 export type ClientWorkDto = ClientSafeWorkDto & {
   ownerId: string | null;
   cancelled: boolean;
-  review: ReviewState | null;
-  /** The purchase chosen to cover it. Null: worked out from the project. */
-  planId: string | null;
-  revisionPath: RevisionPath | null;
-  rounds: RoundSummary;
-};
-
-export type ComplimentaryDto = {
-  id: string;
-  note: string;
-  approvedBy: string;
-  approvedAt: string;
-};
-
-export type RevisionRoundDto = {
-  /** The client's change request that this round is. */
-  eventId: string;
-  round: number;
-  versionNumber: number;
-  saidAt: string;
-  channel: DecisionChannel;
-  items: { id: string; description: string; status: RevisionItemStatus }[];
-  beyondAllowance: boolean;
-  complimentary: ComplimentaryDto | null;
-};
-
-export type RevisionsDto = {
-  summary: RoundSummary;
-  /** Oldest first. */
-  rounds: RevisionRoundDto[];
-  /** Complimentary work that is not tied to a standing round. */
-  otherComplimentary: ComplimentaryDto[];
-  /** The project's AM or an admin. */
-  canApproveComplimentary: boolean;
-  /** Only an editorial review that has reached the client has a path to choose. */
-  canChoosePath: boolean;
-  path: RevisionPath | null;
-};
-
-export type OverAllowanceItem = {
-  taskId: string;
-  projectId: string;
-  bookTitle: string;
-  title: string;
-  rounds: RoundSummary;
-};
-
-export type ReviewEventDto = {
-  id: string;
-  kind: ReviewKind;
-  actorName: string;
-  createdAt: string;
-  comment: string | null;
-  checks: CoverChecks | null;
-  /** Why a cover was approved without passing every check. */
-  overrideReason: string | null;
-  /** For a client decision: how they told us, and when they did. */
-  channel: DecisionChannel | null;
-  saidAt: string | null;
-  /** The person who approved had also started the version. */
-  ownWork: boolean;
-};
-
-export type ReviewQueueItem = {
-  taskId: string;
-  projectId: string;
-  bookTitle: string;
-  title: string;
-  state: "awaiting_review" | "ready_to_send";
-  /** YYYY-MM-DD. */
-  dueDate: string | null;
-};
-
-/** For signed-in staff only. */
-export type VersionDto = {
-  id: string;
-  number: number;
-  note: string | null;
-  fileUrl: string | null;
-  /** Null for a version that existed before history was kept. */
-  createdByName: string | null;
-  createdAt: string;
-  current: boolean;
-  /** Oldest first. */
-  events: ReviewEventDto[];
-  /** Once approved or returned, the note and file link no longer change. */
-  fixed: boolean;
 };
 
 export type PersonRef = { id: string; name: string };
@@ -563,22 +346,12 @@ export type TaskDto = {
 };
 
 /**
- * What a client-facing card shows on a board, and what its gates are decided
- * from. Nothing the client or a reviewer said is here.
+ * What a client-facing card carries. Nothing internal is exposed to clients.
  */
 export type ClientCardDto = {
   type: ClientWorkType;
-  version: number;
-  /** Where the current version stands. */
-  review: ReviewState | null;
-  canSubmit: boolean;
-  /** Where it goes back to from On Hold or Cancelled. */
-  resumeStage: TaskStage | null;
-  pmId: string | null;
-  /** Rounds against the allowance, when over it. Account management only. */
-  overAllowance: string | null;
-  /** What the client is told next, and the purchase covering it. Account management only. */
-  told: { nextStep: string | null; planId: string | null } | null;
+  /** What the client is told next. Account management only. */
+  told: { nextStep: string | null } | null;
 };
 
 /** What this person may choose from when writing a card on one project. */
@@ -639,10 +412,31 @@ export type ActivityDto = { id: string; at: string; who: string; summary: string
 
 export type CommentDto = {
   id: string;
+  /** Top-level thread comment this replies to, or null for a top-level comment. */
+  parentId: string | null;
   at: string;
+  editedAt: string | null;
+  authorType: "staff" | "ai";
+  authorId: string;
   authorName: string;
   body: CommentDoc;
+  sources: CommentSource[];
+  /** True when a parent comment was deleted while replies remain under it. */
+  deleted: boolean;
+  canEdit: boolean;
   canDelete: boolean;
+};
+
+export type ProjectEmailDto = {
+  id: string;
+  projectId: string;
+  direction: "from_client" | "to_client";
+  subject: string;
+  body: string;
+  address: string;
+  occurredAt: string;
+  verified: boolean | null;
+  automatic: boolean;
 };
 
 export type AttachmentDto = {
@@ -656,6 +450,9 @@ export type AttachmentDto = {
   at: string;
   uploadedBy: string;
   canRemove: boolean;
+  /** Set when an account manager marked this card file as sent to the client. */
+  sentToClientAt: string | null;
+  canMarkSent: boolean;
 };
 
 /** Someone called on me in a comment. */
@@ -676,8 +473,6 @@ export type CardPageDto = {
   project: { id: string; bookTitle: string };
   /** The client work this card is part of, as it really stands. */
   partOf: CardWorkDto | null;
-  /** Client work this card normally follows that is not finished. Advice only. */
-  waitingFor: string[];
   /** Newest first. */
   activity: ActivityDto[];
   /** Oldest first. */
@@ -731,10 +526,6 @@ export type MyWorkDto = {
   proposals: ProposalAlert[];
   /** My books the AI thinks need a look, most urgent first. */
   briefings: BriefingDto[];
-  /** Client work past its revision allowance, for the PM, AM or an admin. */
-  overAllowance: OverAllowanceItem[];
-  /** Versions I can approve, and approved ones not yet sent. */
-  reviews: ReviewQueueItem[];
   /** Overdue and due today, oldest first. */
   attention: AttentionItem[];
   /** Most urgent first. */

@@ -5,14 +5,13 @@ import type { Db } from "../db/client";
 import { briefs, projectPlans, projects, type RecordChange } from "../db/schema";
 import { PLAN_CATALOG } from "../lib/catalog";
 import { formatDate } from "../lib/dates";
-import { REVISION_POLICY_LABELS, type StaffDto } from "../lib/domain";
+import { type StaffDto } from "../lib/domain";
 import type { PackagePlanDto, PlanDto } from "../lib/intake-types";
 import { formatMoney as money } from "../lib/money";
 import { AppError } from "./errors";
 import { pitchBlocks } from "./health";
 import { planAdd, planUpdate } from "./intake-validation";
 import { createPlanWork } from "./plan-work";
-import { revisionRule } from "./revisions";
 import { diff, recordChange, requireProject } from "./timeline";
 import { parse, parseId } from "./validation";
 
@@ -42,8 +41,6 @@ export async function listPackagePlans(db: Db, projectId: string): Promise<Packa
       id: p.id,
       name: p.name,
       status: p.status,
-      revisionPolicy: p.revisionPolicy,
-      revisionRounds: p.revisionRounds,
       inclusions: p.inclusions,
       platforms: p.platforms,
       platformCount: p.platformCount,
@@ -115,8 +112,6 @@ export async function addPlan(
         listPriceMinCents: plan.listPrice.minCents,
         listPriceMaxCents: plan.listPrice.maxCents,
         agreedPriceCents,
-        revisionPolicy: plan.revisionPolicy,
-        revisionRounds: plan.revisionRounds,
         inclusions: [...plan.inclusions],
         platforms: plan.platforms && [...plan.platforms],
         platformCount: plan.platformCount,
@@ -149,8 +144,6 @@ const FIELD_LABELS = {
   agreedPriceCents: "Agreed price",
   startsOn: "Start date",
   endsOn: "End date",
-  revisionPolicy: "Revision rule",
-  revisionRounds: "Revision rounds",
   status: "Status",
 } as const;
 
@@ -158,7 +151,6 @@ function describe(changes: RecordChange[]) {
   const format = (field: string, value: RecordChange["from"]) => {
     if (field === "agreedPriceCents") return money(value as number | null);
     if (value === null) return "none";
-    if (field === "revisionPolicy") return REVISION_POLICY_LABELS[value as "unlimited" | "limited"];
     if (field === "startsOn" || field === "endsOn") return formatDate(String(value));
     return String(value);
   };
@@ -201,7 +193,7 @@ export async function updatePlan(db: Db, actor: StaffDto, id: string, input: unk
       }
     }
 
-    const next: Partial<Row> = { ...values, ...revisionRule(current, values) };
+    const next: Partial<Row> = { ...values };
     const { durationMonths } = PLAN_CATALOG[current.planCode];
     if (values.startsOn !== undefined && values.endsOn === undefined && durationMonths) {
       next.endsOn = values.startsOn ? addMonths(values.startsOn, durationMonths) : null;

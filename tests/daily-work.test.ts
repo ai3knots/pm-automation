@@ -78,16 +78,16 @@ describe("current bottleneck", () => {
   it("is the earliest due thing someone is waiting on", () =>
     rolledBack(async (db) => {
       const { pm, project } = await managedProject(db);
-      await add(db, pm, project.id, { version: 1 });
-      await add(db, pm, project.id, { version: 2, dueDate: "2026-12-20" });
-      await add(db, pm, project.id, { version: 3, dueDate: "2026-11-20" });
-      const done = await add(db, pm, project.id, { version: 4 });
+      await add(db, pm, project.id, { name: "Later unscheduled" });
+      await add(db, pm, project.id, { name: "Later", dueDate: "2026-12-20" });
+      await add(db, pm, project.id, { name: "Urgent", dueDate: "2026-11-20" });
+      const done = await add(db, pm, project.id, { name: "Done" });
       await sendToClient(db, done.id, { dueDate: "2026-11-01" });
       await approveByClient(db, done.id);
       // On hold, so nobody is waiting on it.
-      await add(db, pm, project.id, { version: 5, dueDate: "2026-11-01", stage: "on_hold" });
+      await add(db, pm, project.id, { name: "Paused", dueDate: "2026-11-01", stage: "on_hold" });
       const { bottleneck } = await getProjectStatus(db, project.id, NOW);
-      expect(bottleneck).toMatchObject({ version: 3, overdue: true });
+      expect(bottleneck).toMatchObject({ name: "Urgent", overdue: true });
     }));
 });
 
@@ -104,7 +104,6 @@ describe("cancelling", () => {
       expect(await listClientWork(db, project.id, { includeCancelled: true })).toMatchObject([
         { id, cancelled: true },
       ]);
-      await expect(updateTask(db, pm, id, { stage: "completed" })).rejects.toThrow(/first/);
       await updateTask(db, pm, id, { stage: "todo" });
       expect((await getProjectStatus(db, project.id, NOW)).clientWork).toHaveLength(1);
       const summaries = (await listTimeline(db, project.id)).map((e) => e.summary);
@@ -121,33 +120,13 @@ describe("package inclusions", () => {
   it("tells apart not confirmed from none, and records changes", () =>
     rolledBack(async (db) => {
       const { pm, project } = await managedProject(db);
-      expect(project.revisionRounds).toBeNull();
-      await updateProject(db, pm, project.id, { revisionRounds: 0, platforms: "KDP" });
+      await updateProject(db, pm, project.id, { platforms: "KDP" });
       const status = await getProjectStatus(db, project.id, NOW);
       expect(status.project).toMatchObject({
-        revisionPolicy: "limited",
-        revisionRounds: 0,
         platforms: "KDP",
       });
       const summaries = (await listTimeline(db, project.id)).map((e) => e.summary);
-      expect(summaries).toContain(
-        'Revision rule changed from none to A set number; Revision rounds changed from none to 0; Platforms changed from none to "KDP"',
-      );
-    }));
-
-  it("records unlimited revisions, which carry no number", () =>
-    rolledBack(async (db) => {
-      const { pm, project } = await managedProject(db);
-      const edit = (values: object) => updateProject(db, pm, project.id, values);
-      await edit({ revisionRounds: 2 });
-      expect(await edit({ revisionPolicy: "unlimited" })).toMatchObject({
-        revisionPolicy: "unlimited",
-        revisionRounds: null,
-      });
-      await expect(edit({ revisionPolicy: "unlimited", revisionRounds: 2 })).rejects.toThrow(
-        /Only a set number/,
-      );
-      await expect(edit({ revisionPolicy: "limited" })).rejects.toThrow(/how many/);
+      expect(summaries).toContain('Platforms changed from none to "KDP"');
     }));
 });
 
@@ -241,11 +220,11 @@ describe("My work", () => {
     rolledBack(async (db) => {
       const { pm, project } = await managedProject(db);
       const helper = await addStaff(db, "am");
-      await add(db, pm, project.id, { version: 1, dueDate: "2026-11-01" });
+      await add(db, pm, project.id, { name: "First", dueDate: "2026-11-01" });
       expect((await getMyWork(db, helper, NOW)).projects).toEqual([]);
-      await add(db, pm, project.id, { version: 2, dueDate: "2026-11-20", ownerId: helper.id });
+      await add(db, pm, project.id, { name: "Second", dueDate: "2026-11-20", ownerId: helper.id });
       const work = await getMyWork(db, helper, NOW);
       expect(work.projects).toHaveLength(1);
-      expect(work.attention).toMatchObject([{ title: "Cover v2" }]);
+      expect(work.attention).toMatchObject([{ title: "Cover: Second" }]);
     }));
 });

@@ -10,7 +10,7 @@ import { ProjectHeading } from "@/components/projects/project-heading";
 import { PurchaseStatusBadge } from "@/components/status";
 import { api } from "@/lib/api";
 import { PLAN_CATALOG } from "@/lib/catalog";
-import { describeRevisions, type ProjectDto } from "@/lib/domain";
+import { type ProjectDto } from "@/lib/domain";
 import type { PlanDto } from "@/lib/intake-types";
 import { formatMoney, formatPriceRange } from "@/lib/money";
 import { cn } from "@/lib/utils";
@@ -52,7 +52,6 @@ function PlanCard({ plan, parent }: { plan: PlanDto; parent?: PlanDto }) {
             parent ? `No charge, included with ${parent.name}` : formatMoney(plan.agreedPriceCents),
           ],
           ["List price", formatPriceRange(plan.listPriceMinCents, plan.listPriceMaxCents)],
-          ["Revision rounds", describeRevisions(plan.revisionPolicy, plan.revisionRounds)],
           ["Platforms", describePlatforms(plan)],
           ["Term", term ?? "No dates recorded"],
         ]}
@@ -101,7 +100,7 @@ export function PlansView({
         <EmptyState
           icon={Package}
           title="No purchased plans yet."
-          description="Record what the client bought with Add purchased plan. That sets the revision allowance and starts tracking the briefs it normally needs."
+          description="Record what the client bought with Add purchased plan. That adds the standard client work and starts tracking the briefs it normally needs."
         />
       ) : (
         <div className="grid items-start gap-4 xl:grid-cols-2">

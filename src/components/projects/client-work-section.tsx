@@ -7,7 +7,7 @@ import { DueDate } from "@/components/due-date";
 import { FormDialog } from "@/components/form-dialog";
 import { EmptyState } from "@/components/layout/empty-state";
 import { Section } from "@/components/layout/section";
-import { ProblemBadge, TaskStageBadge } from "@/components/status";
+import { TaskStageBadge } from "@/components/status";
 import { ClientBadges } from "@/components/tasks/client-badges";
 import { TaskForm } from "@/components/tasks/task-form";
 import { Button } from "@/components/ui/button";
@@ -40,9 +40,6 @@ function Row({ item, card }: { item: ClientWorkDto; card?: TaskDto }) {
         </Link>
         {card && <TaskStageBadge stage={card.stage} />}
         {card && <ClientBadges card={card} />}
-        {item.rounds.over > 0 && card?.client?.overAllowance && (
-          <ProblemBadge>Rounds: {card.client.overAllowance}, over allowance</ProblemBadge>
-        )}
       </div>
       <dl className="grid gap-x-5 gap-y-2 text-sm sm:grid-cols-[1.1fr_0.8fr_1.5fr]">
         <Fact term="Waiting on">

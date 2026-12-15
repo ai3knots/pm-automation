@@ -1,7 +1,5 @@
-// Everything on My work that is asking for this person now, as one list. A
-// piece of client work that is late, waiting for review and over its allowance is one
-// row that says all three, not three rows.
-import type { MyWorkDto, ReviewQueueItem, RoundSummary } from "./domain";
+// Everything on My work that is asking for this person now, as one list.
+import type { MyWorkDto } from "./domain";
 
 export type QueueItem = {
   key: string;
@@ -14,31 +12,25 @@ export type QueueItem = {
   dueDate: string | null;
   overdue: boolean;
   dueToday: boolean;
-  review: ReviewQueueItem["state"] | null;
-  /** Set when it is past its revision allowance. */
-  rounds: RoundSummary | null;
   /** Who has the next move, where that is known. */
   who: string | null;
   /** For a task: whether this person may mark it completed. */
   canFinish: boolean;
 };
 
-/** Smaller comes first: concerns, late work, today, reviews, then allowances. */
+/** Smaller comes first: concerns, late work, today, voice agent suggestions, then the rest. */
 function rank(item: QueueItem) {
   if (item.kind === "concern") return -1;
   if (item.overdue) return 0;
   if (item.dueToday) return 1;
-  if (item.review === "awaiting_review" || item.kind === "proposals") return 2;
-  if (item.review === "ready_to_send") return 3;
-  return 4;
+  if (item.kind === "proposals") return 2;
+  return 3;
 }
 
 export function needsYou({
   concerns,
   proposals,
   attention,
-  reviews,
-  overAllowance,
   today,
 }: MyWorkDto): QueueItem[] {
   const items = new Map<string, QueueItem>();
@@ -51,8 +43,6 @@ export function needsYou({
       dueDate: null,
       overdue: false,
       dueToday: false,
-      review: null,
-      rounds: null,
       who: null,
       canFinish: false,
     };
@@ -78,14 +68,6 @@ export function needsYou({
     dated(item, dueDate);
     item.who = who;
     item.canFinish = canFinish;
-  }
-  for (const { taskId: id, projectId, bookTitle, title, state, dueDate } of reviews) {
-    const item = entry({ kind: "client", id, projectId, bookTitle, title });
-    dated(item, dueDate);
-    item.review = state;
-  }
-  for (const { taskId: id, projectId, bookTitle, title, rounds } of overAllowance) {
-    entry({ kind: "client", id, projectId, bookTitle, title }).rounds = rounds;
   }
 
   return [...items.values()].sort(

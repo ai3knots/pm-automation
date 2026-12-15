@@ -1,178 +1,81 @@
-// The boards. Moving client work: every move offered must be one the services
-// accept and put the card where it was dragged, and every other move must be
-// refused by the server too, not only left unoffered by the screen.
+// The boards. Moving client work: account management can move freely across
+// stages, while non-account workers stay inside team stages.
 import { describe, expect, it } from "vitest";
-
-import { eq } from "drizzle-orm";
 
 import { addClientWork } from "../scripts/client-work";
 import type { Db } from "../src/db/client";
-import { tasks } from "../src/db/schema";
-import { type ClientForm, clientMove, clientViewer } from "../src/lib/client-task";
-import { COVER_CHECKS, type StaffDto, type TaskDto } from "../src/lib/domain";
+import { CLIENT_MANAGED_STAGES, clientMoveRefusal } from "../src/lib/client-task";
+import type { StaffDto } from "../src/lib/domain";
 import { TASK_STAGES, type TaskStage } from "../src/lib/task-board";
 import { listBoardProjects, listClientTasks } from "../src/server/boards";
-import { getClientWork } from "../src/server/client-tasks";
 import { updateProject } from "../src/server/projects";
-import { reviewClientWork } from "../src/server/reviews";
 import { listProjectTasks, updateTask } from "../src/server/tasks";
-import { createVersion } from "../src/server/versions";
 import { addProject, addStaff, setupTestDb } from "./helpers";
 
 const rolledBack = setupTestDb();
-const allPassed = Object.fromEntries(COVER_CHECKS.map((c) => [c.key, true]));
 
-type Act = (action: string, extra?: object) => Promise<unknown>;
-
-/** Work taken out of review without a decision, as records from before could be. */
-const movedOutByHand = (db: Db, id: string) =>
-  db.update(tasks).set({ stage: "in_progress" }).where(eq(tasks.id, id));
-
-const send = async (act: Act) => {
-  await act("submit");
-  await act("approve", { checks: allPassed });
-  await act("send");
-};
-
-/** Every situation a card can be in, and how to get there. */
-const SITUATIONS: Record<string, (db: Db, pm: StaffDto, id: string, act: Act) => Promise<unknown>> = {
-  "not started": async () => {},
-  "in progress": (db, pm, id) => updateTask(db, pm, id, { stage: "in_progress" }),
-  "asked the client": (db, pm, id) =>
-    updateTask(db, pm, id, { stage: "waiting", clientNextStep: "Send us your photos" }),
-  "awaiting review": (db, pm, id, act) => act("submit"),
-  "approved, not sent": async (db, pm, id, act) => {
-    await act("submit");
-    await act("approve", { checks: allPassed });
-  },
-  returned: async (db, pm, id, act) => {
-    await act("submit");
-    await act("return", { comment: "Fix it" });
-  },
-  "submission lapsed": async (db, pm, id, act) => {
-    await act("submit");
-    await movedOutByHand(db, id);
-  },
-  "approval lapsed": async (db, pm, id, act) => {
-    await act("submit");
-    await act("approve", { checks: allPassed });
-    await movedOutByHand(db, id);
-  },
-  "with client": (db, pm, id, act) => send(act),
-  "client asked for changes": async (db, pm, id, act) => {
-    await send(act);
-    await act("client_changes", { channel: "email", comment: "Warmer" });
-  },
-  "asked for something towards the changes": async (db, pm, id, act) => {
-    await send(act);
-    await act("client_changes", { channel: "email", comment: "Warmer" });
-    await updateTask(db, pm, id, { stage: "waiting", clientNextStep: "Send us the photo" });
-  },
-  "client approved": async (db, pm, id, act) => {
-    await send(act);
-    await act("client_approve", { channel: "email" });
-  },
-  "on hold from review": async (db, pm, id, act) => {
-    await act("submit");
-    await updateTask(db, pm, id, { stage: "on_hold" });
-  },
-  "cancelled after approval": async (db, pm, id, act) => {
-    await send(act);
-    await act("client_approve", { channel: "email" });
-    await updateTask(db, pm, id, { stage: "cancelled" });
-  },
-};
-
-async function setUp(db: Db, situation: string) {
+async function setUp(db: Db) {
   const made = await addProject(db);
   const project = await updateProject(db, made.pm, made.project.id, { pmId: made.pm.id });
   const item = await addClientWork(db, made.pm, project.id, { type: "cover" });
-  const act: Act = async (action, extra = {}) => {
-    const { version } = await getClientWork(db, item.id);
-    return reviewClientWork(db, made.pm, item.id, { action, version, ...extra });
-  };
-  await SITUATIONS[situation](db, made.pm, item.id, act);
   const card = async (staff: StaffDto = made.pm) =>
     (await listProjectTasks(db, staff, project.id)).find((t) => t.id === item.id)!;
-  const move = async (to: TaskStage, staff: StaffDto = made.pm) => {
-    const found = await card(staff);
-    const client = found.client!;
-    return clientMove(
-      { stage: found.stage, ...client },
-      clientViewer(staff, { ...found, client }),
-      to,
-    );
-  };
-  return { pm: made.pm, project, item, act, card, move };
+  return { pm: made.pm, project, item, card };
 }
 
-const FORMS: Record<Exclude<ClientForm, "ask_client">, (db: Db, pm: StaffDto, card: TaskDto, act: Act) => Promise<unknown>> = {
-  return: (db, pm, card, act) => act("return", { comment: "Fix it" }),
-  send: (db, pm, card, act) => act("send"),
-  client_approve: (db, pm, card, act) => act("client_approve", { channel: "call" }),
-  client_changes: (db, pm, card, act) => act("client_changes", { channel: "call", comment: "More" }),
-  new_version: (db, pm, card) => createVersion(db, pm, card.id, {}),
-  withdraw_decision: (db, pm, card, act) => act("client_withdraw", { comment: "Wrong" }),
-};
-
 describe("what a drag does", () => {
-  const cases = Object.keys(SITUATIONS).flatMap((situation) =>
-    TASK_STAGES.map((to) => [situation, to] as [string, TaskStage]),
-  );
-
-  it.each(cases)("%s, dragged to %s", (situation, to) =>
+  it("matches clientMoveRefusal for every stage move by a non-account owner", () =>
     rolledBack(async (db) => {
-      const { pm, item, act, card, move } = await setUp(db, situation);
-      const found = await card();
-      if (found.stage === to) return;
-      const planned = await move(to);
-      const drag = (extra: object = {}) => updateTask(db, pm, item.id, { stage: to, ...extra });
+      const { pm, item, card } = await setUp(db);
+      const worker = await addStaff(db, "employee");
+      await updateTask(db, pm, item.id, { ownerId: worker.id });
 
-      if (planned.kind === "refused") {
-        expect(planned.reason).not.toBe("");
-        await expect(drag()).rejects.toMatchObject({ status: 409 });
-        expect((await card()).stage).toBe(found.stage);
-        return;
-      }
-      if (planned.kind === "form") {
-        // The stage alone is never enough.
-        await expect(drag()).rejects.toThrow();
-        if (planned.form === "ask_client") await drag({ clientNextStep: "Send us the file" });
-        else await FORMS[planned.form](db, pm, found, act);
-      } else {
-        await drag();
-      }
-      expect((await card()).stage).toBe(to);
-    }),
-  );
-
-  it("offers a submission only where the service takes one", () =>
-    rolledBack(async (db) => {
-      for (const situation of ["returned", "approval lapsed"]) {
-        const { act, move } = await setUp(db, situation);
-        expect((await move("review")).kind).toBe("refused");
-        await expect(act("submit")).rejects.toThrow();
+      for (const to of TASK_STAGES) {
+        if (to === "todo") continue;
+        await updateTask(db, worker, item.id, { stage: "todo" });
+        const found = await card(worker);
+        const refusal = clientMoveRefusal(worker, found, to);
+        if (refusal) {
+          await expect(updateTask(db, worker, item.id, { stage: to })).rejects.toMatchObject({
+            status: 403,
+          });
+          expect((await card()).stage).toBe("todo");
+        } else {
+          await updateTask(db, worker, item.id, { stage: to });
+          expect((await card()).stage).toBe(to);
+        }
       }
     }));
 
-  it.each([
-    ["awaiting review", "in_progress"],
-    ["client approved", "waiting"],
-  ] as const)("keeps %s to %s for the PM or an admin", (situation, to) =>
+  it("lets account management drag between any two stages", () =>
     rolledBack(async (db) => {
-      const { item, move } = await setUp(db, situation);
-      const other = await addStaff(db, "am");
-      expect(await move(to, other)).toMatchObject({ kind: "refused" });
-      await expect(updateTask(db, other, item.id, { stage: to })).rejects.toThrow(/PM or an admin/);
-      expect((await move(to, await addStaff(db, "admin"))).kind).toBe("form");
-    }),
-  );
+      const { pm, item, card } = await setUp(db);
+      const am = await addStaff(db, "am");
+      const order: TaskStage[] = [
+        "in_progress",
+        "review",
+        "waiting",
+        "in_progress",
+        "on_hold",
+        "cancelled",
+        "completed",
+        "todo",
+      ];
+      for (const stage of order) {
+        const before = await card();
+        expect(clientMoveRefusal(am, before, stage)).toBeNull();
+        await updateTask(db, am, item.id, { stage });
+        expect((await card()).stage).toBe(stage);
+      }
+      expect(CLIENT_MANAGED_STAGES).toEqual(["waiting", "completed", "on_hold", "cancelled"]);
+      expect((await card(pm)).stage).toBe("todo");
+    }));
 });
 
 describe("what the boards show", () => {
   it("honours mine, and shows cancelled work as cancelled", () =>
     rolledBack(async (db) => {
-      const { pm, project, item } = await setUp(db, "not started");
+      const { pm, project, item } = await setUp(db);
       const other = await addStaff(db, "am");
       const here = async (staff: StaffDto, mine: boolean) =>
         (await listClientTasks(db, staff, { mine })).tasks.filter((t) => t.projectId === project.id);
@@ -185,7 +88,7 @@ describe("what the boards show", () => {
 
   it("leaves finished projects off the client work board, but not their own", () =>
     rolledBack(async (db) => {
-      const { pm, project } = await setUp(db, "not started");
+      const { pm, project } = await setUp(db);
       await updateProject(db, pm, project.id, { state: "completed" });
       const { tasks: all } = await listClientTasks(db, pm);
       expect(all.some((t) => t.projectId === project.id)).toBe(false);
@@ -194,7 +97,7 @@ describe("what the boards show", () => {
 
   it("shows each project with what is holding it up", () =>
     rolledBack(async (db) => {
-      const { pm, project } = await setUp(db, "not started");
+      const { pm, project } = await setUp(db);
       const [mine] = await listBoardProjects(db, pm, { mine: true });
       expect(mine).toMatchObject({ project: { id: project.id }, waiting: 1, overdue: 0 });
       expect(mine.bottleneck?.type).toBe("cover");

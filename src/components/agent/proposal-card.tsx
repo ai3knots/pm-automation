@@ -3,6 +3,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 
+import { SourceLinks } from "@/components/comments/source-links";
 import { ConfirmButton } from "@/components/form-dialog";
 import { FormError, SubmitButton } from "@/components/form-fields";
 import { ProblemBadge, ToneBadge } from "@/components/status";
@@ -90,10 +91,22 @@ export function ProposalCard({ proposal, timeZone }: { proposal: ProposalDto; ti
             ? `Voice agent, ${FLOW_LABELS[proposal.flow].toLowerCase()},`
             : proposal.kind === "scope_flag" || proposal.kind === "task_suggestion"
               ? "AI review of the handoff and briefs,"
-              : proposal.kind === "card_change"
+              : proposal.kind === "card_change" || proposal.kind === "card_comment"
                 ? "AI assistant,"
-              : "Reminder from the CRM,"}{" "}
+                : "Reminder from the CRM,"}{" "}
           {formatDateTime(proposal.createdAt, timeZone)}.
+          {proposal.targetTaskId && (
+            <>
+              {" "}
+              <Link
+                className="text-primary underline underline-offset-4"
+                href={`/projects/${proposal.projectId}/tasks/${proposal.targetTaskId}`}
+              >
+                Open card
+              </Link>
+              .
+            </>
+          )}
         </p>
       </div>
       <dl className="grid gap-x-4 gap-y-1 sm:grid-cols-[max-content_1fr]">
@@ -108,6 +121,9 @@ export function ProposalCard({ proposal, timeZone }: { proposal: ProposalDto; ti
         </dt>
         <dd className="wrap-anywhere whitespace-pre-wrap">{proposed}</dd>
       </dl>
+      {proposal.sources && proposal.sources.length > 0 && (
+        <SourceLinks projectId={proposal.projectId} sources={proposal.sources} linked />
+      )}
       {proposal.caution && (
         <p>
           <ProblemBadge>Check before approving</ProblemBadge>{" "}

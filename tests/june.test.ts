@@ -9,19 +9,19 @@ import type { Db } from "../src/db/client";
 import {
   agentJobs,
   agentSessions,
-  attachments,
   aiRuns,
   bookDetails,
   clientFiles,
   emails,
   projects,
   tasks,
-  taskVersions,
-  versionEvents,
   timelineEntries,
 } from "../src/db/schema";
-import { removeStoredFile, storeFile } from "../src/server/attachment-store";
+import { addAttachment, markAttachmentSent, removeAttachment } from "../src/server/attachments";
+import { addComment } from "../src/server/comments";
+import { removeStoredFile } from "../src/server/attachment-store";
 import { AGENT_FLOWS } from "../src/lib/agent";
+import { textComment } from "../src/lib/comment-doc";
 import { redactText } from "../src/lib/screen";
 import { callTool } from "../src/server/agent/dispatch";
 import { receivePostCall, signatureMatches } from "../src/server/agent/post-call";
@@ -30,7 +30,7 @@ import type { AiProvider } from "../src/server/ai/provider";
 import { raiseConcern } from "../src/server/health";
 import { type JobRunner, readNewFiles } from "../src/server/agent/job-runners";
 import { keepFile } from "../src/server/files/registry";
-import { directFileIn, driveIdIn, registerSentVersions } from "../src/server/files/versions";
+import { registerSentVersions } from "../src/server/files/versions";
 import { takeReply } from "../src/server/forms";
 import {
   coverImageAllowed,
@@ -49,7 +49,6 @@ import { setFlowSwitch } from "../src/server/agent/settings";
 import { AppError } from "../src/server/errors";
 import { updateLead } from "../src/server/leads";
 import type { Mailbox, Outgoing } from "../src/server/mail";
-import type { FormSource } from "../src/server/forms/google";
 import { addManagedProject, addStaff, setupTestDb } from "./helpers";
 
 const rolledBack = setupTestDb();
@@ -619,120 +618,57 @@ describe("reading the client's mail", () => {
     }));
 });
 
-describe("versions we sent", () => {
-  it("knows a Drive link from a direct file link", () => {
-    expect(driveIdIn("https://drive.google.com/file/d/1AbCdEfGhIjKlMn/view?usp=sharing")).toBe("1AbCdEfGhIjKlMn");
-    expect(driveIdIn("https://docs.google.com/document/d/1AbCdEfGhIjKlMn/edit")).toBe("1AbCdEfGhIjKlMn");
-    expect(driveIdIn("https://drive.google.com/open?id=1AbCdEfGhIjKlMn")).toBe("1AbCdEfGhIjKlMn");
-    expect(driveIdIn("https://example.com/file/d/1AbCdEfGhIjKlMn")).toBeNull();
-    expect(directFileIn("https://files.example.com/covers/front%20v2.png")).toEqual({
-      url: "https://files.example.com/covers/front%20v2.png",
-      name: "front v2.png",
-    });
-    expect(directFileIn("https://www.dropbox.com/scl/fo/abc")).toBeNull();
-    expect(directFileIn("http://files.example.com/front.png")).toBeNull();
-  });
-
-  it("lists only versions sent to the client, once, under that client", () =>
-    rolledBack(async (db) => {
-      const { pm, client, project } = await addManagedProject(db, "The Lighthouse Keeper");
-      const work = async (title: string, fileUrl: string, sent: boolean) => {
-        const [task] = await db
-          .insert(tasks)
-          .values({ projectId: project.id, title, assigneeId: pm.id, priority: "medium", estimatedHours: 1, clientType: "cover", version: 1 })
-          .returning();
-        const [version] = await db.insert(taskVersions).values({ taskId: task.id, number: 1, fileUrl }).returning();
-        await db.insert(versionEvents).values({ versionId: version.id, kind: "submitted", actorId: pm.id });
-        if (sent) await db.insert(versionEvents).values({ versionId: version.id, kind: "sent_to_client", actorId: pm.id });
-        return version;
-      };
-      const fromDrive = await work("Cover design", "https://drive.google.com/file/d/1CoverFileIdXyz/view", true);
-      const direct = await work("Back cover", "https://files.example.com/back.png", true);
-      await work("Internal draft", "https://drive.google.com/file/d/1DraftFileIdXyz/view", false);
-      await work("A web page", "https://example.com/gallery", true);
-
-      const asked: string[] = [];
-      const forms = {
-        download: async (id: string) => {
-          asked.push(id);
-          return { bytes: new TextEncoder().encode("cover bytes"), mimeType: "image/png", name: "front.png" };
-        },
-      } as unknown as FormSource;
-      const fetcher = (async () =>
-        new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "image/png" } })) as unknown as typeof fetch;
-      const skip = new Set<string>();
-      expect(await registerSentVersions(db, { forms, fetcher, skip })).toBe(2);
-      expect(asked).toEqual(["1CoverFileIdXyz"]);
-      expect(skip).toEqual(new Set(["https://example.com/gallery"]));
-      // Nothing is listed twice.
-      expect(await registerSentVersions(db, { forms, fetcher, skip })).toBe(0);
-
-      const listed = await db.select().from(clientFiles).where(eq(clientFiles.source, "version"));
-      expect(listed.map((f) => [f.name, f.sourceRef, f.clientId]).sort()).toEqual(
-        [
-          ["Back cover, version 1.png", direct.id, client.id],
-          ["Cover design, version 1.png", fromDrive.id, client.id],
-        ].sort(),
-      );
-      for (const file of listed) if (file.storageName) await removeStoredFile(file.storageName);
-    }));
-
-  it("takes the file attached to the card while a version without a link was made", () =>
+describe("sent card files", () => {
+  it("lists only card attachments marked as sent to the client, once, under that client", () =>
     rolledBack(async (db) => {
       const { pm, client, project } = await addManagedProject(db, "The Lighthouse Keeper");
       const [task] = await db
         .insert(tasks)
-        .values({ projectId: project.id, title: "Cover", assigneeId: pm.id, priority: "medium", estimatedHours: 1, clientType: "cover", version: 2 })
+        .values({ projectId: project.id, title: "Cover", assigneeId: pm.id, priority: "medium", estimatedHours: 1, clientType: "cover" })
         .returning();
-      const hour = 3_600_000;
-      const start = Date.now() - 10 * hour;
-      const at = (h: number) => new Date(start + h * hour);
-      const attach = async (name: string, h: number, extra: Partial<typeof attachments.$inferInsert> = {}) => {
-        const storageName = await storeFile(new TextEncoder().encode(name));
-        await db.insert(attachments).values({ taskId: task.id, uploadedById: pm.id, name, contentType: "image/jpeg", sizeBytes: name.length, storageName, createdAt: at(h), ...extra });
-        return storageName;
-      };
-      const stored = [await attach("first concept.jpg", 1)];
-      const [v1] = await db.insert(taskVersions).values({ taskId: task.id, number: 1, createdAt: at(0) }).returning();
-      await db.insert(versionEvents).values({ versionId: v1.id, kind: "sent_to_client", actorId: pm.id, createdAt: at(2) });
-      // Version 2 is sent with nothing new attached, so nothing is listed for it.
-      const [v2] = await db.insert(taskVersions).values({ taskId: task.id, number: 2, createdAt: at(3) }).returning();
-      await db.insert(versionEvents).values({ versionId: v2.id, kind: "sent_to_client", actorId: pm.id, createdAt: at(4) });
-      // Attached later, or to a comment: never counted.
-      stored.push(await attach("after sending.jpg", 5));
+      const sentCardFile = await addAttachment(db, pm, task.id, {
+        name: "front.png",
+        bytes: new TextEncoder().encode("front cover bytes"),
+      });
+      await markAttachmentSent(db, pm, sentCardFile.id, { sent: true });
 
-      const skip = new Set<string>();
-      expect(await registerSentVersions(db, { forms: null, skip })).toBe(1);
-      expect(skip).toEqual(new Set([`attachment:${v2.id}`]));
+      const unsentCardFile = await addAttachment(db, pm, task.id, {
+        name: "draft.png",
+        bytes: new TextEncoder().encode("internal draft bytes"),
+      });
+      const note = await addComment(db, pm, task.id, {
+        body: textComment([{ type: "text", text: "Internal note" }]),
+      });
+      await addAttachment(db, pm, task.id, {
+        name: "comment-ref.png",
+        bytes: new TextEncoder().encode("comment bytes"),
+        commentId: note.id,
+      });
+
+      expect(await registerSentVersions(db)).toBe(1);
+      // Nothing is listed twice.
+      expect(await registerSentVersions(db)).toBe(0);
+
       const listed = await db.select().from(clientFiles).where(eq(clientFiles.source, "version"));
       expect(listed).toMatchObject([
-        { name: "Cover, version 1.jpg", sourceRef: v1.id, clientId: client.id, contentType: "image/jpeg", receivedAt: at(2) },
-      ]);
-      for (const file of listed) if (file.storageName) await removeStoredFile(file.storageName);
-      for (const name of stored) await removeStoredFile(name);
-    }));
-
-  it("still lists a Drive version it cannot open, saying why", () =>
-    rolledBack(async (db) => {
-      const { pm, project } = await addManagedProject(db, "The Lighthouse Keeper");
-      const [task] = await db
-        .insert(tasks)
-        .values({ projectId: project.id, title: "Cover design", assigneeId: pm.id, priority: "medium", estimatedHours: 1, clientType: "cover", version: 1 })
-        .returning();
-      const [version] = await db
-        .insert(taskVersions)
-        .values({ taskId: task.id, number: 1, fileUrl: "https://drive.google.com/file/d/1NotSharedYetAbc/view" })
-        .returning();
-      await db.insert(versionEvents).values({ versionId: version.id, kind: "sent_to_client", actorId: pm.id });
-      const forms = {
-        download: async () => {
-          throw new Error("That file can't be reached. Its folder may not be shared with us yet");
+        {
+          name: "Cover.png",
+          sourceRef: sentCardFile.id,
+          clientId: client.id,
+          contentType: "image/png",
         },
-      } as unknown as FormSource;
-      expect(await registerSentVersions(db, { forms })).toBe(1);
-      const [listed] = await db.select().from(clientFiles).where(eq(clientFiles.sourceRef, version.id));
-      expect(listed).toMatchObject({ source: "version", driveFileId: "1NotSharedYetAbc", storageName: null });
-      expect(listed.error).toContain("not be shared");
+      ]);
+      expect(listed.some((f) => f.sourceRef === unsentCardFile.id)).toBe(false);
+
+      // Unmarking or deleting unindexes the sent file.
+      await markAttachmentSent(db, pm, sentCardFile.id, { sent: false });
+      expect(await db.select().from(clientFiles).where(eq(clientFiles.sourceRef, sentCardFile.id))).toHaveLength(0);
+
+      await markAttachmentSent(db, pm, sentCardFile.id, { sent: true });
+      expect(await registerSentVersions(db)).toBe(1);
+      await removeAttachment(db, pm, sentCardFile.id);
+      expect(await db.select().from(clientFiles).where(eq(clientFiles.sourceRef, sentCardFile.id))).toHaveLength(0);
+      for (const file of listed) if (file.storageName) await removeStoredFile(file.storageName);
     }));
 });
 

@@ -81,7 +81,7 @@ try {
   const projects = await list("/projects");
   const book = projects.find((p) => p.bookTitle === "End To End Book") ?? projects[0];
   const clientWork = await list(`/projects/${book.id}/client-work`);
-  const cover = clientWork.find((d) => d.type === "cover" && d.version > 1) ?? clientWork[0];
+  const cover = clientWork.find((d) => d.type === "cover") ?? clientWork[0];
 
   const signedIn = [
     ["my-work", "/my-work"],
@@ -104,8 +104,13 @@ try {
   ];
   for (const screen of signedIn) await capture(screen);
 
-  // Work at the two points where a decision is recorded, one with very long
-  // unbroken text, which must wrap rather than push a page sideways.
+  // Work at two stages, one with very long unbroken text, which must wrap rather
+  // than push a page sideways.
+  async function patch(path, data) {
+    const response = await context.request.patch(`${base}/api${path}`, { headers: { origin: base }, data });
+    if (!response.ok()) throw new Error(`${path}: ${response.status()} ${await response.text()}`);
+    return response.json();
+  }
   async function post(path, data) {
     const response = await context.request.post(`${base}/api${path}`, { headers: { origin: base }, data });
     if (!response.ok()) throw new Error(`${path}: ${response.status()} ${await response.text()}`);
@@ -115,14 +120,9 @@ try {
   const add = (extra) =>
     post(`/projects/${book.id}/tasks`, { clientType: "cover", estimatedHours: 1, priority: "medium", ...extra });
   const toReview = await add({ title: long, description: long, clientNextStep: long });
-  await post(`/tasks/${toReview.id}/review`, { action: "submit", version: 1 });
+  await patch(`/tasks/${toReview.id}`, { stage: "review" });
   const withClient = await add({ title: "With the client" });
-  for (const action of ["submit", "approve", "send"]) {
-    const checks = Object.fromEntries(
-      ["instructionsFollowed", "fitsGenre", "spellingCorrect", "authorAndTitleAccurate", "frontAndBackConsistent", "professionallyPublishable"].map((k) => [k, true]),
-    );
-    await post(`/tasks/${withClient.id}/review`, { action, version: 1, ...(action === "approve" ? { checks } : {}) });
-  }
+  await patch(`/tasks/${withClient.id}`, { stage: "waiting", clientNextStep: "Please check this cover" });
   // A book in trouble: the hold banner, a long concern and a cleared promise.
   await post(`/projects/${book.id}/health`, { rating: "yellow", reason: long });
   // A voice agent call with long suggestions waiting and something refused.
@@ -160,8 +160,6 @@ try {
   await opened("move-menu", "/client-work", () => page.getByRole("button", { name: /^Move .* to…$/ }).first().click());
   await opened("edit-project", project, () => press("Edit project"));
   await opened("add-client-work", project, () => press("Add client work"));
-  await opened("review", at(toReview), () => press("Approve"));
-  await opened("client-changes", at(withClient), () => press("Client asked for changes"));
   await opened("edit-client-work", at(withClient), () => press("Edit"));
   await opened("add-plan", `${project}/plans`, async () => {
     await press("Add purchased plan");

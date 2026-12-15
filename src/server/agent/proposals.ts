@@ -27,6 +27,8 @@ import { HEALTH_LABELS } from "../../lib/health";
 import { isAdmin, managesAccounts } from "../../lib/roles";
 import { SCREEN_REASON_LABELS, screenText } from "../../lib/screen";
 import { saveBrief } from "../briefs";
+import { verifyCommentSources } from "../comment-sources";
+import { addAiComment, findRecentAiThread } from "../comments";
 import { addMemory } from "./memory";
 import { getClient, updateLead } from "../leads";
 import { sendEmail } from "../mail";
@@ -221,6 +223,14 @@ Why: ${payload.reason}`,
           : `Noticed from: ${payload.evidence.join("; ") || "the project record"}. If this is a date the client was told, tell them before you approve.`,
       };
     }
+    case "card_comment": {
+      const tagged = payload.mentionNames.length > 0 ? `Tagging: ${payload.mentionNames.join(", ")}\n\n` : "";
+      return {
+        current: null,
+        proposed: `${tagged}${payload.message}\n\nWhy: ${payload.reason}`,
+        caution: `Noticed from: ${payload.evidence.join("; ") || "the project record"}. Approving posts this comment on "${payload.work}".`,
+      };
+    }
     case "email_draft":
       return {
         current: null,
@@ -246,8 +256,8 @@ ${payload.text}`,
         proposed: payload.feedback,
         caution:
           work?.stage === "waiting"
-            ? "Approving adds a card. It does not record the client’s decision or count a revision round."
-            : "This work is not waiting on the client at the moment.",
+            ? `Approving posts this feedback as a comment on "${payload.work}" and tags its owner.`
+            : `This work is not waiting on the client at the moment. Approving still posts the feedback as a comment on "${payload.work}".`,
       };
     }
   }
@@ -281,6 +291,19 @@ export async function listProposals(
   );
   const result: ProposalDto[] = [];
   for (const { proposal, project, clientName, flow, decidedBy } of rows) {
+    const payload = proposal.payload;
+    const sources =
+      payload.kind === "card_comment"
+        ? payload.sources
+        : payload.kind === "revision_feedback" && proposal.sessionId
+          ? await verifyCommentSources(db, project.id, [{ kind: "call", sessionId: proposal.sessionId }])
+          : undefined;
+    const targetTaskId =
+      payload.kind === "card_comment" ||
+      payload.kind === "revision_feedback" ||
+      payload.kind === "card_change"
+        ? payload.taskId
+        : null;
     result.push({
       id: proposal.id,
       sessionId: proposal.sessionId,
@@ -288,14 +311,16 @@ export async function listProposals(
       bookTitle: project.bookTitle,
       clientName,
       flow,
-      kind: proposal.payload.kind,
-      title: proposalTitle(proposal.payload),
-      ...(await compare(db, project.id, project.clientId, proposal.payload, proposal.aiNote)),
+      kind: payload.kind,
+      title: proposalTitle(payload),
+      ...(await compare(db, project.id, project.clientId, payload, proposal.aiNote)),
       status: proposal.status,
       createdAt: proposal.createdAt.toISOString(),
       decidedBy,
       decidedAt: proposal.decidedAt?.toISOString() ?? null,
       canDecide: canDecide(actor, theirs.has(project.id)),
+      ...(sources && sources.length > 0 ? { sources } : {}),
+      ...(targetTaskId ? { targetTaskId } : {}),
     });
   }
   return result;
@@ -392,26 +417,38 @@ Noticed from: ${payload.evidence.join("; ")}`.slice(0, 4000),
       });
       return;
     }
+    case "card_comment":
+      await addAiComment(db, {
+        projectId,
+        taskId: payload.taskId,
+        parentId: payload.parentCommentId ?? null,
+        message: payload.message,
+        mentionIds: payload.mentionIds,
+        sources: payload.sources,
+      });
+      return;
     case "memory_note": {
       const { clientId } = await getProject(db, projectId);
       await addMemory(db, actor, { clientId, projectId, sessionId: sessionId ?? null, note: payload.note });
       return;
     }
     case "revision_feedback": {
-      // A card for the team. Whether it is a revision round is decided when
-      // someone records the client's answer on the client work.
-      const [owner] = await db
-        .select({ id: staffUsers.id })
+      const { pmId } = await getProject(db, projectId);
+      const [card] = await db
+        .select({ assigneeId: tasks.assigneeId })
         .from(tasks)
-        .innerJoin(staffUsers, eq(tasks.assigneeId, staffUsers.id))
-        .where(and(eq(tasks.id, payload.taskId), eq(staffUsers.isActive, true)));
-      await createTask(db, actor, projectId, {
-        title: `Revision feedback from a call: ${payload.work}`.slice(0, 200),
-        description: payload.feedback,
-        estimatedHours: 1,
-        priority: "high",
-        ownerId: owner?.id,
-        relatedTaskId: payload.taskId,
+        .where(and(eq(tasks.id, payload.taskId), eq(tasks.projectId, projectId)));
+      const sources = sessionId
+        ? await verifyCommentSources(db, projectId, [{ kind: "call", sessionId }])
+        : [];
+      const parentId = await findRecentAiThread(db, payload.taskId);
+      await addAiComment(db, {
+        projectId,
+        taskId: payload.taskId,
+        parentId,
+        message: `Revision feedback from the client:\n\n${payload.feedback}`,
+        mentionIds: [card?.assigneeId, pmId].filter((v): v is string => !!v),
+        sources,
       });
     }
   }

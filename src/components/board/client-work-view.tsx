@@ -31,7 +31,7 @@ export function ClientWorkView({
     <div data-wide className="flex min-w-0 flex-col gap-5">
       <PageHeader
         title="Client work"
-        description="Everything the client hears about on live projects, by stage. Drag a card to move it on; whatever the rules need is asked for as you drop."
+        description="Everything the client hears about on live projects, by stage. Drag a card to move it."
       />
       <Segments
         label="Whose client work"

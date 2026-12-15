@@ -15,11 +15,10 @@ import {
   worksLeads,
 } from "../src/lib/roles";
 import { addClientWork } from "../scripts/client-work";
+import { canReview } from "../src/lib/client-task";
 import { raiseConcern } from "../src/server/health";
 import { getMyWork } from "../src/server/my-work";
 import { updateProject } from "../src/server/projects";
-import { canReview } from "../src/server/reviews";
-import { canApproveComplimentary } from "../src/server/revision-work";
 import { listStaff, updateStaff } from "../src/server/staff";
 import { createTask } from "../src/server/tasks";
 import { addManagedProject, addStaff, setupTestDb } from "./helpers";
@@ -164,13 +163,11 @@ describe("projects and approvals", () => {
       }
     }));
 
-  it("ends a PM's or AM's approvals when their role no longer manages accounts", () => {
+  it("ends a PM's or AM's reviews when their role no longer manages accounts", () => {
     const was = { id: "someone", role: "project_manager_sales" as const };
     const now = { id: "someone", role: "employee" as const };
     expect(canReview(was, was.id)).toBe(true);
     expect(canReview(now, now.id)).toBe(false);
-    expect(canApproveComplimentary(was, was.id)).toBe(true);
-    expect(canApproveComplimentary(now, now.id)).toBe(false);
     expect(canReview({ id: "other", role: "it" }, was.id)).toBe(true);
   });
 
@@ -202,8 +199,7 @@ describe("My work for someone limited to task work", () => {
       await createTask(db, pm, project.id, { ...card, title: "PLANTED other task" });
 
       const work = await getMyWork(db, worker);
-      // Client work they own is one of their cards, without what the client is told,
-      // and cannot be ticked off from here.
+      // Client work they own is one of their cards without what the client is told.
       expect(work.tasks).toMatchObject([
         { title: "Cover", canFinish: false, client: { told: null } },
         { title: "Their task", canFinish: true, client: null },
@@ -211,8 +207,6 @@ describe("My work for someone limited to task work", () => {
       expect(work).toMatchObject({
         concerns: [],
         proposals: [],
-        overAllowance: [],
-        reviews: [],
         attention: [],
         projects: [],
       });

@@ -237,7 +237,7 @@ export const KNOWLEDGE_SEED: { topic: string; audience: KnowledgeAudience; quest
     audience: "client_safe",
     question: "How do revisions work?",
     answer:
-      "When we send you a piece of work, you can approve it or tell us what you would like changed. Your feedback goes to the team, who review it and come back to you. How many rounds are included depends on your plan, and your Project Manager can tell you.",
+      "When we send you a piece of work, you can approve it or tell us what you would like changed. Your feedback goes to the team, who review it and come back to you. Revisions are unlimited, and your Project Manager can walk you through any step.",
   },
   {
     topic: "giving_feedback",

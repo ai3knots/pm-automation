@@ -7,6 +7,7 @@ import { AtSign, Bold, Italic, List, ListOrdered, Underline } from "lucide-react
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import type { CommentDoc } from "@/lib/comment-doc";
 import type { PersonRef } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 
@@ -49,20 +50,40 @@ function Tool({
  */
 export function CommentEditor({
   people,
+  initialContent,
+  label = "Comment",
+  compact = false,
   onChange,
+  onSubmit,
 }: {
   people: PersonRef[];
+  initialContent?: CommentDoc | null;
+  label?: string;
+  compact?: boolean;
   /** The document as it stands, or null while there is nothing in it. */
   onChange: (doc: object | null) => void;
+  /** Fired on Ctrl+Enter / Cmd+Enter when the mention picker is closed. */
+  onSubmit?: () => void;
 }) {
   const [picker, setPicker] = useState<Picker | null>(null);
   const [at, setAt] = useState(0);
   const keys = useRef<(event: KeyboardEvent) => boolean>(() => false);
+  const pickerRef = useRef<Picker | null>(null);
+  const onSubmitRef = useRef(onSubmit);
+
+  useEffect(() => {
+    pickerRef.current = picker;
+  }, [picker]);
+
+  useEffect(() => {
+    onSubmitRef.current = onSubmit;
+  }, [onSubmit]);
 
   const editor = useEditor({
     // The page is first drawn on the server, which has no editor.
     immediatelyRender: false,
     autofocus: "end",
+    content: initialContent ?? undefined,
     extensions: [
       StarterKit.configure({
         blockquote: false,
@@ -101,10 +122,20 @@ export function CommentEditor({
     ],
     editorProps: {
       attributes: {
-        class: cn("min-h-24 px-3 py-2 outline-none", RICH_TEXT),
+        class: cn(compact ? "min-h-16" : "min-h-24", "px-3 py-2 outline-none", RICH_TEXT),
         role: "textbox",
         "aria-multiline": "true",
-        "aria-label": "Comment",
+        "aria-label": label,
+      },
+      handleKeyDown: (_view, event) => {
+        if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && !pickerRef.current) {
+          if (onSubmitRef.current) {
+            event.preventDefault();
+            onSubmitRef.current();
+            return true;
+          }
+        }
+        return false;
       },
     },
     onUpdate: ({ editor }) => onChange(editor.isEmpty ? null : editor.getJSON()),

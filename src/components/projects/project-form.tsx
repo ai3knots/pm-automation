@@ -26,8 +26,6 @@ import {
   type ProjectColor,
   type ProjectDto,
   type ProjectIcon,
-  REVISION_POLICIES,
-  REVISION_POLICY_LABELS,
   STAGE_LABELS,
   STATE_LABELS,
   type StaffDto,
@@ -78,8 +76,6 @@ export function ProjectForm({
     bookTitle: project?.bookTitle ?? "",
     genre: project?.genre ?? "",
     package: project?.package ?? "",
-    revisionPolicy: project?.revisionPolicy ?? "",
-    revisionRounds: String(project?.revisionRounds ?? ""),
     platforms: project?.platforms ?? "",
     inclusions: project?.inclusions ?? "",
     pmId: project?.pmId ?? "",
@@ -107,27 +103,14 @@ export function ProjectForm({
         pmId,
         amId,
         additionalAmIds,
-        revisionPolicy,
-        revisionRounds,
         tags,
         budget,
         estimatedHours,
         ...rest
       } = project ? changedFields(values, initial) : values;
-      // The rule and its number are sent together, so they cannot disagree.
-      const limited = values.revisionPolicy === "limited";
-      const revisions =
-        revisionPolicy === undefined && revisionRounds === undefined
-          ? {}
-          : {
-              revisionPolicy: values.revisionPolicy || null,
-              revisionRounds:
-                limited && values.revisionRounds !== "" ? Number(values.revisionRounds) : null,
-            };
       // Fields left out of an edit stay undefined, and so are not sent.
       const body = {
         ...rest,
-        ...revisions,
         pmId: pmId === undefined ? undefined : pmId || null,
         amId: amId === undefined ? undefined : amId || null,
         additionalAmIds: additionalAmIds === undefined ? undefined : listed(additionalAmIds),
@@ -319,27 +302,6 @@ export function ProjectForm({
           <Part title="Package by hand">
             <p className="text-sm text-muted-foreground">Only while no purchased plan is recorded.</p>
             <TextField label="Package name" {...field("package")} />
-            <div className="grid gap-4 sm:grid-cols-2">
-              <SelectField
-                label="Revision rule"
-                noneLabel="Not confirmed"
-                options={REVISION_POLICIES.map((value) => ({
-                  value,
-                  label: REVISION_POLICY_LABELS[value],
-                }))}
-                {...field("revisionPolicy")}
-              />
-              {values.revisionPolicy === "limited" && (
-                <TextField
-                  label="Revision rounds included"
-                  type="number"
-                  min={0}
-                  max={99}
-                  required
-                  {...field("revisionRounds")}
-                />
-              )}
-            </div>
             <TextField label="Platforms included" {...field("platforms")} />
             <TextAreaField
               label="Also included (may be told to the client)"

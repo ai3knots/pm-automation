@@ -1,10 +1,11 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Download, Trash2 } from "lucide-react";
+import { Download, Send, Trash2 } from "lucide-react";
 
 import { ConfirmButton } from "@/components/form-dialog";
 import { FormError } from "@/components/form-fields";
+import { ToneBadge } from "@/components/status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
@@ -21,22 +22,45 @@ function File({ file, timeZone }: { file: AttachmentDto; timeZone: string }) {
     meta: { success: "File removed" },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
   });
+  const toggleSent = useMutation({
+    mutationFn: (sent: boolean) => api(`/attachments/${file.id}`, { method: "PATCH", body: { sent } }),
+    meta: { success: file.sentToClientAt ? "Unmarked as sent" : "Marked as sent to client" },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
+  });
 
   return (
     <li className="flex flex-col gap-1 py-2.5 first:pt-0 last:pb-0">
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <Badge variant="secondary" className="w-14 justify-center">
           {file.kind}
         </Badge>
         <div className="flex min-w-0 grow flex-col">
-          <a href={href(file)} download className="font-medium wrap-anywhere hover:underline">
-            {file.name}
-          </a>
+          <div className="flex flex-wrap items-center gap-2">
+            <a href={href(file)} download className="font-medium wrap-anywhere hover:underline">
+              {file.name}
+            </a>
+            {file.sentToClientAt && (
+              <ToneBadge tone="theirs" icon={Send}>
+                Sent to client
+              </ToneBadge>
+            )}
+          </div>
           <span className="text-xs text-muted-foreground">
             {formatBytes(file.sizeBytes)}, {file.uploadedBy},{" "}
             <span className="tabular-nums">{formatDateTime(file.at, timeZone)}</span>
           </span>
         </div>
+        {file.canMarkSent && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={toggleSent.isPending}
+            onClick={() => toggleSent.mutate(!file.sentToClientAt)}
+          >
+            {file.sentToClientAt ? "Unmark sent" : "Mark sent"}
+          </Button>
+        )}
         <Button asChild variant="ghost" size="icon-sm">
           <a href={href(file)} download aria-label={`Download ${file.name}`} title="Download">
             <Download aria-hidden="true" />
@@ -57,7 +81,7 @@ function File({ file, timeZone }: { file: AttachmentDto; timeZone: string }) {
           </ConfirmButton>
         )}
       </div>
-      <FormError error={remove.error} />
+      <FormError error={remove.error ?? toggleSent.error} />
     </li>
   );
 }
