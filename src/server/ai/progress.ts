@@ -355,7 +355,7 @@ async function carryOut(
 }
 
 /** Resolves role/card mention targets to active staff IDs and display names. */
-async function resolveMentionTargets(
+export async function resolveMentionTargets(
   db: Db,
   input: {
     card: { id: string; assigneeId: string };
@@ -391,7 +391,7 @@ async function resolveMentionTargets(
 }
 
 /** The person if they are still active, otherwise the fallback. */
-async function activeOwner(db: Db, staffId: string, fallback: string | null) {
+export async function activeOwner(db: Db, staffId: string, fallback: string | null) {
   const [person] = await db
     .select({ id: staffUsers.id })
     .from(staffUsers)

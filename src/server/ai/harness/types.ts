@@ -1,0 +1,121 @@
+// Core types for the custom CRM AI harness: typed tools, ADK-style hooks, and bounded run options.
+import type { z } from "zod";
+
+import type { Db } from "../../../db/client";
+import type { AiHarnessStatus } from "../../../db/schema";
+import type { AutopilotKind } from "../../../lib/ai-autopilot";
+import type { AiTurnResponse } from "../provider";
+
+export type HarnessEnv = Record<string, string | undefined>;
+
+export type HarnessToolContext = {
+  db: Db;
+  runId: string;
+  agent: string;
+  projectId: string | null;
+  stepIndex: number;
+  now: Date;
+  env: HarnessEnv;
+};
+
+export type ToolExecutionResult = {
+  ok: boolean;
+  verdict?: string;
+  output?: Record<string, unknown>;
+  error?: string;
+};
+
+export type HarnessTool<S extends z.ZodType = z.ZodType> = {
+  name: string;
+  description: string;
+  /** "read" tools fetch scoped context; "write" tools pass through policy hooks before mutating state. */
+  access: "read" | "write";
+  /** Optional AutopilotKind checked automatically by policyHooks() on write tools. */
+  autopilotKind?: AutopilotKind;
+  schema: S;
+  execute: (ctx: HarnessToolContext, args: z.infer<S>) => Promise<ToolExecutionResult>;
+};
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type AnyHarnessTool = HarnessTool<z.ZodType<any>>;
+
+/** Helper that preserves parameter inference when defining a harness tool. */
+export function defineTool<S extends z.ZodType>(spec: HarnessTool<S>): HarnessTool<S> {
+  return spec;
+}
+
+export type BeforeModelDecision = {
+  abort: true;
+  status?: Exclude<AiHarnessStatus, "running" | "completed">;
+  reason: string;
+};
+
+export type HarnessHooks = {
+  beforeModel?: (ctx: {
+    db: Db;
+    runId: string;
+    agent: string;
+    projectId: string | null;
+    stepIndex: number;
+    now: Date;
+    env: HarnessEnv;
+  }) => Promise<BeforeModelDecision | void>;
+  afterModel?: (
+    ctx: {
+      db: Db;
+      runId: string;
+      agent: string;
+      projectId: string | null;
+      stepIndex: number;
+      now: Date;
+      env: HarnessEnv;
+    },
+    response: AiTurnResponse,
+  ) => Promise<void>;
+  beforeTool?: (
+    ctx: HarnessToolContext,
+    tool: AnyHarnessTool,
+    args: Record<string, unknown>,
+  ) => Promise<ToolExecutionResult | void>;
+  afterTool?: (
+    ctx: HarnessToolContext,
+    tool: AnyHarnessTool,
+    args: Record<string, unknown>,
+    result: ToolExecutionResult,
+  ) => Promise<void>;
+};
+
+export type HarnessOptions = {
+  agent: string;
+  projectId?: string | null;
+  trigger: string;
+  triggerKey?: string | null;
+  model: string;
+  promptVersion: string;
+  system: string;
+  initialUserMessage: string;
+  tools: readonly AnyHarnessTool[];
+  hooks?: HarnessHooks;
+  maxSteps?: number;
+  maxTotalTokens?: number;
+  maxDurationMs?: number;
+  maxRepeatToolCalls?: number;
+  temperature?: number;
+  now?: Date;
+  env?: HarnessEnv;
+  persist?: boolean;
+};
+
+export type HarnessStatus = Exclude<AiHarnessStatus, "running">;
+
+export type HarnessResult = {
+  runId: string | null;
+  status: HarnessStatus;
+  text: string;
+  stepsUsed: number;
+  inputTokens: number;
+  cachedInputTokens: number;
+  outputTokens: number;
+  reason?: string;
+  error?: string;
+};

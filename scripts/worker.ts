@@ -36,6 +36,7 @@ import { sendCallFollowUps } from "../src/server/ai/follow-ups";
 import { defaultServices } from "../src/server/agent/services";
 import { elevenLabsDialer } from "../voice/dialer";
 import { assignChanged } from "../src/server/ai/assign";
+import { coordinateChanged, pilotNewMail, pilotProgressChanged } from "../src/server/ai/harness";
 import { progressChanged } from "../src/server/ai/progress";
 import { aiConfig, geminiProvider, guardedProvider } from "../src/server/ai/provider";
 import { tokensUsedOn } from "../src/server/ai/usage";
@@ -106,6 +107,8 @@ function jobs(db: Db): Job[] {
   const failures = (results: { result?: { status: string }; outcome?: { status: string } }[]) =>
     results.filter((r) => (r.result ?? r.outcome)?.status === "failed").length;
   const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+  const unifiedHarness = process.env.AI_HARNESS_PILOT === "true" && process.env.AI_HARNESS_MODE !== "pilot";
+  const pilotHarness = process.env.AI_HARNESS_PILOT === "true" && process.env.AI_HARNESS_MODE === "pilot";
 
   return [
     ...(forms
@@ -135,6 +138,9 @@ function jobs(db: Db): Job[] {
       : []),
     ...aiJob("ai", async (ai) => {
       const briefed = await briefChanged(db, ai, config);
+      if (unifiedHarness) {
+        return briefed.length > 0 ? `${briefed.length} briefing${briefed.length === 1 ? "" : "s"} written` : null;
+      }
       const read = await analyseChanged(db, ai, config);
       const made = read.reduce((n, r) => n + (r.outcome.status === "done" ? r.outcome.suggestions : 0), 0);
       const failed = read.filter((r) => r.outcome.status === "failed").length;
@@ -163,25 +169,48 @@ function jobs(db: Db): Job[] {
     },
     // After the mail and the reminders, so what they just found is handled in the same round.
     // Each is a job of its own, so one that fails never stops the others.
-    ...aiJob("client emails", async (ai) => {
-      const mail = await handleNewMail(writing(ai));
-      const failed = failures(mail);
-      return mail.length > 0 ? `${plural(mail.length, "email")} read${failed ? `, ${failed} failed` : ""}` : null;
-    }),
+    ...(unifiedHarness
+      ? aiJob("coordinator", async (ai) => {
+          const coordinated = await coordinateChanged(db, ai, config, {
+            mailbox: mailbox ? () => mailbox : null,
+            services: defaultServices(process.env),
+          });
+          const failed = failures(coordinated);
+          return coordinated.length > 0
+            ? `${plural(coordinated.length, "book")} coordinated${failed ? `, ${failed} failed` : ""}`
+            : null;
+        })
+      : [
+          ...aiJob("client emails", async (ai) => {
+            if (pilotHarness) {
+              const mail = await pilotNewMail(db, ai, config, { mailbox: mailbox ? () => mailbox : null });
+              const failed = failures(mail);
+              return mail.length > 0 ? `${plural(mail.length, "email")} read (pilot)${failed ? `, ${failed} failed` : ""}` : null;
+            }
+            const mail = await handleNewMail(writing(ai));
+            const failed = failures(mail);
+            return mail.length > 0 ? `${plural(mail.length, "email")} read${failed ? `, ${failed} failed` : ""}` : null;
+          }),
+          ...aiJob("progress", async (ai) => {
+            if (pilotHarness) {
+              const moved = await pilotProgressChanged(db, ai, config);
+              const failed = failures(moved);
+              return moved.length > 0 ? `${plural(moved.length, "book")} moved along (pilot)${failed ? `, ${failed} failed` : ""}` : null;
+            }
+            const moved = await progressChanged(db, ai, config);
+            const failed = failures(moved);
+            return moved.length > 0 ? `${plural(moved.length, "book")} moved along${failed ? `, ${failed} failed` : ""}` : null;
+          }),
+          ...aiJob("assignment", async (ai) => {
+            const placed = await assignChanged(db, ai, config);
+            const failed = failures(placed);
+            return placed.length > 0 ? `${placed.length} placed${failed ? `, ${failed} failed` : ""}` : null;
+          }),
+        ]),
     ...aiJob("reminder emails", async (ai) => {
       const nudges = await handleNewReminders(writing(ai));
       const failed = failures(nudges);
       return nudges.length > 0 ? `${plural(nudges.length, "reminder")} written${failed ? `, ${failed} failed` : ""}` : null;
-    }),
-    ...aiJob("progress", async (ai) => {
-      const moved = await progressChanged(db, ai, config);
-      const failed = failures(moved);
-      return moved.length > 0 ? `${plural(moved.length, "book")} moved along${failed ? `, ${failed} failed` : ""}` : null;
-    }),
-    ...aiJob("assignment", async (ai) => {
-      const placed = await assignChanged(db, ai, config);
-      const failed = failures(placed);
-      return placed.length > 0 ? `${placed.length} placed${failed ? `, ${failed} failed` : ""}` : null;
     }),
     // After the calls are collected, so a call that just ended is read in the same round.
     ...aiJob("after-call", async (ai) => {
@@ -228,7 +257,7 @@ function jobs(db: Db): Job[] {
               const dialer = elevenLabsDialer(db);
               const finished = await collectCalls(db, dialer);
               const placed = await placeDueCalls(db, dialer);
-              const queued = ai && (await aiReady()) ? await planCalls(db, ai, config) : [];
+              const queued = !unifiedHarness && ai && (await aiReady()) ? await planCalls(db, ai, config) : [];
               const notes = [
                 ...finished,
                 ...placed,

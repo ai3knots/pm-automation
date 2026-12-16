@@ -1,0 +1,664 @@
+// Policy-gated internal write tools for the CRM AI harness.
+// Every mutation passes through gateCard / gateEscalation / gateAssignment and executes via actions.ts.
+import { createHash } from "node:crypto";
+import { and, eq } from "drizzle-orm";
+import { z } from "zod";
+
+import { agentProposals, agentSessions, clients, projects, scheduledCalls } from "../../../db/schema";
+import { FLOW_CALLS } from "../../../lib/agent";
+import { DEFAULT_CALL_HOURS, nextCallWindow } from "../../../lib/ai-calls";
+import { alike, MEMORY_LIMITS, noteProblem } from "../../../lib/ai-memory";
+import { CARD_OWNERS, COMMENT_MENTIONS } from "../../../lib/ai-progress";
+import { sourceRef } from "../../../lib/comment-sources";
+import { parseBusinessHours } from "../../../lib/reminders";
+import { redactText, screenText, sensitiveIn } from "../../../lib/screen";
+import { liveNotes } from "../../agent/memory";
+import { addSystemProposal, pendingProposal } from "../../agent/proposals";
+import { verifyCommentSources } from "../../comment-sources";
+import { repeatedAiComment, withoutTagWords } from "../../comments";
+import { businessTimeZone } from "../../time-zone";
+import {
+  assignAiCard,
+  commentAiCard,
+  createAiCard,
+  logDropped,
+  queueAssignment,
+  queueCardChange,
+  queueCardComment,
+  queueCardSuggestion,
+  queueEscalation,
+  raiseEscalation,
+  updateAiCard,
+} from "../actions";
+import { suggestionKey } from "../analyse";
+import { autonomyFor, logAiAction } from "../autopilot";
+import { callOptions } from "../calls";
+import { gateAssignment, gateCard, gateEscalation } from "../policy";
+import { activeOwner, resolveMentionTargets } from "../progress";
+import { defineTool } from "./types";
+
+const date = z.iso.date();
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const clean = (text: string) => redactText(text).text;
+
+/** Builds policy-gated internal CRM write tools scoped to one `projectId`. */
+export function projectWriteTools(options: {
+  projectId: string;
+  pmId: string | null;
+  amId: string | null;
+  unverifiedSource?: boolean;
+}) {
+  const { projectId, pmId, amId, unverifiedSource = false } = options;
+  const fallback = pmId ?? amId;
+
+  const commentCard = defineTool({
+    name: "comment_card",
+    description:
+      "Post a grounded comment inside an existing task card's thread, tagging relevant roles and attaching verified source citations.",
+    access: "write",
+    autopilotKind: "card_changes",
+    schema: z.strictObject({
+      cardId: z.string().min(1).max(60),
+      parentCommentId: z.string().max(60).nullable().optional(),
+      message: z.string().min(1).max(1200),
+      mentions: z.array(z.enum(COMMENT_MENTIONS)).max(4).optional(),
+      sources: z.array(sourceRef).max(4).optional(),
+      rationale: z.string().min(1).max(300),
+      evidence: z.array(z.string().max(200)).max(5),
+    }),
+    async execute(ctx, args) {
+      const message = withoutTagWords(args.message);
+      const sourcesInput = args.sources ?? [];
+      if (await repeatedAiComment(ctx.db, args.cardId, { message, sources: sourcesInput }, ctx.now)) {
+        await logDropped(ctx.db, {
+          projectId,
+          kind: "card_changes",
+          summary: "Did not repeat a comment on a card",
+          reasons: ["Already said on this card"],
+          now: ctx.now,
+        });
+        return { ok: false, verdict: "drop", error: "A similar comment was already posted on this card recently." };
+      }
+
+      const key = `comment:${args.cardId}:${createHash("sha256").update(message).digest("hex").slice(0, 16)}`;
+      const verdict = await gateCard(ctx.db, {
+        type: "comment_card",
+        projectId,
+        cardId: args.cardId,
+        parentCommentId: args.parentCommentId,
+        message,
+        key,
+        unverifiedSource,
+        now: ctx.now,
+        env: ctx.env,
+      });
+
+      if (verdict.verdict === "drop" || !verdict.card) {
+        await logDropped(ctx.db, {
+          projectId,
+          kind: "card_changes",
+          summary: "Stopped a comment on a card",
+          reasons: verdict.reasons,
+          now: ctx.now,
+        });
+        return {
+          ok: false,
+          verdict: "drop",
+          error: verdict.reasons.join("; ") || "Comment refused by policy gate",
+        };
+      }
+
+      const { mentionIds, mentionNames } = await resolveMentionTargets(ctx.db, {
+        card: verdict.card,
+        targets: args.mentions ?? ["owner"],
+        pmId,
+        amId,
+      });
+      const verifiedSources = await verifyCommentSources(ctx.db, projectId, sourcesInput);
+      const rationale = clean(args.rationale);
+      const evidence = args.evidence.map(clean);
+
+      if (verdict.verdict === "queue") {
+        await queueCardComment(ctx.db, {
+          card: verdict.card,
+          parentId: verdict.parentCommentId ?? null,
+          message,
+          mentionIds,
+          mentionNames,
+          sources: verifiedSources,
+          rationale,
+          evidence,
+          reasons: verdict.reasons,
+          mode: verdict.mode,
+          key,
+          now: ctx.now,
+        });
+        return {
+          ok: true,
+          verdict: "queue",
+          output: { cardTitle: verdict.card.title, reasons: verdict.reasons },
+        };
+      }
+
+      await commentAiCard(ctx.db, {
+        card: verdict.card,
+        parentId: verdict.parentCommentId ?? null,
+        message,
+        mentionIds,
+        sources: verifiedSources,
+        rationale,
+        key,
+        now: ctx.now,
+      });
+      return {
+        ok: true,
+        verdict: "execute",
+        output: { cardTitle: verdict.card.title, mentionNames, sourcesCount: verifiedSources.length },
+      };
+    },
+  });
+
+  const updateCard = defineTool({
+    name: "update_card",
+    description: "Propose or apply a stage move (todo/in_progress) or date update on an existing task card.",
+    access: "write",
+    autopilotKind: "card_changes",
+    schema: z.strictObject({
+      cardId: z.string().min(1).max(60),
+      startDate: date.nullable().optional(),
+      dueDate: date.nullable().optional(),
+      stage: z.enum(["todo", "in_progress"]).optional(),
+      rationale: z.string().min(1).max(300),
+      evidence: z.array(z.string().max(200)).max(5),
+    }),
+    async execute(ctx, args) {
+      const verdict = await gateCard(ctx.db, {
+        type: "update_card",
+        projectId,
+        cardId: args.cardId,
+        changes: {
+          startDate: args.startDate,
+          dueDate: args.dueDate,
+          stage: args.stage,
+        },
+        unverifiedSource,
+        now: ctx.now,
+        env: ctx.env,
+      });
+
+      if (verdict.verdict === "drop" || !verdict.card) {
+        await logDropped(ctx.db, {
+          projectId,
+          kind: "card_changes",
+          summary: "Stopped a card change",
+          reasons: verdict.reasons,
+          now: ctx.now,
+        });
+        return {
+          ok: false,
+          verdict: "drop",
+          error: verdict.reasons.join("; ") || "Card update refused by policy gate",
+        };
+      }
+
+      const changes = { startDate: args.startDate, dueDate: args.dueDate, stage: args.stage };
+      const rationale = clean(args.rationale);
+      const evidence = args.evidence.map(clean);
+
+      if (verdict.verdict === "queue") {
+        await queueCardChange(ctx.db, {
+          card: verdict.card,
+          changes,
+          rationale,
+          evidence,
+          reasons: verdict.reasons,
+          mode: verdict.mode,
+          now: ctx.now,
+        });
+        return { ok: true, verdict: "queue", output: { cardTitle: verdict.card.title, reasons: verdict.reasons } };
+      }
+
+      await updateAiCard(ctx.db, { card: verdict.card, changes, rationale, now: ctx.now });
+      return { ok: true, verdict: "execute", output: { cardTitle: verdict.card.title, changes } };
+    },
+  });
+
+  const createCard = defineTool({
+    name: "create_card",
+    description:
+      "Create a new follow-up task card ONLY when no existing open card covers the work (prefer comment_card whenever an existing card fits).",
+    access: "write",
+    autopilotKind: "card_changes",
+    schema: z.strictObject({
+      title: z.string().min(1).max(120),
+      description: z.string().min(1).max(600),
+      priority: z.enum(["low", "medium", "high"]),
+      estimatedHours: z.number().min(0.25).max(16),
+      dueDate: date.nullable(),
+      relatedCardId: z.string().max(60).nullable(),
+      owner: z.enum(CARD_OWNERS),
+      rationale: z.string().min(1).max(300),
+      evidence: z.array(z.string().max(200)).max(5),
+    }),
+    async execute(ctx, args) {
+      const verdict = await gateCard(ctx.db, {
+        type: "create_card",
+        projectId,
+        title: args.title,
+        description: args.description,
+        dueDate: args.dueDate,
+        relatedCardId: args.relatedCardId,
+        unverifiedSource,
+        now: ctx.now,
+        env: ctx.env,
+      });
+
+      if (verdict.verdict === "drop") {
+        await logDropped(ctx.db, {
+          projectId,
+          kind: "card_changes",
+          summary: `Stopped a card: ${clean(args.title)}`,
+          reasons: verdict.reasons,
+          now: ctx.now,
+        });
+        return {
+          ok: false,
+          verdict: "drop",
+          error: verdict.reasons.join("; ") || "Card creation refused by policy gate",
+        };
+      }
+
+      const rationale = clean(args.rationale);
+      const evidence = args.evidence.map(clean);
+
+      if (verdict.verdict === "queue") {
+        await queueCardSuggestion(ctx.db, {
+          projectId,
+          title: args.title,
+          description: args.description,
+          priority: args.priority,
+          rationale,
+          evidence,
+          reasons: verdict.reasons,
+          mode: verdict.mode,
+          now: ctx.now,
+        });
+        return { ok: true, verdict: "queue", output: { title: args.title, reasons: verdict.reasons } };
+      }
+
+      let ownerId: string | null = null;
+      if (args.owner === "pm") ownerId = pmId ?? fallback;
+      else if (args.owner === "am") ownerId = amId ?? fallback;
+      else if (verdict.related) ownerId = (await activeOwner(ctx.db, verdict.related.assigneeId, fallback)) ?? fallback;
+      else ownerId = fallback;
+
+      if (!ownerId) {
+        await queueCardSuggestion(ctx.db, {
+          projectId,
+          title: args.title,
+          description: args.description,
+          priority: args.priority,
+          rationale,
+          evidence,
+          reasons: ["The book has no PM or AM to own the card"],
+          mode: verdict.mode,
+          now: ctx.now,
+        });
+        return { ok: true, verdict: "queue", output: { title: args.title, reasons: ["No PM or AM assigned"] } };
+      }
+
+      await createAiCard(ctx.db, {
+        projectId,
+        title: args.title,
+        description: args.description,
+        priority: args.priority,
+        estimatedHours: args.estimatedHours,
+        dueDate: args.dueDate,
+        related: verdict.related ?? null,
+        ownerId,
+        rationale,
+        now: ctx.now,
+      });
+      return { ok: true, verdict: "execute", output: { title: args.title, ownerId } };
+    },
+  });
+
+  const escalateToTeam = defineTool({
+    name: "escalate_to_team",
+    description:
+      "Raise an internal escalation card for the PM and/or AM when client input needs human attention (complaint, refund, scope, or low-confidence question).",
+    access: "write",
+    autopilotKind: "escalation",
+    schema: z.strictObject({
+      to: z.enum(["pm", "am", "both"]),
+      title: z.string().min(1).max(120),
+      summary: z.string().min(1).max(600),
+      rationale: z.string().min(1).max(300),
+      evidence: z.array(z.string().max(200)).max(5),
+    }),
+    async execute(ctx, args) {
+      const verdict = await gateEscalation(ctx.db, projectId, ctx.env);
+      const req = {
+        projectId,
+        to: args.to,
+        title: clean(args.title),
+        summary: clean(args.summary),
+        rationale: clean(args.rationale),
+        evidence: args.evidence.map(clean),
+        now: ctx.now,
+      };
+
+      if (verdict.verdict === "drop") {
+        await logDropped(ctx.db, {
+          projectId,
+          kind: "escalation",
+          summary: req.title,
+          reasons: verdict.reasons,
+          now: ctx.now,
+        });
+        return { ok: false, verdict: "drop", error: verdict.reasons.join("; ") || "Escalation blocked by policy" };
+      }
+
+      if (verdict.verdict === "queue") {
+        await queueEscalation(ctx.db, { ...req, reasons: verdict.reasons, mode: verdict.mode });
+        return { ok: true, verdict: "queue", output: { title: req.title, reasons: verdict.reasons } };
+      }
+
+      await raiseEscalation(ctx.db, req);
+      return { ok: true, verdict: "execute", output: { title: req.title } };
+    },
+  });
+
+  const assignCard = defineTool({
+    name: "assign_card",
+    description:
+      "Assign an unassigned or overloaded todo client-work card to an eligible candidate from get_candidates.",
+    access: "write",
+    autopilotKind: "assignment",
+    schema: z.strictObject({
+      cardId: z.string().regex(UUID, "Must be a valid card UUID"),
+      staffId: z.string().regex(UUID, "Must be a valid staff UUID"),
+      rationale: z.string().min(1).max(300),
+      evidence: z.array(z.string().max(200)).max(5),
+    }),
+    async execute(ctx, args) {
+      const verdict = await gateAssignment(ctx.db, {
+        projectId,
+        cardId: args.cardId,
+        staffId: args.staffId,
+        now: ctx.now,
+        env: ctx.env,
+      });
+      if (verdict.verdict === "drop" || !verdict.card || !verdict.person) {
+        await logDropped(ctx.db, {
+          projectId,
+          kind: "assignment",
+          summary: "Stopped a choice of owner",
+          reasons: verdict.reasons,
+          now: ctx.now,
+        });
+        return {
+          ok: false,
+          verdict: "drop",
+          error: verdict.reasons.join("; ") || "Assignment refused by policy gate",
+        };
+      }
+
+      const rationale = sensitiveIn(args.rationale).length > 0 ? "(withheld)" : clean(args.rationale);
+      const evidence = args.evidence.map((e) => (sensitiveIn(e).length > 0 ? "(withheld)" : clean(e)));
+      const to = { id: verdict.person.id, name: verdict.person.name };
+
+      if (verdict.verdict === "queue") {
+        await queueAssignment(ctx.db, {
+          card: verdict.card,
+          to,
+          rationale,
+          evidence,
+          reasons: verdict.reasons,
+          mode: verdict.mode,
+          now: ctx.now,
+        });
+        return {
+          ok: true,
+          verdict: "queue",
+          output: { cardTitle: verdict.card.title, to: to.name, reasons: verdict.reasons },
+        };
+      }
+
+      await assignAiCard(ctx.db, {
+        card: verdict.card,
+        to,
+        from: verdict.from,
+        rationale,
+        now: ctx.now,
+      });
+      return {
+        ok: true,
+        verdict: "execute",
+        output: { cardTitle: verdict.card.title, to: to.name },
+      };
+    },
+  });
+
+  const queueCall = defineTool({
+    name: "queue_call",
+    description:
+      "Queue or suggest a voice call from June (only for a flow currently listed as due by get_call_options).",
+    access: "write",
+    autopilotKind: "call_queue",
+    schema: z.strictObject({
+      flow: z.enum(["welcome_call", "brief_gathering", "status_update"]),
+      rationale: z.string().min(1).max(300),
+      evidence: z.array(z.string().max(200)).max(5),
+    }),
+    async execute(ctx, args) {
+      const autonomy = await autonomyFor(ctx.db, "call_queue", projectId, ctx.env);
+      if (autonomy.mode === "off") {
+        return {
+          ok: false,
+          verdict: "drop",
+          error: autonomy.why ?? "Queueing calls is switched off",
+        };
+      }
+
+      const options = await callOptions(ctx.db, projectId, ctx.now, ctx.env);
+      const option = options.find((o) => o.flow === args.flow);
+      const [client] = await ctx.db
+        .select({ zone: clients.timeZone })
+        .from(projects)
+        .innerJoin(clients, eq(projects.clientId, clients.id))
+        .where(eq(projects.id, projectId));
+      const zone = client?.zone || businessTimeZone();
+      const window = nextCallWindow(
+        ctx.now,
+        zone,
+        parseBusinessHours(ctx.env.CALL_HOURS || DEFAULT_CALL_HOURS),
+      );
+      const rationale = sensitiveIn(args.rationale).length > 0 ? "(withheld)" : clean(args.rationale);
+
+      if (!option || !window) {
+        const reason = option ? "No call hours are coming up" : "That kind of call is not currently due";
+        await logAiAction(ctx.db, {
+          projectId,
+          kind: "call_queue",
+          mode: "off",
+          decision: "dropped",
+          summary: "Stopped a call from being queued",
+          reason,
+          now: ctx.now,
+        });
+        return { ok: false, verdict: "drop", error: reason };
+      }
+
+      const state = autonomy.mode === "auto" ? "queued" : "held";
+      const [made] = await ctx.db
+        .insert(scheduledCalls)
+        .values({
+          projectId,
+          flow: option.flow,
+          state,
+          earliestAt: window.earliestAt,
+          latestAt: window.latestAt,
+          reason: state === "held" ? `Suggested by the AI: ${rationale}` : rationale,
+          createdAt: ctx.now,
+        })
+        .onConflictDoNothing()
+        .returning({ id: scheduledCalls.id });
+
+      if (!made) {
+        return {
+          ok: false,
+          verdict: "drop",
+          error: "A call of this kind is already queued or held",
+        };
+      }
+
+      await logAiAction(ctx.db, {
+        projectId,
+        kind: "call_queue",
+        mode: autonomy.mode,
+        decision: state === "queued" ? "executed" : "queued",
+        summary: `${state === "queued" ? "Queued" : "Suggested"} a ${FLOW_CALLS[option.flow].toLowerCase().replace(/s$/, "")}`,
+        reason: rationale,
+        payload: { type: "queue_call", callId: made.id, flow: option.flow },
+        undo: { type: "cancel_call", callId: made.id },
+        now: ctx.now,
+      });
+
+      return {
+        ok: true,
+        verdict: state === "queued" ? "execute" : "queue",
+        output: { callId: made.id, flow: option.flow, state },
+      };
+    },
+  });
+
+  const flagScopeIssue = defineTool({
+    name: "flag_scope_issue",
+    description:
+      "Flag a genuine ambiguity, handoff/brief contradiction, scope mismatch, special request, or timeline risk for staff review in Agent inbox.",
+    access: "write",
+    autopilotKind: "card_changes",
+    schema: z.strictObject({
+      flagKind: z.enum(["ambiguity", "contradiction", "scope_mismatch", "special_request", "risk"]),
+      title: z.string().min(1).max(120),
+      detail: z.string().min(1).max(600),
+      severity: z.enum(["low", "medium", "high"]),
+      evidence: z.array(z.string().max(200)).max(5),
+    }),
+    async execute(ctx, args) {
+      if (screenText(`${args.title}\n${args.detail}`).length > 0) {
+        return { ok: false, verdict: "drop", error: "The flag text reads like sensitive details" };
+      }
+      const key = suggestionKey("flag", args.title);
+      const existing = await pendingProposal(ctx.db, projectId, key);
+      if (existing) {
+        return {
+          ok: false,
+          verdict: "drop",
+          error: "This issue is already flagged for staff review",
+        };
+      }
+
+      const title = clean(args.title);
+      const detail = clean(args.detail);
+      const evidence = args.evidence.map(clean);
+      const proposalId = await addSystemProposal(
+        ctx.db,
+        projectId,
+        {
+          kind: "scope_flag",
+          key,
+          flagKind: args.flagKind,
+          title,
+          detail,
+          evidence,
+          severity: args.severity,
+        },
+        ctx.now,
+        { key },
+      );
+
+      await logAiAction(ctx.db, {
+        projectId,
+        kind: "card_changes",
+        mode: "suggest",
+        decision: "queued",
+        summary: `Flagged ${args.flagKind.replace("_", " ")}: ${title}`,
+        reason: detail,
+        proposalId,
+        now: ctx.now,
+      });
+
+      return { ok: true, verdict: "queue", output: { proposalId, title } };
+    },
+  });
+
+  const proposeMemoryNote = defineTool({
+    name: "propose_memory_note",
+    description:
+      "Propose a short, durable client preference note from an ended phone call for human approval (never auto-applied).",
+    access: "write",
+    schema: z.strictObject({
+      sessionId: z.string().regex(UUID, "Must be a valid session UUID"),
+      note: z.string().min(1).max(160),
+      evidence: z.string().min(1).max(200),
+    }),
+    async execute(ctx, args) {
+      const [session] = await ctx.db
+        .select({ id: agentSessions.id, clientId: agentSessions.clientId })
+        .from(agentSessions)
+        .where(and(eq(agentSessions.id, args.sessionId), eq(agentSessions.projectId, projectId)));
+      if (!session) {
+        return { ok: false, verdict: "drop", error: "Call session not found on this book" };
+      }
+
+      const note = args.note.trim();
+      const problem = noteProblem(note);
+      if (problem) {
+        return { ok: false, verdict: "drop", error: problem };
+      }
+
+      const existing = [...(await liveNotes(ctx.db, session.clientId, ctx.now))];
+      const pending = await ctx.db
+        .select({ payload: agentProposals.payload })
+        .from(agentProposals)
+        .where(and(eq(agentProposals.projectId, projectId), eq(agentProposals.status, "pending")));
+      for (const p of pending) {
+        if (p.payload.kind === "memory_note") existing.push(p.payload.note);
+      }
+
+      if (existing.length >= MEMORY_LIMITS.perClient) {
+        return { ok: false, verdict: "drop", error: "Client already has the maximum number of memory notes" };
+      }
+      if (existing.some((e) => alike(e, note))) {
+        return { ok: false, verdict: "drop", error: "A similar memory note is already saved or pending" };
+      }
+
+      const safeEvidence = sensitiveIn(args.evidence).length > 0 ? "(withheld)" : clean(args.evidence);
+      const [inserted] = await ctx.db
+        .insert(agentProposals)
+        .values({
+          source: "call",
+          sessionId: session.id,
+          projectId,
+          payload: { kind: "memory_note", note, evidence: safeEvidence },
+          createdAt: ctx.now,
+        })
+        .returning({ id: agentProposals.id });
+
+      return { ok: true, verdict: "queue", output: { proposalId: inserted.id, note } };
+    },
+  });
+
+  return [
+    commentCard,
+    updateCard,
+    createCard,
+    escalateToTeam,
+    assignCard,
+    queueCall,
+    flagScopeIssue,
+    proposeMemoryNote,
+  ] as const;
+}

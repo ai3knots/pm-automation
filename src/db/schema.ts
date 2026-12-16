@@ -997,6 +997,7 @@ export const aiRuns = pgTable(
     model: text("model").notNull(),
     promptVersion: text("prompt_version").notNull(),
     inputTokens: integer("input_tokens"),
+    cachedInputTokens: integer("cached_input_tokens"),
     outputTokens: integer("output_tokens"),
     // What came back, after it was checked and screened. Null on an error.
     result: jsonb("result").$type<Record<string, unknown>>(),
@@ -1076,6 +1077,77 @@ export const aiActions = pgTable(
     index("ai_actions_created_idx").on(t.createdAt),
     index("ai_actions_project_idx").on(t.projectId, t.createdAt),
   ],
+);
+
+export const AI_HARNESS_STATUSES = [
+  "running",
+  "completed",
+  "stopped_max_steps",
+  "stopped_budget",
+  "stopped_loop",
+  "failed",
+] as const;
+export type AiHarnessStatus = (typeof AI_HARNESS_STATUSES)[number];
+
+export const AI_HARNESS_STEP_KINDS = [
+  "user",
+  "model",
+  "tool_call",
+  "tool_result",
+  "hook_blocked",
+  "error",
+] as const;
+export type AiHarnessStepKind = (typeof AI_HARNESS_STEP_KINDS)[number];
+
+export const aiHarnessStatus = pgEnum("ai_harness_status", AI_HARNESS_STATUSES);
+export const aiHarnessStepKind = pgEnum("ai_harness_step_kind", AI_HARNESS_STEP_KINDS);
+
+/** One bounded multi-turn execution of the custom AI harness, with token totals and final outcome. */
+export const aiHarnessRuns = pgTable(
+  "ai_harness_runs",
+  {
+    id: id(),
+    agent: text("agent").notNull(),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "restrict" }),
+    trigger: text("trigger").notNull(),
+    triggerKey: text("trigger_key"),
+    model: text("model").notNull(),
+    promptVersion: text("prompt_version").notNull(),
+    status: aiHarnessStatus("status").$type<AiHarnessStatus>().notNull().default("running"),
+    stepsUsed: integer("steps_used").notNull().default(0),
+    maxSteps: integer("max_steps").notNull(),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    cachedInputTokens: integer("cached_input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    finalOutput: jsonb("final_output").$type<Record<string, unknown>>(),
+    error: text("error"),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("ai_harness_runs_project_idx").on(t.projectId, t.startedAt),
+    index("ai_harness_runs_agent_idx").on(t.agent, t.startedAt),
+  ],
+);
+
+/** Ordered trace of every user prompt, model turn (including rawParts/thoughtSignature), and tool call/result. */
+export const aiHarnessSteps = pgTable(
+  "ai_harness_steps",
+  {
+    id: id(),
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => aiHarnessRuns.id, { onDelete: "cascade" }),
+    stepIndex: integer("step_index").notNull(),
+    kind: aiHarnessStepKind("kind").$type<AiHarnessStepKind>().notNull(),
+    toolName: text("tool_name"),
+    callId: text("call_id"),
+    verdict: text("verdict"),
+    latencyMs: integer("latency_ms"),
+    payload: jsonb("payload").$type<Record<string, unknown>>(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("ai_harness_steps_run_idx").on(t.runId, t.stepIndex)],
 );
 
 // What the AI thinks needs attention on a book, refreshed as things change. One per book.

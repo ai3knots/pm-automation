@@ -1,0 +1,6 @@
+# Playbook: Cover Feedback & Versions
+
+1. **Locate the existing Cover card:** Cover feedback, revision notes, and design approvals almost always belong on the existing open Cover Design card (`comment_card`), NOT a new task card.
+2. **Compare versions when two files exist:** Use `list_files` to find the sent cover and the client's attached/uploaded file, then call `compare_files` with a focused question if you need to summarize visual or text differences.
+3. **Thread & tag:** Read `get_card_thread` on the cover card first so you don't repeat what was already said. Post one clear, actionable `comment_card` tagging `["owner", "pm"]` and citing the `email` or `file` source ID.
+4. **Stage / dates:** Only call `update_card` if there is a clear stage transition (`todo` <-> `in_progress`) supported by facts. Never push a client-facing due date later without human approval.

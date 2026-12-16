@@ -18,6 +18,7 @@ import { AutopilotPanel } from "./autopilot-panel";
 import { BulkDecide } from "./bulk-decide";
 import { CallDetail, CallList, EventList } from "./call-list";
 import { FlowSwitches } from "./flow-switches";
+import { HarnessRunsPanel } from "./harness-runs-panel";
 import { KnowledgePanel } from "./knowledge-panel";
 import { ProposalCard } from "./proposal-card";
 import { QuestionHelpPanel } from "./question-help-panel";
@@ -144,6 +145,12 @@ export function AgentInbox({
       </Section>
       <Section title="AI autopilot">
         <AutopilotPanel autopilot={autopilot} isAdmin={isAdmin} timeZone={timeZone} />
+      </Section>
+      <Section
+        title="AI agent runs & traces"
+        description="Multi-turn coordinator runs, tool call traces, prefix cache hit ratio, and autonomy readiness."
+      >
+        <HarnessRunsPanel timeZone={timeZone} />
       </Section>
       <Section title="What June says about each question">
         <QuestionHelpPanel isAdmin={isAdmin} />

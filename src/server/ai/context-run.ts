@@ -13,10 +13,11 @@ export async function buildContextOrNothing(db: Db, projectId: string, now: Date
     .where(eq(projects.id, projectId));
   if (project?.state !== "active") return null;
   const context = await buildProjectContext(db, projectId, now);
+  // Keep the stable project context first and volatile date last to preserve Gemini prefix caching.
   const rendered = [
-    `Today is ${context.facts.today}.`,
-    "",
     renderContext(context),
+    "",
+    `Today is ${context.facts.today}.`,
   ].join("\n");
   return { context, hash: contextHash(context), rendered };
 }

@@ -16,6 +16,7 @@ export type UsageRow = {
   runs: number;
   errors: number;
   inputTokens: number;
+  cachedInputTokens: number;
   outputTokens: number;
   /** US dollars, or null when no price is set for the model. */
   cost: number | null;
@@ -45,6 +46,7 @@ export async function summariseUsage(db: Db, since: Date, env: Env = process.env
       runs: sql<number>`count(*)::int`,
       errors: sql<number>`count(*) filter (where ${aiRuns.error} is not null)::int`,
       inputTokens: sql<number>`coalesce(sum(${aiRuns.inputTokens}), 0)::int`,
+      cachedInputTokens: sql<number>`coalesce(sum(${aiRuns.cachedInputTokens}), 0)::int`,
       outputTokens: sql<number>`coalesce(sum(${aiRuns.outputTokens}), 0)::int`,
     })
     .from(aiRuns)
@@ -70,7 +72,7 @@ export async function recordUsage(
     key: string;
     model: string;
     promptVersion: string;
-    tokens: { input: number | null; output: number | null };
+    tokens: { input: number | null; cachedInput?: number | null; output: number | null };
     now: Date;
   },
 ) {
@@ -81,6 +83,7 @@ export async function recordUsage(
     model: input.model,
     promptVersion: input.promptVersion,
     inputTokens: input.tokens.input,
+    cachedInputTokens: input.tokens.cachedInput ?? null,
     outputTokens: input.tokens.output,
     createdAt: input.now,
   });
@@ -109,13 +112,25 @@ export async function tokensUsedOn(db: Db, { day, now = new Date() }: { day?: st
 /** A plain table for the terminal. */
 export function formatUsage(rows: UsageRow[]) {
   if (rows.length === 0) return "No AI runs in that time.";
-  const lines = rows.map(
-    (r) =>
-      `${r.job.padEnd(12)} ${r.model.padEnd(24)} ${String(r.runs).padStart(5)} runs ${String(r.errors).padStart(3)} errors ${String(r.inputTokens).padStart(9)} in ${String(r.outputTokens).padStart(8)} out${r.cost === null ? "" : `  $${r.cost.toFixed(4)}`}`,
+  const lines = rows.map((r) => {
+    const pct = r.inputTokens > 0 ? Math.round((r.cachedInputTokens / r.inputTokens) * 100) : 0;
+    const cached = r.cachedInputTokens > 0 ? ` (${r.cachedInputTokens} cached, ${pct}%)` : "";
+    return `${r.job.padEnd(24)} ${r.model.padEnd(20)} ${String(r.runs).padStart(5)} runs ${String(r.errors).padStart(3)} errors ${String(r.inputTokens).padStart(9)} in${cached} ${String(r.outputTokens).padStart(8)} out${r.cost === null ? "" : `  $${r.cost.toFixed(4)}`}`;
+  });
+  const total = rows.reduce(
+    (t, r) => ({
+      in: t.in + r.inputTokens,
+      cached: t.cached + r.cachedInputTokens,
+      out: t.out + r.outputTokens,
+      cost: t.cost + (r.cost ?? 0),
+      priced: t.priced && r.cost !== null,
+    }),
+    { in: 0, cached: 0, out: 0, cost: 0, priced: true },
   );
-  const total = rows.reduce((t, r) => ({ in: t.in + r.inputTokens, out: t.out + r.outputTokens, cost: t.cost + (r.cost ?? 0), priced: t.priced && r.cost !== null }), { in: 0, out: 0, cost: 0, priced: true });
+  const totalPct = total.in > 0 ? Math.round((total.cached / total.in) * 100) : 0;
+  const totalCached = total.cached > 0 ? ` (${total.cached} cached, ${totalPct}%)` : "";
   lines.push(
-    `Total: ${total.in} tokens in, ${total.out} out${total.priced ? `, about $${total.cost.toFixed(4)}` : ". Set AI_PRICES to see dollars (US dollars per million tokens, per model)."}`,
+    `Total: ${total.in} tokens in${totalCached}, ${total.out} out${total.priced ? `, about $${total.cost.toFixed(4)}` : ". Set AI_PRICES to see dollars (US dollars per million tokens, per model)."}`,
   );
   return lines.join("\n");
 }

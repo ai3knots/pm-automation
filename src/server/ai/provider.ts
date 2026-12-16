@@ -1,7 +1,15 @@
 // The only file that names an AI company. The rest of the app asks for structured answers
 // through AiProvider, so the model or the company can change here and nowhere else, and
 // tests can hand in a fake that answers from a fixture and never touches the network.
-import { createPartFromBase64, createPartFromUri, GoogleGenAI, type Part } from "@google/genai";
+import {
+  createPartFromBase64,
+  createPartFromFunctionResponse,
+  createPartFromUri,
+  GoogleGenAI,
+  type Content,
+  type FunctionDeclaration,
+  type Part,
+} from "@google/genai";
 import { z } from "zod";
 
 import { aiTimeoutMs } from "../../lib/ai-guard";
@@ -26,9 +34,45 @@ export type AiResponse = {
   /** The model's answer: JSON text. */
   text: string;
   inputTokens: number | null;
+  cachedInputTokens?: number | null;
   outputTokens: number | null;
   /** Pages the answer was drawn from, when web tools were used. */
   sources?: { url: string; title: string | null }[];
+};
+
+/** Tool definition passed to the model in a multi-turn harness run. */
+export type AiToolSpec = {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+};
+
+export type AiToolCall = {
+  id: string;
+  name: string;
+  args: Record<string, unknown>;
+};
+
+export type AiTurnMessage =
+  | { role: "user"; text: string }
+  | { role: "model"; text: string; toolCalls: AiToolCall[]; rawParts?: unknown[] }
+  | { role: "tool"; results: { id: string; name: string; output?: Record<string, unknown>; error?: string }[] };
+
+export type AiTurnRequest = {
+  model: string;
+  system: string;
+  messages: AiTurnMessage[];
+  tools?: AiToolSpec[];
+  temperature?: number;
+};
+
+export type AiTurnResponse = {
+  text: string;
+  toolCalls: AiToolCall[];
+  rawParts?: unknown[];
+  inputTokens: number | null;
+  cachedInputTokens: number | null;
+  outputTokens: number | null;
 };
 
 /** Files larger than this are uploaded first rather than sent inside the request. */
@@ -36,6 +80,7 @@ const INLINE_BYTES = 15 * 1024 * 1024;
 
 export interface AiProvider {
   generate(request: AiRequest): Promise<AiResponse>;
+  generateTurn?(request: AiTurnRequest): Promise<AiTurnResponse>;
 }
 
 export class AiError extends Error {}
@@ -70,6 +115,7 @@ export function geminiProvider(env: Env = process.env): AiProvider {
   const timeoutMs = aiTimeoutMs(env);
   return {
     generate: (request) => withTimeout((signal) => ask(request, signal), timeoutMs),
+    generateTurn: (request) => withTimeout((signal) => askTurn(request, signal), timeoutMs),
   };
 
   /** One answer. The signal stops it when it has taken too long. */
@@ -114,6 +160,7 @@ export function geminiProvider(env: Env = process.env): AiProvider {
         ...(tools.length ? { sources } : {}),
         text: response.text ?? "",
         inputTokens: usage?.promptTokenCount ?? null,
+        cachedInputTokens: usage?.cachedContentTokenCount ?? null,
         // The model's thinking is billed as output.
         outputTokens:
           usage?.candidatesTokenCount != null || usage?.thoughtsTokenCount != null
@@ -124,6 +171,94 @@ export function geminiProvider(env: Env = process.env): AiProvider {
       // An uploaded copy is not left with the AI company once it has been read.
       for (const name of uploaded) await client.files.delete({ name }).catch(() => {});
     }
+  }
+
+  /** One multi-turn tool-calling step; preserves raw model parts (including thoughtSignature). */
+  async function askTurn(
+    { model, system, messages, tools = [], temperature = 0.2 }: AiTurnRequest,
+    abortSignal: AbortSignal,
+  ): Promise<AiTurnResponse> {
+    const contents: Content[] = messages.map((msg) => {
+      if (msg.role === "user") {
+        return { role: "user", parts: [{ text: msg.text }] };
+      }
+      if (msg.role === "model") {
+        if (msg.rawParts && msg.rawParts.length > 0) {
+          return { role: "model", parts: msg.rawParts as Part[] };
+        }
+        const parts: Part[] = [];
+        if (msg.text) parts.push({ text: msg.text });
+        for (const call of msg.toolCalls) {
+          parts.push({ functionCall: { id: call.id, name: call.name, args: call.args } });
+        }
+        return { role: "model", parts };
+      }
+      return {
+        role: "user",
+        parts: msg.results.map((r) =>
+          createPartFromFunctionResponse(
+            r.id,
+            r.name,
+            r.error ? { error: r.error } : { output: r.output ?? {} },
+          ),
+        ),
+      };
+    });
+
+    const response = await client.models.generateContent({
+      model,
+      contents,
+      config: {
+        systemInstruction: system,
+        temperature,
+        abortSignal,
+        ...(tools.length
+          ? {
+              tools: [
+                {
+                  functionDeclarations: tools.map(
+                    (t): FunctionDeclaration => ({
+                      name: t.name,
+                      description: t.description,
+                      parametersJsonSchema: t.parameters,
+                    }),
+                  ),
+                },
+              ],
+            }
+          : {}),
+      },
+    });
+
+    const rawParts = response.candidates?.[0]?.content?.parts ?? [];
+    const textParts: string[] = [];
+    const toolCalls: AiToolCall[] = [];
+    for (let idx = 0; idx < rawParts.length; idx++) {
+      const part = rawParts[idx] as Part & { thought?: boolean };
+      if (typeof part.text === "string" && !part.thought) {
+        textParts.push(part.text);
+      }
+      if (part.functionCall?.name) {
+        toolCalls.push({
+          id: part.functionCall.id || `call_${idx}`,
+          name: part.functionCall.name,
+          args: (part.functionCall.args as Record<string, unknown> | undefined) ?? {},
+        });
+      }
+    }
+
+    const usage = response.usageMetadata;
+    return {
+      text: textParts.join("").trim(),
+      toolCalls,
+      rawParts,
+      inputTokens: usage?.promptTokenCount ?? null,
+      cachedInputTokens: usage?.cachedContentTokenCount ?? null,
+      outputTokens:
+        usage?.candidatesTokenCount != null || usage?.thoughtsTokenCount != null
+          ? (usage?.candidatesTokenCount ?? 0) + (usage?.thoughtsTokenCount ?? 0)
+          : null,
+    };
   }
 }
 
@@ -167,6 +302,21 @@ export function guardedProvider(
         throw error;
       }
     },
+    ...(inner.generateTurn
+      ? {
+          async generateTurn(request: AiTurnRequest) {
+            if (guard.paused()) throw new AiError("The AI is paused after several errors in a row");
+            try {
+              const answer = await inner.generateTurn!(request);
+              guard.onAnswer(true);
+              return answer;
+            } catch (error) {
+              guard.onAnswer(false);
+              throw error;
+            }
+          },
+        }
+      : {}),
   };
 }
 
@@ -250,6 +400,7 @@ export async function askStructured<T extends z.ZodType>(
 ): Promise<{
   data: z.infer<T>;
   inputTokens: number | null;
+  cachedInputTokens: number | null;
   outputTokens: number | null;
   sources?: AiResponse["sources"];
 }> {
@@ -275,6 +426,7 @@ export async function askStructured<T extends z.ZodType>(
   return {
     data: parsed.data,
     inputTokens: response.inputTokens,
+    cachedInputTokens: response.cachedInputTokens ?? null,
     outputTokens: response.outputTokens,
     ...(response.sources ? { sources: response.sources } : {}),
   };

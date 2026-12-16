@@ -21,7 +21,11 @@ import { failureStreak, noteFailure, tooSoon } from "./retry";
 
 const JOB = "briefing";
 /** A briefing younger than this is not written again unless the client has been in touch since. */
-const FRESH_MS = 30 * 60 * 1000;
+const DEFAULT_COOLDOWN_MINUTES = 120;
+const freshMs = (env: Record<string, string | undefined> = process.env) => {
+  const mins = Number(env.AI_BRIEFING_COOLDOWN_MINUTES);
+  return (Number.isFinite(mins) && mins > 0 ? mins : DEFAULT_COOLDOWN_MINUTES) * 60 * 1000;
+};
 
 export const ANALYST_PROMPT = `You are the project analyst for a company that publishes and ghostwrites e-books. You are given everything the CRM knows about one book. Tell the project manager (PM) and account manager (AM) where it really stands, and what they should do next.
 
@@ -89,7 +93,7 @@ export async function briefProject(
       .where(and(eq(aiRuns.projectId, projectId), eq(aiRuns.job, JOB), isNull(aiRuns.error)))
       .orderBy(desc(aiRuns.createdAt))
       .limit(1);
-    if (good && now.getTime() - good.at.getTime() < FRESH_MS && !(await clientSince(db, projectId, good.at))) {
+    if (good && now.getTime() - good.at.getTime() < freshMs() && !(await clientSince(db, projectId, good.at))) {
       return { status: "skipped", reason: "recent" };
     }
   }

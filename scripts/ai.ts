@@ -3,6 +3,8 @@
 //   npm run ai -- show --book "Title"                 what the AI would be shown, sent nowhere
 //   npm run ai -- analyse --book "Title"              read one book now (uses the AI, costs a little)
 //   npm run ai -- analyse --book "Title" --force      read it again even if nothing changed
+//   npm run ai -- coordinate --book "Title" [--force] run the unified AI harness coordinator on one book
+//   npm run ai -- runs [--limit 15]                   recent AI harness runs and cache hit ratios
 //   npm run ai -- cost [--days 7]                     tokens (and dollars, if AI_PRICES is set) used
 //   npm run ai -- digest [--day 2026-12-09]            what the AI did on a day
 //   npm run ai -- explain                             draft plain explanations of brief questions (an admin approves them)
@@ -15,9 +17,11 @@ import { parseArgs } from "node:util";
 
 import { createDb, createPool } from "../src/db/client";
 import { draftHelp } from "../src/server/agent/help";
+import { defaultServices } from "../src/server/agent/services";
 import { analyseProject } from "../src/server/ai/analyse";
 import { buildDigest, formatDigest } from "../src/server/ai/digest";
 import { buildAnalysisInput } from "../src/server/ai/analysis-input";
+import { listHarnessRuns, runProjectCoordinator } from "../src/server/ai/harness";
 import { aiConfig, geminiProvider } from "../src/server/ai/provider";
 import { formatUsage, summariseUsage } from "../src/server/ai/usage";
 import { listProjects } from "../src/server/projects";
@@ -26,14 +30,20 @@ if (existsSync(".env.local")) process.loadEnvFile(".env.local");
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { book: { type: "string" }, force: { type: "boolean" }, days: { type: "string" }, day: { type: "string" } },
+  options: {
+    book: { type: "string" },
+    force: { type: "boolean" },
+    days: { type: "string" },
+    day: { type: "string" },
+    limit: { type: "string" },
+  },
 });
 
-/** Runs the hostile cases in tests/ai-eval.test.ts against the real model, on made-up data in the test database. */
+/** Runs the hostile cases in tests/ai-eval.test.ts and tests/ai-eval-harness.test.ts against the real model. */
 function evaluate() {
   if (!process.env.GEMINI_API_KEY) throw new Error("GEMINI_API_KEY is not set in .env.local");
   if (!process.env.TEST_DATABASE_URL) throw new Error("TEST_DATABASE_URL is not set in .env.local");
-  const run = spawnSync("npx", ["vitest", "run", "tests/ai-eval.test.ts"], {
+  const run = spawnSync("npx", ["vitest", "run", "tests/ai-eval.test.ts", "tests/ai-eval-harness.test.ts"], {
     stdio: "inherit",
     shell: true,
     env: { ...process.env, AI_EVAL_LIVE: "true" },
@@ -65,6 +75,21 @@ async function main() {
       console.log(formatUsage(await summariseUsage(db, new Date(Date.now() - days * 86_400_000))));
       return;
     }
+    if (positionals[0] === "runs") {
+      const limit = Number(values.limit ?? 15);
+      const runs = await listHarnessRuns(db, { limit: Number.isFinite(limit) && limit > 0 ? limit : 15 });
+      if (runs.length === 0) {
+        console.log("No AI harness runs recorded yet.");
+        return;
+      }
+      for (const r of runs) {
+        const dur = r.durationMs !== null ? `${(r.durationMs / 1000).toFixed(1)}s` : "running";
+        console.log(
+          `${r.startedAt.slice(0, 19)}  ${r.agent.padEnd(20)} ${r.status.padEnd(18)} ${r.stepsUsed}/${r.maxSteps} steps  ${r.inputTokens} in (${r.cacheHitPct}% cached) ${r.outputTokens} out  ${dur}  ${r.bookTitle ?? "-"}`,
+        );
+      }
+      return;
+    }
     if (!values.book) throw new Error('Say which book: --book "Title"');
     const project = (await listProjects(db)).find((p) => p.bookTitle === values.book);
     if (!project) throw new Error(`No project called "${values.book}"`);
@@ -85,8 +110,25 @@ async function main() {
       } else {
         console.log(`Skipped: ${outcome.reason.replaceAll("_", " ")}. Use --force to read it again.`);
       }
+    } else if (command === "coordinate") {
+      const config = aiConfig();
+      console.log(`Coordinating "${project.bookTitle}" with ${config.analysisModel}...`);
+      const outcome = await runProjectCoordinator(db, geminiProvider(), config, project.id, {
+        force: values.force,
+        services: defaultServices(process.env),
+      });
+      if (outcome.status === "done") {
+        const r = outcome.result;
+        console.log(
+          `Done (${r.status}): ${r.stepsUsed} steps, ${r.inputTokens} in (${r.cachedInputTokens} cached), ${r.outputTokens} out.\n${r.text}`,
+        );
+      } else if (outcome.status === "failed") {
+        console.log(`Failed: ${outcome.error}`);
+      } else {
+        console.log(`Skipped: ${outcome.reason.replaceAll("_", " ")}. Use --force to run anyway.`);
+      }
     } else {
-      throw new Error('Commands: show, analyse, digest, explain, cost, eval. Example: npm run ai -- show --book "Title"');
+      throw new Error('Commands: show, analyse, coordinate, runs, digest, explain, cost, eval. Example: npm run ai -- show --book "Title"');
     }
   } finally {
     await pool.end();
