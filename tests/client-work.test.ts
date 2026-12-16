@@ -196,10 +196,9 @@ describe("a client-facing task", () => {
         markAttachmentSent(db, designer, cardFile.id, { sent: true }),
       ).rejects.toMatchObject({ status: 403 });
 
-      // Account management cannot mark comment or internal task files as sent.
-      await expect(
-        markAttachmentSent(db, pm, commentFile.id, { sent: true }),
-      ).rejects.toMatchObject({ status: 400 });
+      // Account management can mark a file on a comment as sent, never one on an internal card.
+      await markAttachmentSent(db, pm, commentFile.id, { sent: true });
+      await markAttachmentSent(db, pm, commentFile.id, { sent: false });
       await expect(
         markAttachmentSent(db, pm, internalFile.id, { sent: true }),
       ).rejects.toMatchObject({ status: 400 });
@@ -214,7 +213,7 @@ describe("a client-facing task", () => {
       });
       expect(after.find((a) => a.id === commentFile.id)).toMatchObject({
         sentToClientAt: null,
-        canMarkSent: false,
+        canMarkSent: true,
       });
 
       const unmarked = await markAttachmentSent(db, pm, cardFile.id, { sent: false });

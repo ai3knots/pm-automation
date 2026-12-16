@@ -149,6 +149,9 @@ export function TaskForm({
     task ? { id: task.ownerId, name: task.ownerName } : null,
   );
   const members = options.members.filter((person) => person.id !== values.ownerId);
+  // What the client is told stays with account management; a department head who owns
+  // the work edits the rest.
+  const told = client && !options.canAddClientWork;
 
   return (
     <form
@@ -186,15 +189,18 @@ export function TaskForm({
             }))}
             value={values.clientType}
             onChange={chooseType}
+            disabled={told}
           />
         )}
         <TextField
           label={client ? "Name the client hears *" : "Task name *"}
           required
           maxLength={200}
+          disabled={told}
+          hint={told ? "Only account management changes what the client is told." : undefined}
           {...field("title")}
         />
-        {client && (
+        {client && !told && (
           <TextField
             label="Client next step (may be told to the client)"
             maxLength={200}
@@ -228,6 +234,7 @@ export function TaskForm({
             type="date"
             min={values.startDate || undefined}
             hint={client ? "Blank means not confirmed." : undefined}
+            disabled={told}
             {...field("dueDate")}
           />
         </div>

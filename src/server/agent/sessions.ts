@@ -5,7 +5,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { and, eq, isNotNull, lt } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
-import { agentEvents, agentSessions, clients, projects } from "../../db/schema";
+import { agentEvents, agentSessions, clients, projectAccountManagers, projects } from "../../db/schema";
 import {
   type AgentEndReason,
   type AgentFlow,
@@ -68,9 +68,25 @@ export async function createSession(db: Db, values: NewSession) {
 
 type StartOptions = { env?: AgentEnv; now?: Date };
 
+/** An admin, or the project's own PM or one of its account managers, may place a call about it. */
+export async function mayPlaceCall(db: Db, actor: StaffDto, projectId: string) {
+  if (isAdmin(actor.role)) return true;
+  const [project] = await db
+    .select({ pmId: projects.pmId, amId: projects.amId })
+    .from(projects)
+    .where(eq(projects.id, projectId));
+  if (!project) return false;
+  if (project.pmId === actor.id || project.amId === actor.id) return true;
+  const [other] = await db
+    .select({ staffId: projectAccountManagers.staffId })
+    .from(projectAccountManagers)
+    .where(and(eq(projectAccountManagers.projectId, projectId), eq(projectAccountManagers.staffId, actor.id)));
+  return other !== undefined;
+}
+
 /**
- * An admin starts a call to try an agent out, standing in for the client. The
- * admin says who is calling, so there is nothing further to verify.
+ * Staff start a call to try an agent out, standing in for the client. They say
+ * who is calling, so there is nothing further to verify.
  */
 export async function startSimulatedSession(
   db: Db,
@@ -78,7 +94,10 @@ export async function startSimulatedSession(
   input: unknown,
   options: StartOptions = {},
 ) {
-  if (!isAdmin(actor.role)) throw new AppError(403, "Only an admin can start a simulated call");
+  const { projectId } = parse(sessionStart, input);
+  if (!(await mayPlaceCall(db, actor, projectId))) {
+    throw new AppError(403, "Only an admin or the project's PM or account manager can start a simulated call");
+  }
   return startSession(db, actor, input, "simulated", options);
 }
 
@@ -98,7 +117,7 @@ export function mayAutoRing(number: string, env: AgentEnv = process.env as Agent
 }
 
 /**
- * An admin has an agent ring a client. Only the number on the client's record can
+ * An admin, or the project's PM or account manager, has an agent ring a client. Only the number on the client's record can
  * be rung, and it has to be given again, so that nobody is called by a slip. The
  * agent asks whoever answers whether they are the client, and nothing more.
  */
@@ -109,12 +128,14 @@ export async function startPhoneSession(
   to: string,
   options: StartOptions = {},
 ) {
-  if (!isAdmin(actor.role)) throw new AppError(403, "Only an admin can place a call");
+  const { projectId } = parse(sessionStart, input);
+  if (!(await mayPlaceCall(db, actor, projectId))) {
+    throw new AppError(403, "Only an admin or the project's PM or account manager can place a call");
+  }
   const number = dialled(to);
   if (!/^\+[1-9]\d{7,14}$/.test(number)) {
     throw new AppError(400, "Give the number with its country code, such as +12025550123");
   }
-  const { projectId } = parse(sessionStart, input);
   const [client] = await db
     .select({ name: clients.name, phone: clients.phone })
     .from(projects)

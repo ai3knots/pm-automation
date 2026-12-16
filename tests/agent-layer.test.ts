@@ -199,12 +199,16 @@ describe("the switches", () => {
       await expect(call("approve_deliverable")).rejects.toMatchObject({ status: 404 });
     }));
 
-  it("only let an admin start a simulated call", () =>
+  it("only let an admin or the project's own PM or account manager start a simulated call", () =>
     rolledBack(async (db) => {
       const { pm, project } = await setUp(db);
+      const outsider = await addStaff(db, "pm");
+      await expect(
+        startSimulatedSession(db, outsider, { projectId: project.id, flow: "welcome_call" }, { env }),
+      ).rejects.toMatchObject({ status: 403 });
       await expect(
         startSimulatedSession(db, pm, { projectId: project.id, flow: "welcome_call" }, { env }),
-      ).rejects.toMatchObject({ status: 403 });
+      ).resolves.toHaveProperty("token");
     }));
 });
 
@@ -271,11 +275,15 @@ describe("who may be called", () => {
           .filter((c) => !c.ok)
           .map((c) => c.label);
 
-      expect(await missing()).toEqual(["Handoff confirmed", "First dates set"]);
+      // No editorial review or cover card yet: there is no date to wait for.
+      expect(await missing()).toEqual(["Handoff confirmed"]);
       await expect(begin(db, admin, project.id, "welcome_call")).rejects.toThrow(
         "Confirm the handoff first",
       );
       await expect(begin(db, admin, project.id)).resolves.toHaveProperty("token");
+      // A card of that kind with no date does wait for one.
+      await addClientWork(db, pm, project.id, { type: "editorial_review" });
+      expect(await missing()).toEqual(["Handoff confirmed", "First dates set"]);
 
       await readyForWelcome(db, pm, project.id);
       expect(await missing()).toEqual([]);
@@ -287,13 +295,17 @@ describe("who may be called", () => {
       await approveSpokenPromises(db, pm, project.id, { promises: [] });
       expect(await missing()).not.toContain("Every sales promise decided");
 
+      // The cover form is shown, but does not hold the call up.
+      const cover = async () =>
+        (await callReadiness(db, project.id, "welcome_call")).checks.find((c) => c.label === "Cover form");
       await saveBrief(db, pm, project.id, "cover_design", { status: "sent" });
-      expect(await missing()).toContain("Cover form received");
+      expect(await missing()).not.toContain("Cover form");
+      expect(await cover()).toMatchObject({ ok: true, detail: expect.stringContaining("Not in yet") as unknown });
       await saveBrief(db, pm, project.id, "cover_design", { status: "submitted" });
-      expect(await missing()).not.toContain("Cover form received");
+      expect(await cover()).toMatchObject({ ok: true, detail: "Received" });
     }));
 
-  it("is rung only on the number on their record, and only by an admin", () =>
+  it("is rung only on the number on their record, and only by an admin or the project's own team", () =>
     rolledBack(async (db) => {
       const { admin, pm, client, project } = await setUp(db, "status_update");
       const ring = (to: string, actor = admin) =>
@@ -303,7 +315,14 @@ describe("who may be called", () => {
       await updateLead(db, admin, client.id, { phone: "+1 (202) 555-0199" });
       await expect(ring("202 555 0199")).rejects.toMatchObject({ status: 400 });
       await expect(ring("+12025550100")).rejects.toThrow("not the number");
-      await expect(ring("+12025550199", pm)).rejects.toMatchObject({ status: 403 });
+      // Staff not on the project may not ring; its PM and account managers may.
+      const outsider = await addStaff(db, "pm");
+      await expect(ring("+12025550199", outsider)).rejects.toMatchObject({ status: 403 });
+      await expect(ring("+12025550199", pm)).resolves.toHaveProperty("token");
+      const primary = await addStaff(db, "am");
+      const second = await addStaff(db, "am");
+      await updateProject(db, pm, project.id, { amId: primary.id, additionalAmIds: [second.id] });
+      for (const am of [primary, second]) await expect(ring("+12025550199", am)).resolves.toHaveProperty("token");
 
       const { sessionId, token, number } = await ring("+12025550199");
       expect(number).toBe("+12025550199");
@@ -470,6 +489,21 @@ describe("what a call learns", () => {
       expect(
         await db.select().from(discoveryNotes).where(eq(discoveryNotes.projectId, project.id)),
       ).toHaveLength(2);
+    }));
+
+  it("saves a note once when the agent logs it again on the same call", () =>
+    rolledBack(async (db) => {
+      const { project, call } = await setUp(db);
+      await call("log_discovery", { kind: "answer", topic: "series", text: "Planning a sequel" });
+      await call("log_discovery", { kind: "answer", topic: "series", text: "planning a  sequel." });
+      await call("log_discovery", { kind: "answer", topic: "series", text: "Planning a trilogy" });
+      await call("log_discovery", { kind: "interest", topic: "series", text: "Planning a sequel" });
+      const notes = await db.select().from(discoveryNotes).where(eq(discoveryNotes.projectId, project.id));
+      expect(notes.map((n) => `${n.kind}: ${n.text}`).sort()).toEqual([
+        "answer: Planning a sequel",
+        "answer: Planning a trilogy",
+        "interest: Planning a sequel",
+      ]);
     }));
 
   it("keeps only its latest suggestion about one thing", () =>

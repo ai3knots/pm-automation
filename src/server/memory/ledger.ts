@@ -264,10 +264,22 @@ export async function ledgerFor(db: Db, scope: Scope): Promise<Ledger> {
       }
     }
     const calls = await db
-      .select({ at: scheduledCalls.earliestAt, state: scheduledCalls.state })
+      .select({ at: scheduledCalls.earliestAt, state: scheduledCalls.state, flow: scheduledCalls.flow, queuedAt: scheduledCalls.createdAt })
       .from(scheduledCalls)
       .where(and(inArray(scheduledCalls.projectId, bookIds), inArray(scheduledCalls.state, ["queued", "held"])));
+    // A planned call that another call has overtaken since (a person rang them by hand, say) is
+    // not announced: it will be cancelled when it comes due.
+    const reachedSince = calls.length
+      ? await db
+          .select({ flow: agentSessions.flow, at: agentSessions.createdAt })
+          .from(agentSessions)
+          .where(and(eq(agentSessions.clientId, scope.clientId), eq(agentSessions.mode, "phone"), eq(agentSessions.connected, true)))
+      : [];
     for (const c of calls) {
+      const overtaken = reachedSince.some(
+        (s) => s.at > c.queuedAt && (c.flow === "status_update" || s.flow === c.flow || s.flow === "all_in_one"),
+      );
+      if (overtaken) continue;
       if (scope.audience === "staff" || c.state === "queued") {
         commitments.push({ at: c.at, on: day(c.at), what: "Another call from June is planned", source: "scheduled_call", status: "open" });
       }
@@ -333,7 +345,8 @@ export async function ledgerFor(db: Db, scope: Scope): Promise<Ledger> {
         .where(
           and(
             inArray(agentProposals.projectId, bookIds),
-            ne(agentProposals.status, "pending"),
+            // Decided by a person: one the CRM withdrew by itself is no decision.
+            inArray(agentProposals.status, ["approved", "rejected"]),
             isNotNull(agentProposals.decidedAt),
             gt(agentProposals.decidedAt, new Date(now.getTime() - 14 * DAY)),
           ),

@@ -21,7 +21,7 @@ import { api } from "@/lib/api";
 import { clientMoveRefusal } from "@/lib/client-task";
 import { formatDate, formatDateTime } from "@/lib/dates";
 import { type CardPageDto, CLIENT_WORK_TYPE_LABELS } from "@/lib/domain";
-import { managesAccounts, type StaffRole } from "@/lib/roles";
+import type { StaffRole } from "@/lib/roles";
 import {
   canChangeMembers,
   canEditCard,
@@ -114,8 +114,9 @@ export function CardView({
   const toggleTo: TaskStage = done ? "todo" : "completed";
   const canToggle = task.stage !== "cancelled" && allowed(toggleTo);
   const stages = TASK_STAGES.filter((s) => s === task.stage || allowed(s));
+  // A department head who owns client work edits its details too; the server keeps the
+  // name, due date and what the client is told for account management.
   const editable = canEditCard(viewer, task);
-  const editsDetails = task.client ? managesAccounts(viewer.role) : editable;
   const memberChoices = options.members.filter((person) => person.id !== task.ownerId);
   const board = `/projects/${project.id}/tasks`;
   const crumbs: Crumb[] = [
@@ -226,7 +227,7 @@ export function CardView({
         </div>
         <div className="flex flex-wrap gap-2 sm:ml-auto">
           <AttachButton taskId={task.id} label="Attachment" />
-          {editsDetails && (
+          {editable && (
             <FormDialog
               title="Edit task"
               trigger="Edit"

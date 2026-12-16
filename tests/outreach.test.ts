@@ -217,11 +217,11 @@ describe("a client's simple question", () => {
       expect(sent).toHaveLength(1);
     }));
 
-  it("waits for a person when the address is not on the list, the hour is wrong or the switch is off", () =>
+  it("waits for a person when the address is not on the list or the switch is off, and for the morning when the hour is wrong", () =>
     rolledBack(async (db) => {
       const { project, admin } = await setUp(db);
       const { box, sent } = mailbox();
-      const { provider } = scripted();
+      const { provider, asked } = scripted();
 
       const off = await clientWrites(db, project.id);
       const env = { ...ENV, EMAIL_ALLOWLIST: "someone.else@example.com" };
@@ -232,18 +232,31 @@ describe("a client's simple question", () => {
       expect(drafts[0].payload).toMatchObject({ kind: "email_draft", ai: true, inReplyTo: off.messageId });
       expect(JSON.stringify(drafts[0].payload)).toContain("EMAIL_ALLOWLIST");
 
-      // Out of hours for the client: a person decides.
+      // Out of hours for the client: no draft, nothing written yet; it is answered in the morning.
       const late = await clientWrites(db, project.id, "And the proofs?", { occurredAt: new Date("2026-11-04T21:30:00Z") });
-      await handleInbound(writing(db, provider, box, new Date("2026-11-04T22:00:00Z")), late.id);
+      const night = new Date("2026-11-04T22:00:00Z");
+      expect(await handleInbound(writing(db, provider, box, night), late.id)).toMatchObject({ status: "skipped" });
+      expect(await handleInbound(writing(db, provider, box, new Date(night.getTime() + 60_000)), late.id)).toMatchObject({ status: "skipped" });
       expect(sent).toHaveLength(0);
-      expect(await draftsOf(db, project.id)).toHaveLength(2);
+      expect(await draftsOf(db, project.id)).toHaveLength(1);
+      const writes = () => asked.filter((r) => r.system === WRITER_PROMPT).length;
+      const classified = () => asked.filter((r) => r.system === CLASSIFIER_PROMPT).length;
+      const [writtenBefore, sortedBefore] = [writes(), classified()];
+      const morning = new Date("2026-11-05T09:30:00Z");
+      expect(await handleInbound(writing(db, provider, box, morning), late.id)).toMatchObject({ status: "done" });
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toMatchObject({ inReplyTo: late.messageId });
+      // Sorted once, at night; written once, in the morning.
+      expect(classified()).toBe(sortedBefore);
+      expect(writes()).toBe(writtenBefore + 1);
+      expect((await handleInbound(writing(db, provider, box, morning), late.id)).status).toBe("skipped");
 
       // The admin switches the autopilot off: from then on everything waits.
       await setMaster(db, admin, { enabled: false });
-      const later = await clientWrites(db, project.id, "Any news?");
-      await handleInbound(writing(db, provider, box), later.id);
-      expect(sent).toHaveLength(0);
-      expect(await draftsOf(db, project.id)).toHaveLength(3);
+      const later = await clientWrites(db, project.id, "Any news?", { occurredAt: new Date("2026-11-05T09:00:00Z") });
+      await handleInbound(writing(db, provider, box, morning), later.id);
+      expect(sent).toHaveLength(1);
+      expect(await draftsOf(db, project.id)).toHaveLength(2);
     }));
 
   it("is stopped if the model's wording makes a promise, however the email asked", () =>
@@ -492,7 +505,7 @@ describe("a reminder the AI writes", () => {
       expect((await actionsOf(db, project.id)).some((a) => a.decision === "dropped")).toBe(true);
     }));
 
-  it("leaves a draft instead of sending twice about one book in two business days", () =>
+  it("waits, writing nothing, instead of sending twice about one book in two business days", () =>
     rolledBack(async (db) => {
       const { project } = await remind(db);
       await db.insert(aiActions).values({
@@ -507,8 +520,22 @@ describe("a reminder the AI writes", () => {
         actions: [NUDGE("Hello Ada, a gentle reminder about your cover form. https://forms.test/cover?e=client%40example.invalid")],
       });
       const { box, sent } = mailbox();
-      await handleNewReminders(writing(db, provider, box, LATER));
+      expect(await handleNewReminders(writing(db, provider, box, LATER))).toHaveLength(0);
       expect(sent).toHaveLength(0);
-      expect(JSON.stringify((await draftsOf(db, project.id))[0].payload)).toContain("too recently");
+      // No draft left in the inbox to block later contact, nothing written down, so it is tried again.
+      expect(await draftsOf(db, project.id)).toHaveLength(0);
+      expect(await db.select().from(aiRuns).where(eq(aiRuns.projectId, project.id))).toHaveLength(0);
+    }));
+
+  it("is still left for a person when the address is not on the list", () =>
+    rolledBack(async (db) => {
+      const { project } = await remind(db);
+      const { provider } = scripted({
+        actions: [NUDGE("Hello Ada, a gentle reminder about your cover form. https://forms.test/cover?e=client%40example.invalid")],
+      });
+      const { box, sent } = mailbox();
+      await handleNewReminders(writing(db, provider, box, LATER, { ...ENV, EMAIL_ALLOWLIST: "someone.else@example.com" }));
+      expect(sent).toHaveLength(0);
+      expect(JSON.stringify((await draftsOf(db, project.id))[0].payload)).toContain("EMAIL_ALLOWLIST");
     }));
 });

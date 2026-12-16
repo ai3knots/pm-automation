@@ -46,8 +46,9 @@ import { isAdmin } from "../src/lib/roles";
 import { buildAgentContext } from "../src/server/agent/context";
 import { missingQuestions } from "../src/server/agent/questions";
 import { callReadiness } from "../src/server/agent/readiness";
+import { REOPEN_SECONDS } from "../src/server/agent/dispatch";
 import { awaitingAnalysis, buildReport, recordAnalysis } from "../src/server/agent/report";
-import { changeSession, endSession, startPhoneSession, startSimulatedSession } from "../src/server/agent/sessions";
+import { changeSession, endSession, mayPlaceCall, startPhoneSession, startSimulatedSession } from "../src/server/agent/sessions";
 import { requireFlowOn } from "../src/server/agent/settings";
 import { updateConcern } from "../src/server/health";
 import { listProjects } from "../src/server/projects";
@@ -279,7 +280,7 @@ async function pushJune(made: Made, db: Db) {
   made.agents.all_in_one = { ...entry, remote: hash(remoteAgent(await getAgent(entry.id))) };
   saveMade(made);
   await knowledge.drop();
-  console.log(`      June: ${how}; ${knowledge.docs.length} knowledge documents; temperature 0.5, expressive, fillers after 3 s`);
+  console.log(`      June: ${how}; ${knowledge.docs.length} knowledge documents; temperature 0.5, expressive, fillers off`);
 }
 
 async function push(force: boolean) {
@@ -479,14 +480,17 @@ async function books(db: Db) {
   console.log(`The agent will not call about:\n  ${blocked.join("\n  ") || "(none)"}`);
 }
 
-async function findAdmin(db: Db, email: string | undefined): Promise<StaffDto> {
+/** Who places the call: an active admin, or the book's own PM or account manager. */
+async function findCaller(db: Db, email: string | undefined, projectId: string): Promise<StaffDto> {
   if (email) {
     const found = await findStaffByEmail(db, email);
-    if (found && isAdmin(found.role) && found.isActive) return found;
-    throw new Error(`${email} is not an active admin.`);
+    if (found && found.isActive && (await mayPlaceCall(db, found, projectId))) return found;
+    throw new Error(`${email} is not an active admin, or this book's PM or account manager.`);
   }
   const admins = (await listStaff(db)).filter((s) => isAdmin(s.role) && s.isActive);
-  if (admins.length !== 1) throw new Error("Say which admin you are: --owner you@example.com");
+  if (admins.length !== 1) {
+    throw new Error("Say who you are (an admin, or the book's PM or account manager): --owner you@example.com");
+  }
   return admins[0];
 }
 
@@ -595,7 +599,7 @@ async function setUpCall(db: Db, flow: AgentFlow, options: CallOptions) {
   if (matches.length !== 1) {
     throw new Error('Name one book with --book "Title". See: npm run voice -- books');
   }
-  const admin = await findAdmin(db, options.owner);
+  const admin = await findCaller(db, options.owner, matches[0].id);
   await requireFlowOn(db, flow).catch((error) => {
     throw new Error(`${error.message}. Turn on ${FLOW_CALLS[flow].toLowerCase()} on the Agent inbox screen.`);
   });
@@ -822,16 +826,22 @@ async function follow(
     after = await printEvents(db, after, sessionId);
     const session = await readSession(db, sessionId);
     const conversation = conversationId ?? session.platformConversationId;
-    if (session.endedAt) over = "June closed the record.";
+    // After June closes, "one more thing" can open the call again for a few minutes, so
+    // the call is watched until that has passed or the line has gone.
+    const mayReopen =
+      session.flow === "all_in_one" &&
+      (session.endReason === "completed" || session.endReason === "handed_over") &&
+      Date.now() - (session.endedAt?.getTime() ?? 0) <= REOPEN_SECONDS * 1000;
+    if (session.endedAt && !mayReopen) over = "June closed the record.";
     else if (interrupted && onInterrupt === "leave") {
       console.log("Stopped watching. The call carries on; see Agent inbox.");
       return;
-    } else if (interrupted) over = "Given up.";
-    else if (session.expiresAt <= new Date()) over = "The 30 minutes ran out.";
+    } else if (interrupted) over = session.endedAt ? "June closed the record." : "Given up.";
+    else if (session.expiresAt <= new Date()) over = session.endedAt ? "June closed the record." : "The session ran out of time.";
     else if (conversation && tick % 3 === 0 && (await hasHungUp(conversation).catch(() => false))) {
       // A last tool call may still be on its way.
       await wait(4000);
-      over = "The call ended.";
+      over = session.endedAt ? "June closed the record." : "The call ended.";
     } else await wait(2000);
   }
   await printEvents(db, after, sessionId);
@@ -1082,10 +1092,18 @@ async function webhook() {
   if (!url) throw new Error("Open an address first: npm run voice -- connect (in another terminal)");
   const target = `${url.replace(/\/+$/, "")}/api/agent/post-call`;
   if (made.webhookId) {
-    await eleven("PATCH", `/v1/workspace/webhooks/${made.webhookId}`, { name: "mph-crm-post-call", webhook_url: target }).catch((e: Error) =>
-      console.log(`Could not point the webhook at ${target}: ${e.message.slice(0, 200)}`),
+    const pointed = await eleven("PATCH", `/v1/workspace/webhooks/${made.webhookId}`, {
+      name: "mph-crm-post-call",
+      webhook_url: target,
+      is_disabled: false,
+    }).then(
+      () => true,
+      (e: Error) => {
+        console.log(`Could not point the webhook at ${target}: ${e.message.slice(0, 200)}`);
+        return false;
+      },
     );
-    console.log(`The post-call webhook points at ${target}.`);
+    if (pointed) console.log(`The post-call webhook points at ${target}.`);
     return;
   }
   if (process.env.ELEVENLABS_WEBHOOK_SECRET) throw new Error("ELEVENLABS_WEBHOOK_SECRET is set already, but this repository has no webhook on record.");

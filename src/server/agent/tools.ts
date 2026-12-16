@@ -32,7 +32,15 @@ import { leadUpdate, projectUpdate } from "../validation";
 import { buildAgentContext } from "./context";
 import { addProposal } from "./proposals";
 import { ledgerFor, pendingFeedbackOn } from "../memory/ledger";
-import { buildAgenda, clientBooks, nextTopic, sinceLastCall, updateCallState } from "./call-memory";
+import {
+  buildAgenda,
+  clientBooks,
+  nextTopic,
+  sinceLastCall,
+  statusTitle,
+  updateCallState,
+  waitingItemsFor,
+} from "./call-memory";
 import { checkJob } from "./jobs";
 import { asAnswer, missingQuestions } from "./questions";
 import { agentEntry, followUp, whoHandles } from "./records";
@@ -49,6 +57,12 @@ import {
 import { READ_TOOLS } from "./read-tools";
 import { endSession } from "./sessions";
 import { BAD_INPUT, type Call, nothing, shorten, tool, type ToolRun, words } from "./tool-kit";
+
+/** The same words, ignoring case, spacing and end punctuation. */
+function sameWords(a: string, b: string) {
+  const bare = (text: string) => text.toLowerCase().replace(/\s+/g, " ").replace(/[.!?,;:\s]+$/, "").trim();
+  return bare(a) === bare(b);
+}
 
 export { BAD_INPUT, type Call, NEVER_STORE } from "./tool-kit";
 export const STOP_HERE = "Something needs a person first. Stop here and offer a callback";
@@ -81,6 +95,7 @@ async function namedWork(db: Db, projectId: string, said: string) {
     return {
       id: full.id,
       title,
+      spoken: statusTitle(d),
       // From the most exact to the least: as the agent is told it, the title, without
       // its version, the work's own name, and the kind of work.
       names: [
@@ -116,6 +131,16 @@ async function juneBriefing(call: Call, context: Ctx) {
     await buildAgenda(db, session, context, now),
   ];
   const open = agenda.filter((i) => !i.covered);
+  // The first topic is the one in hand, so the next topic marks it covered. One already in
+  // hand stays the first.
+  const state = session.callState ?? EMPTY_CALL_STATE;
+  const inHand = open.findIndex((i) => i.id === state.current);
+  if (inHand > 0) open.unshift(...open.splice(inHand, 1));
+  if (open[0] && inHand < 0) {
+    const started = { ...structuredClone(state), current: open[0].id };
+    await db.update(agentSessions).set({ callState: started, updatedAt: now }).where(eq(agentSessions.id, session.id));
+    session.callState = started;
+  }
   return {
     ...context,
     plans: context.plans.map(({ name, formats }) => ({ name, formats })),
@@ -320,17 +345,30 @@ const CORE_TOOLS: Record<Exclude<AgentToolName, ReadToolName>, ToolRun> = {
     z.strictObject({ work: words(250), feedback: words(2000) }),
     async ({ db, session, now }, values) => {
       const work = await namedWork(db, session.projectId, values.work);
-      // Feedback on this work already waiting from an earlier call is added to, not filed again.
+      // Its "waiting on you" topic is done for this call.
+      const covered = async () => {
+        if (session.flow !== "all_in_one") return;
+        const { context } = await buildAgentContext(db, session.projectId, { now });
+        const ids = waitingItemsFor(context, [work.spoken]);
+        if (ids.length > 0) await updateCallState(db, session, { covered: ids }, now);
+      };
+      // Feedback on this work already waiting, from this call or an earlier one, is added to, not filed again.
       const [earlier] = (await pendingFeedbackOn(db, session.projectId, work.id)).filter(Boolean);
       if (earlier) {
         const [row] = await db.select().from(agentProposals).where(eq(agentProposals.id, earlier.id));
-        if (row && row.sessionId !== session.id && row.payload.kind === "revision_feedback") {
-          const feedback = `${row.payload.feedback}\n\nAdded on a later call: ${values.feedback}`.slice(0, 4000);
-          await db
-            .update(agentProposals)
-            .set({ payload: { ...row.payload, feedback }, updatedAt: now })
-            .where(eq(agentProposals.id, row.id));
-          return { waitingForApproval: true, addedToEarlierFeedback: earlier.on };
+        if (row && row.payload.kind === "revision_feedback") {
+          const sameCall = row.sessionId === session.id;
+          const said = row.payload.feedback.split("\n\n").some((part) => sameWords(part, values.feedback));
+          if (!said) {
+            const added = sameCall ? values.feedback : `Added on a later call: ${values.feedback}`;
+            const feedback = `${row.payload.feedback}\n\n${added}`.slice(0, 4000);
+            await db
+              .update(agentProposals)
+              .set({ payload: { ...row.payload, feedback }, updatedAt: now })
+              .where(eq(agentProposals.id, row.id));
+          }
+          await covered();
+          return sameCall ? { waitingForApproval: true } : { waitingForApproval: true, addedToEarlierFeedback: earlier.on };
         }
       }
       await addProposal(
@@ -339,6 +377,7 @@ const CORE_TOOLS: Record<Exclude<AgentToolName, ReadToolName>, ToolRun> = {
         { kind: "revision_feedback", taskId: work.id, work: work.title, feedback: values.feedback },
         now,
       );
+      await covered();
       // Nothing about the work changes until a person has read it.
       return { waitingForApproval: true };
     },
@@ -352,6 +391,19 @@ const CORE_TOOLS: Record<Exclude<AgentToolName, ReadToolName>, ToolRun> = {
     }),
     async (call, values) => {
       await requireCalm(call);
+      // The agent can call this several times for one thing it heard; a note this call has
+      // already saved, with the same kind, topic and words, is not saved again.
+      const said = await call.db
+        .select({ text: discoveryNotes.text })
+        .from(discoveryNotes)
+        .where(
+          and(
+            eq(discoveryNotes.sessionId, call.session.id),
+            eq(discoveryNotes.kind, values.kind),
+            eq(discoveryNotes.topic, values.topic),
+          ),
+        );
+      if (said.some((note) => sameWords(note.text, values.text))) return { logged: true };
       await call.db.insert(discoveryNotes).values({
         ...values,
         projectId: call.session.projectId,

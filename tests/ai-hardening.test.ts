@@ -4,6 +4,7 @@
 // unverified email that moves nothing by itself, and nothing ever done twice.
 import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { z } from "zod";
 
 import type { Db } from "../src/db/client";
 import { agentProposals, agentSessions, aiActions, aiRuns, clients, emails, projects, scheduledCalls, tasks } from "../src/db/schema";
@@ -20,7 +21,7 @@ import { buildProjectContext, contextHash, renderContext } from "../src/server/a
 import { buildDigest, formatDigest } from "../src/server/ai/digest";
 import { CLASSIFIER_PROMPT, handleInbound, WRITER_PROMPT } from "../src/server/ai/outreach";
 import { progressProject } from "../src/server/ai/progress";
-import type { AiProvider, AiRequest } from "../src/server/ai/provider";
+import { clipToLimits, type AiProvider, type AiRequest } from "../src/server/ai/provider";
 import { tokensUsedOn } from "../src/server/ai/usage";
 import { createTask } from "../src/server/tasks";
 import { updateLead } from "../src/server/leads";
@@ -320,4 +321,41 @@ describe("something that must never happen twice", () => {
       // Only the sorting ran again: nothing was written or checked a second time.
       expect(asked.slice(before).map((r) => r.system)).toEqual([CLASSIFIER_PROMPT]);
     }));
+});
+
+describe("what the model is sent", () => {
+  it("leaves out length limits, which made the analysis schema too big to serve, but still checks them", async () => {
+    const { jsonSchemaOf } = await import("../src/server/ai/provider");
+    const { analysisResult, MAX_FLAGS } = await import("../src/lib/ai-analysis");
+    const sent = JSON.stringify(jsonSchemaOf(analysisResult));
+    for (const limit of ["minLength", "maxLength", "minItems", "maxItems"]) expect(sent).not.toContain(`"${limit}"`);
+    // The fields and their choices are all still there.
+    expect(sent).toContain('"suggestedComments"');
+    expect(sent).toContain('"handoff"');
+    // An answer over a limit is still refused when it comes back.
+    const flag = { kind: "ambiguity", title: "t", detail: "d", evidence: ["Handoff"], severity: "low" };
+    const tooMany = { summary: "s", flags: Array(MAX_FLAGS + 1).fill(flag), suggestedTasks: [] };
+    expect(analysisResult.safeParse({ ...tooMany, flags: tooMany.flags.slice(1) }).success).toBe(true);
+    expect(analysisResult.safeParse(tooMany).success).toBe(false);
+  });
+});
+
+describe("an answer over a limit", () => {
+  it("is cut to the limit instead of being refused, and nothing is added", () => {
+    const shape = z.object({
+      quote: z.string().max(5),
+      tags: z.array(z.string().max(3)).max(2),
+      note: z.string().max(4).nullable(),
+      item: z.discriminatedUnion("kind", [
+        z.object({ kind: z.literal("a"), text: z.string().max(2) }),
+        z.object({ kind: z.literal("b"), text: z.string().max(6) }),
+      ]),
+    });
+    const clipped = clipToLimits(
+      { quote: "abcdefgh", tags: ["one", "twoo", "three"], note: "longer", item: { kind: "b", text: "abcdefghij" } },
+      z.toJSONSchema(shape, { target: "draft-7" }) as never,
+    );
+    expect(clipped).toEqual({ quote: "abcde", tags: ["one", "two"], note: "long", item: { kind: "b", text: "abcdef" } });
+    expect(shape.safeParse(clipped).success).toBe(true);
+  });
 });

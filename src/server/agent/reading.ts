@@ -15,6 +15,7 @@ import type { ClientFileRow } from "../files/registry";
 import { UPLOADED } from "../forms";
 import { businessTimeZone } from "../time-zone";
 import { parseId } from "../validation";
+import { oncePerFile } from "../files/registry";
 import { untrusted } from "./tool-kit";
 
 const DAY = 86_400_000;
@@ -91,7 +92,9 @@ export async function listClientFiles(db: Db, clientId: string, source?: string)
     )
     .orderBy(desc(clientFiles.receivedAt))
     .limit(30);
-  return rows.map(({ file, book }) => {
+  // The same file sent twice (on two forms, say) is listed once.
+  const once = new Set(oncePerFile(rows.map((r) => r.file)).map((f) => f.id));
+  return rows.filter((r) => once.has(r.file.id)).map(({ file, book }) => {
     const summary = file.summary as { inside?: string; kind?: string } | null;
     return {
       fileId: file.id,

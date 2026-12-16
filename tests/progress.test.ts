@@ -134,7 +134,7 @@ describe("when something new arrives", () => {
       expect((await actionsOf(db, project.id))[0]).toMatchObject({ kind: "card_changes", decision: "executed" });
 
       // The news is handled: the same news is not read again.
-      expect(await run(db, provider, project.id)).toMatchObject({ status: "skipped", reason: "already handled" });
+      expect(await run(db, provider, project.id)).toMatchObject({ status: "skipped", reason: "no news" });
       expect(asked).toHaveLength(1);
       // The untrusted text is fenced, and the prompt is the one that forbids following it.
       expect(asked[0].system).toBe(PROGRESS_PROMPT);

@@ -250,3 +250,25 @@ export const discoveryAdd = z.strictObject({
   topic: z.enum(DISCOVERY_TOPICS, "Choose what it is about"),
   text: reason("Say what they told us"),
 });
+
+// An email a person sends the client from a book's page. Who it goes to comes from the
+// client's record, never from here.
+export const clientEmailSend = z.strictObject({
+  subject: requiredText("Subject"),
+  text: z.string().trim().min(1, "Write a message").max(10_000, "The message is too long"),
+  attachmentIds: z.array(z.uuid()).max(10, "That is too many files").optional(),
+});
+
+// Placing mail that came in unmatched on the book it is about.
+export const emailPlacement = z.strictObject({ projectId: z.uuid("Choose a book") });
+
+// A call a person schedules for June. Left out, the window is the next business day.
+export const callSchedule = z
+  .strictObject({
+    flow: z.enum(AGENT_FLOWS, "Choose a kind of call"),
+    earliestAt: z.iso.datetime({ offset: true, error: "Enter a valid start time" }).optional(),
+    latestAt: z.iso.datetime({ offset: true, error: "Enter a valid end time" }).optional(),
+  })
+  .refine((v) => (v.earliestAt === undefined) === (v.latestAt === undefined), {
+    message: "Give both a start and an end, or neither",
+  });

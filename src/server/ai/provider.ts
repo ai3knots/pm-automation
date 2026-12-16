@@ -170,9 +170,72 @@ export function guardedProvider(
   };
 }
 
+/**
+ * Length limits on text and lists, left out of what the model is sent. Each one multiplies
+ * the grammar the model has to follow, and a schema with many of them is refused ("too many
+ * states for serving"), as the analysis one was. Since the model no longer sees them, text or
+ * a list it makes too long is cut to the limit (see clipToLimits) and the zod schema then checks
+ * the answer: nothing over a limit is ever kept, and nothing else is loosened.
+ */
+const SIZE_LIMITS = ["minLength", "maxLength", "minItems", "maxItems"];
+
+function withoutSizeLimits(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(withoutSizeLimits);
+  if (node === null || typeof node !== "object") return node;
+  return Object.fromEntries(
+    Object.entries(node)
+      .filter(([key]) => !SIZE_LIMITS.includes(key))
+      .map(([key, value]) => [key, withoutSizeLimits(value)]),
+  );
+}
+
+type SchemaNode = {
+  type?: string | string[];
+  maxLength?: number;
+  maxItems?: number;
+  items?: SchemaNode;
+  properties?: Record<string, SchemaNode & { const?: unknown }>;
+  anyOf?: SchemaNode[];
+  oneOf?: SchemaNode[];
+};
+
+/** The branch of a union that a value is: the right type, and any fixed field (such as kind) matching. */
+function branchFor(branches: SchemaNode[], value: unknown) {
+  const kind = value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
+  return branches.find((branch) => {
+    const types = [branch.type].flat();
+    const typeFits = branch.type === undefined || types.includes(kind) || (kind === "number" && types.includes("integer"));
+    if (!typeFits) return false;
+    if (kind !== "object" || !branch.properties) return true;
+    return Object.entries(branch.properties).every(
+      ([key, node]) => node.const === undefined || (value as Record<string, unknown>)[key] === node.const,
+    );
+  });
+}
+
+/** An answer with any text or list cut to the most its schema allows. Nothing is added. */
+export function clipToLimits(value: unknown, node: SchemaNode | undefined): unknown {
+  if (!node) return value;
+  const union = node.anyOf ?? node.oneOf;
+  if (union) return clipToLimits(value, branchFor(union, value));
+  if (typeof value === "string" && typeof node.maxLength === "number") {
+    return [...value].slice(0, node.maxLength).join("").trimEnd();
+  }
+  if (Array.isArray(value)) {
+    const kept = typeof node.maxItems === "number" ? value.slice(0, node.maxItems) : value;
+    return kept.map((item) => clipToLimits(item, node.items));
+  }
+  if (value !== null && typeof value === "object" && node.properties) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, clipToLimits(item, node.properties?.[key])]),
+    );
+  }
+  return value;
+}
+
 /** The JSON Schema for a zod schema, in the plain form the models accept. */
 export function jsonSchemaOf(schema: z.ZodType) {
-  const json = { ...(z.toJSONSchema(schema, { target: "draft-7" }) as Record<string, unknown>) };
+  const json = withoutSizeLimits(z.toJSONSchema(schema, { target: "draft-7" })) as Record<string, unknown>;
   delete json.$schema;
   return json;
 }
@@ -198,7 +261,9 @@ export async function askStructured<T extends z.ZodType>(
   } catch {
     throw new AiError("The model did not answer in JSON");
   }
-  const parsed = schema.safeParse(raw);
+  const parsed = schema.safeParse(
+    clipToLimits(raw, z.toJSONSchema(schema, { target: "draft-7" }) as SchemaNode),
+  );
   if (!parsed.success) {
     throw new AiError(
       `The answer did not match the expected shape: ${parsed.error.issues

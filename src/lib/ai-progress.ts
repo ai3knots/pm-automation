@@ -5,7 +5,7 @@ import { z } from "zod";
 
 import { sourceRef } from "./comment-sources";
 
-export const PROGRESS_PROMPT_VERSION = "progress-2";
+export const PROGRESS_PROMPT_VERSION = "progress-3";
 
 const date = z.iso.date();
 const reasoning = {

@@ -3,7 +3,7 @@
 // only notes it; after the call the worker writes each one and sends it through the same
 // gate as every email the AI writes. A plan summary always waits for a person, and
 // anything that cannot be written is left as a draft, so nothing asked for is lost.
-import { and, asc, eq, isNotNull } from "drizzle-orm";
+import { and, asc, eq, isNotNull, lte, or } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
 import { agentProposals, agentSessions, aiRuns, callFollowUps, clients, projectPlans, projects, tasks } from "../../db/schema";
@@ -234,14 +234,15 @@ async function leaveDraft(db: Db, row: FollowUpRow, standard: Standard, to: stri
 
 /**
  * After calls: writes and sends (or queues) what clients asked for. A recap waits a little
- * for the call's digest. Returns how many were dealt with.
+ * for the call's digest. A call whose time has run out counts as over, though nothing closed
+ * it (one opened again for "one more thing" may never be closed). Returns how many were dealt with.
  */
 export async function sendCallFollowUps(db: Db, services: AgentServices, now = new Date(), limit = 5) {
   const waiting = await db
     .select({ row: callFollowUps, session: agentSessions })
     .from(callFollowUps)
     .innerJoin(agentSessions, eq(agentSessions.id, callFollowUps.sessionId))
-    .where(and(eq(callFollowUps.state, "waiting"), isNotNull(agentSessions.endedAt)))
+    .where(and(eq(callFollowUps.state, "waiting"), or(isNotNull(agentSessions.endedAt), lte(agentSessions.expiresAt, now))))
     .orderBy(asc(callFollowUps.createdAt))
     .limit(limit * 4);
   let done = 0;
@@ -249,7 +250,7 @@ export async function sendCallFollowUps(db: Db, services: AgentServices, now = n
     if (done >= limit) break;
     const waitedEnough =
       session.digest !== null ||
-      now.getTime() - session.endedAt!.getTime() >= FOLLOW_UP_RULES.waitForDigestMinutes * 60_000;
+      now.getTime() - (session.endedAt ?? session.expiresAt).getTime() >= FOLLOW_UP_RULES.waitForDigestMinutes * 60_000;
     if (row.kind === "recap" && !waitedEnough) continue;
     done += 1;
     // A simulated call tests June; it never emails the client.
@@ -291,8 +292,12 @@ export async function sendCallFollowUps(db: Db, services: AgentServices, now = n
           requested: requestedLine(row),
           escalated: true,
           key: `followup:${row.id}`,
+          // Asked for after hours, or too soon after other contact: it stays waiting and goes by
+          // itself at the next allowed moment, rather than waiting for a person.
+          mayDefer: true,
         },
       );
+      if (written.outcomes.includes("deferred")) continue;
       await record({ inputTokens: written.tokens.input, outputTokens: written.tokens.output, result: { outcomes: written.outcomes } });
       if (written.emailId) await settle(db, row, { state: "sent", emailId: written.emailId }, now);
       else if (written.proposalId) await settle(db, row, { state: "queued", proposalId: written.proposalId }, now);

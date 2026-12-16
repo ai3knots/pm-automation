@@ -1,0 +1,3 @@
+ALTER TYPE "public"."proposal_status" ADD VALUE 'expired';--> statement-breakpoint
+ALTER TABLE "agent_proposals" DROP CONSTRAINT "agent_proposals_decision_complete";--> statement-breakpoint
+ALTER TABLE "agent_proposals" ADD CONSTRAINT "agent_proposals_decision_complete" CHECK (case "agent_proposals"."status"::text when 'pending' then "agent_proposals"."decided_by_id" is null and "agent_proposals"."decided_at" is null when 'expired' then "agent_proposals"."decided_by_id" is null and "agent_proposals"."decided_at" is not null else "agent_proposals"."decided_by_id" is not null and "agent_proposals"."decided_at" is not null end);

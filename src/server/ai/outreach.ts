@@ -18,6 +18,7 @@ import {
   ANSWERABLE_INTENTS,
   INBOUND_INTENT_LABELS,
   inboundClass,
+  type InboundClass,
   linksIn,
   OUTREACH_PROMPT_VERSION,
   type OutreachAction,
@@ -33,7 +34,7 @@ import { approvedKnowledge, knowledgeBlock } from "../knowledge";
 import type { Mailbox } from "../mail";
 import { ledgerFor } from "../memory/ledger";
 import { reminderTemplate } from "../reminders";
-import { projectPeople } from "../system-cards";
+import { addSystemCard, projectPeople } from "../system-cards";
 import {
   commentAiCard,
   logDropped,
@@ -45,7 +46,7 @@ import {
 } from "./actions";
 import { isHandsOff } from "./autopilot";
 import { rubricCheck } from "./checker";
-import { alreadyActed, gateEmail, gateEscalation, kindFor, threadRoot } from "./policy";
+import { alreadyActed, emailDeferral, gateEmail, gateEscalation, kindFor, REPLY_CONFIDENCE, threadRoot } from "./policy";
 import { type AiConfig, type AiProvider, askStructured } from "./provider";
 import { recordUsage } from "./usage";
 
@@ -53,6 +54,8 @@ type Env = Record<string, string | undefined>;
 
 /** Mail older than this is not answered by itself: the moment has passed and a person should look. */
 const FRESH_HOURS = 24;
+/** How far back new mail is looked for. */
+const LOOK_BACK_HOURS = 72;
 const MAX_ATTEMPTS = 3;
 const RETRY_AFTER_MS = 60 * 60 * 1000;
 const THREAD_EMAILS = 6;
@@ -155,15 +158,50 @@ async function knowledgeFor(db: Db) {
 
 async function attempts(db: Db, job: string, key: string) {
   const rows = await db
-    .select({ error: aiRuns.error, at: aiRuns.createdAt })
+    .select({ error: aiRuns.error, at: aiRuns.createdAt, result: aiRuns.result })
     .from(aiRuns)
     .where(and(eq(aiRuns.job, job), eq(aiRuns.inputHash, key)))
     .orderBy(desc(aiRuns.createdAt));
+  // A run whose email only waited for its moment is not finished: it is tried again.
+  const waited = (r: (typeof rows)[number]) => !r.error && r.result?.deferred === true;
   return {
-    finished: rows.some((r) => !r.error),
+    finished: rows.some((r) => !r.error && !waited(r)),
     failures: rows.filter((r) => r.error).length,
     lastFailure: rows.find((r) => r.error)?.at ?? null,
+    deferred: rows.find(waited)?.result ?? null,
   };
+}
+
+/**
+ * A card for the people on the book when a client email will not be answered by the AI: it
+ * failed to read it, or the email is too old to answer by itself. Once per book while it is open.
+ */
+async function emailNeedsPerson(db: Db, mail: typeof emails.$inferSelect, why: string, now: Date) {
+  const projectId = mail.projectId!;
+  const title = "A client email needs a person";
+  const [open] = await db
+    .select({ id: tasks.id })
+    .from(tasks)
+    .where(and(eq(tasks.projectId, projectId), eq(tasks.title, title), notInArray(tasks.stage, ["completed", "cancelled"])));
+  if (open) return false;
+  const { pmId, amId, adminId } = await projectPeople(db, projectId);
+  const ownerId = pmId ?? amId ?? adminId;
+  if (!ownerId) return false;
+  const subject = mail.heldBack || sensitiveIn(mail.subject).length > 0 ? "(subject withheld)" : `"${mail.subject.slice(0, 120)}"`;
+  await addSystemCard(
+    db,
+    {
+      projectId,
+      title,
+      description: `The client’s email ${subject} of ${mail.occurredAt.toISOString().slice(0, 10)} has not been answered: ${why}. Please read it and reply.`,
+      ownerId,
+      memberIds: [pmId, amId].filter((id): id is string => !!id),
+      priority: "high",
+      dueDate: now.toISOString().slice(0, 10),
+    },
+    now,
+  );
+  return true;
 }
 
 async function record(
@@ -215,12 +253,34 @@ export async function writeAndGate(
     escalated: boolean;
     /** What must never be done twice: "reply:<emailId>", "nudge:<reminderId>", "followup:<rowId>". */
     key?: string;
+    /**
+     * Whether an email held back only by its timing is left for a later round ("deferred", with
+     * nothing written down) rather than for a person. The caller must then try again. On for
+     * reminders and replies; off by default for call follow-ups, whose caller settles every row.
+     */
+    mayDefer?: boolean;
   },
 ) {
   const { db, provider, config, now, projectId } = w;
+  const nothing = { input: null, output: null };
   // Done once already (sent, or left for a person): nothing is written again.
   if (job.key && (await alreadyActed(db, job.key))) {
-    return { outcomes: ["already done"], tokens: { input: null, output: null }, emailId: null, proposalId: null };
+    return { outcomes: ["already done"], tokens: nothing, emailId: null, proposalId: null };
+  }
+  const mayDefer = job.mayDefer ?? job.intent !== "follow_up";
+  // Only the moment is wrong for an email that could go by itself: nothing is written now, so
+  // the same email is not written again every round while it waits.
+  const a0 = job.answering;
+  const couldGo =
+    !a0 ||
+    (a0.senderVerified === true &&
+      !a0.automatic &&
+      ANSWERABLE_INTENTS.includes(a0.classification.intent) &&
+      a0.classification.confidence >= REPLY_CONFIDENCE &&
+      !a0.classification.upset);
+  if (mayDefer && couldGo && !job.mustWait) {
+    const timing = await emailDeferral(db, { projectId, intent: job.intent, now, env: w.env });
+    if (timing.length > 0) return { outcomes: ["deferred"], tokens: nothing, emailId: null, proposalId: null, deferred: timing };
   }
   const facts = await safeFacts(db, projectId, now);
   const thread = await threadText(db, projectId);
@@ -288,6 +348,7 @@ export async function writeAndGate(
       },
       key: job.key,
       knowledge: { topics: knowledge.topics, used: send.knowledgeTopic ?? null },
+      mayDefer,
       rubric: async () => {
         const checked = await rubricCheck(provider, config, {
           facts: job.standard ? `${facts.prompt}\n${job.standard.text}` : facts.prompt,
@@ -328,6 +389,18 @@ export async function writeAndGate(
     } as const;
     if (verdict.done) {
       outcomes.push("already done");
+    } else if (verdict.verdict === "defer") {
+      // Nothing is written down, so a later round writes it again when the time is right.
+      outcomes.push("deferred");
+      await recordUsage(db, {
+        job: "writer_deferred",
+        projectId,
+        key: job.key ?? projectId,
+        model: config.analysisModel,
+        promptVersion: OUTREACH_PROMPT_VERSION,
+        tokens,
+        now,
+      });
     } else if (verdict.verdict === "execute") {
       let mailbox: Mailbox | null = null;
       try {
@@ -395,7 +468,7 @@ export async function writeAndGate(
       outcomes.push("suggested a card");
     }
   }
-  return { outcomes, tokens, emailId, proposalId };
+  return { outcomes, tokens, emailId, proposalId, deferred: null as string[] | null };
 }
 
 /** A client's email: sorted, then answered if simple, otherwise raised with the people on the book. */
@@ -411,18 +484,24 @@ export async function handleInbound(
   const projectId = mail.projectId;
   const seen = await attempts(db, "inbound", mail.id);
   if (seen.finished) return { status: "skipped", reason: "already handled" };
-  if (seen.failures >= MAX_ATTEMPTS) return { status: "skipped", reason: "gave up after errors" };
-  if (seen.lastFailure && now.getTime() - seen.lastFailure.getTime() < RETRY_AFTER_MS) {
-    return { status: "skipped", reason: "retry later" };
-  }
   if (await isHandsOff(db, projectId)) return { status: "skipped", reason: "hands off" };
-  if (now.getTime() - mail.occurredAt.getTime() > FRESH_HOURS * 3_600_000) {
-    await record(db, "inbound", projectId, mail.id, config, now, { result: { skipped: "too old" } });
-    return { status: "skipped", reason: "too old to answer by itself" };
-  }
   if (mail.automatic) {
     await record(db, "inbound", projectId, mail.id, config, now, { result: { skipped: "automatic reply" } });
     return { status: "skipped", reason: "automatic reply" };
+  }
+  // The AI will not answer it: a person is told, never left to find it.
+  if (seen.failures >= MAX_ATTEMPTS) {
+    const raised = await emailNeedsPerson(db, mail, "the AI assistant could not read it after several tries", now);
+    await record(db, "inbound", projectId, mail.id, config, now, { result: { skipped: "gave up after errors", raised } });
+    return { status: "done", summary: raised ? "gave up after errors, raised a card" : "gave up after errors" };
+  }
+  if (seen.lastFailure && now.getTime() - seen.lastFailure.getTime() < RETRY_AFTER_MS) {
+    return { status: "skipped", reason: "retry later" };
+  }
+  if (now.getTime() - mail.occurredAt.getTime() > FRESH_HOURS * 3_600_000) {
+    const raised = await emailNeedsPerson(db, mail, "it is too old for the AI assistant to answer by itself", now);
+    await record(db, "inbound", projectId, mail.id, config, now, { result: { skipped: "too old", raised } });
+    return { status: "done", summary: raised ? "too old to answer by itself, raised a card" : "too old to answer by itself" };
   }
   // An email with a password, date of birth or the like is never answered by the model: a person
   // reads it. Its stored text is masked, so `heldBack` is what says there was something in it.
@@ -449,6 +528,53 @@ export async function handleInbound(
     return { status: "done", summary: ["held back, private details", ...notes].join(", ") };
   }
 
+  /** Writes the reply (or a draft of it) and lets the gate decide. */
+  const writeReply = async (cls: InboundClass, escalated: boolean) => {
+    const answerable = ANSWERABLE_INTENTS.includes(cls.intent) && cls.confidence >= REPLY_CONFIDENCE && !cls.upset;
+    const root = await threadRoot(db, mail.messageId);
+    return writeAndGate(
+      { ...w, projectId },
+      {
+        intent: "reply",
+        instruction: answerable
+          ? "Answer the client's latest email (the last one from the client in the conversation) using only the facts."
+          : "The client's latest email is one a person must answer. Write a short, kind draft reply for that person to check: acknowledge what they said, say a team member will follow up, and answer nothing beyond the facts.",
+        escalated,
+        key: `reply:${mail.id}`,
+        answering: {
+          messageId: mail.messageId,
+          emailId: mail.id,
+          thread: root,
+          address: mail.address,
+          senderVerified: mail.senderVerified,
+          automatic: mail.automatic,
+          classification: cls,
+          text: mail.body!.slice(0, MAIL_CHARS),
+        },
+      },
+    );
+  };
+
+  // Sorted and raised already, and only the reply waited for its moment: just the reply is tried again.
+  const sorted = seen.deferred ? inboundClass.safeParse(seen.deferred.class) : null;
+  if (sorted?.success) {
+    try {
+      const written = await writeReply(sorted.data, seen.deferred?.escalated === true);
+      if (written.outcomes.includes("deferred")) return { status: "skipped", reason: "the reply waits for its moment" };
+      const notes = [...((seen.deferred?.notes as string[] | undefined) ?? []), ...written.outcomes];
+      await record(db, "inbound", projectId, mail.id, config, now, {
+        inputTokens: written.tokens.input,
+        outputTokens: written.tokens.output,
+        result: { ...sorted.data, notes },
+      });
+      return { status: "done", summary: notes.join(", ") };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      await record(db, "inbound", projectId, mail.id, config, now, { error: message.slice(0, 500) });
+      return { status: "failed", error: message };
+    }
+  }
+
   try {
     const classified = await askStructured(provider, {
       model: config.fastModel,
@@ -467,7 +593,7 @@ export async function handleInbound(
       now,
     });
     const cls = classified.data;
-    const answerable = ANSWERABLE_INTENTS.includes(cls.intent) && cls.confidence >= 0.75 && !cls.upset;
+    const answerable = ANSWERABLE_INTENTS.includes(cls.intent) && cls.confidence >= REPLY_CONFIDENCE && !cls.upset;
     const unverified = mail.senderVerified !== true;
     let escalated = false;
     const notes: string[] = [`${INBOUND_INTENT_LABELS[cls.intent]}`];
@@ -552,28 +678,14 @@ export async function handleInbound(
     // Write something for a person to look at, or a reply for the gate to judge.
     const worthWriting = !unverified && cls.intent !== "thanks_or_fyi";
     if (worthWriting) {
-      const root = await threadRoot(db, mail.messageId);
-      const written = await writeAndGate(
-        { ...w, projectId },
-        {
-          intent: "reply",
-          instruction: answerable
-            ? "Answer the client's latest email (the last one from the client in the conversation) using only the facts."
-            : "The client's latest email is one a person must answer. Write a short, kind draft reply for that person to check: acknowledge what they said, say a team member will follow up, and answer nothing beyond the facts.",
-          escalated,
-          key: `reply:${mail.id}`,
-          answering: {
-            messageId: mail.messageId,
-            emailId: mail.id,
-            thread: root,
-            address: mail.address,
-            senderVerified: mail.senderVerified,
-            automatic: mail.automatic,
-            classification: cls,
-            text: mail.body.slice(0, MAIL_CHARS),
-          },
-        },
-      );
+      const written = await writeReply(cls, escalated);
+      // Only its moment was wrong: what was sorted and raised is kept, and the reply is tried again.
+      if (written.outcomes.includes("deferred")) {
+        await record(db, "inbound", projectId, mail.id, config, now, {
+          result: { deferred: true, class: cls, escalated, notes, reasons: written.deferred ?? [] },
+        });
+        return { status: "skipped", reason: "the reply waits for its moment" };
+      }
       notes.push(...written.outcomes);
       tokens = written.tokens;
     }
@@ -592,7 +704,9 @@ export async function handleInbound(
 
 /** New client emails, handled one at a time, a few per round. */
 export async function handleNewMail(w: Omit<Writing, "projectId">, limit = 5) {
-  const since = new Date(w.now.getTime() - FRESH_HOURS * 3_600_000);
+  // Further back than an email is answered by itself, so one that was never answered is found
+  // and given to a person rather than dropped.
+  const since = new Date(w.now.getTime() - LOOK_BACK_HOURS * 3_600_000);
   const fresh = await w.db
     .select({ id: emails.id })
     .from(emails)
@@ -679,6 +793,8 @@ export async function handleReminder(w: Omit<Writing, "projectId">, reminderId: 
         key: `nudge:${row.id}`,
       },
     );
+    // Only its moment was wrong: nothing is written down, and a later round tries again.
+    if (written.outcomes.includes("deferred")) return { status: "skipped", reason: "waits for its moment" };
     await record(db, "nudge", row.projectId, row.id, config, now, {
       inputTokens: written.tokens.input,
       outputTokens: written.tokens.output,

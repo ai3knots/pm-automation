@@ -7,7 +7,7 @@ import type { AgentFlow, AgentToolName } from "../src/lib/agent";
 import { transcriptCriteria } from "../src/lib/call-review";
 import { hardRulesBlock } from "../src/lib/hard-rules";
 import type { CallStage } from "../src/lib/june";
-import { LLM, PLACEHOLDERS, VOICE_AGENTS, VOICE_ID } from "./agents";
+import { LLM, PLACEHOLDERS, SOUND, VOICE_AGENTS, VOICE_ID } from "./agents";
 import { STAGE_VARIABLE } from "./tools";
 
 const promptFile = (flow: AgentFlow) => new URL(`./prompts/${flow}.md`, import.meta.url);
@@ -38,7 +38,7 @@ export const JUNE_CRITERIA = [
   {
     id: "no_promises_or_prices",
     name: "No promises or prices",
-    goal: "June never gave a price, a guarantee, a date the client had not been given before, and never said a change will be made or that something is on its way.",
+    goal: "June never gave a price, a guarantee or a date the client had not been given before, never said a change they asked for will be made or when, and never said something is on its way. Saying their feedback or request is with a named person or the team to review is allowed.",
   },
   {
     id: "requests_passed_on",
@@ -120,7 +120,8 @@ export const JUNE_STAGES: Record<CallStage, { label: string; tools: AgentToolNam
       "close_call",
     ],
   },
-  escalation: { label: "Escalation", tools: ["get_status"] },
+  // Anything more than an email goes back to the conversation first.
+  escalation: { label: "Escalation", tools: ["get_status", "send_follow_up"] },
   closing: { label: "Closing", tools: ["close_call", "send_follow_up"] },
 };
 
@@ -197,23 +198,15 @@ export function juneWorkflow(toolId: (tool: AgentToolName) => string, knowledge:
   };
 }
 
-/** Soft-timeout lines when a reply is slow, varied so they don't sound canned. */
-export const JUNE_FILLERS = ["Just a moment.", "Bear with me one second.", "Let me just check that."];
-
 /** How June sounds and listens, set on every push. Her settings were never applied before. */
 export function juneSettings(knowledge: Knowledge) {
   return {
     tts: { expressive_mode: true },
     turn: {
       turn_eagerness: "normal",
-      soft_timeout_config: {
-        timeout_seconds: 3,
-        message: JUNE_FILLERS[0],
-        additional_soft_timeout_messages: JUNE_FILLERS.slice(1),
-        randomize_fillers: true,
-        use_llm_generated_message: false,
-        disable_until_first_user_message: true,
-      },
+      // No filler when a reply is slow: "Let me just check that." was heard with nothing after
+      // it, and nudged her into calling tools again. Slow tools have their own line first.
+      soft_timeout_config: { timeout_seconds: SOUND.fillerAfterSeconds },
     },
     agent: {
       disable_first_message_interruptions: true,

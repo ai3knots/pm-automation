@@ -2,7 +2,7 @@
 // AM only. The answer is checked against this shape before anything is stored.
 import { z } from "zod";
 
-export const BRIEFING_PROMPT_VERSION = "briefing-1";
+export const BRIEFING_PROMPT_VERSION = "briefing-2";
 
 /** On track: nothing needs a person. Watch: worth a look. Act now: something is going wrong. */
 export const BRIEFING_STATUSES = ["on_track", "watch", "act_now"] as const;

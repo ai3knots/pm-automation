@@ -215,7 +215,10 @@ describe("placing a call", () => {
       }
       expect(placed).toHaveLength(0);
 
-      await expect(changeScheduledCall(db, pm, call.id, { action: "release" }, NOW)).rejects.toMatchObject({ status: 403 });
+      // Someone outside the book's account team cannot release it.
+      const outsider = await addStaff(db, "am");
+      await expect(changeScheduledCall(db, outsider, call.id, { action: "release" }, NOW)).rejects.toMatchObject({ status: 403 });
+      void pm;
       // A number on someone else's list still cannot be rung, even after a release.
       await changeScheduledCall(db, admin, call.id, { action: "release" }, NOW);
       expect(await place(db, dialer, { ...ENV, CALL_ALLOWLIST: "+12025550100" })).toEqual(["cancelled a call"]);

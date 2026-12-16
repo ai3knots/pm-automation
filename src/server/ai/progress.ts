@@ -7,7 +7,7 @@
 // owner of a card it adds is the PM, the AM or whoever has the client work it belongs to.
 import { createHash } from "node:crypto";
 
-import { and, desc, eq, gte, inArray, isNotNull } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, isNull } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
 import { agentSessions, aiRuns, emails, formResponses, projects, staffUsers, taskMembers } from "../../db/schema";
@@ -21,6 +21,8 @@ import {
 import { BRIEF_TYPE_LABELS } from "../../lib/intake";
 import { sensitiveIn } from "../../lib/screen";
 import { verifyCommentSources } from "../comment-sources";
+import { repeatedAiComment, withoutTagWords } from "../comments";
+import { staffKnowledgeBlock } from "../knowledge";
 import { projectPeople } from "../system-cards";
 import { commentAiCard, createAiCard, logDropped, queueCardChange, queueCardComment, queueCardSuggestion, updateAiCard } from "./actions";
 import { autonomyFor, isHandsOff } from "./autopilot";
@@ -60,6 +62,7 @@ Rules that cannot be bent:
 - Dates must be real and sensible: never in the past, and only when the facts support them. If you are unsure of a date, do not set one.
 - Do not copy passwords, IDs, card numbers, dates of birth or home addresses into anything. A value shown as [withheld] was removed on purpose.
 - Write for staff, in plain short sentences.
+- "HOW WE WORK" (when given) is the company's normal process, approved by an admin. Do not raise or act on what it already covers.
 - At most 4 actions, and fewer is better. "rationale" says why in one sentence; "evidence" says where in the facts it came from.`;
 
 export type ProgressOutcome =
@@ -67,9 +70,22 @@ export type ProgressOutcome =
   | { status: "failed"; error: string }
   | { status: "done"; notes: string[] };
 
-/** What is new in the last day, and a key that changes when it does. */
+/**
+ * What is new in the last day that no good run has handled yet, and a key for it. An old event
+ * dropping out of the day changes nothing, and one already handled is not shown as new again.
+ */
 async function news(db: Db, projectId: string, now: Date) {
   const since = new Date(now.getTime() - NEWS_HOURS * 3_600_000);
+  // What earlier good runs handled: the events they list, or (for runs that listed none)
+  // everything up to when they ran.
+  const good = await db
+    .select({ at: aiRuns.createdAt, result: aiRuns.result })
+    .from(aiRuns)
+    .where(and(eq(aiRuns.job, JOB), eq(aiRuns.projectId, projectId), isNull(aiRuns.error), gte(aiRuns.createdAt, new Date(since.getTime() - NEWS_HOURS * 3_600_000))));
+  const handled = new Set(good.flatMap((r) => (Array.isArray(r.result?.events) ? (r.result.events as string[]) : [])));
+  const coveredUpTo = good
+    .filter((r) => !Array.isArray(r.result?.events))
+    .reduce<Date | null>((latest, r) => (!latest || r.at > latest ? r.at : latest), null);
   const forms = await db
     .select({ id: formResponses.id, form: formResponses.form, at: formResponses.submittedAt })
     .from(formResponses)
@@ -93,14 +109,18 @@ async function news(db: Db, projectId: string, now: Date) {
     ...forms.map((f) => ({ id: f.id, what: `The client filed the ${BRIEF_TYPE_LABELS[f.form]} form (briefType: ${f.form})`, at: f.at })),
     ...mail.map((m) => ({ id: m.id, what: `The client sent an email (emailId: ${m.id}, see the emails below)`, at: m.at })),
     ...calls.map((c) => ({ id: c.id, what: `A ${FLOW_LABELS[c.flow].toLowerCase()} call ended (sessionId: ${c.id}, see the call digest and transcript)`, at: c.at! })),
-  ].sort((a, b) => a.at.getTime() - b.at.getTime());
+  ]
+    .filter((e) => !handled.has(e.id) && !(coveredUpTo && e.at <= coveredUpTo))
+    .sort((a, b) => a.at.getTime() - b.at.getTime());
   if (events.length === 0) return null;
-  const key = createHash("sha256").update(events.map((e) => e.id).join(",")).digest("hex").slice(0, 32);
+  const ids = events.map((e) => e.id);
+  const key = createHash("sha256").update(ids.join(",")).digest("hex").slice(0, 32);
   return {
     key,
+    ids,
     events: events.map((e) => `${e.at.toISOString().slice(0, 16).replace("T", " ")} UTC: ${e.what}`),
     // Anyone can send mail that looks like the client's: then nothing moves by itself.
-    unverified: mail.some((m) => m.verified !== true),
+    unverified: mail.some((m) => ids.includes(m.id) && m.verified !== true),
   };
 }
 
@@ -147,9 +167,13 @@ export async function progressProject(
       ...values,
     });
 
+  // How we work, as an admin approved it: normal process is not news to act on. Not part of the
+  // key, so editing it does not start a new run on every book.
+  const howWeWork = await staffKnowledgeBlock(db);
   const input = [
     `Today is ${context.facts.today}.`,
     "",
+    ...(howWeWork ? [howWeWork, ""] : []),
     "WHAT IS NEW SINCE THE LAST LOOK:",
     ...found.events.map((e) => `- ${e}`),
     "",
@@ -179,7 +203,8 @@ export async function progressProject(
   await record({
     inputTokens: answered.inputTokens,
     outputTokens: answered.outputTokens,
-    result: { actions: notes },
+    // The events handled, so they are never shown as new again.
+    result: { actions: notes, events: found.ids },
   });
   return { status: "done", notes };
 }
@@ -196,6 +221,12 @@ async function carryOut(
   const evidence = action.evidence.map(keepClean);
 
   if (action.type === "comment_card") {
+    action = { ...action, message: withoutTagWords(action.message) };
+    // Already said on this card (the reading of the book, or an earlier round, got there first).
+    if (await repeatedAiComment(db, action.cardId, { message: action.message, sources: action.sources }, now)) {
+      await logDropped(db, { projectId, kind: "card_changes", summary: "Did not repeat a comment on a card", reasons: ["Already said on this card"], now });
+      return "left out a repeated comment";
+    }
     const key = `comment:${action.cardId}:${createHash("sha256").update(action.message).digest("hex").slice(0, 16)}`;
     const verdict = await gateCard(db, {
       type: "comment_card",

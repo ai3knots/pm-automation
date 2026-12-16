@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 
 import { FormDialog } from "@/components/form-dialog";
 import { FormError } from "@/components/form-fields";
@@ -9,9 +10,52 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { AgentPreview } from "@/lib/agent";
 import type { ClientMemoryDto } from "@/lib/ai-memory";
+import type { ReadinessCheck } from "@/lib/call-review";
 import { api } from "@/lib/api";
 import { formatDate, formatDateTime } from "@/lib/dates";
 import { SCREEN_REASON_LABELS } from "@/lib/screen";
+
+import { ProjectCalls } from "./project-calls";
+
+/** Where a check that has not passed is put right, by its label (see agent/readiness.ts). */
+function fixFor(label: string, projectId: string, clientId: string) {
+  const book = `/projects/${projectId}`;
+  const fixes: Record<string, [string, string]> = {
+    "Do not call is off": [`/leads/${clientId}`, "Open the client"],
+    "Handoff confirmed": [`${book}/handoff`, "Open the handoff"],
+    "Every sales promise decided": [`${book}/handoff`, "Decide the promises"],
+    "First dates set": [`${book}/tasks?show=client`, "Open the client work"],
+    "Cover form received": [`${book}/briefs/cover_design`, "Open the cover brief"],
+    "A brief form has been sent": [`${book}/briefs`, "Open the briefs"],
+    "Something is left to ask": [`${book}/briefs`, "Open the briefs"],
+    "Earlier answers are filed": ["/agent-inbox", "Open the Agent inbox"],
+  };
+  return fixes[label] ?? null;
+}
+
+function Checks({ checks, projectId, clientId }: { checks: ReadinessCheck[]; projectId: string; clientId: string }) {
+  return (
+    <ul className="flex flex-col gap-0.5">
+      {checks.map((check) => {
+        const fix = check.ok ? null : fixFor(check.label, projectId, clientId);
+        return (
+          <li key={check.label}>
+            {check.ok ? "Done" : "To do"}: {check.label}
+            {check.detail && `. ${check.detail}`}
+            {fix && (
+              <>
+                {". "}
+                <Link className="text-primary underline underline-offset-4" href={fix[0]}>
+                  {fix[1]}
+                </Link>
+              </>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
 
 function Part({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -64,7 +108,7 @@ const Nothing = ({ children }: { children: React.ReactNode }) => (
   <p className="text-muted-foreground">{children}</p>
 );
 
-function Preview({ projectId }: { projectId: string }) {
+function Preview({ projectId, clientId }: { projectId: string; clientId: string }) {
   const preview = useQuery({
     queryKey: ["projects", projectId, "agent-preview"],
     queryFn: () => api<AgentPreview>(`/projects/${projectId}/agent-preview`),
@@ -84,24 +128,10 @@ function Preview({ projectId }: { projectId: string }) {
         </p>
       )}
       <Part title={welcome.ready ? "Ready for a welcome call" : "Not ready for a welcome call"}>
-        <ul className="flex flex-col gap-0.5">
-          {welcome.checks.map((check) => (
-            <li key={check.label}>
-              {check.ok ? "Done" : "To do"}: {check.label}
-              {check.detail && `. ${check.detail}`}
-            </li>
-          ))}
-        </ul>
+        <Checks checks={welcome.checks} projectId={projectId} clientId={clientId} />
       </Part>
       <Part title={briefs.ready ? "Ready for a brief-gathering call" : "Not ready for a brief-gathering call"}>
-        <ul className="flex flex-col gap-0.5">
-          {briefs.checks.map((check) => (
-            <li key={check.label}>
-              {check.ok ? "Done" : "To do"}: {check.label}
-              {check.detail && `. ${check.detail}`}
-            </li>
-          ))}
-        </ul>
+        <Checks checks={briefs.checks} projectId={projectId} clientId={clientId} />
       </Part>
       <Memories projectId={projectId} />
       {withheld.length > 0 && (
@@ -210,9 +240,10 @@ function Preview({ projectId }: { projectId: string }) {
 }
 
 /** Lets staff read what a voice agent would be given, before any agent exists to use it. */
-export function AgentPreviewSection({ projectId }: { projectId: string }) {
+export function AgentPreviewSection({ projectId, clientId }: { projectId: string; clientId: string }) {
   return (
-    <Section title="Voice agent" description="What an agent would be allowed to know about this book.">
+    <Section title="Voice agent" description="What an agent would be allowed to know about this book, and its calls.">
+      <ProjectCalls projectId={projectId} />
       <div>
         <FormDialog
           title="What a voice agent could say"
@@ -222,7 +253,7 @@ export function AgentPreviewSection({ projectId }: { projectId: string }) {
           side
           wide
         >
-          {() => <Preview projectId={projectId} />}
+          {() => <Preview projectId={projectId} clientId={clientId} />}
         </FormDialog>
       </div>
     </Section>

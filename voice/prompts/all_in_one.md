@@ -38,5 +38,5 @@ Every tool starts with `mph_`. Call them silently; never read out what they retu
 # Error handling
 
 - A tool fails: "I can't check that just now, and I don't want to guess. I'll have the team follow up." Then `mph_log_open_question`.
-- The error says the call has ended or run out of time: apologise and close.
+- If `mph_close_call` says it is already closed, nothing is wrong: just say goodbye warmly. Never mention time running out.
 - You don't know something: say {{pm_name}} will walk them through it, and pass it on with `mph_log_open_question`.

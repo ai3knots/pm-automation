@@ -1,10 +1,10 @@
 // The project analyst: reads one book's whole context and says where it really stands, with
 // concrete next steps for the PM and AM. It changes nothing; the briefing is something to read.
 // The fixed reminders of Phase 2 keep running whatever this does.
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
-import { aiRuns, projectBriefings, projects } from "../../db/schema";
+import { agentSessions, aiRuns, emails, formResponses, projectBriefings, projects } from "../../db/schema";
 import {
   BRIEFING_PROMPT_VERSION,
   type BriefingDto,
@@ -13,12 +13,15 @@ import {
   type BriefingStatus,
 } from "../../lib/ai-briefing";
 import { sensitiveIn } from "../../lib/screen";
+import { staffKnowledgeBlock } from "../knowledge";
 import { isHandsOff } from "./autopilot";
 import { buildContextOrNothing } from "./context-run";
 import { type AiConfig, type AiProvider, askStructured } from "./provider";
+import { failureStreak, noteFailure, tooSoon } from "./retry";
 
 const JOB = "briefing";
-const RETRY_AFTER_MS = 60 * 60 * 1000;
+/** A briefing younger than this is not written again unless the client has been in touch since. */
+const FRESH_MS = 30 * 60 * 1000;
 
 export const ANALYST_PROMPT = `You are the project analyst for a company that publishes and ghostwrites e-books. You are given everything the CRM knows about one book. Tell the project manager (PM) and account manager (AM) where it really stands, and what they should do next.
 
@@ -38,10 +41,11 @@ Rules:
 - nextSteps are concrete: who (pm, am, admin or team), what to do, and how soon. Do not suggest what myRecentActions shows was already done. Do not suggest what an open card already covers.
 - Write for staff, in plain short sentences. Do not write anything meant to be sent to the author.
 - Fewer is better. A calm book gets a short summary and empty lists. Do not pad.
-- "summary" is two sentences at most.`;
+- "summary" is two sentences at most.
+- "HOW WE WORK" (when given) is the company's normal process, approved by an admin. Do not report it as a risk or suggest steps it already covers.`;
 
 export type BriefOutcome =
-  | { status: "skipped"; reason: "unchanged" | "retry_later" | "hands_off" | "not_active" }
+  | { status: "skipped"; reason: "unchanged" | "recent" | "retry_later" | "hands_off" | "not_active" }
   | { status: "failed"; error: string }
   | { status: "done"; briefing: BriefingResult };
 
@@ -71,10 +75,22 @@ export async function briefProject(
     .where(and(eq(aiRuns.projectId, projectId), eq(aiRuns.job, JOB)))
     .orderBy(desc(aiRuns.createdAt))
     .limit(1);
-  if (!force && last?.inputHash === hash) {
-    if (!last.error) return { status: "skipped", reason: "unchanged" };
-    if (now.getTime() - last.createdAt.getTime() < RETRY_AFTER_MS) {
-      return { status: "skipped", reason: "retry_later" };
+  if (!force && last?.inputHash === hash && !last.error) return { status: "skipped", reason: "unchanged" };
+  // After a failure, whatever changed: tried again in minutes, then less often if it keeps failing.
+  if (!force && last?.error && tooSoon(await failureStreak(db, projectId, JOB), now)) {
+    return { status: "skipped", reason: "retry_later" };
+  }
+  // A briefing that is still fresh is not written again for small changes: only when the client
+  // has emailed, sent a form or been on a call since.
+  if (!force) {
+    const [good] = await db
+      .select({ at: aiRuns.createdAt })
+      .from(aiRuns)
+      .where(and(eq(aiRuns.projectId, projectId), eq(aiRuns.job, JOB), isNull(aiRuns.error)))
+      .orderBy(desc(aiRuns.createdAt))
+      .limit(1);
+    if (good && now.getTime() - good.at.getTime() < FRESH_MS && !(await clientSince(db, projectId, good.at))) {
+      return { status: "skipped", reason: "recent" };
     }
   }
 
@@ -91,15 +107,19 @@ export async function briefProject(
 
   let answered;
   try {
+    // How we work, as an admin approved it. Not part of the hash, so editing it does not start a
+    // new briefing of every book.
+    const howWeWork = await staffKnowledgeBlock(db);
     answered = await askStructured(provider, {
       model: config.analysisModel,
       system: ANALYST_PROMPT,
-      input: rendered,
+      input: howWeWork ? `${howWeWork}\n\n${rendered}` : rendered,
       schema: briefingResult,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     await record({ error: message.slice(0, 500) });
+    await noteFailure(db, { projectId, job: JOB, what: "write this book's briefing", now });
     return { status: "failed", error: message };
   }
   const { data } = answered;
@@ -128,6 +148,28 @@ export async function briefProject(
   });
   void context;
   return { status: "done", briefing: data };
+}
+
+/** Whether the client emailed, sent a form or was on a call with June after this time. */
+async function clientSince(db: Db, projectId: string, since: Date) {
+  const [mail] = await db
+    .select({ id: emails.id })
+    .from(emails)
+    .where(and(eq(emails.projectId, projectId), eq(emails.state, "received"), eq(emails.automatic, false), gt(emails.occurredAt, since)))
+    .limit(1);
+  if (mail) return true;
+  const [form] = await db
+    .select({ id: formResponses.id })
+    .from(formResponses)
+    .where(and(eq(formResponses.projectId, projectId), gt(formResponses.submittedAt, since)))
+    .limit(1);
+  if (form) return true;
+  const [call] = await db
+    .select({ id: agentSessions.id })
+    .from(agentSessions)
+    .where(and(eq(agentSessions.projectId, projectId), isNotNull(agentSessions.endedAt), gt(agentSessions.endedAt, since)))
+    .limit(1);
+  return !!call;
 }
 
 /** Active books whose facts changed, or that have not been read today, a few at a time. */

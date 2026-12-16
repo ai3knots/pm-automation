@@ -6,7 +6,15 @@ import { describe, expect, it } from "vitest";
 
 import type { Db } from "../src/db/client";
 import { clients, emails, timelineEntries } from "../src/db/schema";
-import { checkMail, mayEmail, type Mailbox, type Outgoing, sendEmail } from "../src/server/mail";
+import {
+  checkMail,
+  listUnmatchedEmails,
+  mayEmail,
+  type Mailbox,
+  type Outgoing,
+  placeEmail,
+  sendEmail,
+} from "../src/server/mail";
 import { newText, parseMail, verdict } from "../src/server/mail/parse";
 import { addManagedProject, setupTestDb } from "./helpers";
 
@@ -113,7 +121,51 @@ describe("reading", () => {
       expect(await noted(db, project.id)).toEqual(["Email received from the client"]);
     }));
 
-  it("keeps no text of a password, nor of mail from a stranger", () =>
+  it("knows a client by their address with a plus tag, and a reply in our thread from another address", () =>
+    rolledBack(async (db) => {
+      const { project } = await addManagedProject(db);
+      const to = await clientEmail(db, project.clientId);
+      const out = fakeMailbox();
+      const sent = await sendEmail(db, out.mailbox, { to, projectId: project.id, subject: "Your cover", text: "Here." });
+      const [local, domain] = to.split("@");
+      const verified = "mx.google.com; dkim=pass; spf=pass; dmarc=pass";
+      const { mailbox } = fakeMailbox([
+        raw({ "Authentication-Results": verified, From: `${local}+books@${domain}`, Subject: "Hi", "Message-ID": "<tag@example.com>" }),
+        raw({
+          "Authentication-Results": verified,
+          From: "assistant@elsewhere.test",
+          Subject: "Re: Your cover",
+          "Message-ID": "<thread@example.com>",
+          References: `<older@example.com> ${sent.messageId}`,
+        }),
+      ]);
+      expect(await checkMail(db, mailbox)).toMatchObject([
+        { state: "received", clientId: project.clientId, projectId: project.id, senderVerified: true },
+        { state: "received", clientId: project.clientId, projectId: project.id, senderVerified: false },
+      ]);
+      expect(await noted(db, project.id)).toContain("Email received from the client (the sender could not be verified)");
+    }));
+
+  it("keeps the text of unmatched mail, and lets a person place it on a book", () =>
+    rolledBack(async (db) => {
+      const { pm, project } = await addManagedProject(db);
+      const { mailbox } = fakeMailbox([
+        raw({ From: "stranger@example.net", Subject: "About my book", "Message-ID": "<lost@example.com>" }),
+      ]);
+      const [mail] = await checkMail(db, mailbox);
+      expect(mail).toMatchObject({ state: "unmatched", body: "Thank you, that works.", clientId: null });
+      expect((await listUnmatchedEmails(db)).map((m) => m.id)).toContain(mail.id);
+
+      await placeEmail(db, pm, mail.id, { projectId: project.id });
+      const [placed] = await db.select().from(emails).where(eq(emails.id, mail.id));
+      expect(placed).toMatchObject({ state: "received", clientId: project.clientId, projectId: project.id });
+      expect(await noted(db, project.id)).toEqual([
+        `Email received from stranger@example.net (placed on this book by ${pm.name})`,
+      ]);
+      await expect(placeEmail(db, pm, mail.id, { projectId: project.id })).rejects.toMatchObject({ status: 409 });
+    }));
+
+  it("keeps no text of a password, from a client or a stranger", () =>
     rolledBack(async (db) => {
       const { project } = await addManagedProject(db);
       const from = await clientEmail(db, project.clientId);
@@ -129,9 +181,10 @@ describe("reading", () => {
         body: "[withheld: a password or login]",
         heldBack: "a password or login",
       });
+      // Kept, so a person can read it and place it on the right book.
       expect(stored.find((m) => m.messageId === "<three@example.com>")).toMatchObject({
         state: "unmatched",
-        body: null,
+        body: "Thank you, that works.",
         clientId: null,
       });
       expect(JSON.stringify(stored)).not.toContain("hunter2");

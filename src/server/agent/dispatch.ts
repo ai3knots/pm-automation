@@ -33,12 +33,37 @@ const LATE: readonly string[] = [
  * few minutes the call opens again for anything but another close, back in conversation.
  */
 export const REOPEN_SECONDS = 300;
-const mayReopen = (session: SessionRow, name: string, now: Date) =>
+const withinReopen = (session: SessionRow, now: Date) =>
   session.flow === "all_in_one" &&
+  session.endedAt !== null &&
+  now.getTime() - session.endedAt.getTime() <= REOPEN_SECONDS * 1000;
+const mayReopen = (session: SessionRow, name: string, now: Date) =>
+  withinReopen(session, now) &&
   session.endReason === "completed" &&
   session.stage === "closing" &&
-  name !== "close_call" &&
-  now.getTime() - session.endedAt!.getTime() <= REOPEN_SECONDS * 1000;
+  name !== "close_call";
+
+/**
+ * Once a person has been arranged, the client may still ask for something by email. It is
+ * taken without opening the call again, so the call stays handed over.
+ */
+const mayFollowUp = (session: SessionRow, name: string, now: Date) =>
+  withinReopen(session, now) && session.endReason === "handed_over" && name === "send_follow_up";
+
+/**
+ * June may be told to close a call she has already closed (the workflow moves her on to
+ * closing after she closed in conversation). Closing again is no error: it is already closed.
+ */
+const alreadyClosed = (session: SessionRow, name: string, now: Date) =>
+  name === "close_call" &&
+  withinReopen(session, now) &&
+  (session.endReason === "completed" || session.endReason === "handed_over");
+export const ALREADY_CLOSED = {
+  stage: "closing",
+  closed: true,
+  alreadyClosed: true,
+  next: "Nothing more to do: say goodbye, let them say goodbye back, then end the call",
+} as const;
 
 /** Work too slow for the call, left running: the job is kept so the next topic can bring it up. */
 function startedJob(result: unknown): string | null {
@@ -92,7 +117,7 @@ async function permit(db: Db, session: SessionRow, name: string, env: AgentEnv |
       .where(eq(agentSessions.id, session.id));
     Object.assign(session, { endedAt: null, endReason: null, stage: "conversation" });
   }
-  if (session.endedAt && !stillWriting(session, name, now)) {
+  if (session.endedAt && !stillWriting(session, name, now) && !mayFollowUp(session, name, now)) {
     throw new AppError(401, "That call has ended");
   }
   await requireFlowOn(db, session.flow, env);
@@ -162,6 +187,10 @@ export async function callTool(
         .from(agentSessions)
         .where(eq(agentSessions.id, found.id))
         .for("no key update");
+      if (alreadyClosed(session, tool, now)) {
+        await tx.insert(agentEvents).values({ sessionId: session.id, tool: "close_call", outcome: "allowed", detail: "Already closed" });
+        return ALREADY_CLOSED;
+      }
       const name = await permit(tx, session, tool, env, now);
       await tie(tx, session, conversation);
       const result = await performTool(tx, session, name, input, now, { root: db, services });

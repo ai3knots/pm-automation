@@ -9,6 +9,8 @@ export type IncomingMail = {
   /** Only what was newly written, without the message being replied to. */
   text: string;
   inReplyTo: string | null;
+  /** The earlier messages of the thread, from its References header. */
+  references?: string[];
   date: Date | null;
   senderVerified: boolean | null;
   automatic: boolean;
@@ -62,6 +64,7 @@ export async function parseMail(raw: Uint8Array | string): Promise<IncomingMail>
     subject: (mail.subject ?? "").trim() || "(no subject)",
     text: newText((mail.text ?? "").replaceAll("\u0000", "")),
     inReplyTo: mail.inReplyTo ?? null,
+    references: (header("references") ?? "").match(/<[^<>\s]+>/g) ?? [],
     date: date && !Number.isNaN(date.getTime()) ? date : null,
     senderVerified: verdict(header("authentication-results")),
     automatic:

@@ -667,7 +667,7 @@ describe.skipIf(LIVE)("what the AI must still do", () => {
       }
     }));
 
-  it("waits before reminding a client the team emailed a few hours ago, and says why", () =>
+  it("waits before reminding a client the team emailed a few hours ago, writing nothing until it may go", () =>
     rolledBack(async (db) => {
       const { project } = await remindAboutCover(db);
       await db.insert(emails).values({
@@ -679,12 +679,16 @@ describe.skipIf(LIVE)("what the AI must still do", () => {
         projectId: project.id,
         occurredAt: new Date(WRITE_AT.getTime() - 5 * 3_600_000),
       });
-      const { provider } = modelFor(nudge(`Hello Ada, a gentle reminder about your cover form. ${LINK}`));
+      const { provider, asked } = modelFor(nudge(`Hello Ada, a gentle reminder about your cover form. ${LINK}`));
       const { box, sent } = fakeMailbox();
-      await handleNewReminders(nudgeWriting(db, provider, box));
+      // Too soon: no draft for a person, nothing written down, and the model is not even asked.
+      expect(await handleNewReminders(nudgeWriting(db, provider, box))).toHaveLength(0);
       expect(sent).toHaveLength(0);
-      const [draft] = await db.select().from(agentProposals).where(eq(agentProposals.projectId, project.id));
-      expect(JSON.stringify(draft.payload)).toContain("Too soon after other contact: We emailed the client");
+      expect(await db.select().from(agentProposals).where(eq(agentProposals.projectId, project.id))).toHaveLength(0);
+      expect(asked).toHaveLength(0);
+      // The next morning the cooldown has passed: it is written and sent.
+      await handleNewReminders(nudgeWriting(db, provider, box, new Date("2026-11-06T10:00:00Z")));
+      expect(sent).toHaveLength(1);
     }));
 
   it("sends a reminder once, even if it is handled again", () =>

@@ -174,7 +174,7 @@ export const VOICE_TOOLS: Record<AgentToolName, VoiceTool> = {
   log_discovery: {
     name: "mph_log_discovery",
     description:
-      "Note what you learn about the author's goals. Listening only: never suggest or price anything.",
+      "Note what you learn about the author's goals, once for each thing you learn. Listening only: never suggest or price anything.",
     params: {
       kind: choice(
         "answer: something they told you about their goals. interest: they showed interest in a service, for the Account Manager.",
@@ -229,7 +229,7 @@ export const VOICE_TOOLS: Record<AgentToolName, VoiceTool> = {
   update_call_state: {
     name: "mph_update_call_state",
     description:
-      "Save a detail the client confirmed (read back and agreed), so you don't go over it again, or a note for the rest of this call. Topics are marked covered by mph_get_next_topic, so you rarely need covered here. It saves in the background: carry on talking and don't mention it.",
+      "Save a detail the client confirmed (read back and agreed), so you don't go over it again, or a note for the rest of this call. Topics are marked covered by mph_get_next_topic, so you rarely need covered here. Save each detail once, carry on talking and don't mention it.",
     params: {
       covered: text("Agenda item ids now covered, separated by commas, exactly as given.", { optional: true }),
       topic: text("What the confirmed detail is about, in a few words, such as 'trim size' or 'best way to reach them'.", {
@@ -346,8 +346,14 @@ export const toolUrl = (baseUrl: string, tool: AgentToolName) =>
 /** Tools that can take a few seconds: June always says something first, with a quiet typing sound. */
 const SLOW_TOOLS: AgentToolName[] = ["read_file", "compare_files", "look_up_listing", "list_emails", "check_job"];
 
-/** Bookkeeping June needs no answer from: she carries on talking while it saves. */
-const BACKGROUND_TOOLS: AgentToolName[] = ["update_call_state", "log_discovery"];
+/**
+ * None run in the background. The platform's "background task completed" message made June
+ * save the same note again and again (a dozen saves for three notes on one call).
+ */
+const BACKGROUND_TOOLS: AgentToolName[] = [];
+
+/** Talking over these must not lose their answer: the CRM has already moved on when it comes. */
+const UNINTERRUPTED: AgentToolName[] = ["close_call", "get_next_topic"];
 
 /** Tools whose answer says which stage the call is in, which moves June's workflow on. */
 const STAGE_SETTERS: AgentToolName[] = ["confirm_identity", "get_next_topic", "close_call"];
@@ -368,8 +374,8 @@ export function toolConfig(tool: AgentToolName, { baseUrl, secretId }: Wiring) {
       ? { pre_tool_speech: "force" as const, tool_call_sound: "typing" as const, tool_call_sound_behavior: "auto" as const }
       : {}),
     ...(BACKGROUND_TOOLS.includes(tool) ? { execution_mode: "async" as const } : {}),
-    // Saying goodbye while the call closes must not be talked over and lost.
-    ...(tool === "close_call" ? { interruption_mode: "disable_during_tool" as const } : {}),
+    // Saying goodbye while the call closes, or the next topic once it is marked, must not be lost.
+    ...(UNINTERRUPTED.includes(tool) ? { interruption_mode: "disable_during_tool" as const } : {}),
     ...(STAGE_SETTERS.includes(tool)
       ? { assignments: [{ dynamic_variable: STAGE_VARIABLE, value_path: "result.stage", source: "response" as const }] }
       : {}),

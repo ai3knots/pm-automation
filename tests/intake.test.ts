@@ -313,7 +313,8 @@ describe("sales handoff", () => {
   it("can be confirmed only when all eleven are answered, and reopens on change", () =>
     rolledBack(async (db) => {
       const { pm, client, project } = await addProject(db);
-      expect((await getHandoff(db, project.id)).missing).toHaveLength(9);
+      // The cover form counts as answered while the book has no cover work.
+      expect((await getHandoff(db, project.id)).missing).toHaveLength(8);
       await expect(confirmHandoff(db, pm, project.id)).rejects.toThrow(/Missing: Genre/);
 
       await updateProject(db, pm, project.id, { genre: "Fantasy" });

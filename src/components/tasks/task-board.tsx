@@ -2,10 +2,12 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
+import { useState } from "react";
 import { toast } from "sonner";
 
 import { type Column, Kanban } from "@/components/board/kanban";
 import { DueDate } from "@/components/due-date";
+import { CheckField } from "@/components/form-fields";
 import { PriorityBadge } from "@/components/status";
 import { Badge } from "@/components/ui/badge";
 import { api } from "@/lib/api";
@@ -108,21 +110,37 @@ export function TaskKanban({
   });
 
   const named = (card: TaskDto) => (showBook ? `${card.title}, ${card.bookTitle}` : card.title);
+  // Cancelled cards are kept, not deleted, but are out of the way unless asked for.
+  const [showCancelled, setShowCancelled] = useState(false);
+  const cancelled = cards.filter((card) => card.stage === "cancelled").length;
+  const shown = showCancelled ? cards : cards.filter((card) => card.stage !== "cancelled");
+  const columns = showCancelled ? COLUMNS : COLUMNS.filter((column) => column.id !== "cancelled");
 
   return (
-    <Kanban
-      label="Cards by stage"
-      columns={COLUMNS}
-      cards={cards}
-      idOf={(card) => card.id}
-      titleOf={named}
-      columnOf={(card) => card.stage}
-      refusal={(card, to) =>
-        card.client ? clientMoveRefusal(viewer, card, to) : moveRefusal(viewer, card, to)
-      }
-      onMove={(card, to) => move.mutate({ id: card.id, title: card.title, from: card.stage, to })}
-    >
-      {(card) => <Card card={card} showBook={showBook} />}
-    </Kanban>
+    <div className="flex min-w-0 flex-col gap-3">
+      {cancelled > 0 && (
+        <div className="w-fit">
+          <CheckField
+            label={`Show cancelled (${cancelled})`}
+            checked={showCancelled}
+            onChange={setShowCancelled}
+          />
+        </div>
+      )}
+      <Kanban
+        label="Cards by stage"
+        columns={columns}
+        cards={shown}
+        idOf={(card) => card.id}
+        titleOf={named}
+        columnOf={(card) => card.stage}
+        refusal={(card, to) =>
+          card.client ? clientMoveRefusal(viewer, card, to) : moveRefusal(viewer, card, to)
+        }
+        onMove={(card, to) => move.mutate({ id: card.id, title: card.title, from: card.stage, to })}
+      >
+        {(card) => <Card card={card} showBook={showBook} />}
+      </Kanban>
+    </div>
   );
 }

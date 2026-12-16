@@ -125,10 +125,24 @@ describe("who is on the line", () => {
       const { call, sessionId } = await phoneCall(db);
       await expect(call("close_call", { summary: "A friendly call." })).resolves.toMatchObject({ closed: true });
       expect((await sessionRow(db, sessionId)).endReason).toBe("completed");
-      await expect(call("close_call", { summary: "Again." })).rejects.toMatchObject({ status: 401 });
+      // Told to close again by the closing stage: it is already closed, and that is no error.
+      await expect(call("close_call", { summary: "Again." })).resolves.toMatchObject({ closed: true, alreadyClosed: true });
+      expect((await sessionRow(db, sessionId)).endReason).toBe("completed");
       await expect(call("log_open_question", { question: "Can the cover be darker?" })).resolves.toEqual({ logged: true });
       const reopened = await sessionRow(db, sessionId);
       expect([reopened.endedAt, reopened.stage]).toEqual([null, "conversation"]);
+    }));
+
+  it("takes an email asked for after a person was arranged, and stays handed over", () =>
+    rolledBack(async (db) => {
+      const { call, sessionId } = await phoneCall(db);
+      await call("transfer_to_human", { reason: "asked_for_person" });
+      await expect(call("send_follow_up", { kind: "recap" })).resolves.toMatchObject({ noted: true });
+      await expect(call("close_call", { summary: "Handed over." })).resolves.toMatchObject({ alreadyClosed: true });
+      const row = await sessionRow(db, sessionId);
+      expect(row.endReason).toBe("handed_over");
+      expect(row.endedAt).not.toBeNull();
+      await expect(call("get_next_topic")).rejects.toMatchObject({ status: 401 });
     }));
 
   it("gives an all-in-one call a longer token", () =>
@@ -855,7 +869,7 @@ describe("what June remembers", () => {
       expect(history.touchpoints).toEqual(expect.arrayContaining([expect.objectContaining({ channel: "email_in", by: "client" })]));
 
       // One topic at a time: each is marked covered when the next is asked for, and never comes back.
-      const seen: string[] = [];
+      const seen: string[] = opened.status.firstTopic ? [opened.status.firstTopic.id] : [];
       let next = (await call("get_next_topic")) as Next;
       while (next.topic) {
         expect(seen).not.toContain(next.topic.id);
@@ -1010,5 +1024,42 @@ describe("feedback across calls", () => {
       const feedback = waiting.filter((p) => p.payload.kind === "revision_feedback");
       expect(feedback).toHaveLength(1);
       expect(feedback[0].payload).toMatchObject({ feedback: expect.stringContaining("And a bigger title") as unknown });
+    }));
+
+  it("keeps feedback given in two pieces on one call as one, and stops asking them to look at the work", () =>
+    rolledBack(async (db) => {
+      const { call, pm, project } = await phoneCall(db);
+      const { addClientWork } = await import("../scripts/client-work");
+      await addClientWork(db, pm, project.id, { type: "cover", stage: "waiting" });
+      const status = (await call("get_status")) as Remembered;
+      expect(status.firstTopic?.id).toMatch(/^waiting_on_client:/);
+      await expect(call("capture_revision_feedback", { work: "Cover design", feedback: "A warmer colour" })).resolves.toEqual({
+        waitingForApproval: true,
+      });
+      await expect(call("capture_revision_feedback", { work: "Cover design", feedback: "And a bigger title" })).resolves.toEqual({
+        waitingForApproval: true,
+      });
+      const { agentProposals } = await import("../src/db/schema");
+      const feedback = (await db.select().from(agentProposals).where(eq(agentProposals.projectId, project.id))).filter(
+        (p) => p.payload.kind === "revision_feedback",
+      );
+      expect(feedback).toHaveLength(1);
+      expect(feedback[0].payload).toMatchObject({ feedback: "A warmer colour\n\nAnd a bigger title" });
+      for (let next = (await call("get_next_topic")) as Next; next.topic; next = (await call("get_next_topic")) as Next) {
+        expect(next.topic.id).not.toMatch(/^waiting_on_client:/);
+      }
+    }));
+});
+
+describe("one topic at a time", () => {
+  it("marks the first topic covered when the next one is asked for", () =>
+    rolledBack(async (db) => {
+      const { call, pm, project } = await phoneCall(db);
+      const { addClientWork } = await import("../scripts/client-work");
+      await addClientWork(db, pm, project.id, { type: "cover", stage: "waiting" });
+      const status = (await call("get_status")) as Remembered;
+      expect(status.firstTopic).not.toBeNull();
+      const next = (await call("get_next_topic")) as Next;
+      expect(next.topic?.id).not.toBe(status.firstTopic!.id);
     }));
 });

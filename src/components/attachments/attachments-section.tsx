@@ -15,7 +15,7 @@ export function AttachmentsSection({ card }: { card: CardPageDto }) {
       {count === 0 ? (
         <p className="text-sm text-muted-foreground">No files yet.</p>
       ) : (
-        <AttachmentList files={card.attachments} timeZone={card.timeZone} />
+        <AttachmentList files={card.attachments} timeZone={card.timeZone} card={card} />
       )}
     </Section>
   );

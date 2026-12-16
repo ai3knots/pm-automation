@@ -1,7 +1,7 @@
 // Our own work that was sent to the client: each card attachment marked as sent to
 // the client is listed among the client's files, so June can talk about "the cover we
-// sent you on the 10th" and compare it with what they sent back. Drafts, unmarked
-// card files and comment files never reach June.
+// sent you on the 10th" and compare it with what they sent back. Drafts, and files not
+// marked sent (on the card or with a comment), never reach June.
 import { and, asc, eq, gte, inArray, isNotNull, isNull } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
@@ -46,7 +46,6 @@ export async function registerSentVersions(db: Db, options: SentVersionOptions =
       and(
         isNotNull(attachments.sentToClientAt),
         isNull(attachments.removedAt),
-        isNull(attachments.commentId),
         isNotNull(tasks.clientType),
         gte(attachments.sentToClientAt, new Date(now.getTime() - LOOK_BACK_DAYS * DAY)),
       ),

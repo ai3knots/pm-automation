@@ -183,6 +183,36 @@ describe("after the call", () => {
       expect(mail).toMatchObject({ state: "sent", automatic: true });
     }));
 
+  it("asked for after hours, waits and goes by itself the next morning, not to a person", () =>
+    rolledBack(async (db) => {
+      const { session, end } = await setUp(db);
+      const evening = new Date("2026-11-04T20:00:00Z");
+      const morning = new Date("2026-11-05T09:30:00Z");
+      const { services: s, sent } = services(writer("Hello Ada, here is the email to reply to with your corrected chapter three."));
+      await requestFollowUp(db, session, s, { kind: "reply_thread", detail: "your corrected chapter three" }, evening);
+      await end(evening);
+      await sendCallFollowUps(db, s, evening);
+      expect(sent).toHaveLength(0);
+      let [row] = await db.select().from(callFollowUps).where(eq(callFollowUps.sessionId, session.id));
+      expect(row.state).toBe("waiting");
+      expect(await db.select().from(agentProposals).where(eq(agentProposals.projectId, row.projectId))).toHaveLength(0);
+
+      await sendCallFollowUps(db, s, morning);
+      expect(sent).toHaveLength(1);
+      [row] = await db.select().from(callFollowUps).where(eq(callFollowUps.sessionId, session.id));
+      expect(row.state).toBe("sent");
+    }));
+
+  it("sends from a call nothing closed again, once its time has run out", () =>
+    rolledBack(async (db) => {
+      const { session } = await setUp(db);
+      const { services: s, sent } = services(writer("Hello Ada, here is the email to reply to with your corrected chapter three."));
+      await requestFollowUp(db, session, s, { kind: "reply_thread", detail: "your corrected chapter three" }, NOW);
+      expect(await sendCallFollowUps(db, s, new Date(NOW.getTime() + 30 * 60_000))).toBe(0);
+      expect(await sendCallFollowUps(db, s, new Date(session.expiresAt.getTime() + 60_000))).toBe(1);
+      expect(sent).toHaveLength(1);
+    }));
+
   it("never emails from a simulated call", () =>
     rolledBack(async (db) => {
       const { session, end } = await setUp(db);

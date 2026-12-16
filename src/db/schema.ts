@@ -134,7 +134,9 @@ export const agentJobState = pgEnum("agent_job_state", JOB_STATES);
 export const clientFileSource = pgEnum("client_file_source", FILE_SOURCES);
 export const discoveryKind = pgEnum("discovery_kind", DISCOVERY_KINDS);
 export const discoveryTopic = pgEnum("discovery_topic", DISCOVERY_TOPICS);
-export const proposalStatus = pgEnum("proposal_status", PROPOSAL_STATUSES);
+// "expired": withdrawn by the CRM itself, because the card it was about has moved on or it waited
+// too long. Nobody decided it, so it has no decider.
+export const proposalStatus = pgEnum("proposal_status", [...PROPOSAL_STATUSES, "expired"]);
 export const proposalSource = pgEnum("proposal_source", PROPOSAL_SOURCES);
 export const reminderKind = pgEnum("reminder_kind", REMINDER_KINDS);
 
@@ -949,7 +951,7 @@ export const agentProposals = pgTable(
     ),
     check(
       "agent_proposals_decision_complete",
-      sql`(${t.status} <> 'pending') = (${t.decidedById} is not null and ${t.decidedAt} is not null)`,
+      sql`case ${t.status}::text when 'pending' then ${t.decidedById} is null and ${t.decidedAt} is null when 'expired' then ${t.decidedById} is null and ${t.decidedAt} is not null else ${t.decidedById} is not null and ${t.decidedAt} is not null end`,
     ),
   ],
 );

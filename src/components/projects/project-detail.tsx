@@ -40,7 +40,9 @@ import {
 } from "@/lib/domain";
 import type { HealthDto } from "@/lib/health";
 
+import { ClientFilesSection } from "./client-files-section";
 import { ClientWorkSection } from "./client-work-section";
+import { EmailClientDialog } from "./email-client-dialog";
 import { ProjectForm } from "./project-form";
 import { ProjectHeading } from "./project-heading";
 import { ProjectRecord } from "./project-record";
@@ -162,16 +164,19 @@ export function ProjectDetail(props: {
       <ProjectHeading
         project={project}
         actions={
-          <FormDialog
-            title="Edit project"
-            variant="outline"
-            icon={<Pencil data-icon="inline-start" aria-hidden="true" />}
-            side
-          >
-            {(close) => (
-              <ProjectForm project={project} hasPlans={plans.length > 0} onSaved={close} />
-            )}
-          </FormDialog>
+          <>
+            <EmailClientDialog trigger="Email the client" projectId={id} bookTitle={project.bookTitle} />
+            <FormDialog
+              title="Edit project"
+              variant="outline"
+              icon={<Pencil data-icon="inline-start" aria-hidden="true" />}
+              side
+            >
+              {(close) => (
+                <ProjectForm project={project} hasPlans={plans.length > 0} onSaved={close} />
+              )}
+            </FormDialog>
+          </>
         }
       />
       <FormError
@@ -264,7 +269,8 @@ export function ProjectDetail(props: {
               </ul>
             )}
           </Section>
-          <AgentPreviewSection projectId={id} />
+          <ClientFilesSection projectId={id} timeZone={timeZone} />
+          <AgentPreviewSection projectId={id} clientId={project.clientId} />
         </div>
         <TimelineSection
           projectId={id}

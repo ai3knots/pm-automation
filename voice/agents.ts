@@ -64,6 +64,7 @@ export const VOICE_AGENTS: Record<AgentFlow, VoiceAgent> = {
       ...EVERY_AGENT,
       "get_missing_questions",
       "propose_answer",
+      "propose_client_update",
       "capture_revision_feedback",
       "log_discovery",
     ],
@@ -116,7 +117,8 @@ export const VOICE_AGENTS: Record<AgentFlow, VoiceAgent> = {
 
 /**
  * How the agents sound. Applied only by `npm run voice -- tune`, so that later
- * changes made by ear in ElevenLabs are not overwritten by a push.
+ * changes made by ear in ElevenLabs are not overwritten by a push. June's push
+ * keeps the filler off too.
  */
 export const SOUND = {
   temperature: 0.5,

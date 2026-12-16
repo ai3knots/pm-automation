@@ -44,6 +44,7 @@ import { getProject } from "../projects";
 import { listClientSafeEntries } from "../status";
 import { businessTimeZone } from "../time-zone";
 import { memoriesForJune } from "./memory";
+import { pendingFeedbackOn } from "../memory/ledger";
 import { callReadiness } from "./readiness";
 
 export type AgentOptions = {
@@ -53,6 +54,9 @@ export type AgentOptions = {
 };
 
 type Item = AgentContext["deliverables"][number];
+
+/** Whether a piece of client work is waiting on the client. */
+const whoseMoveIsClient = (full: Parameters<typeof clientSafe>[0]) => clientSafe(full).waitingOn === "client";
 
 const MANUSCRIPT_SPOKEN: Record<ManuscriptStatus, string> = {
   not_yet_written: "still to be written",
@@ -96,8 +100,25 @@ export async function buildAgentContext(
     lines.flatMap((line) => screened(where, line) ?? []);
 
   const found = await listClientWork(db, project.id, { now });
+  // Work the client has already given feedback on is the team's move while a person reviews
+  // it, so June never asks them for it again or reads out its date as theirs.
+  const feedbackWaiting = new Set<string>();
+  for (const full of found) {
+    if (whoseMoveIsClient(full) && (await pendingFeedbackOn(db, project.id, full.id)).length > 0) feedbackWaiting.add(full.id);
+  }
   const items = found.map((full) => {
     const d = clientSafe(full);
+    if (feedbackWaiting.has(full.id)) {
+      const view: Item = {
+        title: spokenTitle({ ...d, name: screened(`Name of ${workTitle({ ...d, name: null })}`, d.name) }),
+        status: "Their feedback is with the team to review",
+        nextMove: "team",
+        dueDate: null,
+        overdue: false,
+        clientNextStep: null,
+      };
+      return { id: full.id, type: d.type, view };
+    }
     const plain = workTitle({ ...d, name: null });
     const name = screened(`Name of ${plain}`, d.name);
     // Work on hold has no date we can promise, or say has been missed.

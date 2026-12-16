@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Download, Send, Trash2 } from "lucide-react";
 
 import { ConfirmButton } from "@/components/form-dialog";
+import { EmailClientDialog } from "@/components/projects/email-client-dialog";
 import { FormError } from "@/components/form-fields";
 import { ToneBadge } from "@/components/status";
 import { Badge } from "@/components/ui/badge";
@@ -11,11 +12,17 @@ import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { formatBytes } from "@/lib/attachments";
 import { formatDateTime } from "@/lib/dates";
-import type { AttachmentDto } from "@/lib/domain";
+import { type AttachmentDto, type CardPageDto, CLIENT_WORK_TYPE_LABELS } from "@/lib/domain";
 
 const href = (file: AttachmentDto) => `/api/attachments/${file.id}`;
 
-function File({ file, timeZone }: { file: AttachmentDto; timeZone: string }) {
+/** The work as a client would read it in a sentence: "your cover", or the card's own name. */
+function workName(card: CardPageDto) {
+  const { title, client } = card.task;
+  return client && title === CLIENT_WORK_TYPE_LABELS[client.type] ? title.toLowerCase() : title;
+}
+
+function File({ file, timeZone, card }: { file: AttachmentDto; timeZone: string; card?: CardPageDto }) {
   const queryClient = useQueryClient();
   const remove = useMutation({
     mutationFn: () => api(`/attachments/${file.id}`, { method: "DELETE" }),
@@ -50,6 +57,16 @@ function File({ file, timeZone }: { file: AttachmentDto; timeZone: string }) {
             <span className="tabular-nums">{formatDateTime(file.at, timeZone)}</span>
           </span>
         </div>
+        {file.canMarkSent && card?.task.client && (
+          <EmailClientDialog
+            trigger="Send to client"
+            size="sm"
+            projectId={card.project.id}
+            bookTitle={card.project.bookTitle}
+            file={{ id: file.id, name: file.name }}
+            card={{ id: card.task.id, work: workName(card), inWaiting: card.task.stage === "waiting" }}
+          />
+        )}
         {file.canMarkSent && (
           <Button
             type="button"
@@ -86,11 +103,20 @@ function File({ file, timeZone }: { file: AttachmentDto; timeZone: string }) {
   );
 }
 
-export function AttachmentList({ files, timeZone }: { files: AttachmentDto[]; timeZone: string }) {
+export function AttachmentList({
+  files,
+  timeZone,
+  card,
+}: {
+  files: AttachmentDto[];
+  timeZone: string;
+  /** The card they are on, so a file on client work can be sent to the client. */
+  card?: CardPageDto;
+}) {
   return (
     <ul className="divide-y text-sm">
       {files.map((file) => (
-        <File key={file.id} file={file} timeZone={timeZone} />
+        <File key={file.id} file={file} timeZone={timeZone} card={card} />
       ))}
     </ul>
   );

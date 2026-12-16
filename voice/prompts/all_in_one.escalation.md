@@ -8,4 +8,5 @@ Something needs a person: they are upset, raised a refund, cancellation, legal, 
 - If it isn't logged yet, `mph_log_concern` with severity `major`.
 - They ask for a person now: "Of course." Ask when suits, then `mph_transfer_to_human` with the reason.
 - Never pitch, sell or bring up new topics here. Simple questions about where things stand are fine.
-- Once a person is arranged and they are calmer, ask if there's anything else; if there is, carry on with it, otherwise move to closing.
+- If they ask for something by email, such as a recap, use `mph_send_follow_up` here and say what `say` tells you.
+- Once a person is arranged and they are calmer, ask if there's anything else. If there is, go back to the conversation for it; otherwise move to closing.

@@ -4,10 +4,10 @@
 // whether the card is handed over now (routine work that has not started) or suggested.
 import { createHash } from "node:crypto";
 
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
-import { aiRuns, projects, staffUsers, tasks } from "../../db/schema";
+import { agentProposals, aiRuns, projects, staffUsers, tasks } from "../../db/schema";
 import { AUTOPILOT_LIMITS } from "../../lib/ai-autopilot";
 import { fence } from "../../lib/ai-fence";
 import { ASSIGNMENT_PROMPT_VERSION, assignmentResult, type Candidate } from "../../lib/ai-assignment";
@@ -52,17 +52,34 @@ type Target = {
   candidates: Candidate[];
 };
 
-/** Client work that has not started and has the wrong owner, or an overloaded one. */
+/**
+ * Client work that has not started and has the wrong owner, or an overloaded one. A card whose
+ * choice is already waiting for a person is left out: it is not chosen for again.
+ */
 async function targetsOf(db: Db, projectId: string, today: string): Promise<Target[]> {
   const waiting = await db
     .select({ card: tasks, owner: staffUsers.name, role: staffUsers.role })
     .from(tasks)
     .innerJoin(staffUsers, eq(tasks.assigneeId, staffUsers.id))
     .where(and(eq(tasks.projectId, projectId), eq(tasks.stage, "todo")));
+  const suggested = new Set(
+    (
+      await db
+        .select({ key: sql<string>`${agentProposals.payload}->>'key'` })
+        .from(agentProposals)
+        .where(
+          and(
+            eq(agentProposals.projectId, projectId),
+            eq(agentProposals.status, "pending"),
+            sql`${agentProposals.payload}->>'key' like 'assign:%'`,
+          ),
+        )
+    ).map((p) => p.key.split(":")[1]),
+  );
   const loads = await staffLoads(db, today);
   const found: Target[] = [];
   for (const { card, owner, role } of waiting) {
-    if (!card.clientType) continue;
+    if (!card.clientType || suggested.has(card.id)) continue;
     const overloaded = loadOf(loads, card.assigneeId).openHours >= AUTOPILOT_LIMITS.workloadCeilingHours;
     if (isProduction(role) && !overloaded) continue;
     const candidates = await candidatesFor(db, card, loads);

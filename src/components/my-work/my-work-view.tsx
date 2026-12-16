@@ -10,9 +10,10 @@ import { PageHeader } from "@/components/layout/page-header";
 import { Section } from "@/components/layout/section";
 import { TaskStageButton } from "@/components/tasks/task-stage-button";
 import { NumberTicker } from "@/components/ui/number-ticker";
+import type { InReviewItem, MyWorkPageDto } from "@/lib/account-work";
 import { api } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
-import type { MyTaskDto, MyWorkDto } from "@/lib/domain";
+import type { MyTaskDto } from "@/lib/domain";
 import { needsYou, type QueueItem } from "@/lib/queue";
 import { cn } from "@/lib/utils";
 
@@ -96,10 +97,41 @@ function Tasks({ tasks, today, queued }: { tasks: MyTaskDto[]; today: string; qu
   );
 }
 
-export function MyWorkView({ initialWork }: { initialWork: MyWorkDto }) {
+/** Client work back from the team: check it, then send it to the client from its card. */
+function InReview({ items }: { items: InReviewItem[] }) {
+  if (items.length === 0) return null;
+  return (
+    <Section
+      title="In review, ready to send"
+      description="Check each one, then send it to the client from the file on its card."
+    >
+      <ul className="divide-y">
+        {items.map((item) => (
+          <li key={item.id} className="flex flex-col gap-0.5 py-3 first:pt-0 last:pb-0">
+            <Link
+              href={`/projects/${item.projectId}/tasks/${item.id}`}
+              className="wrap-anywhere hover:underline"
+            >
+              {item.title}
+            </Link>
+            <span className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
+              <Link href={`/projects/${item.projectId}`} className="hover:underline">
+                {item.bookTitle}
+              </Link>
+              {item.who && <span>{item.who}</span>}
+              {item.since && <span>In review since {formatDate(item.since)}</span>}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
+export function MyWorkView({ initialWork }: { initialWork: MyWorkPageDto }) {
   const { data, error } = useQuery({
     queryKey: ["projects", "my-work"],
-    queryFn: () => api<MyWorkDto>("/my-work"),
+    queryFn: () => api<MyWorkPageDto>("/my-work"),
     initialData: initialWork,
   });
   const items = needsYou(data);
@@ -115,6 +147,7 @@ export function MyWorkView({ initialWork }: { initialWork: MyWorkDto }) {
       <Summary items={items} />
       <BriefingList briefings={data.briefings} />
       <NeedsYou items={items} />
+      <InReview items={data.inReview} />
       <Mentions mentions={data.mentions} />
       <Tasks
         tasks={data.tasks.filter((task) => !queuedTasks.has(task.id))}

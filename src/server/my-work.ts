@@ -1,12 +1,12 @@
 // One person's day: their projects, what is holding each up, and their tasks.
 import type { Db } from "../db/client";
+import type { InReviewItem, MyWorkPageDto } from "../lib/account-work";
 import { dateIn } from "../lib/dates";
 import {
   type AttentionItem,
   workTitle,
   isOnAccountTeam,
   type MyTaskDto,
-  type MyWorkDto,
   type StaffDto,
   type WorkProjectDto,
 } from "../lib/domain";
@@ -46,8 +46,9 @@ async function myCards(db: Db, staff: StaffDto, now: Date): Promise<MyTaskDto[]>
  * they are on, and nothing else. Client work notes, concerns and prices are never
  * gathered, so cannot be sent.
  */
-async function getTaskWork(db: Db, staff: StaffDto, now: Date): Promise<MyWorkDto> {
+async function getTaskWork(db: Db, staff: StaffDto, now: Date): Promise<MyWorkPageDto> {
   return {
+    inReview: [],
     concerns: [],
     proposals: [],
     briefings: [],
@@ -60,7 +61,7 @@ async function getTaskWork(db: Db, staff: StaffDto, now: Date): Promise<MyWorkDt
   };
 }
 
-export async function getMyWork(db: Db, staff: StaffDto, now = new Date()): Promise<MyWorkDto> {
+export async function getMyWork(db: Db, staff: StaffDto, now = new Date()): Promise<MyWorkPageDto> {
   if (!managesAccounts(staff.role)) return getTaskWork(db, staff, now);
   const projects = (await listProjects(db, { mineFor: staff.id })).filter(
     (p) => p.state === "active" || p.state === "on_hold",
@@ -116,7 +117,25 @@ export async function getMyWork(db: Db, staff: StaffDto, now = new Date()): Prom
       : [],
   );
 
+  // Back from the team and waiting for the PM or AM to check it and send it on.
+  const inReview: InReviewItem[] = projects
+    .filter((project) => isOnAccountTeam(project, staff.id))
+    .flatMap((project) =>
+      clientWork
+        .filter((d) => d.projectId === project.id && !d.cancelled && d.status === "internal_review")
+        .map((d) => ({
+          id: d.id,
+          projectId: project.id,
+          bookTitle: project.bookTitle,
+          title: workTitle(d),
+          who: d.ownerName,
+          since: d.waitingSince,
+        })),
+    )
+    .sort((a, b) => (a.since ?? "9999").localeCompare(b.since ?? "9999") || a.title.localeCompare(b.title));
+
   return {
+    inReview,
     concerns: await listConcernAlerts(db, staff),
     proposals: await listProposalAlerts(db, staff),
     briefings: await listBriefings(db, projects.map((p) => p.id)),

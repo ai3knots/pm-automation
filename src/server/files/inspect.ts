@@ -4,7 +4,7 @@
 // and each file inside is read. Everything that comes back is masked before it is kept.
 import { createHash } from "node:crypto";
 
-import { eq } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, ne } from "drizzle-orm";
 import { unzipSync } from "fflate";
 import mammoth from "mammoth";
 import { z } from "zod";
@@ -203,23 +203,52 @@ async function ask<T extends z.ZodType>(
 
 /** Whether the cover showing in a store is the one we sent: two images, side by side. */
 export async function compareCovers(use: Use, ours: ClientFileRow, theirs: { bytes: Uint8Array; contentType: string }) {
-  const a = await materialOf(ours.name, ours.contentType, await bytesOf(use.db, ours, use.services));
+  const ourBytes = await bytesOf(use.db, ours, use.services);
+  const a = await materialOf(ours.name, ours.contentType, ourBytes);
   const b = await materialOf("listing-cover", theirs.contentType, theirs.bytes);
   return ask(
     use,
     "june_listing",
-    `cover:${ours.sha256 ?? ours.id}:${theirs.bytes.length}`,
+    `cover:${hashOf(ourBytes)}:${theirs.bytes.length}`,
     `${RULES}\nThe first is the cover our team sent the author. The second is the cover showing on a public store listing, often smaller. Say whether the store shows the same cover design.`,
     { parts: ["OUR COVER:", ...a.parts, "", "THE STORE'S COVER:", ...b.parts], files: [...a.files, ...b.files], words: null, skipped: [] },
     coverComparison,
   );
 }
 
-/** Reads a file and keeps what it found on the file's row. */
+/** A file's fingerprint, from its bytes: the row read earlier may not have it yet (a Drive file). */
+const hashOf = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+
+/** What was found in an earlier copy of the same file sent by this client, if it was read. */
+async function readBefore(db: Db, file: ClientFileRow, sha256: string) {
+  const [same] = await db
+    .select({ summary: clientFiles.summary })
+    .from(clientFiles)
+    .where(
+      and(
+        eq(clientFiles.clientId, file.clientId),
+        eq(clientFiles.sha256, sha256),
+        ne(clientFiles.id, file.id),
+        isNotNull(clientFiles.inspectedAt),
+        isNotNull(clientFiles.summary),
+        isNull(clientFiles.error),
+      ),
+    )
+    .limit(1);
+  return same?.summary ?? null;
+}
+
+/** Reads a file and keeps what it found on the file's row. The same file sent twice is read once. */
 export async function inspectFile(use: Use, file: ClientFileRow) {
   // Checked first, so that it is not written on the file as if the file were at fault.
   needAi(use.services);
   const bytes = await bytesOf(use.db, file, use.services);
+  const sha256 = hashOf(bytes);
+  const earlier = await readBefore(use.db, file, sha256);
+  if (earlier) {
+    await use.db.update(clientFiles).set({ summary: earlier, sha256, inspectedAt: use.now, error: null, updatedAt: use.now }).where(eq(clientFiles.id, file.id));
+    return earlier;
+  }
   const material = await materialOf(file.name, file.contentType, bytes);
   if (material.files.length === 0 && material.parts.length <= 1) {
     const summary = { kind: "a kind of file that can't be read here", unreadable: true };
@@ -227,7 +256,7 @@ export async function inspectFile(use: Use, file: ClientFileRow) {
     return summary;
   }
   try {
-    const found = await ask(use, "june_file", file.sha256 ?? file.id, RULES, material, fileSummary);
+    const found = await ask(use, "june_file", sha256, RULES, material, fileSummary);
     const summary = {
       ...found,
       // Counted, where it can be, rather than guessed.
@@ -236,7 +265,7 @@ export async function inspectFile(use: Use, file: ClientFileRow) {
     };
     await use.db
       .update(clientFiles)
-      .set({ summary, inspectedAt: use.now, error: null, updatedAt: use.now })
+      .set({ summary, sha256, inspectedAt: use.now, error: null, updatedAt: use.now })
       .where(eq(clientFiles.id, file.id));
     return summary;
   } catch (error) {
@@ -251,13 +280,15 @@ export async function askFile(use: Use, file: ClientFileRow, question: string) {
   const bytes = await bytesOf(use.db, file, use.services);
   const material = await materialOf(file.name, file.contentType, bytes);
   material.parts.unshift(`QUESTION: ${question}`, "");
-  return ask(use, "june_file", `${file.sha256 ?? file.id}:q`, `${RULES}\nAnswer the question from the file only. If it isn't there, say so.`, material, fileAnswer);
+  return ask(use, "june_file", `${hashOf(bytes)}:q`, `${RULES}\nAnswer the question from the file only. If it isn't there, say so.`, material, fileAnswer);
 }
 
 /** Compares two files, such as two versions of a chapter or two cover designs. */
 export async function compareFiles(use: Use, first: ClientFileRow, second: ClientFileRow, focus?: string) {
-  const a = await materialOf(first.name, first.contentType, await bytesOf(use.db, first, use.services));
-  const b = await materialOf(second.name, second.contentType, await bytesOf(use.db, second, use.services));
+  const firstBytes = await bytesOf(use.db, first, use.services);
+  const secondBytes = await bytesOf(use.db, second, use.services);
+  const a = await materialOf(first.name, first.contentType, firstBytes);
+  const b = await materialOf(second.name, second.contentType, secondBytes);
   const material: Material = {
     parts: [
       ...(focus ? [`FOCUS: ${focus}`, ""] : []),
@@ -274,7 +305,7 @@ export async function compareFiles(use: Use, first: ClientFileRow, second: Clien
   return ask(
     use,
     "june_compare",
-    `${first.sha256 ?? first.id}:${second.sha256 ?? second.id}`,
+    `${hashOf(firstBytes)}:${hashOf(secondBytes)}`,
     `${RULES}\nCompare the first with the second. Files are given in order: the first file's attachments come before the second's.`,
     material,
     fileComparison,

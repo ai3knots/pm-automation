@@ -1,10 +1,12 @@
 // The gate between what the AI proposes and what happens. Every rule here is code, not a
 // prompt: a model can be talked into things by an email, or just be wrong, so nothing it says
-// can widen what it is allowed to do. The gate returns one of three answers:
+// can widen what it is allowed to do. The gate returns one of these answers:
 //   execute  every check passed and the kind of action is on "auto"
+//   defer    only the moment is wrong (out of hours, too soon, the day's limit): nothing is
+//            written down, and a later round tries again
 //   queue    a person decides: it goes to the Agent inbox
 //   drop     it must not happen at all, even with a person's click
-import { and, eq, gte, inArray, not, or, sql } from "drizzle-orm";
+import { and, eq, gt, gte, inArray, ne, not, or, sql } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
 import {
@@ -38,6 +40,7 @@ import {
   inBusinessHours,
   parseBusinessHours,
 } from "../../lib/reminders";
+import { missingQuestions } from "../agent/questions";
 import { callReadiness } from "../agent/readiness";
 import { mayAutoRing, mayRing } from "../agent/sessions";
 import { type AgentEnv, requireFlowOn } from "../agent/settings";
@@ -53,7 +56,7 @@ type Env = Record<string, string | undefined>;
 export const REPLY_CONFIDENCE = 0.75;
 
 export type Verdict = {
-  verdict: "execute" | "queue" | "drop";
+  verdict: "execute" | "defer" | "queue" | "drop";
   /** Why it waits or is refused. Empty when it goes. */
   reasons: string[];
   /** Where it would go, from the client's record. Never from the AI. */
@@ -157,6 +160,11 @@ export type EmailRequest = {
   key?: string;
   /** The approved knowledge topics, and the one the writer says it used. */
   knowledge?: { topics: string[]; used: string | null };
+  /**
+   * Whether an email held back only by its timing may be tried again later (defer) rather than
+   * left for a person. Off for a caller that cannot try again.
+   */
+  mayDefer?: boolean;
   now: Date;
   env?: Env;
 };
@@ -179,6 +187,79 @@ export async function threadRoot(db: Db, messageId: string) {
     current = found.inReplyTo;
   }
   return current;
+}
+
+/**
+ * What makes it only the wrong moment for an email: outside the client's business hours, too
+ * soon after an earlier automatic email or other contact, or the day's limit reached. Each of
+ * these passes by itself, so an email held back for them is tried again, never left waiting.
+ */
+async function timingWaits(
+  db: Db,
+  input: { projectId: string; clientId: string; zone: string | null; intent: SendIntent; now: Date; env: Env },
+) {
+  const { projectId, intent, now, env } = input;
+  const waits: string[] = [];
+  const zone = input.zone || businessTimeZone();
+  if (!inBusinessHours(now, zone, parseBusinessHours(env.BUSINESS_HOURS || undefined))) {
+    waits.push("It is outside business hours for the client");
+  }
+  // A reply, or an email the client asked for on a call, is not held back for being soon after another.
+  if (intent !== "reply" && intent !== "follow_up") {
+    const [last] = await db
+      .select({ at: aiActions.createdAt })
+      .from(aiActions)
+      .where(
+        and(
+          eq(aiActions.projectId, projectId),
+          eq(aiActions.kind, "email_nudge"),
+          eq(aiActions.decision, "executed"),
+        ),
+      )
+      .orderBy(sql`${aiActions.createdAt} desc`)
+      .limit(1);
+    if (last && businessDaysSince(dateIn(zone, last.at), dateIn(zone, now)) < AUTOPILOT_LIMITS.emailGapBusinessDays) {
+      waits.push("An automatic email went about this book too recently");
+    }
+    // Across every channel: what the AI starts itself waits while the client has just been in touch.
+    const contact = await recentContact(db, input.clientId, now);
+    if (contact) waits.push(`Too soon after other contact: ${contact}`);
+  }
+  const [{ today }] = await db
+    .select({ today: sql<number>`count(*)::int` })
+    .from(aiActions)
+    .where(
+      and(
+        inArray(aiActions.kind, EMAIL_KINDS),
+        eq(aiActions.decision, "executed"),
+        gte(aiActions.createdAt, new Date(now.getTime() - 24 * 3_600_000)),
+      ),
+    );
+  if (today >= AUTOPILOT_LIMITS.emailsPerDay) waits.push("The daily limit of automatic emails is reached");
+  return waits;
+}
+
+/**
+ * Asked before anything is written: whether an email of this kind, which could go by itself,
+ * would only be held back for its timing now. Then nothing is written this round, so the same
+ * email is not written again every minute. Empty when it may be written now.
+ */
+export async function emailDeferral(
+  db: Db,
+  input: { projectId: string; intent: SendIntent; now: Date; env?: Env },
+): Promise<string[]> {
+  const env = input.env ?? process.env;
+  const [row] = await db
+    .select({ state: projects.state, email: clients.email, zone: clients.timeZone, clientId: clients.id })
+    .from(projects)
+    .innerJoin(clients, eq(projects.clientId, clients.id))
+    .where(eq(projects.id, input.projectId));
+  if (!row || row.state !== "active") return [];
+  // Only for one that would go by itself: what a person decides anyway is written for them now.
+  const to = row.email?.trim().toLowerCase();
+  if (!to || !mayAutoEmail(to, env)) return [];
+  if ((await autonomyFor(db, kindFor(input.intent), input.projectId, env)).mode !== "auto") return [];
+  return timingWaits(db, { ...input, clientId: row.clientId, zone: row.zone, env });
 }
 
 /** Decides what happens to an email the AI wrote. */
@@ -244,10 +325,6 @@ export async function gateEmail(db: Db, request: EmailRequest): Promise<Verdict>
   if (autonomy.mode !== "auto") waits.push(autonomy.why ?? "This kind of action waits for a person");
   if (request.mustWait) waits.push(request.mustWait);
   if (!mayAutoEmail(to, env)) waits.push("The address is not on EMAIL_ALLOWLIST");
-  const zone = row.zone || businessTimeZone();
-  if (!inBusinessHours(now, zone, parseBusinessHours(env.BUSINESS_HOURS || undefined))) {
-    waits.push("It is outside business hours for the client");
-  }
   if (request.needsPerson) waits.push("A person must deal with this client");
   if ((await getDoNotCall(db, row.clientId)).on) waits.push("The client is marked Do not call");
   const [{ open }] = await db
@@ -282,38 +359,24 @@ export async function gateEmail(db: Db, request: EmailRequest): Promise<Verdict>
         ),
       );
     if (sent >= AUTOPILOT_LIMITS.repliesPerThread) waits.push("This conversation has had its automatic replies");
-  } else if (request.intent !== "follow_up") {
-    // An email the client asked for on a call is not held back for being soon after another.
-    const [last] = await db
-      .select({ at: aiActions.createdAt })
-      .from(aiActions)
-      .where(
-        and(
-          eq(aiActions.projectId, request.projectId),
-          eq(aiActions.kind, "email_nudge"),
-          eq(aiActions.decision, "executed"),
-        ),
-      )
-      .orderBy(sql`${aiActions.createdAt} desc`)
-      .limit(1);
-    if (last && businessDaysSince(dateIn(zone, last.at), dateIn(zone, now)) < AUTOPILOT_LIMITS.emailGapBusinessDays) {
-      waits.push("An automatic email went about this book too recently");
-    }
-    // Across every channel: what the AI starts itself waits while the client has just been in touch.
-    const contact = await recentContact(db, row.clientId, now);
-    if (contact) waits.push(`Too soon after other contact: ${contact}`);
   }
-  const [{ today }] = await db
-    .select({ today: sql<number>`count(*)::int` })
-    .from(aiActions)
-    .where(
-      and(
-        inArray(aiActions.kind, EMAIL_KINDS),
-        eq(aiActions.decision, "executed"),
-        gte(aiActions.createdAt, new Date(now.getTime() - 24 * 3_600_000)),
-      ),
-    );
-  if (today >= AUTOPILOT_LIMITS.emailsPerDay) waits.push("The daily limit of automatic emails is reached");
+
+  // Only the moment is wrong: tried again later, unless a person must see it anyway (then they
+  // are told the timing too) or the caller cannot try again.
+  const timing = await timingWaits(db, {
+    projectId: request.projectId,
+    clientId: row.clientId,
+    zone: row.zone,
+    intent: request.intent,
+    now,
+    env,
+  });
+  if (timing.length > 0) {
+    if (waits.length === 0 && request.mayDefer !== false) {
+      return { verdict: "defer", reasons: timing, to, mode: autonomy.mode };
+    }
+    waits.push(...timing);
+  }
 
   // The second model reads the text last, and only if nothing has stopped it yet.
   if (waits.length === 0) {
@@ -424,7 +487,8 @@ export async function gateCard(db: Db, request: CardRequest): Promise<CardVerdic
           ? sql`${aiActions.payload}->>'type' = 'create_card'`
           : request.type === "comment_card"
             ? sql`${aiActions.payload}->>'type' = 'comment_card'`
-            : sql`${aiActions.payload}->>'cardId' = ${request.cardId}`,
+            : // Only a change to this card counts: a comment on it does not hold a move back.
+              and(sql`${aiActions.payload}->>'type' = 'update_card'`, sql`${aiActions.payload}->>'cardId' = ${request.cardId}`),
       ),
     );
 
@@ -480,8 +544,9 @@ export async function gateCard(db: Db, request: CardRequest): Promise<CardVerdic
         resolvedParentId = parent.parentId ?? parent.id;
       }
     }
+    // Past the day's comments, more are left out rather than left for a person to post.
     if (recent.n >= MAX_AI_COMMENTS_PER_DAY) {
-      waits.push("The AI has posted several comments on this book today");
+      return refuse(["The AI has posted its comments on this book for today"]);
     }
     return {
       verdict: waits.length === 0 ? "execute" : "queue",
@@ -629,6 +694,58 @@ export type CallVerdict = {
   raise: boolean;
 };
 
+/** Readiness checks that mean a person, not June, should be in touch: the call is cancelled. */
+const PERSON_SHOULD_CALL = ["Do not call is off", "No Red health or open major concern"] as const;
+
+/** Calls that reached the client and so count as having made the call. */
+const REACHED_ENDS = ["completed", "handed_over"] as const;
+
+/**
+ * Why a queued call is no longer needed, or null: a call reached the client after it was
+ * queued (a person placed it by hand, say), or what it was for has been done since.
+ */
+export async function callOvertaken(
+  db: Db,
+  call: Pick<typeof scheduledCalls.$inferSelect, "projectId" | "flow" | "createdAt" | "sessionId">,
+  clientId: string,
+) {
+  const [reached] = await db
+    .select({ id: agentSessions.id })
+    .from(agentSessions)
+    .where(
+      and(
+        eq(agentSessions.clientId, clientId),
+        eq(agentSessions.mode, "phone"),
+        eq(agentSessions.connected, true),
+        gt(agentSessions.createdAt, call.createdAt),
+        // Any call tells a client where things stand; otherwise the same kind, or the all-in-one call.
+        call.flow === "status_update" ? undefined : inArray(agentSessions.flow, [call.flow, "all_in_one"]),
+        call.sessionId ? ne(agentSessions.id, call.sessionId) : undefined,
+      ),
+    )
+    .limit(1);
+  if (reached) return "The client was reached by another call after this one was queued";
+  if (call.flow === "welcome_call") {
+    const [welcomed] = await db
+      .select({ id: agentSessions.id })
+      .from(agentSessions)
+      .where(
+        and(
+          eq(agentSessions.projectId, call.projectId),
+          eq(agentSessions.mode, "phone"),
+          inArray(agentSessions.flow, ["welcome_call", "all_in_one"]),
+          inArray(agentSessions.endReason, [...REACHED_ENDS]),
+        ),
+      )
+      .limit(1);
+    if (welcomed) return "The welcome call has already happened";
+  }
+  if (call.flow === "brief_gathering" && (await missingQuestions(db, call.projectId)).remaining === 0) {
+    return "There are no brief questions left to ask";
+  }
+  return null;
+}
+
 export async function gateCall(
   db: Db,
   call: typeof scheduledCalls.$inferSelect,
@@ -643,6 +760,9 @@ export async function gateCall(
     .innerJoin(clients, eq(projects.clientId, clients.id))
     .where(eq(projects.id, call.projectId));
   if (!row || row.state !== "active") return stop("The book is not active");
+  // Overtaken since it was queued: a person rang the client themselves, or what it was for is done.
+  const overtaken = await callOvertaken(db, call, row.clientId);
+  if (overtaken) return stop(overtaken);
 
   const approved = !!call.approvedById;
   if (!approved) {
@@ -659,7 +779,12 @@ export async function gateCall(
   }
   const readiness = await callReadiness(db, call.projectId, call.flow);
   if (!readiness.ready) {
-    return stop(`Not ready: ${readiness.checks.filter((c) => !c.ok).map((c) => c.detail).join("; ")}`, true);
+    const failed = readiness.checks.filter((c) => !c.ok);
+    const why = `Not ready: ${failed.map((c) => c.detail).join("; ")}`;
+    // A client who must not be rung by June (Do not call, or a person should call) is not a call to keep.
+    if (failed.some((c) => (PERSON_SHOULD_CALL as readonly string[]).includes(c.label))) return stop(why, true);
+    // Homework still to do: held, not cancelled, so an admin can release it once staff put it right.
+    return { verdict: "hold", reasons: [why], raise: true };
   }
   if (!row.phone) return stop("There is no number on the client’s record", true);
   if (!approved && !mayAutoRing(row.phone, env as AgentEnv)) {

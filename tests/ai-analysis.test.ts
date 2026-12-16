@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { agentProposals, aiRuns, tasks } from "../src/db/schema";
 import { buildAnalysisInput } from "../src/server/ai/analysis-input";
-import { analyseProject, suggestionKey } from "../src/server/ai/analyse";
+import { analyseProject, samePoint, sameTopic, suggestionKey } from "../src/server/ai/analyse";
 import { type AiProvider, type AiRequest, AiError } from "../src/server/ai/provider";
 import { addClientWork } from "../scripts/client-work";
 import { decideProposal } from "../src/server/agent/proposals";
@@ -130,6 +130,74 @@ describe("reading a handoff", () => {
       expect(await proposalsOf(db, project.id)).toHaveLength(2);
     }));
 
+  it("does not raise a decided point again in other words, but does raise a new one", () =>
+    rolledBack(async (db) => {
+      const { am, pm, project } = await setUp(db);
+      const words = "The handoff records 80,000 words, but the editing brief says 82,000.";
+      const flag = (title: string, detail = words) => ({ ...answer.flags[0], title, detail });
+      await analyseProject(db, fake({ ...answer, flags: [flag("Word count discrepancy between handoff and brief")], suggestedTasks: [] }).provider, CONFIG, project.id, { now: NOW });
+      const [first] = await proposalsOf(db, project.id);
+      await decideProposal(db, am, first.id, { decision: "reject" });
+
+      await saveHandoff(db, pm, project.id, { clientExpectations: "A launch party." });
+      const again = await analyseProject(
+        db,
+        fake({ ...answer, flags: [flag("Word count discrepancy"), flag("Audiobook promised but not in plan", answer.flags[0].detail)], suggestedTasks: [] }).provider,
+        CONFIG,
+        project.id,
+        { now: NOW },
+      );
+      expect(again).toMatchObject({ status: "done", suggestions: 1 });
+      expect((await proposalsOf(db, project.id)).map((p) => (p.payload as { title: string }).title).sort()).toEqual([
+        "Audiobook promised but not in plan",
+        "Word count discrepancy between handoff and brief",
+      ]);
+    }));
+
+  it("tells the reading what was raised, and drops the same point in other words", () =>
+    rolledBack(async (db) => {
+      const { am, pm, project } = await setUp(db);
+      const flag = (title: string, detail: string) => ({ ...answer.flags[0], title, detail });
+      const category = flag(
+        "Mismatch in publishing category selection",
+        "The formatting brief selects Science Fiction & Fantasy as one of the three publishing categories for a Crime / Mystery novel.",
+      );
+      await analyseProject(db, fake({ ...answer, flags: [category], suggestedTasks: [] }).provider, CONFIG, project.id, { now: NOW });
+      const [first] = await proposalsOf(db, project.id);
+      await decideProposal(db, am, first.id, { decision: "approve" });
+
+      await saveHandoff(db, pm, project.id, { clientExpectations: "A launch party." });
+      const { provider, asked } = fake({
+        ...answer,
+        flags: [
+          flag(
+            "Unexpected category choice for crime novel",
+            "The formatting and publishing brief lists Science Fiction & Fantasy as one of the three publishing categories for a Crime / Mystery novel.",
+          ),
+        ],
+        suggestedTasks: [],
+      });
+      expect(await analyseProject(db, provider, CONFIG, project.id, { now: NOW })).toMatchObject({ suggestions: 0 });
+      expect(asked[0].input).toContain("Points already raised with staff");
+      expect(asked[0].input).toContain("Mismatch in publishing category selection");
+    }));
+
+  it("keeps different points apart even when they share a few words", () => {
+    expect(
+      samePoint(
+        { title: "Tight timeline before March 15 launch target", detail: "The target launch date is March 15, 2027, but the manuscript file has not yet been delivered and requires chapter 9 revisions by the author." },
+        { title: "Unfinished chapter 9 scene in manuscript", detail: "The handoff notes and editing brief state that chapter 9 contains an unfinished scene the author plans to rewrite, which conflicts with the status of the manuscript being complete." },
+      ),
+    ).toBe(false);
+  });
+
+  it("tells when two titles are on the same point", () => {
+    expect(sameTopic("Mismatch in publishing category selection", "Incongruent publishing category selected")).toBe(true);
+    expect(sameTopic("Unfinished chapter 9 scene in manuscript", "Unfinished scene in Chapter 9 requiring rework")).toBe(true);
+    expect(sameTopic("Tight timeline before March 15 launch target", "Word count discrepancy")).toBe(false);
+    expect(sameTopic("Proofreading active prior to completed edit", "Publishing platforms to confirm")).toBe(false);
+  });
+
   it("turns an approved suggestion into an internal card for the PM, never client work", () =>
     rolledBack(async (db) => {
       const { am, pm, project } = await setUp(db);
@@ -200,7 +268,7 @@ describe("reading a handoff", () => {
       expect(failed[0].suggestions).toBe(0);
     }));
 
-  it("waits before retrying after a failure, so a broken key is not hammered", () =>
+  it("waits a little after a failure, and longer as failures go on, so a broken key is not hammered", () =>
     rolledBack(async (db) => {
       const { project } = await setUp(db);
       const broken = fake(() => {
@@ -210,15 +278,18 @@ describe("reading a handoff", () => {
         status: "failed",
         error: "The key was refused",
       });
-      const soon = new Date(NOW.getTime() + 10 * 60_000);
-      expect(await analyseProject(db, broken.provider, CONFIG, project.id, { now: soon })).toEqual({
+      const at = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000);
+      expect(await analyseProject(db, broken.provider, CONFIG, project.id, { now: at(3) })).toEqual({
         status: "skipped",
         reason: "retry_later",
       });
       expect(broken.asked).toHaveLength(1);
-      const later = new Date(NOW.getTime() + 2 * 60 * 60_000);
-      await analyseProject(db, broken.provider, CONFIG, project.id, { now: later });
+      // Five minutes after the first failure, then fifteen after the second.
+      await analyseProject(db, broken.provider, CONFIG, project.id, { now: at(6) });
       expect(broken.asked).toHaveLength(2);
+      expect(await analyseProject(db, broken.provider, CONFIG, project.id, { now: at(16) })).toMatchObject({ reason: "retry_later" });
+      await analyseProject(db, broken.provider, CONFIG, project.id, { now: at(22) });
+      expect(broken.asked).toHaveLength(3);
     }));
 
   it("leaves a book with no handoff and no answers alone", () =>

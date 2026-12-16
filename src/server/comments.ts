@@ -1,10 +1,10 @@
 // Comments on task cards: what staff say to each other. Internal, never part of
 // what a voice agent is given, and never copied to the timeline, so that one
 // written by mistake can be removed altogether.
-import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 
 import type { Db } from "../db/client";
-import { commentMentions, comments, projects, staffUsers, tasks } from "../db/schema";
+import { aiActions, commentMentions, comments, projects, staffUsers, tasks } from "../db/schema";
 import {
   CommentDocError,
   type InlineNode,
@@ -200,6 +200,13 @@ export async function deleteComment(db: Db, actor: StaffDto, commentId: string) 
       throw new AppError(403, "Only its author or an account manager can delete a comment");
     }
     const files = await releaseCommentFiles(tx, actor, comment.id);
+    // The AI's comment, taken down: what posted it is undone, so it is not offered as an undo.
+    if (comment.authorType === "ai") {
+      await tx
+        .update(aiActions)
+        .set({ undoneAt: new Date(), undoneById: actor.id })
+        .where(and(isNull(aiActions.undoneAt), sql`${aiActions.undo}->>'commentId' = ${comment.id}`));
+    }
     const [hasReply] = await tx
       .select({ id: comments.id })
       .from(comments)
@@ -279,6 +286,87 @@ export async function listMyMentions(db: Db, staff: StaffDto): Promise<MentionDt
   });
 }
 
+/** How long an AI comment on a card stands for what it cites: the same thing is not said again. */
+export const AI_REPEAT_DAYS = 7;
+
+/** The tag words the AI is asked to choose from, which belong in its tag list, never its text. */
+const TAG_WORDS = /@(?:owner|pm|am|members)\b[:,]?[ \t]*/gi;
+
+/** The AI's comment text without stray tag words such as "@owner @pm". */
+export const withoutTagWords = (message: string) =>
+  message
+    .split(/\r?\n/)
+    .map((line) => line.replace(TAG_WORDS, "").replace(/[ \t]{2,}/g, " ").trim())
+    .join("\n")
+    .trim();
+
+const sourceKey = (source: CommentSource) =>
+  source.kind === "brief"
+    ? // A brief sent again is a new submission, when the source says which one it was.
+      `brief:${source.briefType}:${(source as { responseId?: string }).responseId ?? ""}`
+    : source.kind === "email"
+      ? `email:${source.emailId}`
+      : source.kind === "call"
+        ? `call:${source.sessionId}`
+        : "handoff";
+
+const bare = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+/** The earlier comment already says these words. Its text starts with the people it tags. */
+const saysAlready = (earlier: string, words: string) => bare(words).length > 0 && bare(earlier).includes(bare(words));
+
+const COMMON = new Set(["with", "from", "that", "this", "have", "been", "will", "into", "about", "their", "they", "there", "which", "what", "when", "also", "please", "client", "author"]);
+/** The words that carry what a comment says, roughly stemmed. */
+const meaningWords = (text: string) =>
+  new Set(
+    bare(text)
+      .split(" ")
+      .filter((w) => w.length >= 4 && !COMMON.has(w))
+      .map((w) => w.replace(/(ions?|ing|ed|es|s)$/, "")),
+  );
+/** Most of the shorter comment's words are in the other: the same point, in other words. */
+function samePointAs(earlier: string, words: string) {
+  const x = meaningWords(earlier);
+  const y = meaningWords(words);
+  const [small, large] = x.size <= y.size ? [x, y] : [y, x];
+  if (small.size === 0) return false;
+  const shared = [...small].filter((w) => large.has(w)).length;
+  return shared >= Math.min(3, small.size) && shared / small.size >= 0.5;
+}
+
+/**
+ * An AI comment already on the card that a new one would repeat, in the last AI_REPEAT_DAYS: one
+ * saying the same words, or citing the same brief, email, call or handoff and making the same
+ * point. A different point from the same source is not a repeat. Its id, or null. Two parts of
+ * the AI (progress as a form arrives, and the reading of the whole book) would otherwise each
+ * say the same thing about it.
+ */
+export async function repeatedAiComment(
+  db: Db,
+  taskId: string,
+  draft: { message: string; sources: { kind: string }[] },
+  now = new Date(),
+): Promise<string | null> {
+  const recent = await db
+    .select({ id: comments.id, body: comments.body, sources: comments.sources })
+    .from(comments)
+    .where(
+      and(
+        eq(comments.taskId, taskId),
+        eq(comments.authorType, "ai"),
+        isNull(comments.deletedAt),
+        gte(comments.createdAt, new Date(now.getTime() - AI_REPEAT_DAYS * 86_400_000)),
+      ),
+    );
+  const cited = new Set((draft.sources as CommentSource[]).map(sourceKey));
+  const words = withoutTagWords(draft.message);
+  const found = recent.find((c) => {
+    const text = plainText(c.body);
+    if (saysAlready(text, words)) return true;
+    return (c.sources ?? []).some((s) => cited.has(sourceKey(s))) && samePointAs(text, words);
+  });
+  return found?.id ?? null;
+}
+
 /** Most recent top-level AI thread on a card, so related feedback stays in one thread. */
 export async function findRecentAiThread(db: Db, taskId: string): Promise<string | null> {
   const [row] = await db
@@ -308,8 +396,13 @@ export async function addAiComment(
     mentionIds: string[];
     sources: CommentSource[];
     now?: Date;
+    /**
+     * False for words a person approved to be posted as they are, such as a client's feedback
+     * from a call: those are never dropped as a repeat.
+     */
+    skipRepeats?: boolean;
   },
-) {
+): Promise<{ id: string; parentId: string | null; mentionedIds: string[]; repeated?: true }> {
   const now = input.now ?? new Date();
   return db.transaction(async (tx) => {
     const [card] = await tx
@@ -340,11 +433,18 @@ export async function addAiComment(
       }
     }
 
+    const message = withoutTagWords(input.message);
+    if (input.skipRepeats !== false) {
+      const earlier = await repeatedAiComment(tx, card.id, { message, sources: input.sources }, now);
+      if (earlier) return { id: earlier, parentId: null, mentionedIds: [], repeated: true as const };
+    }
+
     const readers = await readersOf(tx, card);
     const readerMap = new Map(readers.map((p) => [p.id, p.name]));
-    const validMentionIds = [...new Set(input.mentionIds)].filter((id) => readerMap.has(id));
+    // The card's owner is always told about a comment on their card.
+    const validMentionIds = [...new Set([card.assigneeId, ...input.mentionIds])].filter((id) => readerMap.has(id));
 
-    const lines = input.message
+    const lines = message
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter((line) => line.length > 0);

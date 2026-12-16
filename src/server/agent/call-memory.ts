@@ -8,13 +8,14 @@ import type { Db } from "../../db/client";
 import { agentSessions, emails, formResponses, projects } from "../../db/schema";
 import type { AgentContext } from "../../lib/agent";
 import { dateIn } from "../../lib/dates";
-import { STAGE_LABELS } from "../../lib/domain";
+import { type ClientWorkType, spokenTitle, STAGE_LABELS } from "../../lib/domain";
 import { BRIEF_TYPE_LABELS } from "../../lib/intake";
 import { CALL_STATE_LIMITS, type CallState, EMPTY_CALL_STATE } from "../../lib/june";
-import { redactText } from "../../lib/screen";
+import { redactText, screenText } from "../../lib/screen";
+import { clientSafe, listClientWork } from "../client-tasks";
 import { listClientSafeEntries } from "../status";
 import { businessTimeZone } from "../time-zone";
-import { ledgerFor } from "../memory/ledger";
+import { ledgerFor, pendingFeedbackOn } from "../memory/ledger";
 import { checkJob, type JobView } from "./jobs";
 import { missingQuestions } from "./questions";
 import type { SessionRow } from "./sessions";
@@ -144,6 +145,29 @@ const slug = (text: string) =>
     .replace(/^-|-$/g, "")
     .slice(0, 50);
 
+/** A piece of work as the agent's status names it: its name only if it passed the screen. */
+export const statusTitle = (d: { type: ClientWorkType; name: string | null }) =>
+  spokenTitle({ ...d, name: d.name && screenText(d.name).length === 0 ? d.name : null });
+
+/** The agenda items that ask the client to look at one of these pieces of work. */
+export function waitingItemsFor(context: AgentContext, titles: string[]) {
+  return context.clientActions
+    .filter((action) => titles.some((t) => action === `Look at ${t}` || action.startsWith(`${t}: `)))
+    .map((action) => `waiting_on_client:${slug(action)}`);
+}
+
+/** Work waiting on the client that they have already given feedback on, still to be read by a person. */
+async function answeredWork(db: Db, projectId: string, now: Date) {
+  const titles: string[] = [];
+  for (const full of await listClientWork(db, projectId, { now })) {
+    const d = clientSafe(full);
+    if (d.waitingOn === "client" && (await pendingFeedbackOn(db, projectId, full.id)).length > 0) {
+      titles.push(statusTitle(d));
+    }
+  }
+  return titles;
+}
+
 /** What matters on this call, most pressing first, and whether it has been talked about yet. */
 export async function buildAgenda(
   db: Db,
@@ -161,7 +185,11 @@ export async function buildAgenda(
   for (const d of context.deliverables) {
     if (d.nextMove === "team" && d.overdue) add("late", `${d.title} is running late`, d.title);
   }
-  for (const action of context.clientActions) add("waiting_on_client", action);
+  // What they have just given feedback on is with the team now, not waiting on them.
+  const answered = new Set(waitingItemsFor(context, await answeredWork(db, session.projectId, now)));
+  for (const action of context.clientActions) {
+    if (!answered.has(`waiting_on_client:${slug(action)}`)) add("waiting_on_client", action);
+  }
 
   const since = new Date(now.getTime() - UNANSWERED_DAYS * DAY);
   const mail = await db

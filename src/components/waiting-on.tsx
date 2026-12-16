@@ -4,12 +4,19 @@ import { cn } from "@/lib/utils";
 
 const DOT: Record<Who, string> = { team: "bg-ours", client: "bg-theirs", nobody: "bg-idle" };
 
-/** Who has the next move, and since when. */
+/** Who has the next move, and since when: in review, with the client, or with the team. */
 export function WaitingOn({
   item,
 }: {
-  item: Pick<ClientSafeWorkDto, "waitingOn" | "ownerName" | "waitingSince">;
+  item: Pick<ClientSafeWorkDto, "waitingOn" | "ownerName" | "waitingSince"> &
+    Partial<Pick<ClientSafeWorkDto, "status">>;
 }) {
+  const since =
+    item.status === "internal_review"
+      ? "In review since"
+      : item.waitingOn === "client"
+        ? "Their move since"
+        : "Since";
   const dot = (
     <span aria-hidden="true" className={cn("mt-1.5 size-2 shrink-0 rounded-full", DOT[item.waitingOn])} />
   );
@@ -24,7 +31,7 @@ export function WaitingOn({
             {WAITING_ON_LABELS[item.waitingOn]}: {item.ownerName ?? "no one assigned"}
           </span>
           <span className="text-xs text-muted-foreground">
-            {item.waitingSince ? `since ${formatDate(item.waitingSince)}` : "start date not recorded"}
+            {item.waitingSince ? `${since} ${formatDate(item.waitingSince)}` : "start date not recorded"}
           </span>
         </span>
       )}

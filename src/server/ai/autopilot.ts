@@ -27,6 +27,7 @@ import {
 } from "../../lib/ai-autopilot";
 import type { StaffDto } from "../../lib/domain";
 import { isAdmin } from "../../lib/roles";
+import { answersForClient } from "../account-team";
 import { AppError } from "../errors";
 import { parse, parseId } from "../validation";
 import { dateIn } from "../../lib/dates";
@@ -285,14 +286,17 @@ export async function listScheduledCalls(db: Db): Promise<ScheduledCallDto[]> {
 }
 
 /**
- * An admin's decision on a queued or held call. Releasing a held call means a person said yes:
- * it still has to be inside call hours and, since it is approved, the number must be allowed.
+ * A decision on a queued or held call, by the book's PM or AM or an admin. Releasing a held
+ * call means a person said yes: it still has to be inside call hours and, since it is approved,
+ * the number must be allowed.
  */
 export async function changeScheduledCall(db: Db, actor: StaffDto, id: string, input: unknown, now = new Date()) {
-  if (!isAdmin(actor.role)) throw new AppError(403, "Only an admin can release or cancel a call");
   const { action } = parse(z.strictObject({ action: z.enum(["release", "cancel"]) }), input);
   const [call] = await db.select().from(scheduledCalls).where(eq(scheduledCalls.id, parseId(id))).for("update");
   if (!call) throw new AppError(404, "That call was not found");
+  if (!(await answersForClient(db, actor, call.projectId))) {
+    throw new AppError(403, "Only the project’s PM or AM, or an admin, can release or cancel a call");
+  }
   if (call.state !== "queued" && call.state !== "held") throw new AppError(409, "That call is no longer waiting");
   if (action === "cancel") {
     await db.update(scheduledCalls).set({ state: "cancelled", reason: `Cancelled by ${actor.name}`, updatedAt: now }).where(eq(scheduledCalls.id, call.id));

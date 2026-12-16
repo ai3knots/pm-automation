@@ -65,6 +65,20 @@ export function knowledgeBlock(entries: { topic: string; question: string; answe
   ].join("\n");
 }
 
+/**
+ * Every approved entry, staff-only ones too, as a block for the CRM's own readings of a book
+ * (analysis, progress, the briefing): the company's normal process, so it is not flagged as a
+ * problem. Empty when none are approved.
+ */
+export async function staffKnowledgeBlock(db: Db) {
+  const entries = await approvedKnowledge(db, "staff");
+  if (entries.length === 0) return "";
+  return [
+    "HOW WE WORK (approved by an admin; this is the company's normal process, so do not flag it as a problem or suggest work it already covers):",
+    ...entries.map((e) => `- ${e.question} ${e.answer}`),
+  ].join("\n");
+}
+
 const save = z.strictObject({
   topic: z.string().trim().min(2).max(60).regex(/^[a-z0-9_]+$/, "Use lower case letters, numbers and _"),
   audience: z.enum(KNOWLEDGE_AUDIENCES),

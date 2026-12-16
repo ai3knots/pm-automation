@@ -14,7 +14,7 @@ export type CallState = (typeof CALL_STATES)[number];
 
 export const CALL_STATE_LABELS: Record<CallState, string> = {
   queued: "Queued",
-  held: "Waiting for an admin",
+  held: "Waiting for the account team",
   placed: "Ringing or in progress",
   done: "Finished",
   failed: "Could not be placed",

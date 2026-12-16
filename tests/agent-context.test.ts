@@ -299,11 +299,13 @@ describe("promises from the sale", () => {
       expect(await said()).toEqual([]);
     }));
 
-  it("lose their clearance when the handoff changes", () =>
+  it("lose their clearance when the promises change, not when the rest of the handoff does", () =>
     rolledBack(async (db) => {
       const { pm, project, said } = await sold(db);
       await approveSpokenPromises(db, pm, project.id, { promises });
       await saveHandoff(db, pm, project.id, { clientExpectations: "Something new" });
+      expect(await said()).toEqual(promises);
+      await saveHandoff(db, pm, project.id, { promises: [...promises, "A launch party"] });
       expect(await said()).toEqual([]);
       expect((await getHandoff(db, project.id)).spokenPromises).toEqual([]);
     }));

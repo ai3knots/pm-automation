@@ -1,7 +1,7 @@
 // What the AI's actions do once the gate has let them through. Each is narrow, goes through the
 // same services a person's action would, and writes down what it did. The AI never calls these:
 // the outreach step does, with the gate's answer in hand.
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, like, notInArray } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
 import { aiActions, type RecordChange, scheduledCalls, taskMembers, tasks, timelineEntries } from "../../db/schema";
@@ -11,7 +11,7 @@ import type { AutopilotMode } from "../../lib/ai-autopilot";
 import { AI_FOOTER, type SendIntent } from "../../lib/ai-outreach";
 import type { CommentSource } from "../../lib/comment-sources";
 import { dateIn } from "../../lib/dates";
-import { addSystemProposal } from "../agent/proposals";
+import { addSystemProposal, pendingProposal } from "../agent/proposals";
 import { addAiComment, deleteComment } from "../comments";
 import { AppError } from "../errors";
 import { type Mailbox, sendEmail } from "../mail";
@@ -167,10 +167,38 @@ export type EscalationRequest = {
   now: Date;
 };
 
+/** What names a warning about a book, whatever the day. */
+const escalationStem = (request: Pick<EscalationRequest, "projectId" | "title">) => {
+  const slug = request.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
+  return `escalation:${request.projectId}:${slug}:`;
+};
+
 /** The same warning about the same book is raised once a day at most. */
 export function escalationKey(request: Pick<EscalationRequest, "projectId" | "title" | "now">) {
-  const slug = request.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
-  return `escalation:${request.projectId}:${slug}:${dateIn(businessTimeZone(), request.now)}`;
+  return `${escalationStem(request)}${dateIn(businessTimeZone(), request.now)}`;
+}
+
+/** Whether a card for this same warning is still open from an earlier day: then it is not raised again. */
+async function stillOpen(db: Db, request: Pick<EscalationRequest, "projectId" | "title">) {
+  const raised = await db
+    .select({ payload: aiActions.payload })
+    .from(aiActions)
+    .where(
+      and(
+        eq(aiActions.projectId, request.projectId),
+        eq(aiActions.kind, "escalation"),
+        eq(aiActions.decision, "executed"),
+        like(aiActions.idempotencyKey, `${escalationStem(request)}%`),
+      ),
+    );
+  const ids = raised.map((r) => r.payload?.cardId).filter((id): id is string => typeof id === "string");
+  if (ids.length === 0) return false;
+  const [open] = await db
+    .select({ id: tasks.id })
+    .from(tasks)
+    .where(and(inArray(tasks.id, ids), notInArray(tasks.stage, ["completed", "cancelled"])))
+    .limit(1);
+  return !!open;
 }
 
 /** A card for the PM and/or AM, with the reason. Internal: the client sees nothing. */
@@ -178,6 +206,7 @@ export async function raiseEscalation(db: Db, request: EscalationRequest) {
   const { projectId, now } = request;
   const key = escalationKey(request);
   if (await alreadyActed(db, key)) return null;
+  if (await stillOpen(db, request)) return null;
   const { pmId, amId, adminId } = await projectPeople(db, projectId);
   const fallback = pmId ?? amId ?? adminId;
   const ownerId = request.to === "am" ? (amId ?? fallback) : (pmId ?? fallback);
@@ -233,6 +262,10 @@ export async function raiseEscalation(db: Db, request: EscalationRequest) {
 export async function queueEscalation(db: Db, request: EscalationRequest & { reasons: string[]; mode: AutopilotMode }) {
   const key = escalationKey(request);
   if (await alreadyActed(db, key)) return proposalUnder(db, key);
+  // Still waiting from an earlier day, or its card is still open: not suggested or logged again.
+  const waiting = await pendingProposal(db, request.projectId, `escalation:${request.title}`.slice(0, 120));
+  if (waiting) return waiting;
+  if (await stillOpen(db, request)) return null;
   return once(
     db,
     key,
@@ -559,6 +592,10 @@ export async function queueAssignment(
   db: Db,
   input: { card: Card; to: { id: string; name: string }; rationale: string; evidence: string[]; reasons: string[]; mode: AutopilotMode; now: Date },
 ) {
+  const key = `assign:${input.card.id}:${input.to.id}`;
+  // The same choice is already waiting for a person: it is not suggested, or logged, again.
+  const waiting = await pendingProposal(db, input.card.projectId, key);
+  if (waiting) return waiting;
   return db.transaction(async (tx) => {
     const proposalId = await addSystemProposal(
       tx,
@@ -572,7 +609,7 @@ export async function queueAssignment(
         evidence: input.evidence,
       },
       input.now,
-      { key: `assign:${input.card.id}:${input.to.id}` },
+      { key },
     );
     await logAiAction(tx, {
       projectId: input.card.projectId,
@@ -615,6 +652,16 @@ export async function commentAiCard(
         sources: input.sources,
         now: input.now,
       });
+      if (created.repeated) {
+        await logDropped(tx, {
+          projectId: input.card.projectId,
+          kind: "card_changes",
+          summary: `Did not repeat a comment on "${input.card.title}"`,
+          reasons: ["Already said on this card"],
+          now: input.now,
+        });
+        return null;
+      }
       await logAiAction(tx, {
         projectId: input.card.projectId,
         kind: "card_changes",

@@ -330,6 +330,13 @@
       "when": 1797353941662,
       "tag": "0046_ai_comments",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1797418315209,
+      "tag": "0047_expired_proposals",
+      "breakpoints": true
     }
   ]
 }

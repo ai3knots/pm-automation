@@ -1,8 +1,9 @@
 // Files on task cards. Anyone who can read a card may add one and download it.
 // Removing one deletes the file and keeps the record of who added and removed it.
 // Like comments, they are internal and no part of what a voice agent is given,
-// unless an account manager explicitly marks a file on client work as sent to the client.
-import { and, asc, eq, isNull } from "drizzle-orm";
+// unless an account manager explicitly marks a file on client work as sent to the client,
+// whether it is on the card itself or came with a comment.
+import { and, asc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 
 import type { Db } from "../db/client";
 import { attachments, clientFiles, comments, staffUsers, tasks } from "../db/schema";
@@ -46,7 +47,7 @@ export async function listAttachments(
     uploadedBy,
     canRemove: canRemove(actor, file.uploadedById),
     sentToClientAt: file.sentToClientAt?.toISOString() ?? null,
-    canMarkSent: manages && isClient && file.commentId === null,
+    canMarkSent: manages && isClient,
   }));
 }
 
@@ -139,9 +140,6 @@ export async function markAttachmentSent(
   if (!card?.clientType) {
     throw new AppError(400, "Only files on client work can be marked as sent to the client");
   }
-  if (file.commentId !== null) {
-    throw new AppError(400, "Attach the file to the card, not a comment, to mark it sent");
-  }
   const sentToClientAt = sent ? (file.sentToClientAt ?? new Date()) : null;
   const sentToClientById = sent ? (file.sentToClientById ?? actor.id) : null;
   await db
@@ -167,10 +165,73 @@ export async function removeAttachment(db: Db, actor: StaffDto, id: string) {
 }
 
 /**
+ * Files on this book's cards, read to go out with an email. A file that is not on one
+ * of its cards, or has been removed, does not exist here.
+ */
+export async function filesToEmail(db: Db, projectId: string, ids: string[]) {
+  const wanted = [...new Set(ids)];
+  if (wanted.length === 0) return [];
+  const rows = await db
+    .select({ file: attachments })
+    .from(attachments)
+    .innerJoin(tasks, eq(tasks.id, attachments.taskId))
+    .where(
+      and(
+        inArray(attachments.id, wanted),
+        eq(tasks.projectId, projectId),
+        isNull(attachments.removedAt),
+      ),
+    );
+  if (rows.length !== wanted.length) throw new AppError(404, "File not found");
+  return Promise.all(
+    rows.map(async ({ file }) => {
+      const bytes = await readStoredFile(file.storageName);
+      if (!bytes) throw new AppError(404, `${file.name} is missing from storage`);
+      return { id: file.id, name: file.name, contentType: file.contentType, bytes: new Uint8Array(bytes) };
+    }),
+  );
+}
+
+/** Files that went to the client by email: those on client work are marked sent. */
+export async function markEmailedFiles(db: Db, actor: StaffDto, ids: string[], now = new Date()) {
+  if (ids.length === 0) return [];
+  const rows = await db
+    .select({ id: attachments.id })
+    .from(attachments)
+    .innerJoin(tasks, eq(tasks.id, attachments.taskId))
+    .where(
+      and(
+        inArray(attachments.id, ids),
+        isNull(attachments.removedAt),
+        isNull(attachments.sentToClientAt),
+        isNotNull(tasks.clientType),
+      ),
+    );
+  if (rows.length === 0) return [];
+  const marked = rows.map((row) => row.id);
+  await db
+    .update(attachments)
+    .set({ sentToClientAt: now, sentToClientById: actor.id })
+    .where(inArray(attachments.id, marked));
+  return marked;
+}
+
+/**
  * Marks a comment's files removed, and returns where they are kept, to be deleted
- * once the comment has gone for good.
+ * once the comment has gone for good. A file that was sent to the client is the record
+ * of what they got, so it stays on the card, no longer with the comment.
  */
 export async function releaseCommentFiles(db: Db, actor: StaffDto, commentId: string) {
+  await db
+    .update(attachments)
+    .set({ commentId: null })
+    .where(
+      and(
+        eq(attachments.commentId, commentId),
+        isNull(attachments.removedAt),
+        isNotNull(attachments.sentToClientAt),
+      ),
+    );
   const released = await db
     .update(attachments)
     .set({ removedAt: new Date(), removedById: actor.id })

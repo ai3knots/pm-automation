@@ -13,6 +13,7 @@ import {
   projects,
   type RecordChange,
   staffUsers,
+  tasks,
 } from "../db/schema";
 import { formatDateTime } from "../lib/dates";
 import type { StaffDto } from "../lib/domain";
@@ -26,6 +27,9 @@ import { canReview } from "../lib/client-task";
 import { businessTimeZone } from "./time-zone";
 import { recordChange, requireProject } from "./timeline";
 import { parse } from "./validation";
+
+/** The cover form's answer on a book with no cover brief and no cover work. */
+export const NO_COVER = "Not part of this package";
 
 /** An empty list means "none", which is an answer. Null means nobody has said. */
 const listValue = (items: string[] | null | undefined) =>
@@ -67,6 +71,14 @@ export async function getHandoff(db: Db, projectId: string): Promise<HandoffDto>
     .select({ status: briefs.status })
     .from(briefs)
     .where(and(eq(briefs.projectId, id), eq(briefs.type, "cover_design")));
+  // A book bought without a cover has no cover form to wait for (as readiness says).
+  const [coverWork] = coverBrief
+    ? []
+    : await db
+        .select({ id: tasks.id })
+        .from(tasks)
+        .where(and(eq(tasks.projectId, id), eq(tasks.clientType, "cover"), ne(tasks.stage, "cancelled")))
+        .limit(1);
 
   const words = handoff?.manuscriptWordCount;
   const values: Record<HandoffFieldKey, string | null> = {
@@ -78,10 +90,13 @@ export async function getHandoff(db: Db, projectId: string): Promise<HandoffDto>
       ? MANUSCRIPT_STATUS_LABELS[handoff.manuscriptStatus] +
         (words === null || words === undefined ? "" : `, ${words} words`)
       : null,
-    coverForm:
-      coverBrief && coverBrief.status !== "not_sent"
+    coverForm: coverBrief
+      ? coverBrief.status !== "not_sent"
         ? BRIEF_STATUS_LABELS[coverBrief.status]
-        : null,
+        : null
+      : coverWork
+        ? null
+        : NO_COVER,
     clientExpectations: handoff?.clientExpectations ?? null,
     promisesMade: listValue(handoff?.promises),
     preferredCommunication: client.preferredChannel,
@@ -149,13 +164,14 @@ export async function saveHandoff(db: Db, actor: StaffDto, projectId: string, in
 
     // A changed handoff has to be confirmed again.
     const reopened = current?.status === "confirmed";
-    // Promises cleared for a voice agent have to be cleared again too.
+    // Promises cleared for a voice agent have to be cleared again, but only when the
+    // promises themselves changed: a new call time leaves the decision standing.
+    const promisesChanged = changes.some((c) => c.field === "promises");
     const reset = {
       status: "draft" as const,
       confirmedById: null,
       confirmedAt: null,
-      spokenPromises: null,
-      promisesReviewedAt: null,
+      ...(promisesChanged && { spokenPromises: null, promisesReviewedAt: null }),
     };
     await tx
       .insert(handoffs)

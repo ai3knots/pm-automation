@@ -5,7 +5,7 @@ import { z } from "zod";
 
 import { sourceRef } from "./comment-sources";
 
-export const ANALYSIS_PROMPT_VERSION = "analysis-2";
+export const ANALYSIS_PROMPT_VERSION = "analysis-3";
 
 /** What a flag is about. */
 export const FLAG_KINDS = [

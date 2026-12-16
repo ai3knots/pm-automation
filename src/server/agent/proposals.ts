@@ -1,7 +1,7 @@
 // Changes an agent suggests. Nothing moves until a person approves, and an
 // approval goes through the same service as the person's own edit, with its
 // rules and its history.
-import { and, asc, count, desc, eq, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, type SQL, sql } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
 import {
@@ -13,6 +13,7 @@ import {
   projects,
   staffUsers,
   tasks,
+  timelineEntries,
 } from "../../db/schema";
 import {
   type AnswerValue,
@@ -31,7 +32,7 @@ import { verifyCommentSources } from "../comment-sources";
 import { addAiComment, findRecentAiThread } from "../comments";
 import { addMemory } from "./memory";
 import { getClient, updateLead } from "../leads";
-import { sendEmail } from "../mail";
+import { mayEmail, sendEmail } from "../mail";
 import { gmailMailbox } from "../mail/gmail";
 import { AppError } from "../errors";
 import { healthSummaries, recordHealth } from "../health";
@@ -77,18 +78,107 @@ export async function addSystemProposal(
 ) {
   // The same suggestion, still waiting, is not made twice: it is the one already there.
   if (key) {
-    const waiting = await db
-      .select({ id: agentProposals.id, payload: agentProposals.payload })
-      .from(agentProposals)
-      .where(and(eq(agentProposals.projectId, projectId), eq(agentProposals.status, "pending"), eq(agentProposals.source, "system")));
-    const same = waiting.find((p) => (p.payload as { key?: string }).key === key);
-    if (same) return same.id;
+    const same = await pendingProposal(db, projectId, key);
+    if (same) return same;
   }
+  // A suggestion about a card keeps how the card was, so it can be withdrawn once that changes.
+  let cardWas: CardWas | undefined;
+  if (payload.kind === "card_comment" || payload.kind === "card_change") {
+    const [card] = await db.select({ stage: tasks.stage, ownerId: tasks.assigneeId }).from(tasks).where(eq(tasks.id, payload.taskId));
+    if (card) cardWas = card;
+  }
+  const kept = { ...payload, ...(key ? { key } : {}), ...(cardWas ? { cardWas } : {}) };
   const [made] = await db
     .insert(agentProposals)
-    .values({ source: "system", sessionId: null, projectId, payload: (key ? { ...payload, key } : payload) as ProposalPayload, createdAt: now })
+    .values({ source: "system", sessionId: null, projectId, payload: kept as ProposalPayload, createdAt: now })
     .returning({ id: agentProposals.id });
   return made.id;
+}
+
+/** How a card was when a suggestion about it was made. */
+type CardWas = { stage: string; ownerId: string };
+
+/** The CRM's own suggestion under this key that is still waiting for a person, or null. */
+export async function pendingProposal(db: Db, projectId: string, key: string) {
+  const [same] = await db
+    .select({ id: agentProposals.id })
+    .from(agentProposals)
+    .where(
+      and(
+        eq(agentProposals.projectId, projectId),
+        eq(agentProposals.status, "pending"),
+        eq(agentProposals.source, "system"),
+        sql`${agentProposals.payload}->>'key' = ${key}`,
+      ),
+    )
+    .limit(1);
+  return same?.id ?? null;
+}
+
+/** How long a suggestion about a card waits for a person before the CRM withdraws it. */
+export const CARD_SUGGESTION_DAYS = 7;
+
+/** Suggestions about a card: they only make sense while the card is as it was. */
+const ABOUT_A_CARD = ["card_comment", "card_change"] as const;
+
+/**
+ * Why a suggestion about a card no longer fits it, or null: the card was finished, cancelled or
+ * removed, or its stage or owner changed after the suggestion was made.
+ */
+async function cardMovedOn(db: Db, payload: ProposalPayload, since: Date) {
+  if (payload.kind !== "card_comment" && payload.kind !== "card_change") return null;
+  const [card] = await db.select({ stage: tasks.stage, ownerId: tasks.assigneeId }).from(tasks).where(eq(tasks.id, payload.taskId));
+  if (!card || card.stage === "completed" || card.stage === "cancelled") return "The card is finished or gone";
+  const was = (payload as { cardWas?: CardWas }).cardWas;
+  if (was) return was.stage !== card.stage || was.ownerId !== card.ownerId ? "The card’s stage or owner has changed since" : null;
+  // Made before suggestions kept how the card was: its history says.
+  const taskId = payload.taskId;
+  const [changed] = await db
+    .select({ id: timelineEntries.id })
+    .from(timelineEntries)
+    .where(
+      and(
+        eq(timelineEntries.taskId, taskId),
+        gt(timelineEntries.occurredAt, since),
+        sql`(${timelineEntries.changes} @> '[{"field":"stage"}]'::jsonb or ${timelineEntries.changes} @> '[{"field":"assigneeId"}]'::jsonb)`,
+      ),
+    )
+    .limit(1);
+  return changed ? "The card’s stage or owner has changed since" : null;
+}
+
+/** Withdraws a suggestion nobody decided. It leaves the inbox, and no one is named as deciding it. */
+async function expire(db: Db, proposalId: string, now: Date) {
+  await db
+    .update(agentProposals)
+    .set({ status: "expired", decidedAt: now, updatedAt: now })
+    .where(and(eq(agentProposals.id, proposalId), eq(agentProposals.status, "pending")));
+}
+
+/**
+ * For the worker: withdraws the CRM's suggestions about a card that no longer fit it (its stage
+ * or owner changed since), or that have waited longer than CARD_SUGGESTION_DAYS. Returns how many.
+ */
+export async function expireStaleProposals(db: Db, now = new Date()) {
+  const waiting = await db
+    .select({ id: agentProposals.id, payload: agentProposals.payload, createdAt: agentProposals.createdAt })
+    .from(agentProposals)
+    .where(
+      and(
+        eq(agentProposals.status, "pending"),
+        eq(agentProposals.source, "system"),
+        inArray(sql<string>`${agentProposals.payload}->>'kind'`, [...ABOUT_A_CARD]),
+      ),
+    );
+  const old = new Date(now.getTime() - CARD_SUGGESTION_DAYS * 86_400_000);
+  let expired = 0;
+  for (const p of waiting) {
+    if (p.createdAt < old || (await cardMovedOn(db, p.payload as ProposalPayload, p.createdAt))) {
+      await expire(db, p.id, now);
+      expired += 1;
+    }
+  }
+  return expired;
 }
 
 export async function addProposal(
@@ -314,7 +404,9 @@ export async function listProposals(
       kind: payload.kind,
       title: proposalTitle(payload),
       ...(await compare(db, project.id, project.clientId, payload, proposal.aiNote)),
-      status: proposal.status,
+      // A withdrawn one is only ever listed with its call; it reads as not approved.
+      status: proposal.status === "expired" ? "rejected" : proposal.status,
+      ...(proposal.status === "expired" ? { withdrawn: true } : {}),
       createdAt: proposal.createdAt.toISOString(),
       decidedBy,
       decidedAt: proposal.decidedAt?.toISOString() ?? null,
@@ -342,8 +434,11 @@ export async function listProposalAlerts(db: Db, staff: StaffDto): Promise<Propo
     .orderBy(asc(projects.bookTitle));
 }
 
-/** Carries out an approved suggestion, as the person who approved it. */
-async function apply(db: Db, actor: StaffDto, projectId: string, payload: ProposalPayload, sessionId?: string | null) {
+/** What approving a suggestion did that the person should hear about. */
+type Applied = { note?: string } | void;
+
+/** Carries out an approved suggestion, as the person who approved it. An email is sent after, see decideProposal. */
+async function apply(db: Db, actor: StaffDto, projectId: string, payload: ProposalPayload, sessionId?: string | null): Promise<Applied> {
   switch (payload.kind) {
     case "brief_answer": {
       const [brief] = await db
@@ -377,17 +472,9 @@ async function apply(db: Db, actor: StaffDto, projectId: string, payload: Propos
         clientSafe: true,
       });
       return;
-    case "email_draft": {
-      // Pressing approve is a person sending it, so the allowed addresses apply as for any email.
-      await sendEmail(db, gmailMailbox(), {
-        to: payload.to,
-        subject: payload.subject,
-        text: payload.text,
-        projectId,
-        inReplyTo: payload.inReplyTo,
-      });
+    case "email_draft":
+      // Sent once the decision is saved: see decideProposal.
       return;
-    }
     case "card_change":
       // The owner's name is there to be read, not to be saved.
       {
@@ -417,8 +504,8 @@ Noticed from: ${payload.evidence.join("; ")}`.slice(0, 4000),
       });
       return;
     }
-    case "card_comment":
-      await addAiComment(db, {
+    case "card_comment": {
+      const posted = await addAiComment(db, {
         projectId,
         taskId: payload.taskId,
         parentId: payload.parentCommentId ?? null,
@@ -426,7 +513,9 @@ Noticed from: ${payload.evidence.join("; ")}`.slice(0, 4000),
         mentionIds: payload.mentionIds,
         sources: payload.sources,
       });
+      if (posted.repeated) return { note: "That was already said on the card, so nothing new was posted" };
       return;
+    }
     case "memory_note": {
       const { clientId } = await getProject(db, projectId);
       await addMemory(db, actor, { clientId, projectId, sessionId: sessionId ?? null, note: payload.note });
@@ -435,7 +524,7 @@ Noticed from: ${payload.evidence.join("; ")}`.slice(0, 4000),
     case "revision_feedback": {
       const { pmId } = await getProject(db, projectId);
       const [card] = await db
-        .select({ assigneeId: tasks.assigneeId })
+        .select({ assigneeId: tasks.assigneeId, stage: tasks.stage, clientType: tasks.clientType })
         .from(tasks)
         .where(and(eq(tasks.id, payload.taskId), eq(tasks.projectId, projectId)));
       const sources = sessionId
@@ -447,20 +536,46 @@ Noticed from: ${payload.evidence.join("; ")}`.slice(0, 4000),
         taskId: payload.taskId,
         parentId,
         message: `Revision feedback from the client:\n\n${payload.feedback}`,
+        skipRepeats: false,
         mentionIds: [card?.assigneeId, pmId].filter((v): v is string => !!v),
         sources,
       });
+      // The client has answered: the work is ours again, so reminders stop asking them for it.
+      if (card?.clientType && card.stage === "waiting") {
+        await updateTask(db, actor, payload.taskId, { stage: "in_progress" });
+      }
     }
   }
 }
 
 export async function decideProposal(db: Db, actor: StaffDto, proposalId: string, input: unknown) {
   const { decision } = parse(proposalDecision, input);
-  return db.transaction(async (tx) => {
+  const id = parseId(proposalId);
+  const approved = decision === "approve";
+  const [found] = await db.select().from(agentProposals).where(eq(agentProposals.id, id));
+  if (!found) throw new AppError(404, "Suggestion not found");
+  if (found.status === "expired") throw new AppError(409, "This card has changed since; the suggestion was withdrawn");
+  if (found.status !== "pending") throw new AppError(409, "That has already been decided");
+  if (!canDecide(actor, isOnAccountTeam(await getProject(db, found.projectId), actor.id))) {
+    throw new AppError(403, "Only the project’s PM or AM, or an admin, can decide this");
+  }
+  // Checked before anything is decided, so a refusal leaves the suggestion as it was.
+  if (approved && found.payload.kind === "email_draft" && !mayEmail(found.payload.to)) {
+    throw new AppError(409, "That address is not allowed for email yet; ask an admin to add it");
+  }
+  // A suggestion about a card that has moved on is withdrawn rather than carried out.
+  if (approved && (await cardMovedOn(db, found.payload, found.createdAt))) {
+    await expire(db, found.id, new Date());
+    throw new AppError(409, "This card has changed since; the suggestion was withdrawn");
+  }
+  const mailbox = approved && found.payload.kind === "email_draft" ? gmailMailbox() : null;
+
+  let note: string | undefined;
+  const dto = await db.transaction(async (tx) => {
     const [proposal] = await tx
       .select()
       .from(agentProposals)
-      .where(eq(agentProposals.id, parseId(proposalId)))
+      .where(eq(agentProposals.id, id))
       .for("update");
     if (!proposal) throw new AppError(404, "Suggestion not found");
     if (proposal.status !== "pending") throw new AppError(409, "That has already been decided");
@@ -468,8 +583,7 @@ export async function decideProposal(db: Db, actor: StaffDto, proposalId: string
     if (!canDecide(actor, isOnAccountTeam(project, actor.id))) {
       throw new AppError(403, "Only the project’s PM or AM, or an admin, can decide this");
     }
-    const approved = decision === "approve";
-    if (approved) await apply(tx, actor, project.id, proposal.payload, proposal.sessionId);
+    if (approved) note = (await apply(tx, actor, project.id, proposal.payload, proposal.sessionId))?.note;
     await tx
       .update(agentProposals)
       .set({
@@ -492,4 +606,33 @@ export async function decideProposal(db: Db, actor: StaffDto, proposalId: string
     const [dto] = await listProposals(tx, actor, eq(agentProposals.id, proposal.id));
     return dto;
   });
+
+  // The email goes once the approval is saved, so it can never have gone while the suggestion
+  // still reads as waiting. Pressing approve is a person sending it: the allowed addresses apply
+  // as for any email. If the mail server refuses it, the suggestion waits again.
+  if (mailbox && found.payload.kind === "email_draft") {
+    const draft = found.payload;
+    try {
+      await sendEmail(db, mailbox, {
+        to: draft.to,
+        subject: draft.subject,
+        text: draft.text,
+        projectId: found.projectId,
+        inReplyTo: draft.inReplyTo,
+      });
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      await db
+        .update(agentProposals)
+        .set({ status: "pending", decidedById: null, decidedAt: null, updatedAt: new Date() })
+        .where(eq(agentProposals.id, found.id));
+      await db
+        .update(callFollowUps)
+        .set({ state: "queued", updatedAt: new Date() })
+        .where(and(eq(callFollowUps.proposalId, found.id), eq(callFollowUps.state, "sent")));
+      await recordChange(db, actor, found.projectId, `The approved email "${draft.subject}" was not sent: ${reason}`);
+      throw error instanceof AppError ? error : new AppError(502, `The email was not sent: ${reason}`);
+    }
+  }
+  return note ? { ...dto, note } : dto;
 }

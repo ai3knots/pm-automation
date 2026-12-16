@@ -60,3 +60,6 @@ next-env.d.ts
 
 # Access keys. Never commit.
 /secrets/
+
+# local ElevenLabs agent exports, docs mirror, and prompt optimization workspace
+/elevenlabs-agents/

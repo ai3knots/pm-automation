@@ -30,6 +30,7 @@ import { handleNewMail, handleNewReminders } from "../src/server/ai/outreach";
 import { collectCalls, placeDueCalls } from "../src/server/agent/dial";
 import { readNewFiles } from "../src/server/agent/job-runners";
 import { sweepJobs } from "../src/server/agent/jobs";
+import { expireStaleProposals } from "../src/server/agent/proposals";
 import { registerSentVersions } from "../src/server/files/versions";
 import { sendCallFollowUps } from "../src/server/ai/follow-ups";
 import { defaultServices } from "../src/server/agent/services";
@@ -141,6 +142,14 @@ function jobs(db: Db): Job[] {
       if (read.length === 0) return notes ? notes.trim() : null;
       return `${notes}read ${read.length} book${read.length === 1 ? "" : "s"}, ${made} suggestion${made === 1 ? "" : "s"} to look at${failed ? `, ${failed} failed` : ""}`;
     }),
+    // Suggestions about a card that has moved on, or that waited a week, leave the inbox.
+    {
+      name: "suggestions",
+      run: async () => {
+        const expired = await expireStaleProposals(db);
+        return expired > 0 ? `${plural(expired, "suggestion")} withdrawn, as the card has moved on or it waited too long` : null;
+      },
+    },
     {
       name: "reminders",
       run: async () => {

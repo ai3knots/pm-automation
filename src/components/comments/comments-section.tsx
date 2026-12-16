@@ -357,7 +357,7 @@ function CommentItem({
               sources={comment.sources}
               linked={managesAccounts(viewerRole)}
             />
-            {files.length > 0 && <AttachmentList files={files} timeZone={timeZone} />}
+            {files.length > 0 && <AttachmentList files={files} timeZone={timeZone} card={card} />}
           </>
         )}
 

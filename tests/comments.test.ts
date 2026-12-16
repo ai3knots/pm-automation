@@ -270,7 +270,9 @@ describe("threaded comments on task cards", () => {
       });
 
       expect(reply.parentId).toBe(root.id);
+      // The card's owner is told about every AI comment on their card, newest first.
       expect((await listMyMentions(db, designer)).map((m) => [m.commentId, m.authorName])).toEqual([
+        [reply.id, "AI Assistant"],
         [root.id, "AI Assistant"],
       ]);
 
@@ -287,5 +289,72 @@ describe("threaded comments on task cards", () => {
       await expect(deleteComment(db, designer, reply.id)).rejects.toMatchObject({ status: 403 });
       await deleteComment(db, pm, reply.id);
       expect((await listComments(db, pm, task.id)).some((c) => c.id === reply.id)).toBe(false);
+    }));
+});
+
+describe("the AI's comments on a card", () => {
+  const brief = { kind: "brief" as const, briefType: "cover_design" as const, label: "Book Cover Design Brief" };
+
+  it("always tags the card's owner, leaves tag words out of the text, and says a thing once", () =>
+    rolledBack(async (db) => {
+      const { pm, project } = await addManagedProject(db);
+      const designer = await addStaff(db, "employee");
+      const task = await createTask(db, pm, project.id, {
+        title: "Cover",
+        ownerId: designer.id,
+        estimatedHours: 1,
+        priority: "medium",
+      });
+      const posted = await addAiComment(db, {
+        projectId: project.id,
+        taskId: task.id,
+        message: "@owner @pm The cover brief is in: a dark harbour at night.",
+        mentionIds: [pm.id],
+        sources: [brief],
+      });
+      expect(posted.repeated).toBeUndefined();
+      expect(new Set(posted.mentionedIds)).toEqual(new Set([pm.id, designer.id]));
+      const [first] = await listComments(db, pm, task.id);
+      expect(JSON.stringify(first.body)).not.toMatch(/@owner|@pm/);
+      expect(JSON.stringify(first.body)).toContain("The cover brief is in: a dark harbour at night.");
+
+      // The same point from the same brief, in other words: not said twice.
+      const again = await addAiComment(db, {
+        projectId: project.id,
+        taskId: task.id,
+        message: "Cover brief received: the harbour should be dark, at night.",
+        mentionIds: [],
+        sources: [brief],
+      });
+      expect(again).toMatchObject({ id: posted.id, repeated: true });
+      // A different point from the same brief is said.
+      const other = await addAiComment(db, {
+        projectId: project.id,
+        taskId: task.id,
+        message: "Design a foggy harbour with a pier and two boats.",
+        mentionIds: [],
+        sources: [brief],
+      });
+      expect(other.repeated).toBeUndefined();
+      // The same words with no source: not said twice either.
+      const sameWords = await addAiComment(db, {
+        projectId: project.id,
+        taskId: task.id,
+        message: "The cover brief is in: a dark harbour at night.",
+        mentionIds: [],
+        sources: [],
+      });
+      expect(sameWords.repeated).toBe(true);
+      // A client's feedback a person approved is always posted.
+      const feedback = await addAiComment(db, {
+        projectId: project.id,
+        taskId: task.id,
+        message: "Revision feedback from the client: make it darker.",
+        mentionIds: [],
+        sources: [brief],
+        skipRepeats: false,
+      });
+      expect(feedback.repeated).toBeUndefined();
+      expect(await listComments(db, pm, task.id)).toHaveLength(3);
     }));
 });

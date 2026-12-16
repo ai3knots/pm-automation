@@ -2,15 +2,16 @@
 // travels is passed in (see gmail.ts), so none of this needs a mail server.
 import { randomUUID } from "node:crypto";
 
-import { and, desc, eq, isNotNull, max, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, max, sql } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
 import { clients, emails, projects, timelineEntries } from "../../db/schema";
-import type { ProjectEmailDto } from "../../lib/domain";
+import type { UnmatchedEmailDto } from "../../lib/account-work";
+import type { ProjectEmailDto, StaffDto } from "../../lib/domain";
 import { redactText, SCREEN_REASON_LABELS, sensitiveIn } from "../../lib/screen";
 import { AppError } from "../errors";
 import { keepFile } from "../files/registry";
-import { parseId } from "../validation";
+import { emailPlacement, parse, parseId } from "../validation";
 import { type IncomingMail, parseMail } from "./parse";
 
 export type Outgoing = {
@@ -61,25 +62,49 @@ export function mayAutoEmail(address: string, env: Env = process.env) {
   return listed(address, allowlist(env));
 }
 
-/** The client whose address this is, and the book it is about if that is clear. */
-async function whose(db: Db, address: string, inReplyTo: string | null) {
-  const [replied] = inReplyTo
-    ? await db
-        .select({ clientId: emails.clientId, projectId: emails.projectId })
-        .from(emails)
-        .where(and(eq(emails.messageId, inReplyTo), eq(emails.address, address)))
-    : [];
-  if (replied?.projectId) return replied;
-  const [client] = await db
+/** A plus tag is left off: mail from ann+books@example.com is from ann@example.com. */
+export const withoutTag = (address: string) => tidy(address).replace(/^([^@+]+)\+[^@]*@/, "$1@");
+
+/** The client with this address: exactly, or else the one client it is without a plus tag. */
+async function clientAt(db: Db, address: string) {
+  const [exact] = await db
     .select({ id: clients.id })
     .from(clients)
     .where(sql`lower(${clients.email}) = ${address}`);
-  if (!client) return { clientId: null, projectId: null };
+  if (exact) return exact.id;
+  const untagged = await db
+    .select({ id: clients.id })
+    .from(clients)
+    .where(sql`regexp_replace(lower(${clients.email}), '[+][^@]*@', '@') = ${withoutTag(address)}`)
+    .limit(2);
+  return untagged.length === 1 ? untagged[0].id : null;
+}
+
+/**
+ * The client whose address this is, and the book it is about if that is clear. A reply in
+ * one of our own threads belongs to that thread's client and book, even from an address
+ * we do not know; `otherAddress` then says so, and the sender is not taken as proven.
+ */
+async function whose(db: Db, address: string, thread: (string | null)[]) {
+  const ids = [...new Set(thread.filter((id): id is string => !!id))];
+  const [replied] = ids.length
+    ? await db
+        .select({ clientId: emails.clientId, projectId: emails.projectId })
+        .from(emails)
+        .where(and(inArray(emails.messageId, ids), isNotNull(emails.clientId)))
+        .orderBy(desc(emails.occurredAt))
+        .limit(1)
+    : [];
+  const clientId = await clientAt(db, address);
+  const found = replied?.clientId ?? clientId;
+  if (!found) return { clientId: null, projectId: null, otherAddress: false };
+  const otherAddress = !!replied?.clientId && replied.clientId !== clientId;
+  if (replied?.projectId) return { clientId: found, projectId: replied.projectId, otherAddress };
   const books = await db
     .select({ id: projects.id })
     .from(projects)
-    .where(eq(projects.clientId, client.id));
-  return { clientId: client.id, projectId: books.length === 1 ? books[0].id : null };
+    .where(eq(projects.clientId, found));
+  return { clientId: found, projectId: books.length === 1 ? books[0].id : null, otherAddress };
 }
 
 /** That mail went or came, without what it said. */
@@ -149,7 +174,7 @@ export async function sendEmail(
     if (!project) throw new AppError(404, "Project not found");
     clientId = project.clientId;
   } else {
-    clientId = (await whose(db, to, null)).clientId;
+    clientId = (await whose(db, to, [])).clientId;
   }
 
   const messageId = `<${randomUUID()}@${mailbox.address.split("@")[1]}>`;
@@ -244,10 +269,13 @@ export async function ingestEmail(db: Db, mail: IncomingMail, uid: number, now =
       return saved;
     }
 
-    const { clientId, projectId } = await whose(tx, mail.from, mail.inReplyTo);
-    // Mail from strangers is listed for a person to place, without its text. From a
-    // client, whatever must never be stored is masked and the rest kept, so June and
-    // the team can still read what they asked; `heldBack` says what was taken out.
+    const { clientId, projectId, otherAddress } = await whose(tx, mail.from, [
+      mail.inReplyTo,
+      ...(mail.references ?? []),
+    ]);
+    // Mail nobody can be matched to is listed for a person to place. Either way, whatever
+    // must never be stored is masked and the rest kept, so June and the team can still
+    // read what was asked; `heldBack` says what was taken out.
     const found = sensitiveIn(`${mail.subject}\n${mail.text}`);
     const heldBack =
       found.length > 0 ? found.map((reason) => SCREEN_REASON_LABELS[reason]).join(" and ") : null;
@@ -255,15 +283,18 @@ export async function ingestEmail(db: Db, mail: IncomingMail, uid: number, now =
       .insert(emails)
       .values({
         ...row,
+        // A reply in our thread from another address cannot be taken as the client's own.
+        senderVerified: otherAddress ? false : row.senderVerified,
         state: clientId ? "received" : "unmatched",
         subject: heldBack ? redactText(mail.subject).text : mail.subject,
-        body: clientId ? (heldBack ? redactText(mail.text).text : mail.text) : null,
+        body: heldBack ? redactText(mail.text).text : mail.text,
         heldBack,
         clientId,
         projectId,
       })
       .returning();
-    // Files a client sent are kept for June and the team to read. A stranger's are not.
+    // Files a client sent are kept for June and the team to read. A stranger's are not,
+    // and are not there to keep once a person places the mail: the client can send them again.
     if (clientId) {
       for (const file of mail.attachments) {
         await keepFile(tx, {
@@ -279,7 +310,7 @@ export async function ingestEmail(db: Db, mail: IncomingMail, uid: number, now =
       }
     }
     if (projectId) {
-      const doubt = mail.senderVerified === false ? " (the sender could not be verified)" : "";
+      const doubt = saved.senderVerified === false ? " (the sender could not be verified)" : "";
       const what = mail.automatic ? "Automatic reply received" : "Email received from the client";
       await note(tx, projectId, row.occurredAt, `${what}${doubt}`);
     }
@@ -312,6 +343,57 @@ export async function checkMailOnce(db: Db, mailbox: Mailbox, now = new Date()) 
     const { rows } = await tx.execute<{ got: boolean }>(sql`select pg_try_advisory_xact_lock(${MAIL_LOCK}) as got`);
     if (!rows[0]?.got) return null;
     return checkMail(tx, mailbox, now);
+  });
+}
+
+const UNMATCHED_SHOWN = 50;
+
+/** Mail that came in from an address no client has, newest first, for a person to place. */
+export async function listUnmatchedEmails(db: Db): Promise<UnmatchedEmailDto[]> {
+  const rows = await db
+    .select()
+    .from(emails)
+    .where(and(eq(emails.state, "unmatched"), eq(emails.automatic, false)))
+    .orderBy(desc(emails.occurredAt))
+    .limit(UNMATCHED_SHOWN);
+  return rows.map((row) => ({
+    id: row.id,
+    address: row.address,
+    subject: row.subject,
+    body: row.body,
+    heldBack: row.heldBack,
+    occurredAt: row.occurredAt.toISOString(),
+    senderVerified: row.senderVerified,
+  }));
+}
+
+/**
+ * Puts unmatched mail on the book it is about, and its client, as if it had been matched
+ * when it came in: it is noted on the book's timeline and June and the AI can read it.
+ */
+export async function placeEmail(db: Db, actor: StaffDto, emailId: string, input: unknown, now = new Date()) {
+  const { projectId } = parse(emailPlacement, input);
+  return db.transaction(async (tx) => {
+    const [mail] = await tx
+      .select()
+      .from(emails)
+      .where(eq(emails.id, parseId(emailId)))
+      .for("update");
+    if (!mail) throw new AppError(404, "Email not found");
+    if (mail.state !== "unmatched") throw new AppError(409, "That email has already been placed");
+    const [book] = await tx
+      .select({ clientId: projects.clientId })
+      .from(projects)
+      .where(eq(projects.id, projectId));
+    if (!book) throw new AppError(404, "Project not found");
+    const [placed] = await tx
+      .update(emails)
+      .set({ state: "received", clientId: book.clientId, projectId, updatedAt: now })
+      .where(eq(emails.id, mail.id))
+      .returning();
+    const doubt = mail.senderVerified === false ? ", the sender could not be verified" : "";
+    await note(tx, projectId, mail.occurredAt, `Email received from ${mail.address} (placed on this book by ${actor.name}${doubt})`);
+    return { id: placed.id, projectId };
   });
 }
 

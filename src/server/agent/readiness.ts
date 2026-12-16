@@ -49,8 +49,9 @@ async function welcomeChecks(db: Db, projectId: string): Promise<ReadinessCheck[
   const undated = ETA_TYPES.filter(({ type }) => {
     // June gives no date for work on hold, so it does not count.
     const own = items.filter((d) => d.type === type && d.status !== "on_hold");
-    // Already with the client, or approved: there is nothing left to estimate.
-    return !own.some((d) => d.dueDate || d.status === "with_client" || d.status === "approved");
+    // No such work on the book: there is no date to give. Already with the client, or
+    // approved: there is nothing left to estimate.
+    return own.length > 0 && !own.some((d) => d.dueDate || d.status === "with_client" || d.status === "approved");
   }).map((t) => t.label);
   const [cover] = await db
     .select({ status: briefs.status })
@@ -74,10 +75,11 @@ async function welcomeChecks(db: Db, projectId: string): Promise<ReadinessCheck[
       ok: undated.length === 0,
       detail: undated.length === 0 ? null : `Add an expected date for the ${undated.join(" and ")}`,
     },
+    // Shown, but it does not hold the call up: the call is often what gets the form filled in.
     {
-      label: "Cover form received",
-      ok: coverIn,
-      detail: coverIn ? null : "The client’s cover form is not in yet",
+      label: "Cover form",
+      ok: true,
+      detail: coverIn ? "Received" : "Not in yet. This does not hold up the call: June can remind them",
     },
   ];
 }

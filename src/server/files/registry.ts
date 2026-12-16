@@ -80,13 +80,29 @@ export async function listDriveFile(db: Db, file: Kept & { driveFileId: string }
   return row ?? null;
 }
 
+/**
+ * One row for each file, newest first: the same file (the same bytes) sent again for the same
+ * book is listed once, as its latest copy, so June and the AI do not see or read it twice.
+ */
+export function oncePerFile<T extends Pick<ClientFileRow, "sha256" | "projectId">>(rows: T[]) {
+  const seen = new Set<string>();
+  return rows.filter((row) => {
+    if (!row.sha256) return true;
+    const key = `${row.projectId ?? ""}:${row.sha256}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export async function filesOfClient(db: Db, clientId: string, { limit = 40 }: { limit?: number } = {}) {
-  return db
+  const rows = await db
     .select()
     .from(clientFiles)
     .where(eq(clientFiles.clientId, clientId))
     .orderBy(desc(clientFiles.receivedAt))
-    .limit(limit);
+    .limit(limit * 2);
+  return oncePerFile(rows).slice(0, limit);
 }
 
 export async function fileOfClient(db: Db, clientId: string, fileId: string) {

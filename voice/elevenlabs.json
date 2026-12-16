@@ -77,8 +77,8 @@
     },
     "log_discovery": {
       "id": "tool_2501m918fgs5f67awcahf3s2cdh1",
-      "local": "209d60f0a3de04c4",
-      "remote": "28c56719c1d63939"
+      "local": "c2a374dd2f100e75",
+      "remote": "3e0dbe215207565f"
     },
     "check_job": {
       "id": "tool_3401m9tbe1faf7ja9feepef60x4x",
@@ -87,8 +87,8 @@
     },
     "update_call_state": {
       "id": "tool_2301m9tbe3kcec7tx5r93haxfgct",
-      "local": "ae066368db12bbcb",
-      "remote": "61b8d258a2adf912"
+      "local": "70332d95cbc81c8b",
+      "remote": "b85e6c1d6088f99e"
     },
     "list_emails": {
       "id": "tool_2801m9tbe4e2er78r2tng5rpkwnv",
@@ -147,8 +147,8 @@
     },
     "get_next_topic": {
       "id": "tool_1701m9wsx9ynfczvgm8mwr277s4d",
-      "local": "6465075333ba101c",
-      "remote": "cb6f2e3011427498"
+      "local": "4753f9bb4e5e3505",
+      "remote": "dc11699eca30a83e"
     },
     "get_history": {
       "id": "tool_8401m9wsxax7fk5s1e3n923jad81",
@@ -164,23 +164,23 @@
   "agents": {
     "status_update": {
       "id": "agent_3501m8yksgfhebfatff4w96cfbp9",
-      "local": "5c84d6f2f59e6d36",
-      "remote": "5c84d6f2f59e6d36"
+      "local": "c8e259c91157950a",
+      "remote": "c8e259c91157950a"
     },
     "brief_gathering": {
       "id": "agent_7801m8ykskadfvebzmysjgcesv8m",
-      "local": "9e62c0ac9014c5e9",
-      "remote": "9e62c0ac9014c5e9"
+      "local": "28214996b7aa3fb5",
+      "remote": "28214996b7aa3fb5"
     },
     "welcome_call": {
       "id": "agent_8901m8yksnzafj98de0x1vp1bfpq",
-      "local": "41fa02bc8d6e18ef",
-      "remote": "41fa02bc8d6e18ef"
+      "local": "2c4fa5af32c1d1ca",
+      "remote": "2c4fa5af32c1d1ca"
     },
     "all_in_one": {
       "id": "agent_9201m9tbf2s5e20sfte220jb60m2",
-      "local": "13339a727984be24",
-      "remote": "13339a727984be24"
+      "local": "d626fa402cc8637a",
+      "remote": "d626fa402cc8637a"
     }
   },
   "secretId": "LwNKDwDXwNlS1HBr5nBF",

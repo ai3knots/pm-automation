@@ -168,7 +168,7 @@ export async function buildProjectContext(
     { taskId: string; id: string; by: string; snippet: string; replies: number; lastSnippet: string | null; lastAt: string }
   >();
   for (const { comment, authorName } of commentRows) {
-    const by = comment.authorType === "ai" ? "AI Assistant" : (authorName ?? "Staff");
+    const by = comment.authorType === "ai" ? AI_AUTHOR : (authorName ?? "Staff");
     const snippet = clean("A card comment", plainText(comment.body), 160) ?? "";
     const day = dateIn(zone, comment.createdAt);
     if (!comment.parentId) {
@@ -381,12 +381,35 @@ function businessDaysBetween(from: string, to: string) {
   return days;
 }
 
+const AI_AUTHOR = "AI Assistant";
+/** Timeline notes of a decision on a suggestion, or of one June left waiting: not news about the book. */
+const DECISION_NOTE = /^(Approved|Rejected) (a CRM|a voice agent) suggestion|^Suggested, waiting for approval/;
+
+/** What people (not the AI) said in a thread, for the hash: the AI's own words are left out. */
+function peopleSaid(t: ProjectContext["facts"]["cards"][number]["threads"][number]): { id: string; snippet?: string; lastByPerson: string | null }[] {
+  const lastByPerson = t.lastSnippet && !t.lastSnippet.startsWith(`${AI_AUTHOR}:`) ? t.lastSnippet : null;
+  if (t.by === AI_AUTHOR) return lastByPerson ? [{ id: t.id, lastByPerson }] : [];
+  return [{ id: t.id, snippet: t.snippet, lastByPerson }];
+}
+
 /** Identifies what the AI was shown, so the same facts are not read twice. Today counts, so a day of quiet is read. */
 export function contextHash(context: ProjectContext) {
-  // What the AI did or wrote itself (its actions, its briefing’s risks in the ledger) and what
-  // people did with its suggestions are left out, or each would make it read the book again.
-  const facts = { ...context.facts, myRecentActions: undefined };
-  const untrusted = { ...context.untrusted, ledger: { ...context.untrusted.ledger, decisions: undefined, risks: undefined } };
+  // What the AI did or wrote itself (its actions, its comments, its briefing’s risks in the
+  // ledger), what people did with its suggestions, June's own "waiting for approval" notes, and
+  // how busy people are on other books are left out, or each would make it read the book again.
+  const facts = {
+    ...context.facts,
+    myRecentActions: undefined,
+    team_load: undefined,
+    timeline: context.facts.timeline.filter((t) => !DECISION_NOTE.test(t.summary)),
+    cards: context.facts.cards.map((c) => ({ ...c, threads: c.threads.flatMap(peopleSaid) })),
+  };
+  const ledger = context.untrusted.ledger;
+  const untrusted = {
+    ...context.untrusted,
+    // The AI's own drafts and calls waiting to go are its own doing too.
+    ledger: { ...ledger, decisions: undefined, risks: undefined, commitments: ledger.commitments.filter((c) => c.source !== "draft" && c.source !== "scheduled_call") },
+  };
   return createHash("sha256")
     .update(JSON.stringify({ facts, untrusted }))
     .digest("hex")

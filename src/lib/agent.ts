@@ -30,7 +30,7 @@ export const PROPOSAL_KINDS = [
   "card_comment",
   "memory_note",
 ] as const;
-export const PROPOSAL_STATUSES = ["pending", "approved", "rejected"] as const;
+export const PROPOSAL_STATUSES = ["pending", "approved", "rejected", "expired"] as const;
 /** Where a suggestion came from: a call, or the CRM itself. */
 export const PROPOSAL_SOURCES = ["call", "system"] as const;
 export const HANDOVER_REASONS = [
@@ -234,6 +234,7 @@ export const PROPOSAL_STATUS_LABELS: Record<ProposalStatus, string> = {
   pending: "Waiting for approval",
   approved: "Approved",
   rejected: "Rejected",
+  expired: "Withdrawn: the card changed",
 };
 const TOOL_LABELS: Record<AgentToolName, string> = {
   get_status: "Read the project status",
