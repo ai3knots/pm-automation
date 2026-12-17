@@ -35,10 +35,11 @@ import { AI_DECISIONS, AUTOPILOT_MODES, type AutopilotMode } from "../lib/ai-aut
 import { CALL_STATES } from "../lib/ai-calls";
 import type { CallReport } from "../lib/call-review";
 import { PLAN_CATEGORIES, PLAN_CODES, PURCHASE_STATUSES } from "../lib/catalog";
-import { LEAD_EVENT_KINDS, LEAD_STATUSES } from "../lib/leads";
+import { LEAD_CHANNELS, LEAD_EVENT_KINDS, LEAD_STAGES, LEAD_STATUSES } from "../lib/leads";
+import { ACCESS_SCOPES, type AccessScope, type Capability } from "../lib/rbac";
 import { REMINDER_KINDS } from "../lib/reminders";
-import type { CommentDoc } from "../lib/comment-doc";
-import type { CommentSource } from "../lib/comment-sources";
+import type { CommentDoc, DescriptionDoc } from "../lib/comment-doc";
+import type { AuditCitation, CommentSource } from "../lib/comment-sources";
 import { TASK_PRIORITIES, TASK_STAGES } from "../lib/task-board";
 import {
   CHECKPOINTS,
@@ -165,12 +166,17 @@ export const staffUsers = pgTable(
     id: id(),
     name: text("name").notNull(),
     email: text("email").notNull(),
-    role: staffRole("role").notNull(),
-    // Employees and production members only. A head's departments follow from the role.
+    role: staffRole("role").notNull().default("employee"),
     department: staffDepartment("department"),
+    managedDepartments: staffDepartment("managed_departments")
+      .array()
+      .notNull()
+      .default(sql`'{}'::department[]`),
     reportsToId: uuid("reports_to_id").references((): AnyPgColumn => staffUsers.id, {
       onDelete: "restrict",
     }),
+    bypassIpAllowlist: boolean("bypass_ip_allowlist").notNull().default(false),
+    lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
     // Staff are deactivated, never deleted, so history keeps its author.
     isActive: boolean("is_active").notNull().default(true),
     emailVerified: boolean("email_verified").notNull().default(false),
@@ -179,10 +185,9 @@ export const staffUsers = pgTable(
   },
   (t) => [
     uniqueIndex("staff_users_email_unique").on(sql`lower(${t.email})`),
-    check(
-      "staff_users_department_matches_role",
-      sql`(${t.department} is not null) = (${t.role} in ('employee', 'production_member'))`,
-    ),
+    index("staff_users_reports_to_idx")
+      .on(t.reportsToId)
+      .where(sql`${t.reportsToId} is not null`),
     check("staff_users_not_own_head", sql`${t.reportsToId} <> ${t.id}`),
   ],
 );
@@ -241,6 +246,168 @@ export const verifications = pgTable(
   (t) => [index("verifications_identifier_idx").on(t.identifier)],
 );
 
+// Phase 1: Capability + Scope RBAC, Multi-Manager Org-Chart & Security Audit Tables
+export const accessScope = pgEnum("access_scope", ACCESS_SCOPES);
+
+export const roles = pgTable(
+  "roles",
+  {
+    id: id(),
+    slug: text("slug").notNull(),
+    name: text("name").notNull(),
+    description: text("description"),
+    isSystem: boolean("is_system").notNull().default(false),
+    isSystemAdmin: boolean("is_system_admin").notNull().default(false),
+    canBePm: boolean("can_be_pm").notNull().default(false),
+    canBeAm: boolean("can_be_am").notNull().default(false),
+    inProductionPool: boolean("in_production_pool").notNull().default(false),
+    bypassIpAllowlist: boolean("bypass_ip_allowlist").notNull().default(false),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("roles_slug_unique").on(sql`lower(${t.slug})`),
+    uniqueIndex("roles_name_unique").on(sql`lower(${t.name})`),
+  ],
+);
+
+export const rolePermissions = pgTable(
+  "role_permissions",
+  {
+    roleId: uuid("role_id")
+      .notNull()
+      .references(() => roles.id, { onDelete: "cascade" }),
+    capability: text("capability").$type<Capability>().notNull(),
+    scope: accessScope("scope").$type<AccessScope>().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.roleId, t.capability] }),
+    index("role_permissions_capability_idx").on(t.capability),
+  ],
+);
+
+export const staffUserRoles = pgTable(
+  "staff_user_roles",
+  {
+    staffId: uuid("staff_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "cascade" }),
+    roleId: uuid("role_id")
+      .notNull()
+      .references(() => roles.id, { onDelete: "restrict" }),
+    isPrimary: boolean("is_primary").notNull().default(false),
+    assignedAt: timestamp("assigned_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.staffId, t.roleId] }),
+    index("staff_user_roles_role_idx").on(t.roleId),
+    uniqueIndex("staff_user_roles_one_primary")
+      .on(t.staffId)
+      .where(sql`${t.isPrimary} = true`),
+  ],
+);
+
+export const staffSecondaryManagers = pgTable(
+  "staff_secondary_managers",
+  {
+    staffId: uuid("staff_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "cascade" }),
+    managerId: uuid("manager_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.staffId, t.managerId] }),
+    index("staff_secondary_managers_mgr_idx").on(t.managerId),
+    check("staff_secondary_not_self", sql`${t.staffId} <> ${t.managerId}`),
+  ],
+);
+
+// Append-only via Postgres trigger.
+export const securityAuditLogs = pgTable(
+  "security_audit_logs",
+  {
+    id: id(),
+    sequence: integer("sequence").generatedAlwaysAsIdentity(),
+    event: text("event").notNull(),
+    actorId: uuid("actor_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    targetType: text("target_type"),
+    targetId: uuid("target_id"),
+    ipAddress: text("ip_address"),
+    userAgent: text("user_agent"),
+    summary: text("summary").notNull(),
+    metadata: jsonb("metadata").$type<Record<string, unknown>>(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("security_audit_logs_created_idx").on(t.createdAt),
+    index("security_audit_logs_actor_idx").on(t.actorId, t.createdAt),
+    index("security_audit_logs_target_idx").on(t.targetId, t.createdAt),
+  ],
+);
+
+export const securitySettings = pgTable(
+  "security_settings",
+  {
+    id: boolean("id").primaryKey().default(true),
+    ipAllowlistEnabled: boolean("ip_allowlist_enabled").notNull().default(false),
+    updatedById: uuid("updated_by_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "restrict" }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check("security_settings_one_row", sql`${t.id}`)],
+);
+
+export const ipAllowlistEntries = pgTable(
+  "ip_allowlist_entries",
+  {
+    id: id(),
+    label: text("label").notNull(),
+    cidr: text("cidr").notNull(),
+    isActive: boolean("is_active").notNull().default(true),
+    createdById: uuid("created_by_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "restrict" }),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex("ip_allowlist_cidr_unique").on(t.cidr)],
+);
+
+export const leadChannel = pgEnum("lead_channel", LEAD_CHANNELS);
+export const leadStage = pgEnum("lead_stage", LEAD_STAGES);
+
+export const brands = pgTable(
+  "brands",
+  {
+    id: id(),
+    slug: text("slug").notNull(),
+    name: text("name").notNull(),
+    domain: text("domain"),
+    color: text("color"),
+    // Linked via SQL constraint after mail_accounts is created.
+    defaultMailAccountId: uuid("default_mail_account_id"),
+    emailSignature: text("email_signature"),
+    isActive: boolean("is_active").notNull().default(true),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex("brands_slug_unique").on(sql`lower(${t.slug})`)],
+);
+
+export const leadSources = pgTable(
+  "lead_sources",
+  {
+    id: id(),
+    slug: text("slug").notNull(),
+    name: text("name").notNull(),
+    channel: leadChannel("channel").notNull(),
+    isActive: boolean("is_active").notNull().default(true),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex("lead_sources_slug_unique").on(sql`lower(${t.slug})`)],
+);
+
 export const leadStatus = pgEnum("lead_status", LEAD_STATUSES);
 export const leadEventKind = pgEnum("lead_event_kind", LEAD_EVENT_KINDS);
 
@@ -259,6 +426,19 @@ export const clients = pgTable(
     notes: text("notes"),
     ownerId: uuid("owner_id").references(() => staffUsers.id, { onDelete: "restrict" }),
     status: leadStatus("status").notNull().default("open"),
+    leadStage: leadStage("lead_stage").notNull().default("new"),
+    brandId: uuid("brand_id").references(() => brands.id, { onDelete: "restrict" }),
+    sourceId: uuid("source_id").references(() => leadSources.id, { onDelete: "restrict" }),
+    gclid: text("gclid"),
+    keyword: text("keyword"),
+    campaign: text("campaign"),
+    utmSource: text("utm_source"),
+    utmMedium: text("utm_medium"),
+    landingPage: text("landing_page"),
+    nextFollowUpAt: timestamp("next_follow_up_at", { withTimezone: true }),
+    lastContactedAt: timestamp("last_contacted_at", { withTimezone: true }),
+    lostReason: text("lost_reason"),
+    poolEnteredAt: timestamp("pool_entered_at", { withTimezone: true }),
     // Both empty on records that were already clients when leads were added.
     closedAt: timestamp("closed_at", { withTimezone: true }),
     closedById: uuid("closed_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
@@ -274,10 +454,21 @@ export const clients = pgTable(
   (t) => [
     uniqueIndex("clients_email_unique").on(sql`lower(${t.email})`),
     index("clients_owner_idx").on(t.ownerId),
+    index("clients_open_pool_idx")
+      .on(t.poolEnteredAt, t.brandId)
+      .where(sql`${t.status} = 'open' and ${t.ownerId} is null and ${t.leadStage} not in ('lost', 'unqualified')`),
+    index("clients_followup_idx")
+      .on(t.ownerId, t.nextFollowUpAt)
+      .where(sql`${t.status} = 'open' and ${t.nextFollowUpAt} is not null`),
     check(
       "clients_open_not_closed",
       sql`${t.status} = 'closed' or (${t.closedAt} is null and ${t.closedById} is null)`,
     ),
+    check(
+      "clients_status_stage_match",
+      sql`(${t.status} = 'closed' and ${t.leadStage} = 'won') or (${t.status} = 'open' and ${t.leadStage} <> 'won')`,
+    ),
+    check("clients_lost_reason_stage", sql`${t.leadStage} = 'lost' or ${t.lostReason} is null`),
     check(
       "clients_do_not_call_source",
       sql`case when ${t.doNotCallAt} is null then ${t.doNotCallById} is null and ${t.doNotCallSessionId} is null else (${t.doNotCallById} is null) <> (${t.doNotCallSessionId} is null) end`,
@@ -285,7 +476,36 @@ export const clients = pgTable(
   ],
 );
 
-// What happened to a lead. Names fields, never repeats what is in them.
+export const leadNotes = pgTable(
+  "lead_notes",
+  {
+    id: id(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "restrict" }),
+    authorId: uuid("author_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "restrict" }),
+    body: text("body").notNull(),
+    channel: text("channel").$type<"call" | "email" | "sms" | "whatsapp" | "note">().notNull().default("note"),
+    nextFollowUpAt: timestamp("next_follow_up_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    editedAt: timestamp("edited_at", { withTimezone: true }),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("lead_notes_client_idx").on(t.clientId, t.createdAt),
+    check("lead_notes_body_present", sql`length(trim(${t.body})) > 0`),
+  ],
+);
+
+export type LeadFieldChange = {
+  field: string;
+  from: string | number | null;
+  to: string | number | null;
+};
+
+// Append-only via Postgres trigger.
 export const leadEvents = pgTable(
   "lead_events",
   {
@@ -299,6 +519,7 @@ export const leadEvents = pgTable(
       .references(() => staffUsers.id, { onDelete: "restrict" }),
     kind: leadEventKind("kind").notNull(),
     summary: text("summary").notNull(),
+    changes: jsonb("changes").$type<LeadFieldChange[]>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("lead_events_client_idx").on(t.clientId, t.sequence)],
@@ -334,6 +555,9 @@ export const projects = pgTable(
     // US cents.
     budgetCents: integer("budget_cents"),
     estimatedHours: numeric("estimated_hours", { precision: 7, scale: 2, mode: "number" }),
+    brandId: uuid("brand_id").references(() => brands.id, { onDelete: "restrict" }),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+    archivedById: uuid("archived_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
     ...timestamps,
   },
   (t) => [
@@ -343,6 +567,10 @@ export const projects = pgTable(
     check("projects_dates_in_order", sql`${t.endDate} >= ${t.startDate}`),
     check("projects_budget_valid", sql`${t.budgetCents} >= 0`),
     check("projects_estimated_hours_valid", sql`${t.estimatedHours} >= 0`),
+    check(
+      "projects_archive_is_whole",
+      sql`(${t.archivedAt} is null) = (${t.archivedById} is null)`,
+    ),
   ],
 );
 
@@ -375,6 +603,8 @@ export const tasks = pgTable(
       .references(() => projects.id, { onDelete: "restrict" }),
     title: text("title").notNull(),
     description: text("description"),
+    descriptionDoc: jsonb("description_doc").$type<DescriptionDoc>(),
+    position: text("position"),
     // The card's owner.
     assigneeId: uuid("assignee_id")
       .notNull()
@@ -401,13 +631,23 @@ export const tasks = pgTable(
     }),
     // Why the agent made it: only a client's own request comes back on a later call.
     agentOrigin: cardOrigin("agent_origin"),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+    archivedById: uuid("archived_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
     ...timestamps,
   },
   (t) => [
     index("tasks_project_idx").on(t.projectId),
     index("tasks_assignee_stage_idx").on(t.assigneeId, t.stage),
+    index("tasks_project_stage_pos_idx").on(t.projectId, t.stage, t.position),
+    index("tasks_project_active_idx")
+      .on(t.projectId, t.stage)
+      .where(sql`${t.archivedAt} is null`),
     check("tasks_dates_in_order", sql`${t.dueDate} >= ${t.startDate}`),
     check("tasks_estimated_hours_positive", sql`${t.estimatedHours} > 0`),
+    check(
+      "tasks_archive_is_whole",
+      sql`(${t.archivedAt} is null) = (${t.archivedById} is null)`,
+    ),
     check(
       "tasks_client_fields_on_client_work_only",
       sql`${t.clientType} is not null or (${t.clientNextStep} is null and ${t.waitingSince} is null)`,
@@ -415,6 +655,34 @@ export const tasks = pgTable(
     check(
       "tasks_client_work_shape",
       sql`${t.clientType} is null or ${t.relatedTaskId} is null`,
+    ),
+  ],
+);
+
+export const taskChecklists = pgTable(
+  "task_checklists",
+  {
+    id: id(),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "restrict" }),
+    title: text("title").notNull(),
+    position: text("position").notNull(),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    completedById: uuid("completed_by_id").references(() => staffUsers.id, {
+      onDelete: "restrict",
+    }),
+    createdById: uuid("created_by_id").references(() => staffUsers.id, {
+      onDelete: "restrict",
+    }),
+    ...timestamps,
+  },
+  (t) => [
+    index("task_checklists_task_pos_idx").on(t.taskId, t.position),
+    check("task_checklists_title_present", sql`length(trim(${t.title})) > 0`),
+    check(
+      "task_checklists_completion_whole",
+      sql`(${t.completedAt} is null) = (${t.completedById} is null)`,
     ),
   ],
 );
@@ -538,6 +806,7 @@ export const projectMembers = pgTable(
     staffId: uuid("staff_id")
       .notNull()
       .references(() => staffUsers.id, { onDelete: "restrict" }),
+    addedById: uuid("added_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
     addedAt: timestamp("added_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -639,17 +908,19 @@ export const handoffResponses = pgTable("handoff_responses", {
   ...timestamps,
 });
 
-// What a client bought. Terms are copied from the catalog at the time of sale.
+// What a client bought. Terms are copied from the catalog at the time of sale,
+// or entered as a custom service (plan_code null).
 export const projectPlans = pgTable(
   "project_plans",
   {
     id: id(),
     projectId: projectRef(),
-    planCode: planCode("plan_code").notNull(),
+    planCode: planCode("plan_code"),
+    dealId: uuid("deal_id").references((): AnyPgColumn => deals.id, { onDelete: "restrict" }),
     name: text("name").notNull(),
     category: planCategory("category").notNull(),
-    listPriceMinCents: integer("list_price_min_cents").notNull(),
-    listPriceMaxCents: integer("list_price_max_cents").notNull(),
+    listPriceMinCents: integer("list_price_min_cents"),
+    listPriceMaxCents: integer("list_price_max_cents"),
     // What this client actually agreed to pay. Null means not confirmed.
     agreedPriceCents: integer("agreed_price_cents"),
     inclusions: text("inclusions").array().notNull(),
@@ -668,6 +939,10 @@ export const projectPlans = pgTable(
   (t) => [
     index("project_plans_project_idx").on(t.projectId),
     check("project_plans_price_valid", sql`${t.agreedPriceCents} >= 0`),
+    check(
+      "project_plans_catalog_or_custom",
+      sql`(${t.planCode} is not null and ${t.listPriceMinCents} is not null and ${t.listPriceMaxCents} is not null) or (${t.planCode} is null and ${t.listPriceMinCents} is null and ${t.listPriceMaxCents} is null)`,
+    ),
   ],
 );
 
@@ -992,7 +1267,7 @@ export const aiRuns = pgTable(
   {
     id: id(),
     job: text("job").notNull(),
-    projectId: projectRef(),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "restrict" }),
     inputHash: text("input_hash").notNull(),
     model: text("model").notNull(),
     promptVersion: text("prompt_version").notNull(),
@@ -1109,6 +1384,8 @@ export const aiHarnessRuns = pgTable(
     id: id(),
     agent: text("agent").notNull(),
     projectId: uuid("project_id").references(() => projects.id, { onDelete: "restrict" }),
+    clientId: uuid("client_id").references(() => clients.id, { onDelete: "restrict" }),
+    actorStaffId: uuid("actor_staff_id").references(() => staffUsers.id, { onDelete: "restrict" }),
     trigger: text("trigger").notNull(),
     triggerKey: text("trigger_key"),
     model: text("model").notNull(),
@@ -1126,6 +1403,7 @@ export const aiHarnessRuns = pgTable(
   },
   (t) => [
     index("ai_harness_runs_project_idx").on(t.projectId, t.startedAt),
+    index("ai_harness_runs_client_idx").on(t.clientId, t.startedAt),
     index("ai_harness_runs_agent_idx").on(t.agent, t.startedAt),
   ],
 );
@@ -1234,6 +1512,7 @@ export const emails = pgTable(
     automatic: boolean("automatic").notNull().default(false),
     clientId: uuid("client_id").references(() => clients.id, { onDelete: "restrict" }),
     projectId: uuid("project_id").references(() => projects.id, { onDelete: "restrict" }),
+    mailAccountId: uuid("mail_account_id").references(() => mailAccounts.id, { onDelete: "restrict" }),
     // Where reading got to in the mailbox.
     mailboxUid: integer("mailbox_uid"),
     occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull(),
@@ -1403,4 +1682,604 @@ export const callFollowUps = pgTable(
     uniqueIndex("call_follow_ups_session_kind_unique").on(t.sessionId, t.kind),
     index("call_follow_ups_state_idx").on(t.state, t.createdAt),
   ],
+);
+
+
+// ============================================================================
+// Phase 2: Commercial Spine (Deals, Payments Ledger, Splits, Sheets, Targets)
+// ============================================================================
+
+export const dealKind = pgEnum("deal_kind", ["front_sale", "upsell", "renewal"]);
+export const dealStatus = pgEnum("deal_status", ["draft", "closed_won", "cancelled", "void"]);
+export const dealHandoffStatus = pgEnum("deal_handoff_status", [
+  "not_required",
+  "pending_pm",
+  "assigned",
+  "provisioned",
+]);
+
+export type DealOnboardingDraft = {
+  bookTitle?: string;
+  genre?: string;
+  manuscriptStatus?: string;
+  manuscriptWordCount?: number | null;
+  manuscriptNotes?: string | null;
+  clientExpectations?: string | null;
+  promises?: string[];
+  futureRequirements?: string[];
+  welcomeCallAt?: string | null;
+};
+
+export const deals = pgTable(
+  "deals",
+  {
+    id: id(),
+    dealNumber: text("deal_number").notNull(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "restrict" }),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "restrict" }),
+    brandId: uuid("brand_id")
+      .notNull()
+      .references(() => brands.id, { onDelete: "restrict" }),
+    kind: dealKind("kind").notNull(),
+    title: text("title").notNull(),
+    currency: text("currency").notNull().default("USD"),
+    subtotalCents: integer("subtotal_cents").notNull(),
+    discountCents: integer("discount_cents").notNull().default(0),
+    discountReason: text("discount_reason"),
+    grossAmountCents: integer("gross_amount_cents").notNull(),
+    status: dealStatus("status").notNull().default("closed_won"),
+    primarySellerId: uuid("primary_seller_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "restrict" }),
+    closedAt: timestamp("closed_at", { withTimezone: true }).notNull().defaultNow(),
+    closedById: uuid("closed_by_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "restrict" }),
+    handoffStatus: dealHandoffStatus("handoff_status").notNull().default("pending_pm"),
+    assignedPmId: uuid("assigned_pm_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    assignedAmId: uuid("assigned_am_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    onboardingDraft: jsonb("onboarding_draft").$type<DealOnboardingDraft | null>(),
+    handoffResponseId: uuid("handoff_response_id").references(() => handoffResponses.id, {
+      onDelete: "restrict",
+    }),
+    pitchBlockOverrideReason: text("pitch_block_override_reason"),
+    notes: text("notes"),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("deals_number_unique").on(t.dealNumber),
+    uniqueIndex("deals_id_client_unique").on(t.id, t.clientId),
+    index("deals_client_idx").on(t.clientId),
+    index("deals_project_idx").on(t.projectId),
+    index("deals_handoff_queue_idx").on(t.handoffStatus, t.closedAt),
+    index("deals_closed_at_idx").on(t.closedAt, t.brandId),
+    check("deals_currency_usd", sql`${t.currency} ~ '^[A-Z]{3}$'`),
+    check(
+      "deals_amounts_non_negative",
+      sql`${t.subtotalCents} >= 0 and ${t.discountCents} >= 0 and ${t.grossAmountCents} >= 0`,
+    ),
+    check("deals_gross_exact", sql`${t.grossAmountCents} = ${t.subtotalCents} - ${t.discountCents}`),
+    check("deals_upsell_has_project", sql`${t.kind} <> 'upsell' or ${t.projectId} is not null`),
+  ],
+);
+
+export const dealItems = pgTable(
+  "deal_items",
+  {
+    id: id(),
+    dealId: uuid("deal_id")
+      .notNull()
+      .references(() => deals.id, { onDelete: "restrict" }),
+    planCode: planCode("plan_code"),
+    name: text("name").notNull(),
+    category: planCategory("category").notNull(),
+    unitPriceCents: integer("unit_price_cents").notNull(),
+    quantity: integer("quantity").notNull().default(1),
+    lineTotalCents: integer("line_total_cents").notNull(),
+    inclusions: text("inclusions").array().notNull().default(sql`'{}'::text[]`),
+    startsOn: date("starts_on", { mode: "string" }),
+    includedWithItemId: uuid("included_with_item_id").references((): AnyPgColumn => dealItems.id, {
+      onDelete: "restrict",
+    }),
+    projectPlanId: uuid("project_plan_id").references(() => projectPlans.id, {
+      onDelete: "restrict",
+    }),
+    ...timestamps,
+  },
+  (t) => [
+    index("deal_items_deal_idx").on(t.dealId),
+    uniqueIndex("deal_items_project_plan_unique")
+      .on(t.projectPlanId)
+      .where(sql`${t.projectPlanId} is not null`),
+    check(
+      "deal_items_math",
+      sql`${t.unitPriceCents} >= 0 and ${t.quantity} >= 1 and ${t.lineTotalCents} = ${t.unitPriceCents} * ${t.quantity}`,
+    ),
+    check(
+      "deal_items_complimentary_free",
+      sql`${t.includedWithItemId} is null or ${t.lineTotalCents} = 0`,
+    ),
+  ],
+);
+
+export const paymentProcessorType = pgEnum("payment_processor_type", [
+  "card",
+  "bank_transfer",
+  "wallet",
+  "check",
+  "other",
+]);
+
+export const paymentModes = pgTable(
+  "payment_modes",
+  {
+    id: id(),
+    slug: text("slug").notNull(),
+    name: text("name").notNull(),
+    processorType: paymentProcessorType("processor_type").notNull(),
+    brandId: uuid("brand_id").references(() => brands.id, { onDelete: "restrict" }),
+    defaultFeeBps: integer("default_fee_bps").notNull().default(0),
+    isActive: boolean("is_active").notNull().default(true),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("payment_modes_slug_unique").on(sql`lower(${t.slug})`),
+    check("payment_modes_fee_bps", sql`${t.defaultFeeBps} >= 0 and ${t.defaultFeeBps} <= 10000`),
+  ],
+);
+
+export const paymentKind = pgEnum("payment_kind", [
+  "front_sale",
+  "upsell",
+  "installment_scheduled",
+  "refund",
+  "chargeback",
+  "expense",
+]);
+
+export const paymentApprovalStatus = pgEnum("payment_approval_status", [
+  "pending",
+  "approved",
+  "rejected",
+]);
+
+// Immutable ledger enforced by Postgres trigger; approval_status transitions once from 'pending'.
+export const payments = pgTable(
+  "payments",
+  {
+    id: id(),
+    sequence: integer("sequence").generatedAlwaysAsIdentity(),
+    dealId: uuid("deal_id")
+      .notNull()
+      .references(() => deals.id, { onDelete: "restrict" }),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "restrict" }),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "restrict" }),
+    kind: paymentKind("kind").notNull(),
+    amountCents: integer("amount_cents").notNull(),
+    processorFeeCents: integer("processor_fee_cents").notNull().default(0),
+    currency: text("currency").notNull().default("USD"),
+    paymentModeId: uuid("payment_mode_id").references(() => paymentModes.id, {
+      onDelete: "restrict",
+    }),
+    externalRef: text("external_ref"),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull(),
+    dueDate: date("due_date", { mode: "string" }),
+    fulfillsPaymentId: uuid("fulfills_payment_id").references((): AnyPgColumn => payments.id, {
+      onDelete: "restrict",
+    }),
+    reversesPaymentId: uuid("reverses_payment_id").references((): AnyPgColumn => payments.id, {
+      onDelete: "restrict",
+    }),
+    notes: text("notes"),
+    recordedById: uuid("recorded_by_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "restrict" }),
+    approvalStatus: paymentApprovalStatus("approval_status").notNull().default("pending"),
+    decidedById: uuid("decided_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    decisionNote: text("decision_note"),
+    idempotencyKey: text("idempotency_key"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("payments_deal_idx").on(t.dealId, t.approvalStatus, t.kind),
+    index("payments_client_idx").on(t.clientId, t.occurredAt),
+    index("payments_approval_queue_idx").on(t.approvalStatus, t.createdAt),
+    index("payments_occurred_idx").on(t.occurredAt, t.approvalStatus, t.kind),
+    uniqueIndex("payments_idempotency_unique")
+      .on(t.idempotencyKey)
+      .where(sql`${t.idempotencyKey} is not null`),
+    uniqueIndex("payments_mode_ref_unique")
+      .on(t.paymentModeId, sql`lower(${t.externalRef})`)
+      .where(sql`${t.externalRef} is not null and ${t.approvalStatus} <> 'rejected'`),
+    check("payments_amount_positive", sql`${t.amountCents} > 0`),
+    check("payments_fee_non_negative", sql`${t.processorFeeCents} >= 0`),
+    check(
+      "payments_scheduled_shape",
+      sql`(${t.kind} = 'installment_scheduled') = (${t.dueDate} is not null)`,
+    ),
+    check(
+      "payments_mode_required_for_cash",
+      sql`${t.kind} = 'installment_scheduled' or ${t.paymentModeId} is not null`,
+    ),
+    check(
+      "payments_reversal_kind",
+      sql`${t.reversesPaymentId} is null or ${t.kind} in ('refund', 'chargeback')`,
+    ),
+    check(
+      "payments_decision_complete",
+      sql`case ${t.approvalStatus}::text when 'pending' then ${t.decidedById} is null and ${t.decidedAt} is null else ${t.decidedById} is not null and ${t.decidedAt} is not null end`,
+    ),
+  ],
+);
+
+export const splitRole = pgEnum("split_role", [
+  "front_seller",
+  "closer",
+  "upseller",
+  "pm",
+  "am",
+  "head_override",
+]);
+
+export const paymentSplits = pgTable(
+  "payment_splits",
+  {
+    id: id(),
+    paymentId: uuid("payment_id")
+      .notNull()
+      .references(() => payments.id, { onDelete: "restrict" }),
+    staffId: uuid("staff_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "restrict" }),
+    roleAtSale: splitRole("role_at_sale").notNull(),
+    shareBps: integer("share_bps").notNull(),
+    amountCents: integer("amount_cents").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("payment_splits_payment_staff_unique").on(t.paymentId, t.staffId),
+    index("payment_splits_staff_idx").on(t.staffId, t.paymentId),
+    check("payment_splits_bps_valid", sql`${t.shareBps} > 0 and ${t.shareBps} <= 10000`),
+    check("payment_splits_cents_valid", sql`${t.amountCents} >= 0`),
+  ],
+);
+
+export const paymentDocType = pgEnum("payment_doc_type", [
+  "invoice",
+  "contract",
+  "receipt",
+  "refund_proof",
+  "chargeback_evidence",
+  "other",
+]);
+
+export const paymentDocuments = pgTable(
+  "payment_documents",
+  {
+    id: id(),
+    dealId: uuid("deal_id")
+      .notNull()
+      .references(() => deals.id, { onDelete: "restrict" }),
+    paymentId: uuid("payment_id").references(() => payments.id, { onDelete: "restrict" }),
+    docType: paymentDocType("doc_type").notNull(),
+    documentNumber: text("document_number"),
+    name: text("name").notNull(),
+    contentType: text("content_type").notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+    sha256: text("sha256").notNull(),
+    storageName: text("storage_name").notNull().unique(),
+    uploadedById: uuid("uploaded_by_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    removedAt: timestamp("removed_at", { withTimezone: true }),
+    removedById: uuid("removed_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+  },
+  (t) => [
+    index("payment_documents_deal_idx").on(t.dealId),
+    index("payment_documents_payment_idx").on(t.paymentId),
+    check("payment_documents_size_positive", sql`${t.sizeBytes} > 0`),
+    check(
+      "payment_documents_removal_whole",
+      sql`(${t.removedAt} is null) = (${t.removedById} is null)`,
+    ),
+  ],
+);
+
+export type CommercialChange = {
+  entity: "deal" | "payment" | "client";
+  entityId: string;
+  field: string;
+  from: string | number | null;
+  to: string | number | null;
+};
+
+// Append-only via Postgres trigger.
+export const dealEvents = pgTable(
+  "deal_events",
+  {
+    id: id(),
+    sequence: integer("sequence").generatedAlwaysAsIdentity(),
+    dealId: uuid("deal_id")
+      .notNull()
+      .references(() => deals.id, { onDelete: "restrict" }),
+    actorId: uuid("actor_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "restrict" }),
+    kind: text("kind").notNull(),
+    summary: text("summary").notNull(),
+    changes: jsonb("changes").$type<CommercialChange[]>(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("deal_events_deal_idx").on(t.dealId, t.sequence)],
+);
+
+export const savedGridViews = pgTable(
+  "saved_grid_views",
+  {
+    id: id(),
+    grid: text("grid").$type<"leads" | "deals" | "payments" | "projects">().notNull(),
+    name: text("name").notNull(),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "cascade" }),
+    isShared: boolean("is_shared").notNull().default(false),
+    filters: jsonb("filters").$type<Record<string, unknown>>().notNull().default({}),
+    columns: jsonb("columns").$type<string[]>(),
+    ...timestamps,
+  },
+  (t) => [index("saved_grid_views_grid_owner_idx").on(t.grid, t.ownerId)],
+);
+
+export const importBatches = pgTable(
+  "import_batches",
+  {
+    id: id(),
+    entityType: text("entity_type").$type<"leads" | "legacy_deals">().notNull(),
+    fileName: text("file_name").notNull(),
+    storageName: text("storage_name").notNull(),
+    uploadedById: uuid("uploaded_by_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "restrict" }),
+    status: text("status")
+      .$type<"uploaded" | "mapped" | "validated" | "committed" | "failed" | "expired">()
+      .notNull()
+      .default("uploaded"),
+    columnMapping: jsonb("column_mapping").$type<Record<string, string>>(),
+    valueMappings: jsonb("value_mappings").$type<Record<string, Record<string, string>>>(),
+    duplicatePolicy: text("duplicate_policy")
+      .$type<"skip" | "update_blanks" | "error">()
+      .notNull()
+      .default("skip"),
+    summaryCounts: jsonb("summary_counts").$type<Record<string, number>>(),
+    committedAt: timestamp("committed_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [index("import_batches_uploader_idx").on(t.uploadedById, t.createdAt)],
+);
+
+export const importBatchRows = pgTable(
+  "import_batch_rows",
+  {
+    id: id(),
+    batchId: uuid("batch_id")
+      .notNull()
+      .references(() => importBatches.id, { onDelete: "cascade" }),
+    rowNumber: integer("row_number").notNull(),
+    rawData: jsonb("raw_data").$type<Record<string, unknown>>().notNull(),
+    normalizedData: jsonb("normalized_data").$type<Record<string, unknown>>(),
+    status: text("status")
+      .$type<"valid" | "warning" | "error" | "created" | "updated" | "skipped">()
+      .notNull(),
+    errors: text("errors").array().notNull().default(sql`'{}'::text[]`),
+    matchedClientId: uuid("matched_client_id").references(() => clients.id, {
+      onDelete: "set null",
+    }),
+    createdEntityId: uuid("created_entity_id"),
+  },
+  (t) => [index("import_batch_rows_batch_idx").on(t.batchId, t.rowNumber)],
+);
+
+export const exportLogs = pgTable(
+  "export_logs",
+  {
+    id: id(),
+    actorId: uuid("actor_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "restrict" }),
+    entityType: text("entity_type").notNull(),
+    format: text("format").$type<"csv" | "xlsx">().notNull(),
+    filters: jsonb("filters").$type<Record<string, unknown>>().notNull().default({}),
+    rowCount: integer("row_count").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("export_logs_actor_idx").on(t.actorId, t.createdAt)],
+);
+
+export const targetScope = pgEnum("target_scope", ["individual", "team", "brand", "company"]);
+export const salesTeam = pgEnum("sales_team", ["front_sales", "upsales"]);
+export const targetMetric = pgEnum("target_metric", [
+  "net_cash_collected",
+  "gross_closed_deals",
+  "deal_count",
+]);
+
+export const salesTargets = pgTable(
+  "sales_targets",
+  {
+    id: id(),
+    scope: targetScope("scope").notNull(),
+    staffId: uuid("staff_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    team: salesTeam("team"),
+    brandId: uuid("brand_id").references(() => brands.id, { onDelete: "restrict" }),
+    metric: targetMetric("metric").notNull().default("net_cash_collected"),
+    periodStart: date("period_start", { mode: "string" }).notNull(),
+    periodEnd: date("period_end", { mode: "string" }).notNull(),
+    targetValue: integer("target_value").notNull(),
+    createdById: uuid("created_by_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "restrict" }),
+    ...timestamps,
+  },
+  (t) => [
+    index("sales_targets_period_idx").on(t.periodStart, t.periodEnd, t.scope),
+    check("sales_targets_dates", sql`${t.periodEnd} >= ${t.periodStart}`),
+    check("sales_targets_non_negative", sql`${t.targetValue} >= 0`),
+    check(
+      "sales_targets_scope_shape",
+      sql`case ${t.scope}::text when 'individual' then ${t.staffId} is not null when 'team' then ${t.team} is not null and ${t.staffId} is null when 'brand' then ${t.brandId} is not null and ${t.staffId} is null when 'company' then ${t.staffId} is null and ${t.team} is null and ${t.brandId} is null end`,
+    ),
+  ],
+);
+
+// ============================================================================
+// Phase 4: Multi-Mailbox, Real-Time Notifications, Email Templates & QA Chat
+// ============================================================================
+
+export const mailAccounts = pgTable(
+  "mail_accounts",
+  {
+    id: id(),
+    address: text("address").notNull(),
+    displayName: text("display_name").notNull(),
+    purpose: text("purpose")
+      .$type<"brand_shared" | "pm_personal" | "sales_personal" | "support">()
+      .notNull(),
+    brandId: uuid("brand_id").references(() => brands.id, { onDelete: "restrict" }),
+    ownerStaffId: uuid("owner_staff_id").references(() => staffUsers.id, {
+      onDelete: "restrict",
+    }),
+    provider: text("provider").$type<"gmail_imap" | "generic_imap">().notNull().default("gmail_imap"),
+    imapHost: text("imap_host").notNull(),
+    imapPort: integer("imap_port").notNull().default(993),
+    smtpHost: text("smtp_host").notNull(),
+    smtpPort: integer("smtp_port").notNull().default(465),
+    smtpSecure: boolean("smtp_secure").notNull().default(true),
+    trustedAuthHost: text("trusted_auth_host").notNull().default("mx.google.com"),
+    credentialsSealed: text("credentials_sealed").notNull(),
+    uidValidity: integer("uid_validity"),
+    lastSyncedUid: integer("last_synced_uid"),
+    lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }),
+    lastError: text("last_error"),
+    consecutiveFailures: integer("consecutive_failures").notNull().default(0),
+    pausedUntil: timestamp("paused_until", { withTimezone: true }),
+    canSend: boolean("can_send").notNull().default(true),
+    canSync: boolean("can_sync").notNull().default(true),
+    isDefault: boolean("is_default").notNull().default(false),
+    isActive: boolean("is_active").notNull().default(true),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("mail_accounts_address_unique").on(sql`lower(${t.address})`),
+    uniqueIndex("mail_accounts_one_default")
+      .on(t.isDefault)
+      .where(sql`${t.isDefault} = true`),
+  ],
+);
+
+export const NOTIFICATION_KINDS = [
+  "mention",
+  "task_assigned",
+  "pm_handoff",
+  "payment_approval",
+  "ai_escalation",
+  "ai_proposal",
+  "mailbox_error",
+] as const;
+export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
+export const notificationKind = pgEnum("notification_kind", NOTIFICATION_KINDS);
+
+export const notifications = pgTable(
+  "notifications",
+  {
+    id: id(),
+    recipientId: uuid("recipient_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "cascade" }),
+    actorId: uuid("actor_id").references(() => staffUsers.id, { onDelete: "set null" }),
+    actorType: text("actor_type").$type<"staff" | "ai" | "system">().notNull().default("system"),
+    kind: notificationKind("kind").notNull(),
+    title: text("title").notNull(),
+    body: text("body"),
+    href: text("href").notNull(),
+    entityType: text("entity_type"),
+    entityId: uuid("entity_id"),
+    dedupeKey: text("dedupe_key"),
+    readAt: timestamp("read_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("notifications_recipient_unread_idx")
+      .on(t.recipientId, t.createdAt)
+      .where(sql`${t.readAt} is null`),
+    index("notifications_recipient_created_idx").on(t.recipientId, t.createdAt),
+    uniqueIndex("notifications_recipient_dedupe_unique")
+      .on(t.recipientId, t.dedupeKey)
+      .where(sql`${t.dedupeKey} is not null`),
+  ],
+);
+
+export const emailTemplates = pgTable(
+  "email_templates",
+  {
+    id: id(),
+    slug: text("slug").notNull(),
+    name: text("name").notNull(),
+    category: text("category").notNull().default("general"),
+    brandId: uuid("brand_id").references(() => brands.id, { onDelete: "restrict" }),
+    subject: text("subject").notNull(),
+    body: text("body").notNull(),
+    isActive: boolean("is_active").notNull().default(true),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex("email_templates_slug_brand_unique").on(sql`lower(${t.slug})`, t.brandId)],
+);
+
+export const aiHarnessThreads = pgTable(
+  "ai_harness_threads",
+  {
+    id: id(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "restrict" }),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "restrict" }),
+    createdById: uuid("created_by_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "restrict" }),
+    title: text("title").notNull(),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [
+    index("ai_harness_threads_scope_idx").on(t.clientId, t.projectId, t.updatedAt),
+    index("ai_harness_threads_creator_idx").on(t.createdById, t.updatedAt),
+  ],
+);
+
+export const aiHarnessMessages = pgTable(
+  "ai_harness_messages",
+  {
+    id: id(),
+    threadId: uuid("thread_id")
+      .notNull()
+      .references(() => aiHarnessThreads.id, { onDelete: "cascade" }),
+    role: text("role").$type<"user" | "assistant">().notNull(),
+    content: text("content").notNull(),
+    citations: jsonb("citations").$type<AuditCitation[]>().notNull().default([]),
+    toolSummary: jsonb("tool_summary")
+      .$type<{ tool: string; label: string; ok: boolean }[]>()
+      .notNull()
+      .default([]),
+    harnessRunId: uuid("harness_run_id").references(() => aiHarnessRuns.id, {
+      onDelete: "set null",
+    }),
+    authorId: uuid("author_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("ai_harness_messages_thread_idx").on(t.threadId, t.createdAt)],
 );

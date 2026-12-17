@@ -38,10 +38,10 @@ export type PackagePlanDto = {
 
 /** For signed-in staff only. */
 export type PlanDto = PackagePlanDto & {
-  planCode: PlanCode;
+  planCode: PlanCode | null;
   category: PlanCategory;
-  listPriceMinCents: number;
-  listPriceMaxCents: number;
+  listPriceMinCents: number | null;
+  listPriceMaxCents: number | null;
   agreedPriceCents: number | null;
   includedWithId: string | null;
 };

@@ -344,6 +344,20 @@
       "when": 1797432816724,
       "tag": "0048_ai_harness",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1797447878443,
+      "tag": "0049_erp_clean_room_phases_1_to_4",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1797530000000,
+      "tag": "0050_client_audit_harness_unification",
+      "breakpoints": true
     }
   ]
 }

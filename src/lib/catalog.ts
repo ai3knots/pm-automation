@@ -13,7 +13,16 @@ export const PLAN_CODES = [
   "marketing_silver_6m",
   "marketing_starter",
 ] as const;
-export const PLAN_CATEGORIES = ["publishing", "ghostwriting", "marketing"] as const;
+export const PLAN_CATEGORIES = [
+  "publishing",
+  "ghostwriting",
+  "marketing",
+  "design",
+  "audio",
+  "web",
+  "pr",
+  "other",
+] as const;
 export const PURCHASE_STATUSES = ["active", "completed", "cancelled"] as const;
 
 export type PlanCode = (typeof PLAN_CODES)[number];

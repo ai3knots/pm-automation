@@ -1,9 +1,16 @@
 // Money is stored in whole US cents.
 
-/** "$1,500.00", or "not confirmed". */
+const USD = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+/** "$1,500.00" (or "-$50.00"), or "not confirmed". */
 export function formatMoney(cents: number | null) {
   if (cents === null) return "not confirmed";
-  return `$${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2 })}`;
+  return USD.format(cents / 100);
 }
 
 export function formatPriceRange(minCents: number, maxCents: number) {
