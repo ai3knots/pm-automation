@@ -18,6 +18,7 @@ import { PLAN_CATALOG, PLAN_CODES } from "../../lib/catalog";
 import { dateIn } from "../../lib/dates";
 import type { StaffDto } from "../../lib/domain";
 import { MANUSCRIPT_STATUS_LABELS, MANUSCRIPT_STATUSES } from "../../lib/intake";
+import type { Actor } from "../../lib/rbac";
 import { ADMIN_ROLES, isFrontSales, worksLeads } from "../../lib/roles";
 import { holdsSecret } from "../../lib/screen";
 import { saveBrief } from "../briefs";
@@ -116,7 +117,40 @@ async function create(db: Db, sender: StaffDto, answers: Answered[], env: Env, n
 
   // The handoff form is front sales' way to record a paid sale, so what it creates
   // is allowed here and recorded under the sender's own name.
-  const acting: StaffDto = { ...sender, role: "project_manager_sales" };
+  const acting: Actor = {
+    id: sender.id,
+    name: sender.name,
+    email: sender.email,
+    role: "project_manager_sales",
+    isActive: true,
+    department: null,
+    managedDepartments: [],
+    reportsToId: null,
+    bypassIpAllowlist: false,
+    roles: [],
+    permissions: {
+      "leads.read": "all",
+      "leads.write": "all",
+      "client_comms.read": "all",
+      "client_comms.write": "all",
+      "projects.read": "all",
+      "projects.write": "all",
+      "projects.financials.read": "all",
+      "projects.team.assign": "all",
+      "projects.review": "all",
+      "tasks.read": "all",
+      "tasks.create": "all",
+      "tasks.manage": "all",
+      "tasks.work": "all",
+    },
+    traits: {
+      isSystemAdmin: false,
+      canBePm: true,
+      canBeAm: true,
+      inProductionPool: false,
+      bypassIpAllowlist: false,
+    },
+  };
 
   const zoneText = one("Client Time Zone");
   const timeZone = zoneFrom(zoneText);

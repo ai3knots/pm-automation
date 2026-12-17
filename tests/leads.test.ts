@@ -21,8 +21,8 @@ async function sales(db: Db) {
   const admin = await addStaff(db, "admin");
   const manager = await addStaff(db, "am");
   const head = await addStaff(db, "front_sale_head");
-  const seller = await addStaff(db, "front_seller", { name: "Sol Seller" });
-  const other = await addStaff(db, "front_seller");
+  const seller = await addStaff(db, "front_seller", { name: "Sol Seller", reportsToId: head.id });
+  const other = await addStaff(db, "front_seller", { reportsToId: head.id });
   return { admin, manager, head, seller, other };
 }
 
@@ -32,17 +32,18 @@ const names = async (db: Db, actor: Parameters<typeof listLeads>[1]) =>
 describe("leads", () => {
   it("are each seen by the people they concern", () =>
     rolledBack(async (db) => {
-      const { manager, head, seller, other } = await sales(db);
+      const { admin, manager, head, seller, other } = await sales(db);
       const mine = await createLead(db, seller, { name: "A Mine" });
       await createLead(db, other, { name: "B Theirs" });
-      await createLead(db, manager, { name: "C Unowned" });
-      await createLead(db, manager, { name: "D Returning", paid: true });
+      await createLead(db, admin, { name: "C Unowned", ownerId: null });
+      await createLead(db, admin, { name: "D Returning", paid: true });
 
       expect(mine).toMatchObject({ status: "open", ownerId: seller.id });
-      expect(await names(db, manager)).toEqual(["A Mine", "B Theirs", "C Unowned", "D Returning"]);
-      // Open ones, but not a client front sales never had.
+      expect(await names(db, admin)).toEqual(["A Mine", "B Theirs", "C Unowned", "D Returning"]);
+      expect(await names(db, manager)).toEqual([]);
+      // Open ones (and claimable pool), but not a client front sales never had.
       expect(await names(db, head)).toEqual(["A Mine", "B Theirs", "C Unowned"]);
-      expect(await names(db, seller)).toEqual(["A Mine"]);
+      expect(await names(db, seller)).toEqual(["A Mine", "C Unowned"]);
       await expect(getLead(db, other, mine.id)).rejects.toMatchObject({ status: 404 });
       await expect(updateLead(db, other, mine.id, { name: "X" })).rejects.toMatchObject({
         status: 404,

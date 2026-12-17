@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { ConfirmButton } from "@/components/form-dialog";
 import { FormError, SubmitButton } from "@/components/form-fields";
 import { Section } from "@/components/layout/section";
 import { ToneBadge } from "@/components/status";
@@ -46,15 +47,29 @@ export function DoNotCallSection({
             Switched on by {by}, {formatDateTime(since, timeZone)}.
           </p>
         )}
-        <SubmitButton
-          type="button"
-          variant="outline"
-          size="sm"
-          pending={change.isPending}
-          onClick={() => change.mutate(!on)}
-        >
-          {on ? "Allow calls again" : "Switch on Do not call"}
-        </SubmitButton>
+        {on ? (
+          <ConfirmButton
+            title="Allow calls again?"
+            description="The voice agent will be allowed to call this client again."
+            confirm="Allow calls"
+            variant="outline"
+            size="sm"
+            disabled={change.isPending}
+            onConfirm={() => change.mutate(false)}
+          >
+            Allow calls again
+          </ConfirmButton>
+        ) : (
+          <SubmitButton
+            type="button"
+            variant="outline"
+            size="sm"
+            pending={change.isPending}
+            onClick={() => change.mutate(true)}
+          >
+            Switch on Do not call
+          </SubmitButton>
+        )}
       </div>
     </Section>
   );

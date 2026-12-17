@@ -94,7 +94,7 @@ export async function addPlan(
       if (parent?.projectId !== id || parent.status !== "active") {
         throw new AppError(400, "That plan is not an active purchase on this project");
       }
-      if (!PLAN_CATALOG[parent.planCode].complimentaryPlans.includes(plan.code)) {
+      if (!parent.planCode || !PLAN_CATALOG[parent.planCode].complimentaryPlans.includes(plan.code)) {
         throw new AppError(400, `${parent.name} does not include ${plan.name}`);
       }
       if (values.agreedPriceCents) throw new AppError(400, "An included plan has no charge");
@@ -194,7 +194,7 @@ export async function updatePlan(db: Db, actor: StaffDto, id: string, input: unk
     }
 
     const next: Partial<Row> = { ...values };
-    const { durationMonths } = PLAN_CATALOG[current.planCode];
+    const durationMonths = current.planCode ? PLAN_CATALOG[current.planCode].durationMonths : null;
     if (values.startsOn !== undefined && values.endsOn === undefined && durationMonths) {
       next.endsOn = values.startsOn ? addMonths(values.startsOn, durationMonths) : null;
     }

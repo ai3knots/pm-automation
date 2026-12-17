@@ -70,13 +70,13 @@ describe("the work a purchase starts with", () => {
 });
 
 describe("who may buy a plan", () => {
-  it("lets any staff member record it, with the standard work made under their name", () =>
+  it("lets an admin record it on any project, with the standard work made under their name", () =>
     rolledBack(async (db) => {
       const { project } = await addManagedProject(db);
-      const seller = await addStaff(db, "front_seller");
-      await buy(db, seller, project.id, "publishing_nationwide");
+      const admin = await addStaff(db, "admin");
+      await buy(db, admin, project.id, "publishing_nationwide");
       const made = await work(db, project.id);
       expect(made).toHaveLength(5);
-      expect(made.every((t) => t.createdById === seller.id)).toBe(true);
+      expect(made.every((t) => t.createdById === admin.id)).toBe(true);
     }));
 });

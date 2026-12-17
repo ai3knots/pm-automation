@@ -17,16 +17,21 @@ import { api } from "@/lib/api";
 import type { LeadDto } from "@/lib/domain";
 
 export type OwnerChoice = { id: string; name: string };
+export type LeadOptionChoice = { id: string; name: string };
 
 export function LeadForm({
   lead,
   owners = [],
+  brands = [],
+  sources = [],
   accounts = false,
   onSaved,
 }: {
-  lead?: LeadDto;
+  lead?: LeadDto & { brandId?: string | null; sourceId?: string | null };
   /** Whom the person may give it to. Nobody: the owner is not theirs to change. */
   owners?: OwnerChoice[];
+  brands?: LeadOptionChoice[];
+  sources?: LeadOptionChoice[];
   /** Account management may leave a lead without an owner, or add one as already paid. */
   accounts?: boolean;
   onSaved?: () => void;
@@ -41,17 +46,21 @@ export function LeadForm({
     timeZone: lead?.timeZone ?? "",
     notes: lead?.notes ?? "",
     ownerId: lead?.ownerId ?? "",
+    brandId: lead?.brandId ?? "",
+    sourceId: lead?.sourceId ?? "",
   });
   const [paid, setPaid] = useState(false);
 
   const save = useMutation({
     mutationFn: () => {
-      const { ownerId, ...rest } = values;
+      const { ownerId, brandId, sourceId, ...rest } = values;
       return api<LeadDto>(lead ? `/leads/${lead.id}` : "/leads", {
         method: lead ? "PATCH" : "POST",
         body: {
           ...rest,
           ...(owners.length > 0 ? { ownerId } : {}),
+          ...(brands.length > 0 ? { brandId: brandId || null } : {}),
+          ...(sources.length > 0 ? { sourceId: sourceId || null } : {}),
           ...(!lead && paid ? { paid } : {}),
         },
       });
@@ -106,6 +115,24 @@ export function LeadForm({
           rows={3}
           {...field("notes")}
         />
+        {brands.length > 0 && (
+          <SelectField
+            label="Brand"
+            noneLabel="None"
+            placeholder="Choose brand…"
+            options={brands.map((b) => ({ value: b.id, label: b.name }))}
+            {...field("brandId")}
+          />
+        )}
+        {sources.length > 0 && (
+          <SelectField
+            label="Lead source"
+            noneLabel="None"
+            placeholder="Choose source…"
+            options={sources.map((s) => ({ value: s.id, label: s.name }))}
+            {...field("sourceId")}
+          />
+        )}
         {owners.length > 0 && (
           <SelectField
             label="Lead owner"

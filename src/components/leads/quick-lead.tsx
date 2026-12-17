@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import { FormError, SubmitButton, TextField } from "@/components/form-fields";
 import { Button } from "@/components/ui/button";
+import { FieldGroup } from "@/components/ui/field";
 import { api } from "@/lib/api";
 import type { LeadDto } from "@/lib/domain";
 
@@ -44,19 +45,21 @@ export function QuickLead({
       <p className="text-sm text-muted-foreground">
         For someone who has already paid. Anyone else belongs on the Leads page until they do.
       </p>
-      <TextField
-        label="Their name"
-        value={name}
-        onChange={field(setName)}
-        onKeyDown={onKeyDown}
-      />
-      <TextField
-        label="Their email (optional)"
-        type="email"
-        value={email}
-        onChange={field(setEmail)}
-        onKeyDown={onKeyDown}
-      />
+      <FieldGroup className="gap-3">
+        <TextField
+          label="Their name"
+          value={name}
+          onChange={field(setName)}
+          onKeyDown={onKeyDown}
+        />
+        <TextField
+          label="Their email (optional)"
+          type="email"
+          value={email}
+          onChange={field(setEmail)}
+          onKeyDown={onKeyDown}
+        />
+      </FieldGroup>
       <FormError error={add.error} />
       <div className="flex flex-wrap gap-2">
         <SubmitButton

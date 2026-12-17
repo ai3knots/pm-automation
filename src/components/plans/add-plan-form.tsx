@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle } from "lucide-react";
 import { useState } from "react";
 
 import {
@@ -11,6 +12,7 @@ import {
   TextField,
 } from "@/components/form-fields";
 import { PitchReasons, useHealth } from "@/components/health/pitch-banner";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { FieldGroup } from "@/components/ui/field";
 import { api } from "@/lib/api";
 import { PLAN_CATALOG, PLAN_CODES, type PlanCode } from "@/lib/catalog";
@@ -43,7 +45,10 @@ export function AddPlanForm({
   // Active purchases that may include the chosen plan at no charge.
   const includers = plans.filter(
     (p) =>
-      p.status === "active" && plan && PLAN_CATALOG[p.planCode].complimentaryPlans.includes(plan.code),
+      p.status === "active" &&
+      p.planCode !== null &&
+      plan &&
+      PLAN_CATALOG[p.planCode].complimentaryPlans.includes(plan.code),
   );
 
   const save = useMutation({
@@ -137,10 +142,13 @@ export function AddPlanForm({
         <TextField label="Start date" type="date" value={values.startsOn} onChange={set("startsOn")} />
         {onHold && (
           <>
-            <div className="flex flex-col gap-1 rounded-lg border border-destructive/30 bg-alert-surface p-3 text-sm text-destructive">
-              <p className="font-semibold">Offering this client extra services is on hold</p>
-              <PitchReasons blocks={blocks} />
-            </div>
+            <Alert variant="destructive" className="border-destructive/30 bg-alert-surface">
+              <AlertTriangle aria-hidden="true" />
+              <AlertTitle>Offering this client extra services is on hold</AlertTitle>
+              <AlertDescription>
+                <PitchReasons blocks={blocks} />
+              </AlertDescription>
+            </Alert>
             <TextAreaField
               label="Why record this purchase now?"
               required

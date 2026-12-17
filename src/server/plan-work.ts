@@ -17,13 +17,14 @@ export const asAccountManager = (actor: StaffDto): StaffDto => ({
   role: "project_manager_sales",
 });
 
-/** Adds the plan's client work to a project. */
+/** Adds the plan's client work to a project. Custom plans (null planCode) start no template work. */
 export async function createPlanWork(
   db: Db,
   actor: StaffDto,
   projectId: string,
-  plan: { id: string; planCode: PlanCode },
+  plan: { id: string; planCode: PlanCode | null },
 ) {
+  if (!plan.planCode) return 0;
   const templates = PLAN_CATALOG[plan.planCode].clientWork;
   if (templates.length === 0) return 0;
   const [project] = await db

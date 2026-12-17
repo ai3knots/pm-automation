@@ -31,8 +31,11 @@ describe("sensitive data", () => {
          where table_schema = 'public'
            and column_name ~* 'passw|birth|dob|home_addr|address_line|postal|credential'`,
       );
-      // The only password stored is the hash of a staff member's own sign-in.
-      expect(rows.map((r) => r.name)).toEqual(["accounts.password"]);
+      // The only password/credential columns stored are staff sign-in and encrypted staff mailbox secrets.
+      expect(rows.map((r) => r.name).sort()).toEqual([
+        "accounts.password",
+        "mail_accounts.credentials_sealed",
+      ]);
     }));
 
   it.each(["password", "publishingAccountEmail", "dateOfBirth", "addressLine1", "postalCode"])(
