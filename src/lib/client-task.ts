@@ -2,8 +2,15 @@
 // Internal tasks follow task-board.ts alone. The server and the screens use
 // the same rules, so that no way of moving a card gets round a gate.
 import type { ClientStatus, WaitingOn } from "./domain";
+import { type Actor, can } from "./rbac";
 import { isAdmin, managesAccounts, type StaffRole } from "./roles";
 import { TASK_STAGE_LABELS, type TaskStage } from "./task-board";
+
+type Viewer = Actor | { id: string; role: StaffRole };
+
+function isActor(viewer: Viewer): viewer is Actor {
+  return "permissions" in viewer && viewer.permissions !== undefined && "traits" in viewer && viewer.traits !== undefined;
+}
 
 export type { ClientStatus };
 
@@ -33,8 +40,15 @@ export function whoseMove(stage: TaskStage): WaitingOn {
   return "team";
 }
 
-/** Internal approval comes from the project's PM or an admin. */
-export function canReview(viewer: { id: string; role: StaffRole }, pmId: string | null) {
+/** Internal approval comes from the project's PM, a reviewer, or an admin. */
+export function canReview(viewer: Viewer, pmId: string | null) {
+  if (isActor(viewer)) {
+    return (
+      viewer.traits.isSystemAdmin ||
+      can(viewer, "projects.review", "all") ||
+      (viewer.id === pmId && can(viewer, "projects.review"))
+    );
+  }
   return isAdmin(viewer.role) || (viewer.id === pmId && managesAccounts(viewer.role));
 }
 
@@ -52,12 +66,21 @@ export const CLIENT_MANAGED_STAGES: readonly TaskStage[] = [
  * members can move freely among To Do, In Progress and QA / Review Internal.
  */
 export function clientMoveRefusal(
-  viewer: { id: string; role: StaffRole },
+  viewer: Viewer,
   card: { ownerId: string; members: { id: string }[]; stage: TaskStage },
   to: TaskStage,
 ): string | null {
   if (to === card.stage) return `Already in ${TASK_STAGE_LABELS[to]}`;
-  if (managesAccounts(viewer.role)) return null;
+  const isAm = isActor(viewer) ? can(viewer, "client_comms.write") : managesAccounts(viewer.role);
+  if (isAm) return null;
+  if (
+    isActor(viewer) &&
+    can(viewer, "projects.review") &&
+    !CLIENT_MANAGED_STAGES.includes(to) &&
+    !CLIENT_MANAGED_STAGES.includes(card.stage)
+  ) {
+    return null;
+  }
   if (card.ownerId !== viewer.id && !card.members.some((member) => member.id === viewer.id)) {
     return "Only the task’s owner, its members or an account manager can move it";
   }

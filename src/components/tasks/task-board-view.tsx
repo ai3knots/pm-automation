@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Plus } from "lucide-react";
+import { KanbanSquare, Plus, X } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 
 import { TaskKanban } from "@/components/board/lazy";
@@ -14,6 +14,15 @@ import { ProjectHeading } from "@/components/projects/project-heading";
 import { ProjectMark } from "@/components/projects/project-mark";
 import { ClientStatusBadge, ProjectStateBadge } from "@/components/status";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
 import { setAddress } from "@/lib/address";
 import { api } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
@@ -134,6 +143,12 @@ export function TaskBoardView({
       (!filters.priority || task.priority === filters.priority),
   );
   const owners = new Map(tasks.map((task) => [task.ownerId, task.ownerName]));
+  const hasFilters = Boolean(
+    filters.mine || filters.show || filters.owner || filters.department || filters.priority,
+  );
+  function clearFilters() {
+    setAddress({ mine: "", show: "", owner: "", department: "", priority: "" });
+  }
 
   const add = options.canCreate && (
     <FormDialog
@@ -211,13 +226,42 @@ export function TaskBoardView({
             {...field("priority")}
           />
         </div>
+        {hasFilters && (
+          <Button type="button" variant="ghost" size="sm" onClick={clearFilters}>
+            <X data-icon="inline-start" aria-hidden="true" />
+            Clear filters
+          </Button>
+        )}
       </div>
       {shown.length < tasks.length && (
         <p role="status" className="text-sm text-muted-foreground">
           Showing {shown.length} of {tasks.length} cards.
         </p>
       )}
-      <TaskKanban viewer={viewer} queryKey={queryKey} cards={shown} />
+      {shown.length === 0 ? (
+        <Empty className="border bg-card py-12">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <KanbanSquare aria-hidden="true" />
+            </EmptyMedia>
+            <EmptyTitle>{hasFilters ? "No cards match these filters" : "No cards yet"}</EmptyTitle>
+            <EmptyDescription>
+              {hasFilters
+                ? "Try clearing one or more filters to see all cards on this board."
+                : "Add a task to start tracking work on this project."}
+            </EmptyDescription>
+          </EmptyHeader>
+          {hasFilters && (
+            <EmptyContent>
+              <Button type="button" variant="outline" size="sm" onClick={clearFilters}>
+                Clear filters
+              </Button>
+            </EmptyContent>
+          )}
+        </Empty>
+      ) : (
+        <TaskKanban viewer={viewer} queryKey={queryKey} cards={shown} />
+      )}
       {!record && <AboutProject project={project} />}
     </div>
   );

@@ -3,8 +3,15 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
 
 import type { Db } from "../db/client";
-import { projects, staffUsers, taskMembers, tasks, timelineEntries } from "../db/schema";
-import { ADMIN_ROLES } from "../lib/roles";
+import {
+  projects,
+  roles,
+  staffUserRoles,
+  staffUsers,
+  taskMembers,
+  tasks,
+  timelineEntries,
+} from "../db/schema";
 import type { TaskPriority } from "../lib/task-board";
 import { joinProject } from "./project-access";
 
@@ -81,7 +88,9 @@ export async function projectPeople(db: Db, projectId: string) {
   const [admin] = await db
     .select({ id: staffUsers.id })
     .from(staffUsers)
-    .where(and(inArray(staffUsers.role, [...ADMIN_ROLES]), eq(staffUsers.isActive, true)))
+    .innerJoin(staffUserRoles, eq(staffUserRoles.staffId, staffUsers.id))
+    .innerJoin(roles, eq(roles.id, staffUserRoles.roleId))
+    .where(and(eq(roles.isSystemAdmin, true), eq(staffUsers.isActive, true)))
     .orderBy(asc(staffUsers.role), asc(staffUsers.createdAt))
     .limit(1);
   return { pmId, amId, adminId: admin?.id ?? null };

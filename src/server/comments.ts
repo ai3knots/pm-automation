@@ -265,7 +265,7 @@ export async function listMyMentions(db: Db, staff: StaffDto): Promise<MentionDt
         eq(commentMentions.staffId, staff.id),
         isNull(commentMentions.dismissedAt),
         isNull(comments.deletedAt),
-        readableBy(db, staff),
+        await readableBy(db, staff),
       ),
     )
     .orderBy(desc(comments.createdAt))

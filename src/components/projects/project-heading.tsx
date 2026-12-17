@@ -2,18 +2,22 @@
 
 import { usePathname } from "next/navigation";
 
+import { AskAiButton } from "@/components/ai/ask-ai-drawer";
 import { PitchBanner } from "@/components/health/pitch-banner";
 import { GuardedLink } from "@/components/layout/guarded-link";
 import { PageHeader } from "@/components/layout/page-header";
 import { ProjectStateBadge } from "@/components/status";
+import { Button } from "@/components/ui/button";
 import type { ProjectDto } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 
 import { ProjectMark } from "./project-mark";
+import { ProjectMembersDrawer } from "./project-members-drawer";
 
 const TABS = [
   ["Overview", ""],
   ["Tasks", "/tasks"],
+  ["Files", "/files"],
   ["Plans", "/plans"],
   ["Briefs & book", "/briefs"],
   ["Handoff", "/handoff"],
@@ -73,7 +77,21 @@ export function ProjectHeading({
             {project.clientName}
           </GuardedLink>
         }
-        actions={actions}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" asChild>
+              <GuardedLink href={`/clients/${project.clientId}/audit`}>Client Audit</GuardedLink>
+            </Button>
+            <AskAiButton
+              clientId={project.clientId}
+              projectId={project.id}
+              clientName={project.clientName}
+              bookTitle={project.bookTitle}
+            />
+            <ProjectMembersDrawer projectId={project.id} />
+            {actions}
+          </div>
+        }
       >
         <ProjectTabs projectId={project.id} />
       </PageHeader>

@@ -77,7 +77,7 @@ function Choices({ handoff }: { handoff: HandoffDto }) {
         disabled={!changed && handoff.promisesDecided}
         variant="outline"
       >
-        Save decision
+        Save decision ({chosen.length} cleared)
       </SubmitButton>
     </form>
   );

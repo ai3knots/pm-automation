@@ -20,7 +20,7 @@ import {
   useSensors,
 } from "@dnd-kit/core";
 import { ArrowRightLeft, GripVertical } from "lucide-react";
-import { useId, useState } from "react";
+import { memo, useId, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -72,7 +72,7 @@ const underPointer: CollisionDetection = (args) => {
   return overlapping.length > 0 ? overlapping : closestCenter(args);
 };
 
-function ColumnArea<C extends string>({
+function ColumnAreaInner<C extends string>({
   column,
   count,
   dragging,
@@ -101,7 +101,7 @@ function ColumnArea<C extends string>({
         refused && "bg-muted/30",
       )}
     >
-      <div className="flex items-center gap-2 px-1 pt-1">
+      <div className="sticky top-0 z-10 flex items-center gap-2 rounded-md bg-muted/95 px-1 py-1 backdrop-blur-xs">
         <span aria-hidden="true" className={cn("size-2.5 rounded-full", column.marker)} />
         <h3 id={headingId} className="font-heading text-sm font-semibold">
           {column.label}
@@ -113,12 +113,21 @@ function ColumnArea<C extends string>({
           {reason}
         </p>
       )}
-      <ul className={cn("flex min-h-16 flex-col gap-2", refused && "opacity-50")}>{children}</ul>
+      <ul
+        className={cn(
+          "flex max-h-[calc(100vh-18rem)] min-h-16 flex-col gap-2 overflow-y-auto overscroll-contain",
+          refused && "opacity-50",
+        )}
+      >
+        {children}
+      </ul>
     </section>
   );
 }
 
-function CardShell<C extends string>({
+const ColumnArea = memo(ColumnAreaInner) as typeof ColumnAreaInner;
+
+function CardShellInner<C extends string>({
   id,
   title,
   columns,
@@ -142,13 +151,13 @@ function CardShell<C extends string>({
       aria-label={title}
       {...listeners}
       className={cn(
-        "flex cursor-grab flex-col gap-2 rounded-lg border bg-card p-3 text-sm shadow-xs",
+        "group/card flex cursor-grab flex-col gap-2 rounded-lg border bg-card p-3 text-sm shadow-xs",
         isDragging && "opacity-40",
       )}
     >
       <div className="flex items-start gap-1">
         <div className="flex min-w-0 grow flex-col gap-2">{children}</div>
-        <div className="-mt-1 -mr-1.5 flex shrink-0 flex-col items-center">
+        <div className="-mt-1 -mr-1.5 flex shrink-0 flex-col items-center opacity-0 transition-opacity group-focus-within/card:opacity-100 group-hover/card:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
           <Button
             ref={setActivatorNodeRef}
             variant="ghost"
@@ -202,6 +211,8 @@ function CardShell<C extends string>({
   );
 }
 
+const CardShell = memo(CardShellInner) as typeof CardShellInner;
+
 export function Kanban<T, C extends string>({
   label,
   columns,
@@ -222,6 +233,19 @@ export function Kanban<T, C extends string>({
     useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
     useSensor(KeyboardSensor, { coordinateGetter: byColumn }),
   );
+
+  const groupedByColumn = useMemo(() => {
+    const map = new Map<C, T[]>();
+    for (const column of columns) {
+      map.set(column.id, []);
+    }
+    for (const card of cards) {
+      const col = columnOf(card);
+      const list = map.get(col);
+      if (list) list.push(card);
+    }
+    return map;
+  }, [cards, columns, columnOf]);
 
   const cardTitle = (id: string | number) => {
     const card = cards.find((c) => idOf(c) === id);
@@ -271,10 +295,13 @@ export function Kanban<T, C extends string>({
         role="region"
         aria-label={label}
         tabIndex={0}
-        className="flex items-start gap-3 overflow-x-auto overscroll-x-contain pb-3"
+        className={cn(
+          "flex items-start gap-3 overflow-x-auto overscroll-x-contain pb-3",
+          active !== undefined && "select-none",
+        )}
       >
         {columns.map((column) => {
-          const own = cards.filter((card) => columnOf(card) === column.id);
+          const own = groupedByColumn.get(column.id) ?? [];
           return (
             <ColumnArea
               key={column.id}
@@ -303,8 +330,8 @@ export function Kanban<T, C extends string>({
       </div>
       <DragOverlay dropAnimation={null}>
         {active && (
-          <div className="cursor-grabbing rounded-lg border border-primary bg-card p-3 text-sm font-semibold shadow-lg">
-            {titleOf(active)}
+          <div className="w-60 cursor-grabbing rounded-lg border border-primary bg-card p-3 text-sm font-semibold shadow-lg">
+            <p className="truncate">{titleOf(active)}</p>
           </div>
         )}
       </DragOverlay>

@@ -8,6 +8,7 @@ import { FormDialog } from "@/components/form-dialog";
 import { Section } from "@/components/layout/section";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { formatDateTime } from "@/lib/dates";
 import { type TimelineEntryDto, TIMELINE_KIND_LABELS } from "@/lib/domain";
 import { cn } from "@/lib/utils";
@@ -16,6 +17,8 @@ import { InteractionForm } from "./interaction-form";
 
 /** How many entries show before asking for the rest. */
 const RECENT = 15;
+
+type TimelineFilter = "all" | "client_safe" | "calls_emails" | "internal";
 
 export function TimelineSection({
   projectId,
@@ -30,7 +33,15 @@ export function TimelineSection({
 }) {
   const [adding, setAdding] = useState(false);
   const [all, setAll] = useState(false);
-  const shown = all ? entries : entries.slice(0, RECENT);
+  const [filter, setFilter] = useState<TimelineFilter>("all");
+
+  const filtered = entries.filter((entry) => {
+    if (filter === "client_safe") return entry.clientSafe;
+    if (filter === "calls_emails") return entry.kind === "call" || entry.kind === "email";
+    if (filter === "internal") return !entry.clientSafe;
+    return true;
+  });
+  const shown = all ? filtered : filtered.slice(0, RECENT);
 
   return (
     <Section
@@ -51,10 +62,29 @@ export function TimelineSection({
     >
       {/* Hidden rather than removed, so closing it keeps what was typed. */}
       <div hidden={!adding} className="rounded-lg border bg-background p-3 sm:p-4">
-        <InteractionForm projectId={projectId} />
+        <InteractionForm projectId={projectId} active={adding} />
       </div>
-      {entries.length === 0 ? (
-        <p className="text-muted-foreground">Nothing logged yet.</p>
+      {entries.length > 0 && (
+        <ToggleGroup
+          type="single"
+          variant="outline"
+          size="sm"
+          aria-label="Filter timeline entries"
+          value={filter}
+          onValueChange={(value) => {
+            if (value) setFilter(value as TimelineFilter);
+          }}
+        >
+          <ToggleGroupItem value="all">All</ToggleGroupItem>
+          <ToggleGroupItem value="client_safe">Client-safe</ToggleGroupItem>
+          <ToggleGroupItem value="calls_emails">Calls & emails</ToggleGroupItem>
+          <ToggleGroupItem value="internal">Internal</ToggleGroupItem>
+        </ToggleGroup>
+      )}
+      {filtered.length === 0 ? (
+        <p className="text-muted-foreground">
+          {entries.length === 0 ? "Nothing logged yet." : "No entries match this filter."}
+        </p>
       ) : (
         <ol className="divide-y">
           {shown.map((entry) => (
@@ -99,9 +129,9 @@ export function TimelineSection({
           ))}
         </ol>
       )}
-      {entries.length > RECENT && (
+      {filtered.length > RECENT && (
         <Button variant="ghost" className="self-start" onClick={() => setAll((was) => !was)}>
-          {all ? "Show recent entries only" : `Show all ${entries.length} entries`}
+          {all ? "Show recent entries only" : `Show all ${filtered.length} entries`}
         </Button>
       )}
     </Section>

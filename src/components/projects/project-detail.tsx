@@ -2,11 +2,13 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { Pencil } from "lucide-react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 
 import { FormDialog } from "@/components/form-dialog";
 import { FormError } from "@/components/form-fields";
+import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -36,11 +38,10 @@ import {
   type ClientWorkDto,
   type TaskDto,
   type TimelineEntryDto,
-  TIMELINE_KIND_LABELS,
 } from "@/lib/domain";
 import type { HealthDto } from "@/lib/health";
+import { isClosedStage } from "@/lib/task-board";
 
-import { ClientFilesSection } from "./client-files-section";
 import { ClientWorkSection } from "./client-work-section";
 import { EmailClientDialog } from "./email-client-dialog";
 import { ProjectForm } from "./project-form";
@@ -48,7 +49,6 @@ import { ProjectHeading } from "./project-heading";
 import { ProjectRecord } from "./project-record";
 import { Bottleneck, PackageSummary } from "./project-summary";
 import { SetupChecklist } from "./setup-checklist";
-import { TasksSection } from "./tasks-section";
 import { TimelineSection } from "./timeline-section";
 
 const STAGE_STEPS = PROJECT_STAGES.map((stage) => STAGE_LABELS[stage]);
@@ -74,10 +74,17 @@ function EmailViewerDialog({ projectId, timeZone }: { projectId: string; timeZon
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) router.replace(`/projects/${projectId}`, { scroll: false });
+        if (!open) {
+          const next = new URLSearchParams(searchParams.toString());
+          next.delete("email");
+          const qs = next.toString();
+          router.replace(qs ? `/projects/${projectId}?${qs}` : `/projects/${projectId}`, {
+            scroll: false,
+          });
+        }
       }}
     >
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent className="max-h-[85vh] overflow-y-auto overscroll-contain sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle className="wrap-anywhere">
             {email.data?.subject || "Client email"}
@@ -116,6 +123,7 @@ export function ProjectDetail(props: {
   initialTimeline: TimelineEntryDto[];
   initialHealth: HealthDto;
   briefing: BriefingDto | null;
+  handoffConfirmed: boolean;
 }) {
   const { id } = props.initialProject;
   // The whole record. Status carries only what may be read to a client.
@@ -150,8 +158,10 @@ export function ProjectDetail(props: {
     initialData: props.initialTimeline,
   });
   const health = useHealth(id, props.initialHealth);
-  const { plans, bottleneck, recentClientSafeEntries, lastUpdatedAt, timeZone } = status.data;
+  const { plans, bottleneck, lastUpdatedAt, timeZone } = status.data;
   const project = record.data;
+  const internalTasks = tasks.data.filter((task) => !task.client);
+  const openInternalCount = internalTasks.filter((task) => !isClosedStage(task.stage)).length;
   const waiting = status.data.clientWork.filter(
     (d) => d.status !== "approved" && d.waitingOn !== "nobody",
   ).length;
@@ -165,10 +175,16 @@ export function ProjectDetail(props: {
         project={project}
         actions={
           <>
-            <EmailClientDialog trigger="Email the client" projectId={id} bookTitle={project.bookTitle} />
+            <EmailClientDialog
+              trigger="Email the client"
+              size="sm"
+              projectId={id}
+              bookTitle={project.bookTitle}
+            />
             <FormDialog
               title="Edit project"
               variant="outline"
+              size="sm"
               icon={<Pencil data-icon="inline-start" aria-hidden="true" />}
               side
             >
@@ -216,12 +232,12 @@ export function ProjectDetail(props: {
         </dl>
       </div>
 
-      {work.data.length === 0 && (
-        <SetupChecklist
-          project={project}
-          hasPackage={plans.length > 0 || project.package !== null}
-        />
-      )}
+      <SetupChecklist
+        project={project}
+        hasPackage={plans.length > 0 || project.package !== null}
+        hasClientWork={work.data.length > 0}
+        handoffConfirmed={props.handoffConfirmed}
+      />
 
       {/* The work on the left, what surrounds it on the right. On a phone it all
           stacks in this order: bottleneck, client work, the rest, timeline. */}
@@ -245,31 +261,34 @@ export function ProjectDetail(props: {
           <HealthSection projectId={id} health={health.data!} timeZone={timeZone} />
           <ProjectRecord project={project} />
           <PackageSummary project={status.data.project} plans={plans} />
-          <TasksSection
-            projectId={id}
-            selfId={props.selfId}
-            options={cardOptions.data}
-            // Client work has its own list.
-            tasks={tasks.data.filter((task) => !task.client)}
-          />
-          <Section title="Safe to tell the client">
-            {recentClientSafeEntries.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No client-safe entries.</p>
-            ) : (
-              <ul className="divide-y text-sm">
-                {recentClientSafeEntries.map((entry) => (
-                  <li key={entry.id} className="flex flex-col gap-1 py-2.5 first:pt-0 last:pb-0">
-                    <span className="text-xs text-muted-foreground">
-                      {TIMELINE_KIND_LABELS[entry.kind]},{" "}
-                      {formatDateTime(entry.occurredAt, timeZone)}
-                    </span>
-                    <span className="wrap-anywhere whitespace-pre-wrap">{entry.summary}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
+          <Section
+            title="Internal tasks"
+            description="Never part of what a client hears."
+            actions={
+              <Button asChild variant="outline" size="sm">
+                <Link href={`/projects/${id}/tasks`}>Open the board</Link>
+              </Button>
+            }
+          >
+            <p className="text-sm text-muted-foreground tabular-nums">
+              {internalTasks.length === 0
+                ? "No internal tasks yet."
+                : `${openInternalCount} open · ${internalTasks.length} total`}
+            </p>
           </Section>
-          <ClientFilesSection projectId={id} timeZone={timeZone} />
+          <Section
+            title="Files"
+            description="Client uploads, form files, and card attachments."
+            actions={
+              <Button asChild variant="outline" size="sm">
+                <Link href={`/projects/${id}/files`}>View all files</Link>
+              </Button>
+            }
+          >
+            <p className="text-sm text-muted-foreground">
+              Browse everything sent by the client or attached to cards.
+            </p>
+          </Section>
           <AgentPreviewSection projectId={id} clientId={project.clientId} />
         </div>
         <TimelineSection

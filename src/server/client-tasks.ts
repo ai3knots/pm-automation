@@ -1,6 +1,6 @@
 // Client work is a task the client hears about. This reads it as the client is told
 // it: a status and who has the next move. Tasks add and edit it.
-import { and, asc, eq, inArray, isNotNull, ne } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, ne } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import type { Db } from "../db/client";
@@ -138,6 +138,8 @@ export async function listClientWork(
       and(
         inArray(tasks.projectId, ids),
         isClientWork,
+        isNull(tasks.archivedAt),
+        isNull(projects.archivedAt),
         includeCancelled ? undefined : ne(tasks.stage, "cancelled"),
       ),
     )
@@ -147,7 +149,14 @@ export async function listClientWork(
 }
 
 export async function getClientWork(db: Db, id: string) {
-  const [row] = await selectClientWork(db).where(and(eq(tasks.id, parseId(id)), isClientWork));
+  const [row] = await selectClientWork(db).where(
+    and(
+      eq(tasks.id, parseId(id)),
+      isClientWork,
+      isNull(tasks.archivedAt),
+      isNull(projects.archivedAt),
+    ),
+  );
   if (!row) throw new AppError(404, "Client work not found");
   return toDto(row, todayAt(new Date()));
 }

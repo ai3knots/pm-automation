@@ -1,12 +1,17 @@
 // The files a client sent us, on email or a Google Form, as the account team sees them on
-// the book's page. Read only: they are the client's, and June reads them from the registry.
+// the book's page, plus the unified read-only project files view (client_files + readable attachments).
 import { and, desc, eq, isNull, ne, or } from "drizzle-orm";
 
 import type { Db } from "../db/client";
-import { clientFiles, projects } from "../db/schema";
+import { attachments, clientFiles, projects, tasks } from "../db/schema";
 import type { ProjectClientFileDto } from "../lib/account-work";
+import type { StaffDto } from "../lib/domain";
+import { type Actor, can } from "../lib/rbac";
+import { ensureActor } from "./access";
 import { readStoredFile } from "./attachment-store";
 import { AppError } from "./errors";
+import { requireProjectView } from "./project-access";
+import { readableBy } from "./tasks";
 import { parseId } from "./validation";
 
 const FILES_SHOWN = 50;
@@ -58,4 +63,109 @@ export async function openProjectClientFile(db: Db, projectId: string, fileId: s
   const bytes = await readStoredFile(file.storageName);
   if (!bytes) throw new AppError(404, "That file is missing from storage");
   return { name: file.name, contentType: file.contentType, bytes };
+}
+
+export type ProjectFileDto = {
+  id: string;
+  kind: "client_file" | "attachment";
+  name: string;
+  contentType: string;
+  sizeBytes: number | null;
+  createdAt: string;
+  taskId: string | null;
+  taskTitle: string | null;
+  source: string | null;
+  sentToClient: boolean;
+  stored: boolean;
+};
+
+/**
+ * Unified read-only view of files on a project.
+ * Enforces strict role firewall: `client_files` (with `source != 'version'` to dedupe)
+ * are only included for actors with `client_comms.read`; task `attachments` are
+ * filtered to cards the actor can read via `readableBy`.
+ */
+export async function listProjectFiles(
+  db: Db,
+  actorOrDto: Actor | StaffDto,
+  projectId: string,
+): Promise<ProjectFileDto[]> {
+  const actor = await ensureActor(db, actorOrDto);
+  const id = await requireProjectView(db, actor, projectId);
+
+  const items: ProjectFileDto[] = [];
+
+  if (can(actor, "client_comms.read")) {
+    const clientRows = await db
+      .select({
+        id: clientFiles.id,
+        name: clientFiles.name,
+        contentType: clientFiles.contentType,
+        sizeBytes: clientFiles.sizeBytes,
+        source: clientFiles.source,
+        receivedAt: clientFiles.receivedAt,
+        storageName: clientFiles.storageName,
+      })
+      .from(clientFiles)
+      .where(and(eq(clientFiles.projectId, id), ne(clientFiles.source, "version")))
+      .orderBy(desc(clientFiles.receivedAt));
+
+    for (const row of clientRows) {
+      items.push({
+        id: row.id,
+        kind: "client_file",
+        name: row.name,
+        contentType: row.contentType,
+        sizeBytes: row.sizeBytes,
+        createdAt: row.receivedAt.toISOString(),
+        taskId: null,
+        taskTitle: null,
+        source: row.source,
+        sentToClient: false,
+        stored: row.storageName !== null,
+      });
+    }
+  }
+
+  const taskWhere = await readableBy(db, actor);
+  const attachmentRows = await db
+    .select({
+      id: attachments.id,
+      name: attachments.name,
+      contentType: attachments.contentType,
+      sizeBytes: attachments.sizeBytes,
+      createdAt: attachments.createdAt,
+      taskId: attachments.taskId,
+      taskTitle: tasks.title,
+      sentToClientAt: attachments.sentToClientAt,
+    })
+    .from(attachments)
+    .innerJoin(tasks, eq(attachments.taskId, tasks.id))
+    .where(
+      and(
+        eq(tasks.projectId, id),
+        isNull(tasks.archivedAt),
+        isNull(attachments.removedAt),
+        taskWhere,
+      ),
+    )
+    .orderBy(desc(attachments.createdAt));
+
+  for (const row of attachmentRows) {
+    items.push({
+      id: row.id,
+      kind: "attachment",
+      name: row.name,
+      contentType: row.contentType,
+      sizeBytes: row.sizeBytes,
+      createdAt: row.createdAt.toISOString(),
+      taskId: row.taskId,
+      taskTitle: row.taskTitle,
+      source: null,
+      sentToClient: row.sentToClientAt !== null,
+      stored: true,
+    });
+  }
+
+  return items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }

@@ -20,6 +20,8 @@ import {
   type StaffDto,
 } from "../lib/domain";
 import { formatMoney } from "../lib/money";
+import { type Actor, can } from "../lib/rbac";
+import { ensureActor, visibleProjectsWhere } from "./access";
 import { checkRole } from "./assignees";
 import { AppError } from "./errors";
 import { diff, recordChange } from "./timeline";
@@ -70,15 +72,18 @@ async function additionalAmsOf(db: Db, projectIds: string[]) {
 async function toDtos(
   db: Db,
   rows: Awaited<ReturnType<typeof selectProjects>>,
+  actor?: Actor,
 ): Promise<ProjectDto[]> {
   const additional = await additionalAmsOf(
     db,
     rows.map((row) => row.project.id),
   );
+  const canSeeFinancials = actor ? can(actor, "projects.financials.read") : true;
   return rows.map(({ project: { createdAt, updatedAt, ...project }, ...names }) => {
     void createdAt;
     return {
       ...project,
+      budgetCents: canSeeFinancials ? project.budgetCents : null,
       ...names,
       additionalAms: additional.get(project.id) ?? [],
       updatedAt: updatedAt.toISOString(),
@@ -124,20 +129,39 @@ function isMine(db: Db, staffId: string) {
   );
 }
 
-export async function listProjects(db: Db, filter: { clientId?: string; mineFor?: string } = {}) {
+export async function listProjects(
+  db: Db,
+  filter: { clientId?: string; mineFor?: string } = {},
+  actorOrDto?: Actor | StaffDto,
+) {
   const conditions: (SQL | undefined)[] = [];
+  let actor: Actor | undefined;
+  if (actorOrDto) {
+    actor = await ensureActor(db, actorOrDto);
+    const vis = await visibleProjectsWhere(db, actor, "projects.read");
+    if (vis) conditions.push(vis);
+  }
   if (filter.clientId) conditions.push(eq(projects.clientId, parseId(filter.clientId)));
   if (filter.mineFor) conditions.push(isMine(db, filter.mineFor));
   const rows = await selectProjects(db)
     .where(and(...conditions))
     .orderBy(asc(projects.bookTitle));
-  return toDtos(db, rows);
+  return toDtos(db, rows, actor);
 }
 
-export async function getProject(db: Db, id: string) {
-  const rows = await selectProjects(db).where(eq(projects.id, parseId(id)));
+export async function getProject(db: Db, id: string, actorOrDto?: Actor | StaffDto) {
+  const projectId = parseId(id);
+  let actor: Actor | undefined;
+  let vis: SQL | undefined;
+  if (actorOrDto) {
+    actor = await ensureActor(db, actorOrDto);
+    vis = await visibleProjectsWhere(db, actor, "projects.read");
+  }
+  const rows = await selectProjects(db).where(
+    vis ? and(eq(projects.id, projectId), vis) : eq(projects.id, projectId),
+  );
   if (rows.length === 0) throw new AppError(404, "Project not found");
-  return (await toDtos(db, rows))[0];
+  return (await toDtos(db, rows, actor))[0];
 }
 
 /**
@@ -158,8 +182,26 @@ function checkDates(startDate: string | null, endDate: string | null) {
   }
 }
 
-export async function createProject(db: Db, actor: StaffDto, input: unknown) {
+export async function createProject(db: Db, actorOrDto: Actor | StaffDto, input: unknown) {
+  const actor = await ensureActor(db, actorOrDto);
+  if (!can(actor, "projects.write")) {
+    throw new AppError(403, "Your role does not have permission to create projects");
+  }
   const values = parse(projectCreate, input);
+  if (
+    values.budgetCents !== undefined &&
+    values.budgetCents !== null &&
+    !can(actor, "projects.financials.read")
+  ) {
+    throw new AppError(403, "Your role does not have permission to set project financials");
+  }
+  if (
+    (values.pmId || values.amId || (values.additionalAmIds && values.additionalAmIds.length > 0)) &&
+    !can(actor, "projects.team.assign")
+  ) {
+    throw new AppError(403, "Your role does not have permission to assign project managers or account managers");
+  }
+
   return db.transaction(async (tx) => {
     const [client] = await tx.select().from(clients).where(eq(clients.id, values.clientId));
     if (!client) throw new AppError(400, "Lead not found");
@@ -185,7 +227,7 @@ export async function createProject(db: Db, actor: StaffDto, input: unknown) {
         .values(others.map((staffId) => ({ projectId: project.id, staffId })));
     }
     await recordChange(tx, actor, project.id, "Project created");
-    return getProject(tx, project.id);
+    return getProject(tx, project.id, actor);
   });
 }
 
@@ -263,14 +305,26 @@ function flat<T extends { tags?: string[] }>(project: T, additionalAmIds: string
   };
 }
 
-export async function updateProject(db: Db, actor: StaffDto, id: string, input: unknown) {
+export async function updateProject(
+  db: Db,
+  actorOrDto: Actor | StaffDto,
+  id: string,
+  input: unknown,
+) {
+  const actor = await ensureActor(db, actorOrDto);
+  if (!can(actor, "projects.write")) {
+    throw new AppError(403, "Your role does not have permission to edit projects");
+  }
+  const projectId = parseId(id);
   const values = parse(projectUpdate, input);
+
   return db.transaction(async (tx) => {
+    const vis = await visibleProjectsWhere(tx, actor, "projects.write");
     // Locked, so two people saving at once cannot record the wrong earlier value.
     const [current] = await tx
       .select()
       .from(projects)
-      .where(eq(projects.id, parseId(id)))
+      .where(vis ? and(eq(projects.id, projectId), vis) : eq(projects.id, projectId))
       .for("update");
     if (!current) throw new AppError(404, "Project not found");
 
@@ -305,7 +359,20 @@ export async function updateProject(db: Db, actor: StaffDto, id: string, input: 
         to: null,
       });
     }
-    if (changes.length === 0) return getProject(tx, current.id);
+    if (changes.length === 0) return getProject(tx, current.id, actor);
+
+    if (
+      changes.some((c) => c.field === "budgetCents") &&
+      !can(actor, "projects.financials.read")
+    ) {
+      throw new AppError(403, "Your role does not have permission to change project financials");
+    }
+    if (
+      changes.some((c) => PEOPLE_FIELDS.includes(c.field)) &&
+      !can(actor, "projects.team.assign")
+    ) {
+      throw new AppError(403, "Your role does not have permission to assign project managers or account managers");
+    }
 
     // Only newly given work is checked, so someone who has left can stay on record.
     if (next.pmId !== current.pmId) await checkRole(tx, next.pmId, "pm");
@@ -343,6 +410,6 @@ export async function updateProject(db: Db, actor: StaffDto, id: string, input: 
         );
     }
     await recordChange(tx, actor, current.id, await describe(tx, changes), changes);
-    return getProject(tx, current.id);
+    return getProject(tx, current.id, actor);
   });
 }

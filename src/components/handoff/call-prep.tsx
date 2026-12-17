@@ -1,8 +1,10 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Copy } from "lucide-react";
 import { useState } from "react";
 
+import { ConfirmButton } from "@/components/form-dialog";
 import {
   CheckField,
   FormError,
@@ -22,6 +24,7 @@ import {
 } from "@/lib/agent";
 import { api } from "@/lib/api";
 import type { CallPrepDto } from "@/lib/call-prep";
+import type { HandoffDto } from "@/lib/intake-types";
 import { SCREEN_REASON_LABELS, screenText } from "@/lib/screen";
 import { useUnsavedWarning } from "@/lib/unsaved";
 
@@ -43,7 +46,13 @@ function useSaved(projectId: string) {
   return () => queryClient.invalidateQueries({ queryKey: ["projects", projectId] });
 }
 
-function Wording({ prep }: { prep: CallPrepDto }) {
+function Wording({
+  prep,
+  handoffDetails,
+}: {
+  prep: CallPrepDto;
+  handoffDetails?: HandoffDto["details"];
+}) {
   const saved = useSaved(prep.projectId);
   const [initial] = useState(() => ({
     packageLines: prep.clearedLines,
@@ -71,6 +80,12 @@ function Wording({ prep }: { prep: CallPrepDto }) {
     save.reset();
     setValues((current) => ({ ...current, ...change }));
   };
+  const handoffHopes = [
+    handoffDetails?.clientExpectations?.trim(),
+    ...(handoffDetails?.futureRequirements ?? []),
+  ]
+    .filter(Boolean)
+    .join("\n");
 
   return (
     <form
@@ -112,12 +127,26 @@ function Wording({ prep }: { prep: CallPrepDto }) {
           value={values.concerns}
           onChange={(concerns) => set({ concerns })}
         />
-        <TextAreaField
-          label="What the client hopes for, now or later"
-          hint="From the sale: expectations and ideas such as an audiobook. One per line, worded for the client to hear. The agent asks about these."
-          value={values.hopes}
-          onChange={(hopes) => set({ hopes })}
-        />
+        <div className="flex flex-col gap-2">
+          <TextAreaField
+            label="What the client hopes for, now or later"
+            hint="From the sale: expectations and ideas such as an audiobook. One per line, worded for the client to hear. The agent asks about these."
+            value={values.hopes}
+            onChange={(hopes) => set({ hopes })}
+          />
+          {handoffHopes && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="self-start"
+              onClick={() => set({ hopes: handoffHopes })}
+            >
+              <Copy data-icon="inline-start" aria-hidden="true" />
+              Copy from handoff
+            </Button>
+          )}
+        </div>
         <CheckField
           label="The client’s target date is tight"
           checked={values.tightDeadline}
@@ -176,16 +205,18 @@ function Known({ prep }: { prep: CallPrepDto }) {
                 </span>
               </span>
               {prep.canAddNotes && (
-                <Button
-                  type="button"
+                <ConfirmButton
                   size="sm"
                   variant="outline"
                   disabled={remove.isPending}
                   aria-label={`Remove: ${note.text}`}
-                  onClick={() => remove.mutate(note.id)}
+                  title="Remove discovery note?"
+                  description="This note will be removed from call preparation."
+                  confirm="Remove"
+                  onConfirm={() => remove.mutate(note.id)}
                 >
                   Remove
-                </Button>
+                </ConfirmButton>
               )}
             </li>
           ))}
@@ -231,7 +262,13 @@ function Known({ prep }: { prep: CallPrepDto }) {
 }
 
 /** What the team writes out for the voice agent before it calls about this book. */
-export function CallPrep({ projectId }: { projectId: string }) {
+export function CallPrep({
+  projectId,
+  handoffDetails,
+}: {
+  projectId: string;
+  handoffDetails?: HandoffDto["details"];
+}) {
   const prep = useQuery({
     queryKey: ["projects", projectId, "call-prep"],
     queryFn: () => api<CallPrepDto>(`/projects/${projectId}/call-prep`),
@@ -256,6 +293,7 @@ export function CallPrep({ projectId }: { projectId: string }) {
                 prep.data.tightDeadline,
               ])}
               prep={prep.data}
+              handoffDetails={handoffDetails}
             />
           ) : (
             <p className="text-sm wrap-anywhere">

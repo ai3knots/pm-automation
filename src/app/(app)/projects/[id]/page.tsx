@@ -5,6 +5,7 @@ import { ProjectDetail } from "@/components/projects/project-detail";
 import { getDb } from "@/db";
 import { getBriefing } from "@/server/ai/analyst";
 import { listClientWork } from "@/server/client-tasks";
+import { getHandoff } from "@/server/handoff";
 import { getProjectHealth } from "@/server/health";
 import { orNotFound } from "@/server/or-not-found";
 import { loadProject } from "@/server/page-data";
@@ -20,17 +21,18 @@ export default async function ProjectPage({ params }: PageProps<"/projects/[id]"
   const staff = await requireStaff();
   const { id } = await params;
   const db = getDb();
-  const project = await loadProject(id);
-  const status = await orNotFound(getProjectStatus(db, id));
-  const projectId = project.id;
-  const [work, tasks, cardOptions, timeline, health, briefing] = await Promise.all([
-    listClientWork(db, projectId, { includeCancelled: true }),
-    listProjectTasks(db, staff, projectId),
-    getCardOptions(db, staff, projectId),
-    listTimeline(db, projectId),
-    getProjectHealth(db, projectId),
-    getBriefing(db, projectId),
-  ]);
+  const [project, status, work, tasks, cardOptions, timeline, health, briefing, handoff] =
+    await Promise.all([
+      loadProject(id),
+      orNotFound(getProjectStatus(db, id)),
+      listClientWork(db, id, { includeCancelled: true }),
+      listProjectTasks(db, staff, id),
+      getCardOptions(db, staff, id),
+      listTimeline(db, id),
+      getProjectHealth(db, id),
+      getBriefing(db, id),
+      getHandoff(db, id),
+    ]);
   // Keyed, so form state never carries over from one project to another.
   return (
     <ProjectDetail
@@ -44,6 +46,7 @@ export default async function ProjectPage({ params }: PageProps<"/projects/[id]"
       initialTimeline={timeline}
       initialHealth={health}
       briefing={briefing}
+      handoffConfirmed={handoff.confirmedAt !== null}
     />
   );
 }

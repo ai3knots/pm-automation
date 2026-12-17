@@ -16,7 +16,7 @@ export function ProjectRows({ projects }: { projects: BoardProjectDto[] }) {
       {projects.map(({ project, bottleneck, waiting, health }) => (
         <li
           key={project.id}
-          className="grid gap-x-6 gap-y-3 p-4 text-sm md:grid-cols-[minmax(0,1.4fr)_minmax(0,0.8fr)_minmax(0,1.7fr)]"
+          className="grid gap-x-6 gap-y-3 p-4 text-sm md:grid-cols-[minmax(0,1.4fr)_minmax(0,0.8fr)_minmax(0,1.7fr)] [content-visibility:auto] [contain-intrinsic-size:auto_108px]"
         >
           <div className="flex min-w-0 items-start gap-3">
             <ProjectMark icon={project.icon} color={project.color} />

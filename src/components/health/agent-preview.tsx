@@ -1,12 +1,13 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle, CircleCheck, CircleDashed } from "lucide-react";
 import Link from "next/link";
 
-import { FormDialog } from "@/components/form-dialog";
+import { ConfirmButton, FormDialog } from "@/components/form-dialog";
 import { FormError } from "@/components/form-fields";
 import { Section } from "@/components/layout/section";
-import { Button } from "@/components/ui/button";
+import { Alert, AlertTitle } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { AgentPreview } from "@/lib/agent";
 import type { ClientMemoryDto } from "@/lib/ai-memory";
@@ -35,21 +36,29 @@ function fixFor(label: string, projectId: string, clientId: string) {
 
 function Checks({ checks, projectId, clientId }: { checks: ReadinessCheck[]; projectId: string; clientId: string }) {
   return (
-    <ul className="flex flex-col gap-0.5">
+    <ul className="flex flex-col gap-1">
       {checks.map((check) => {
         const fix = check.ok ? null : fixFor(check.label, projectId, clientId);
         return (
-          <li key={check.label}>
-            {check.ok ? "Done" : "To do"}: {check.label}
-            {check.detail && `. ${check.detail}`}
-            {fix && (
-              <>
-                {". "}
-                <Link className="text-primary underline underline-offset-4" href={fix[0]}>
-                  {fix[1]}
-                </Link>
-              </>
+          <li key={check.label} className="flex items-start gap-2">
+            {check.ok ? (
+              <CircleCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-done" />
+            ) : (
+              <CircleDashed aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-destructive" />
             )}
+            <span>
+              <span className="sr-only">{check.ok ? "Done: " : "To do: "}</span>
+              {check.label}
+              {check.detail && `. ${check.detail}`}
+              {fix && (
+                <>
+                  {". "}
+                  <Link className="text-primary underline underline-offset-4" href={fix[0]}>
+                    {fix[1]}
+                  </Link>
+                </>
+              )}
+            </span>
           </li>
         );
       })}
@@ -93,9 +102,17 @@ function Memories({ projectId }: { projectId: string }) {
                 Approved by {m.approvedBy}{m.bookTitle ? `, from a call about ${m.bookTitle}` : ""}. Kept until {formatDate(m.expiresAt.slice(0, 10))}.
               </span>
             </span>
-            <Button type="button" variant="outline" size="sm" disabled={remove.isPending} onClick={() => remove.mutate(m.id)}>
+            <ConfirmButton
+              variant="outline"
+              size="sm"
+              disabled={remove.isPending}
+              title="Remove this memory?"
+              description="June will no longer use this note on future calls."
+              confirm="Remove"
+              onConfirm={() => remove.mutate(m.id)}
+            >
               Remove
-            </Button>
+            </ConfirmButton>
           </li>
         ))}
       </ul>
@@ -123,9 +140,12 @@ function Preview({ projectId, clientId }: { projectId: string; clientId: string 
   return (
     <div className="flex flex-col gap-4 text-sm wrap-anywhere">
       {context.rules.needsPerson && (
-        <p className="rounded-md border border-destructive/30 bg-alert-surface px-3 py-2 text-destructive">
-          This relationship needs attention, so an agent does not call about it. A person should.
-        </p>
+        <Alert variant="destructive" className="border-destructive/30 bg-alert-surface">
+          <AlertTriangle aria-hidden="true" />
+          <AlertTitle>
+            This relationship needs attention, so an agent does not call about it. A person should.
+          </AlertTitle>
+        </Alert>
       )}
       <Part title={welcome.ready ? "Ready for a welcome call" : "Not ready for a welcome call"}>
         <Checks checks={welcome.checks} projectId={projectId} clientId={clientId} />

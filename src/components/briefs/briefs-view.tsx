@@ -20,13 +20,6 @@ import type { BookDetailsDto, BriefDto } from "@/lib/intake-types";
 import { BookDetailsForm } from "./book-details-form";
 import { BriefFillButton, BriefStatusButton, BriefStepButton } from "./brief-actions";
 
-const SHORT: Record<BriefType, string> = {
-  editing_proofreading: "editing",
-  formatting_publishing: "formatting",
-  cover_design: "cover",
-  illustration: "illustrations",
-};
-
 function BriefRow({
   projectId,
   type,
@@ -135,7 +128,6 @@ export function BriefsView({
   // The book details a brief has just filled, pointed out until the next fill.
   const [filled, setFilled] = useState<string[]>([]);
   const find = (type: BriefType) => briefs.data.find((b) => b.type === type);
-  const withAnswers = BRIEF_TYPES.filter((type) => answeredCount(type, find(type)?.answers) > 0);
 
   return (
     <div className="flex flex-col gap-6">
@@ -153,17 +145,6 @@ export function BriefsView({
       <Section
         title="Book details"
         description={`The confirmed facts, even where several briefs ask. Title (${project.data.bookTitle}) and genre (${project.data.genre ?? "not confirmed"}) are changed with Edit project on the Overview tab.`}
-        actions={withAnswers.map((type) => (
-          <BriefFillButton
-            key={type}
-            projectId={id}
-            type={type}
-            trigger={`Copy from ${SHORT[type]} brief`}
-            onFilled={setFilled}
-            variant="outline"
-            size="sm"
-          />
-        ))}
       >
         <BookDetailsForm projectId={id} details={details.data} filled={filled} />
       </Section>

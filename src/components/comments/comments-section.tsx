@@ -12,7 +12,6 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import dynamic from "next/dynamic";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
@@ -21,12 +20,13 @@ import { FileButton, uploadFiles } from "@/components/attachments/upload";
 import { ConfirmButton } from "@/components/form-dialog";
 import { FormError, SubmitButton } from "@/components/form-fields";
 import { Section } from "@/components/layout/section";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { api } from "@/lib/api";
 import { formatBytes } from "@/lib/attachments";
-import { type CommentDoc, textComment } from "@/lib/comment-doc";
+import { type CommentDoc, plainText, textComment } from "@/lib/comment-doc";
 import {
   type CommentSort,
   countVisibleComments,
@@ -38,18 +38,13 @@ import { managesAccounts, type StaffRole } from "@/lib/roles";
 import { useUnsavedWarning } from "@/lib/unsaved";
 import { cn } from "@/lib/utils";
 
+import { LazyCommentEditor } from "./lazy-editor";
 import { RichText } from "./rich-text";
 import { SourceLinks } from "./source-links";
 
 /** Collapse earlier replies when a thread grows beyond this many replies. */
 const COLLAPSE_THRESHOLD = 3;
 const RECENT_REPLIES = 2;
-
-// The editor is only fetched by someone who starts writing.
-const CommentEditor = dynamic(
-  () => import("./comment-editor").then((module) => module.CommentEditor),
-  { ssr: false, loading: () => <Skeleton className="h-32 w-full" /> },
-);
 
 const initials = (name: string) =>
   name
@@ -71,22 +66,23 @@ function AuthorAvatar({
   small?: boolean;
 }) {
   return (
-    <span
-      aria-hidden="true"
-      className={cn(
-        "flex shrink-0 items-center justify-center rounded-full font-semibold",
-        small ? "size-6 text-[11px]" : "size-7 text-xs",
-        deleted
-          ? "bg-muted text-muted-foreground"
-          : authorType === "ai"
-            ? "bg-primary text-primary-foreground"
-            : small
-              ? "bg-secondary text-secondary-foreground"
-              : "bg-primary/15 text-primary",
-      )}
-    >
-      {deleted ? "—" : authorType === "ai" ? <Bot className={small ? "size-3.5" : "size-4"} /> : initials(name)}
-    </span>
+    <Avatar size={small ? "sm" : "default"} aria-hidden="true">
+      <AvatarFallback
+        className={cn(
+          "font-semibold",
+          small ? "text-[11px]" : "text-xs",
+          deleted
+            ? "bg-muted text-muted-foreground"
+            : authorType === "ai"
+              ? "bg-primary text-primary-foreground"
+              : small
+                ? "bg-secondary text-secondary-foreground"
+                : "bg-primary/15 text-primary",
+        )}
+      >
+        {deleted ? "—" : authorType === "ai" ? <Bot className={small ? "size-3.5" : "size-4"} /> : initials(name)}
+      </AvatarFallback>
+    </Avatar>
   );
 }
 
@@ -95,6 +91,12 @@ type ActiveComposer =
   | { mode: "reply"; rootId: string; target: CommentDto }
   | { mode: "edit"; commentId: string }
   | null;
+
+function hasSubstantiveContent(doc: object | null, initialContent?: CommentDoc | null): boolean {
+  if (doc === null) return false;
+  if (!initialContent) return true;
+  return plainText(doc as CommentDoc).trim() !== plainText(initialContent).trim();
+}
 
 function Composer({
   card,
@@ -116,7 +118,8 @@ function Composer({
   const queryClient = useQueryClient();
   const [doc, setDoc] = useState<object | null>(initialContent ?? null);
   const [files, setFiles] = useState<File[]>([]);
-  useUnsavedWarning(doc !== null || files.length > 0);
+  const ready = hasSubstantiveContent(doc, initialContent);
+  useUnsavedWarning(ready || files.length > 0);
 
   const save = useMutation({
     mutationFn: async () => {
@@ -138,7 +141,7 @@ function Composer({
   });
 
   const submitIfReady = () => {
-    if (doc !== null && !save.isPending) save.mutate();
+    if (ready && !save.isPending) save.mutate();
   };
 
   return (
@@ -154,7 +157,7 @@ function Composer({
           ? `Replying to ${replyingToName} · Staff only, never shared with the client.`
           : "Staff only. Everyone who can see this card can read it. Never part of what a client hears."}
       </p>
-      <CommentEditor
+      <LazyCommentEditor
         people={card.mentionable}
         initialContent={initialContent}
         label={parentId ? "Reply" : "Comment"}
@@ -187,7 +190,7 @@ function Composer({
       )}
       <FormError error={save.error} />
       <div className="flex flex-wrap items-center gap-2">
-        <SubmitButton pending={save.isPending} disabled={doc === null}>
+        <SubmitButton pending={save.isPending} disabled={!ready}>
           {parentId ? "Reply" : "Save comment"}
         </SubmitButton>
         <Button type="button" variant="outline" onClick={onClose}>
@@ -198,9 +201,6 @@ function Composer({
           variant="ghost"
           onChoose={(chosen) => setFiles((was) => [...was, ...chosen])}
         />
-        <span className="ml-auto hidden text-xs text-muted-foreground sm:inline">
-          Ctrl+Enter to send
-        </span>
       </div>
     </form>
   );
@@ -244,7 +244,7 @@ function EditComposer({
         submitIfReady();
       }}
     >
-      <CommentEditor
+      <LazyCommentEditor
         people={card.mentionable}
         initialContent={comment.body}
         label="Edit comment"
@@ -361,7 +361,7 @@ function CommentItem({
           </>
         )}
 
-        {!editing && (
+        {!editing && !comment.deleted && (
           <div className="mt-0.5 flex flex-wrap items-center gap-1">
             <Button
               type="button"
@@ -429,18 +429,34 @@ export function CommentsSection({
   card,
   viewerId,
   viewerRole,
+  onDirtyChange,
 }: {
   card: CardPageDto;
   viewerId: string;
   viewerRole: StaffRole;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const [sort, setSort] = useState<CommentSort>("oldest");
   const [active, setActive] = useState<ActiveComposer>(null);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
 
+  useEffect(() => {
+    onDirtyChange?.(active !== null);
+  }, [active, onDirtyChange]);
+
   const threads = useMemo(() => groupCommentThreads(card.comments, sort), [card.comments, sort]);
   const visibleCount = useMemo(() => countVisibleComments(card.comments), [card.comments]);
+  const filesByComment = useMemo(() => {
+    const map = new Map<string, AttachmentDto[]>();
+    for (const file of card.attachments) {
+      if (!file.commentId) continue;
+      const list = map.get(file.commentId) ?? [];
+      list.push(file);
+      map.set(file.commentId, list);
+    }
+    return map;
+  }, [card.attachments]);
 
   useEffect(() => {
     const focusHash = () => {
@@ -535,11 +551,23 @@ export function CommentsSection({
         (showNewComposer ? (
           <Composer card={card} onClose={() => setActive(null)} />
         ) : (
-          threads.length > 0 && <QuickAddBar onClick={() => setActive({ mode: "new" })} />
+          <QuickAddBar onClick={() => setActive({ mode: "new" })} />
         ))}
 
       {threads.length === 0 ? (
-        !showNewComposer && <p className="text-sm text-muted-foreground">No comments yet.</p>
+        !showNewComposer && (
+          <Empty className="border bg-card py-8">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <MessageSquarePlus aria-hidden="true" />
+              </EmptyMedia>
+              <EmptyTitle>No comments yet</EmptyTitle>
+              <EmptyDescription>
+                Start a thread with your team about this card.
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        )
       ) : (
         <ol className="divide-y">
           {threads.map(({ root, replies }) => {
@@ -555,7 +583,7 @@ export function CommentsSection({
                 <CommentItem
                   card={card}
                   comment={root}
-                  files={card.attachments.filter((file) => file.commentId === root.id)}
+                  files={filesByComment.get(root.id) ?? []}
                   timeZone={card.timeZone}
                   viewerRole={viewerRole}
                   isReply={false}
@@ -600,7 +628,7 @@ export function CommentsSection({
                             <CommentItem
                               card={card}
                               comment={reply}
-                              files={card.attachments.filter((file) => file.commentId === reply.id)}
+                              files={filesByComment.get(reply.id) ?? []}
                               timeZone={card.timeZone}
                               viewerRole={viewerRole}
                               isReply
@@ -646,7 +674,7 @@ export function CommentsSection({
         (showNewComposer ? (
           <Composer card={card} onClose={() => setActive(null)} />
         ) : (
-          threads.length > 0 && <QuickAddBar onClick={() => setActive({ mode: "new" })} />
+          <QuickAddBar onClick={() => setActive({ mode: "new" })} />
         ))}
     </Section>
   );

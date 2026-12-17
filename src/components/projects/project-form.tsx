@@ -70,6 +70,7 @@ export function ProjectForm({
     enabled: !project && !client,
   });
   const [newClient, setNewClient] = useState(false);
+  const [clientError, setClientError] = useState<string | undefined>();
 
   const [initial] = useState({
     clientId: client?.id ?? "",
@@ -152,10 +153,18 @@ export function ProjectForm({
       .map((s) => ({ value: s.id, label: s.isActive ? s.name : `${s.name} (inactive)` }));
   const others = listed(values.additionalAmIds).filter((id) => id !== values.amId);
 
+  const closedLeads = (leads.data ?? [])
+    .filter((lead) => lead.status === "closed")
+    .map((lead) => ({ value: lead.id, label: lead.name }));
+
   return (
     <form
       onSubmit={(event) => {
         event.preventDefault();
+        if (!project && !client && !values.clientId) {
+          setClientError("Choose a client or add a new one.");
+          return;
+        }
         save.mutate();
       }}
     >
@@ -179,11 +188,18 @@ export function ProjectForm({
                 <SelectField
                   label="Lead (client)"
                   placeholder="Choose a client"
-                  hint="Leads marked closed (paid)."
-                  options={(leads.data ?? [])
-                    .filter((lead) => lead.status === "closed")
-                    .map((lead) => ({ value: lead.id, label: lead.name }))}
-                  {...field("clientId")}
+                  hint={
+                    leads.data && closedLeads.length === 0
+                      ? "No closed (paid) leads yet. Add a client below or mark a lead closed."
+                      : "Leads marked closed (paid)."
+                  }
+                  error={clientError}
+                  options={closedLeads}
+                  value={values.clientId}
+                  onChange={(value) => {
+                    setClientError(undefined);
+                    field("clientId").onChange(value);
+                  }}
                 />
                 <Button
                   type="button"
@@ -311,10 +327,12 @@ export function ProjectForm({
           </Part>
         )}
 
-        <FormError error={save.error ?? staff.error ?? leads.error} />
-        <SubmitButton pending={save.isPending}>
-          {project ? "Save changes" : "Create project"}
-        </SubmitButton>
+        <div className="sticky -bottom-4 z-10 -mx-4 -mb-4 flex flex-col gap-2 rounded-b-xl border-t bg-card px-4 py-3 shadow-[0_-4px_12px_-4px_rgba(0,0,0,0.06)]">
+          <FormError error={save.error ?? staff.error ?? leads.error} />
+          <SubmitButton pending={save.isPending}>
+            {project ? "Save changes" : "Create project"}
+          </SubmitButton>
+        </div>
       </FieldGroup>
     </form>
   );

@@ -4,8 +4,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Download, Send, Trash2 } from "lucide-react";
 
 import { ConfirmButton } from "@/components/form-dialog";
-import { EmailClientDialog } from "@/components/projects/email-client-dialog";
 import { FormError } from "@/components/form-fields";
+import { EmailClientDialog } from "@/components/projects/email-client-dialog";
 import { ToneBadge } from "@/components/status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,7 @@ import { api } from "@/lib/api";
 import { formatBytes } from "@/lib/attachments";
 import { formatDateTime } from "@/lib/dates";
 import { type AttachmentDto, type CardPageDto, CLIENT_WORK_TYPE_LABELS } from "@/lib/domain";
+import type { CardPageWithMetaDto } from "@/server/card-views";
 
 const href = (file: AttachmentDto) => `/api/attachments/${file.id}`;
 
@@ -24,15 +25,39 @@ function workName(card: CardPageDto) {
 
 function File({ file, timeZone, card }: { file: AttachmentDto; timeZone: string; card?: CardPageDto }) {
   const queryClient = useQueryClient();
+  const cardQueryKey = card
+    ? (["projects", card.project.id, "cards", card.task.id] as const)
+    : null;
+
   const remove = useMutation({
     mutationFn: () => api(`/attachments/${file.id}`, { method: "DELETE" }),
     meta: { success: "File removed" },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
   });
+
   const toggleSent = useMutation({
     mutationFn: (sent: boolean) => api(`/attachments/${file.id}`, { method: "PATCH", body: { sent } }),
     meta: { success: file.sentToClientAt ? "Unmarked as sent" : "Marked as sent to client" },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
+    onMutate: async (sent) => {
+      if (!cardQueryKey) return {};
+      await queryClient.cancelQueries({ queryKey: cardQueryKey });
+      const previous = queryClient.getQueryData<CardPageWithMetaDto>(cardQueryKey);
+      if (previous) {
+        queryClient.setQueryData<CardPageWithMetaDto>(cardQueryKey, {
+          ...previous,
+          attachments: previous.attachments.map((a) =>
+            a.id === file.id ? { ...a, sentToClientAt: sent ? new Date().toISOString() : null } : a,
+          ),
+        });
+      }
+      return { previous };
+    },
+    onError: (_err, _sent, context) => {
+      if (cardQueryKey && context?.previous) {
+        queryClient.setQueryData(cardQueryKey, context.previous);
+      }
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
   });
 
   return (
@@ -43,7 +68,12 @@ function File({ file, timeZone, card }: { file: AttachmentDto; timeZone: string;
         </Badge>
         <div className="flex min-w-0 grow flex-col">
           <div className="flex flex-wrap items-center gap-2">
-            <a href={href(file)} download className="font-medium wrap-anywhere hover:underline">
+            <a
+              href={href(file)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-medium wrap-anywhere hover:underline"
+            >
               {file.name}
             </a>
             {file.sentToClientAt && (

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Mail, Paperclip, Send } from "lucide-react";
+import { Mail, Paperclip, Send, CircleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { useState } from "react";
 
@@ -13,6 +13,7 @@ import {
   TextAreaField,
   TextField,
 } from "@/components/form-fields";
+import { Alert, AlertTitle } from "@/components/ui/alert";
 import { FieldGroup } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ClientEmailInfo } from "@/lib/account-work";
@@ -107,6 +108,12 @@ function EmailForm({ projectId, bookTitle, file, card, onSent }: Props) {
           <span className="text-muted-foreground">To </span>
           {to ?? "no address on the client’s record"}
         </p>
+        {refusal && (
+          <Alert variant="destructive">
+            <CircleAlert aria-hidden="true" />
+            <AlertTitle>{refusal}</AlertTitle>
+          </Alert>
+        )}
         <TextField
           label="Subject"
           required
@@ -146,7 +153,7 @@ function EmailForm({ projectId, bookTitle, file, card, onSent }: Props) {
             )}
           </>
         )}
-        <FormError error={send.error ?? refusal} />
+        <FormError error={send.error} />
         <SubmitButton
           pending={send.isPending}
           pendingLabel="Sending…"

@@ -2,6 +2,7 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { TriangleAlert } from "lucide-react";
+import { useEffect } from "react";
 
 import {
   CheckField,
@@ -10,7 +11,7 @@ import {
   TextField,
 } from "@/components/form-fields";
 import { SaveBar } from "@/components/layout/save-bar";
-import { Alert, AlertTitle } from "@/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { api } from "@/lib/api";
 import { optionsFrom } from "@/lib/brief-fields";
 import { useDraft } from "@/lib/draft";
@@ -69,10 +70,19 @@ function toBody(values: Values) {
   };
 }
 
-export function HandoffForm({ handoff }: { handoff: HandoffDto }) {
+export function HandoffForm({
+  handoff,
+  onDirtyChange,
+}: {
+  handoff: HandoffDto;
+  onDirtyChange?: (dirty: boolean) => void;
+}) {
   const queryClient = useQueryClient();
   const draft = useDraft<Values>(toValues(handoff.details));
   useUnsavedWarning(draft.dirty);
+  useEffect(() => {
+    onDirtyChange?.(draft.dirty);
+  }, [draft.dirty, onDirtyChange]);
 
   const save = useMutation({
     mutationFn: (values: Values) => {
@@ -112,9 +122,11 @@ export function HandoffForm({ handoff }: { handoff: HandoffDto }) {
       {confirmed && (
         <Alert className="border-theirs/30 bg-theirs-surface text-theirs">
           <TriangleAlert aria-hidden="true" />
-          <AlertTitle>
-            This handoff is confirmed. Saving a change here means it has to be confirmed again.
-          </AlertTitle>
+          <AlertTitle>This handoff is confirmed</AlertTitle>
+          <AlertDescription>
+            Saving any change here will un-confirm the handoff, and it will need to be confirmed
+            again before calls can proceed.
+          </AlertDescription>
         </Alert>
       )}
       <div className="flex max-w-2xl flex-col gap-5">

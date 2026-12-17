@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleCheck, CircleDashed } from "lucide-react";
-import { useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 
 import { FormDialog } from "@/components/form-dialog";
 import { FormError, SubmitButton } from "@/components/form-fields";
@@ -53,6 +53,7 @@ export function HandoffView(props: {
   const { id, clientId } = props.initialProject;
   const queryClient = useQueryClient();
   const inBrowser = useInBrowser();
+  const [handoffDirty, setHandoffDirty] = useState(false);
   const project = useQuery({
     queryKey: ["projects", id],
     queryFn: () => api<ProjectDto>(`/projects/${id}`),
@@ -162,11 +163,11 @@ export function HandoffView(props: {
             <SubmitButton
               type="button"
               pending={confirm.isPending}
-              disabled={missing.length > 0}
+              disabled={missing.length > 0 || handoffDirty}
               pendingLabel="Confirming…"
               onClick={() => confirm.mutate()}
             >
-              Confirm handoff
+              {handoffDirty ? "Save changes below before confirming" : "Confirm handoff"}
             </SubmitButton>
           )}
         </div>
@@ -196,12 +197,16 @@ export function HandoffView(props: {
 
       <Section title="From front sales">
         {/* Rendered in the browser only, because the call time is shown in its time zone. */}
-        {inBrowser ? <HandoffForm handoff={handoff.data} /> : <Skeleton className="h-96" />}
+        {inBrowser ? (
+          <HandoffForm handoff={handoff.data} onDirtyChange={setHandoffDirty} />
+        ) : (
+          <Skeleton className="h-96" />
+        )}
       </Section>
 
       <SpokenPromises handoff={handoff.data} canClear={props.canClear} />
 
-      <CallPrep projectId={handoff.data.projectId} />
+      <CallPrep projectId={handoff.data.projectId} handoffDetails={handoff.data.details} />
     </div>
   );
 }

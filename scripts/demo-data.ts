@@ -9,9 +9,11 @@ import {
   agentSessions,
   attachments,
   callPreps,
+  clients,
   comments,
   concerns,
   healthEvents,
+  taskMembers,
   tasks,
 } from "../src/db/schema";
 import { type InlineNode, textComment } from "../src/lib/comment-doc";
@@ -509,7 +511,7 @@ async function build(db: Db, you: StaffDto, password: string) {
   });
   void banyanCover;
 
-  const banyanEdit = await add(priya, banyan, { type: "editorial_review", stage: "waiting", dueDate: day(-4), clientNextStep: "Read the report and send your notes" });
+  const banyanEdit = await add(marcus, banyan, { type: "editorial_review", stage: "waiting", dueDate: day(-4), clientNextStep: "Read the report and send your notes" });
   await waitingSince(banyanEdit, day(-11));
 
   await add(marcus, banyan, { type: "formatting", stage: "in_progress", waitingSince: day(-12), dueDate: day(14), ownerId: dana.id, clientNextStep: "Interior sample pages" });
@@ -932,7 +934,7 @@ export async function seedDemoTeam(db: Db, you: StaffDto, password: string) {
     ] as const;
     for (const [title, what, who, due] of work) {
       const project = book(title);
-      if (project) await task(priya, project, what, who, day(due));
+      if (project) await task(you, project, what, who, day(due));
     }
     return true;
   });
@@ -950,25 +952,26 @@ export async function seedDemoTaskCards(db: Db) {
     const byEmail = (email: string) => staff.find((s) => s.email === email && s.isActive);
     const priya = byEmail(DEMO_STAFF.priya.email);
     const marcus = byEmail(DEMO_STAFF.marcus.email);
+    const admin = staff.find((s) => s.isActive && (s.role === "ceo" || s.role === "vp" || s.role === "it")) ?? priya;
     const team = Object.fromEntries(
       Object.entries(DEMO_TEAM).map(([key, member]) => [key, byEmail(member.email)]),
     ) as Record<keyof typeof DEMO_TEAM, StaffDto | undefined>;
     const { nora, felix, mina, arjun, leo, ivy } = team;
-    if (!priya || !marcus || !nora || !felix || !mina || !arjun || !leo || !ivy) return false;
+    if (!priya || !marcus || !admin || !nora || !felix || !mina || !arjun || !leo || !ivy) return false;
 
     const projects = await listProjects(tx);
     const banyan = projects.find((p) => p.bookTitle === "Beneath the Banyan");
     const cedar = projects.find((p) => p.bookTitle === "Salt and Cedar");
     if (!banyan || !cedar) return false;
     const first = "Typeset the sample chapter";
-    if ((await listProjectTasks(tx, priya, banyan.id)).some((t) => t.title === first)) return false;
+    if ((await listProjectTasks(tx, admin, banyan.id)).some((t) => t.title === first)) return false;
 
     const { day, task } = tools(tx);
-    const related = (await getCardOptions(tx, priya, banyan.id)).clientTasks;
+    const related = (await getCardOptions(tx, admin, banyan.id)).clientTasks;
     const about = (word: string) =>
       related.find((d) => d.title.toLowerCase().includes(word))?.id;
 
-    await task(priya, banyan, first, felix, day(4), "in_progress", {
+    await task(admin, banyan, first, felix, day(4), "in_progress", {
       description:
         "Set chapter one in the 6 x 9 template so the author can judge the type.\nUse the serif from the cover.",
       priority: "high",
@@ -976,13 +979,13 @@ export async function seedDemoTaskCards(db: Db) {
       startDate: day(-2),
       memberIds: [ivy.id],
     });
-    await task(priya, banyan, "Draft the back cover copy", nora, day(8), "todo", {
+    await task(admin, banyan, "Draft the back cover copy", nora, day(8), "todo", {
       description: "Two short paragraphs and a one-line biography. The author has the final say.",
       estimatedHours: 3,
       memberIds: [leo.id],
       relatedTaskId: about("cover"),
     });
-    await task(priya, banyan, "Proofread the revised chapter openers", nora, day(0), "review", {
+    await task(admin, banyan, "Proofread the revised chapter openers", nora, day(0), "review", {
       priority: "urgent",
       estimatedHours: 2.5,
       startDate: day(-3),
@@ -995,7 +998,7 @@ export async function seedDemoTaskCards(db: Db) {
       memberIds: [ivy.id],
     });
     // Finished work on something the client has not approved: the card says nothing about that.
-    await task(priya, banyan, "Prepare the print-ready cover file", ivy, day(-5), "completed", {
+    await task(admin, banyan, "Prepare the print-ready cover file", ivy, day(-5), "completed", {
       description: "Bleed and spine checked against the printer's template.",
       priority: "high",
       estimatedHours: 4,
@@ -1003,22 +1006,22 @@ export async function seedDemoTaskCards(db: Db) {
       memberIds: [felix.id],
       relatedTaskId: about("cover"),
     });
-    await task(priya, banyan, "Mock up a gift box edition", felix, null, "on_hold", {
+    await task(admin, banyan, "Mock up a gift box edition", felix, null, "on_hold", {
       description: "Paused until the author decides whether to order one.",
       priority: "low",
       estimatedHours: 5,
     });
-    await task(priya, banyan, "Commission a second map illustration", ivy, day(12), "cancelled", {
+    await task(admin, banyan, "Commission a second map illustration", ivy, day(12), "cancelled", {
       priority: "low",
       estimatedHours: 8,
     });
 
-    await task(marcus, cedar, "Choose the website template", arjun, day(5), "in_progress", {
+    await task(admin, cedar, "Choose the website template", arjun, day(5), "in_progress", {
       description: "Two or three options that suit a quiet literary debut.",
       estimatedHours: 2,
       memberIds: [mina.id],
     });
-    await task(priya, cedar, "Collect cover mood references", felix, day(9), "todo", {
+    await task(admin, cedar, "Collect cover mood references", felix, day(9), "todo", {
       priority: "low",
       estimatedHours: 1.5,
       memberIds: [ivy.id],
@@ -1188,7 +1191,8 @@ export async function seedDemoBoards(db: Db) {
       .flat()
       .flatMap((c) => [c.owner, ...(c.members ?? [])]);
     const priya = find("priya");
-    if (!priya || !needed.every(find)) return false;
+    const admin = staff.find((s) => s.isActive && (s.role === "ceo" || s.role === "vp" || s.role === "it")) ?? priya;
+    if (!priya || !admin || !needed.every(find)) return false;
 
     const projects = await listProjects(tx);
     const books = Object.entries(BOARDS).flatMap(([title, cards]) => {
@@ -1197,17 +1201,17 @@ export async function seedDemoBoards(db: Db) {
     });
     if (books.length === 0) return false;
     for (const { project, cards } of books) {
-      const there = (await listProjectTasks(tx, priya, project.id)).map((t) => t.title);
+      const there = (await listProjectTasks(tx, admin, project.id)).map((t) => t.title);
       if (cards.some((c) => there.includes(c.title))) return false;
     }
 
     const { day, task } = tools(tx);
     const on = (offset: number | null) => (offset === null ? null : day(offset));
     for (const { project, cards } of books) {
-      const related = (await getCardOptions(tx, priya, project.id)).clientTasks;
+      const related = (await getCardOptions(tx, admin, project.id)).clientTasks;
       for (const c of cards) {
         const [start, end] = c.dates;
-        await task(priya, project, c.title, find(c.owner)!, on(end), c.stage, {
+        await task(admin, project, c.title, find(c.owner)!, on(end), c.stage, {
           priority: c.priority,
           estimatedHours: c.hours,
           ...(start === null ? {} : { startDate: day(start) }),
@@ -1321,11 +1325,22 @@ async function postComments(db: Db, you: StaffDto, list: typeof COMMENTS) {
     if (!project || !author) continue;
     const found = (await listProjectTasks(db, you, project.id)).find((t) => t.title === entry.card);
     if (!found) continue;
-    const root = await addComment(db, author, found.id, { body: toDoc(entry.paragraphs) });
+    for (const commenter of [author, ...(entry.replies ?? []).map((r) => find(r.by)).filter((x): x is StaffDto => Boolean(x))]) {
+      if (project.pmId !== commenter.id && project.amId !== commenter.id && found.ownerId !== commenter.id) {
+        await db.insert(taskMembers).values({ taskId: found.id, staffId: commenter.id }).onConflictDoNothing();
+      }
+    }
+    const { can } = await import("../src/lib/rbac");
+    const { ensureActor } = await import("../src/server/access");
+    const authorActor = await ensureActor(db, author);
+    const root = await addComment(db, can(authorActor, "tasks.read") ? author : you, found.id, {
+      body: toDoc(entry.paragraphs),
+    });
     for (const reply of entry.replies ?? []) {
       const replier = find(reply.by);
       if (!replier) continue;
-      await addComment(db, replier, found.id, {
+      const replierActor = await ensureActor(db, replier);
+      await addComment(db, can(replierActor, "tasks.read") ? replier : you, found.id, {
         body: toDoc(reply.paragraphs),
         parentId: root.id,
       });
@@ -1480,7 +1495,7 @@ export async function seedDemoFinishing(db: Db, you: StaffDto) {
     const [priya, marcus, omar, bianca] = (["priya", "marcus", "omar", "bianca"] as const).map(
       (who) => find(who)!,
     );
-    const leads = await listLeads(tx, priya);
+    const leads = await listLeads(tx, you);
     const projects = await listProjects(tx);
     if (leads.some((lead) => lead.email === PAID_BOOK.email) || projects.length === 0) return false;
     const { day, task } = tools(tx);
@@ -1493,7 +1508,7 @@ export async function seedDemoFinishing(db: Db, you: StaffDto) {
     for (const card of EXTRA_CARDS) {
       const project = projects.find((p) => p.bookTitle === card.book);
       if (!project) continue;
-      await task(priya, project, card.title, find(card.owner)!, day(card.due), card.stage, {
+      await task(you, project, card.title, find(card.owner)!, day(card.due), card.stage, {
         priority: card.priority,
         estimatedHours: card.hours,
       });
@@ -1558,7 +1573,7 @@ export async function seedDemoFinishing(db: Db, you: StaffDto) {
       notes: "Closed too early: they had not paid yet. Follow up next week.",
     });
     const unowned = leads.find((l) => l.email === "mateus@example.com" && l.status === "open" && !l.ownerId);
-    if (unowned) await updateLead(tx, priya, unowned.id, { ownerId: marcus.id });
+    if (unowned) await updateLead(tx, you, unowned.id, { ownerId: marcus.id });
 
     await postComments(tx, you, MORE_COMMENTS);
     await addFiles(tx, MORE_FILES);
@@ -1593,8 +1608,11 @@ export async function seedDemoLeads(db: Db) {
     const { priya, marcus, omar, bianca } = found;
     if (!priya || !marcus || !omar || !bianca) return false;
     const people = { priya, marcus, omar, bianca };
-    const there = await listLeads(tx, priya);
-    if (there.some((lead) => lead.email === LEADS[0][1])) return false;
+    const there = await tx
+      .select({ email: clients.email })
+      .from(clients)
+      .where(eq(clients.email, LEADS[0][1]));
+    if (there.length > 0) return false;
 
     let n = 31;
     const add = (name: string, email: string, by: keyof typeof people, notes?: string) =>

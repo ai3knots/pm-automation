@@ -7,7 +7,7 @@ import { useId } from "react";
 import { DueDate } from "@/components/due-date";
 import { EmptyState } from "@/components/layout/empty-state";
 import { Section } from "@/components/layout/section";
-import { ProblemBadge } from "@/components/status";
+import { ProblemBadge, ToneBadge } from "@/components/status";
 import { TaskStageButton } from "@/components/tasks/task-stage-button";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -15,7 +15,7 @@ import type { QueueItem } from "@/lib/queue";
 
 /** The page where this can be dealt with. */
 const placeOf = (item: QueueItem) => {
-  if (item.kind === "proposals") return "/agent-inbox";
+  if (item.kind === "proposals") return "/agent-inbox?tab=queue";
   return item.kind === "concern"
     ? `/projects/${item.projectId}`
     : `/projects/${item.projectId}/tasks/${item.id}`;
@@ -27,6 +27,7 @@ function Row({ item }: { item: QueueItem }) {
     <li className="flex flex-wrap items-center gap-x-4 gap-y-3 py-3.5 first:pt-0 last:pb-0">
       <div className="flex min-w-0 grow basis-72 flex-col gap-1.5">
         <div className="flex flex-wrap items-center gap-2">
+          {item.kind === "client" && <ToneBadge tone="ours">Client work</ToneBadge>}
           {item.kind === "task" && <Badge variant="secondary">Task</Badge>}
           {item.kind === "concern" && <ProblemBadge>Major concern</ProblemBadge>}
           {item.kind === "proposals" && <Badge variant="secondary">Voice agent</Badge>}
@@ -61,17 +62,36 @@ function Row({ item }: { item: QueueItem }) {
   );
 }
 
-export function NeedsYou({ items }: { items: QueueItem[] }) {
+export function NeedsYou({
+  items,
+  filterActive = false,
+  onClearFilter,
+}: {
+  items: QueueItem[];
+  filterActive?: boolean;
+  onClearFilter?: () => void;
+}) {
   return (
     <Section
-      title="Needs you"
+      title={`Needs you (${items.length})`}
       description="Major concerns first, then late work, today and voice agent suggestions."
+      actions={
+        filterActive && onClearFilter ? (
+          <Button type="button" variant="ghost" size="sm" onClick={onClearFilter}>
+            Show all
+          </Button>
+        ) : undefined
+      }
     >
       {items.length === 0 ? (
         <EmptyState
           icon={PartyPopper}
-          title="Nothing is overdue or due today."
-          description="No open concerns or voice agent suggestions either."
+          title={filterActive ? "No items match this filter." : "Nothing is overdue or due today."}
+          description={
+            filterActive
+              ? "Click Show all to see the full queue."
+              : "No open concerns or voice agent suggestions either."
+          }
         />
       ) : (
         <ul className="divide-y">

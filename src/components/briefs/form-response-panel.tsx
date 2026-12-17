@@ -1,9 +1,11 @@
 "use client";
 
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { CircleAlert } from "lucide-react";
 
 import { FormError } from "@/components/form-fields";
 import { Section } from "@/components/layout/section";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
@@ -91,10 +93,14 @@ export function FormResponsePanel({ projectId, type }: { projectId: string; type
     <Section title={`Google Form received ${formatDate(response.submittedAt.slice(0, 10))}`}>
       <div className="flex flex-col gap-4">
         {response.unread.length > 0 && (
-          <p className="text-sm">
-            Please check these. The form answer could not be put into the brief:{" "}
-            {response.unread.join("; ")}.
-          </p>
+          <Alert className="border-theirs/30 bg-theirs-surface text-theirs">
+            <CircleAlert aria-hidden="true" />
+            <AlertTitle>Unread form answers</AlertTitle>
+            <AlertDescription>
+              Please check these. The form answer could not be put into the brief:{" "}
+              {response.unread.join("; ")}.
+            </AlertDescription>
+          </Alert>
         )}
         <details className="text-sm">
           <summary className="cursor-pointer">Everything as the client submitted it</summary>

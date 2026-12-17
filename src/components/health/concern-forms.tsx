@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
+import { ConfirmButton } from "@/components/form-dialog";
 import {
   FormError,
   SelectField,
@@ -67,6 +68,7 @@ export function ConcernForm({
 }) {
   const staff = useQuery({ queryKey: ["staff"], queryFn: () => api<StaffDto[]>("/staff") });
   const save = useSave(concern ? "Concern saved" : "Concern raised", onSaved);
+  const [severityError, setSeverityError] = useState<string | undefined>();
   const { initial, values, field } = useValues(
     {
       summary: concern?.summary ?? "",
@@ -80,6 +82,10 @@ export function ConcernForm({
     <form
       onSubmit={(event) => {
         event.preventDefault();
+        if (!values.severity) {
+          setSeverityError("Choose how serious the concern is.");
+          return;
+        }
         if (concern) {
           const { ownerId, ...rest } = changedFields(values, initial);
           save.mutate({
@@ -100,8 +106,13 @@ export function ConcernForm({
         <TextAreaField label="What is the concern?" required maxLength={2000} {...field("summary")} />
         <ToggleField
           label="How serious is it?"
+          error={severityError}
           options={CONCERN_SEVERITIES.map((s) => ({ value: s, label: SEVERITY_LABELS[s] }))}
-          {...field("severity")}
+          value={values.severity}
+          onChange={(value) => {
+            setSeverityError(undefined);
+            field("severity").onChange(value);
+          }}
         />
         <p className="text-sm text-muted-foreground">
           A major concern turns the book Red and puts offering extra services to this client on hold.
@@ -159,19 +170,25 @@ export function ReopenButton({ concern }: { concern: ConcernDto }) {
   const save = useSave("Concern reopened", () => {});
   return (
     <>
-      <SubmitButton
-        type="button"
+      <ConfirmButton
         variant="ghost"
         size="sm"
-        pending={save.isPending}
-        pendingLabel="Reopening…"
+        disabled={save.isPending}
         aria-label={`Reopen: ${concern.summary}`}
-        onClick={() =>
+        title="Reopen this concern?"
+        description={
+          concern.severity === "major"
+            ? "Reopening a major concern turns the book Red and puts offering extra services to this client on hold."
+            : "This concern will be marked open again."
+        }
+        confirm="Reopen"
+        confirmVariant="default"
+        onConfirm={() =>
           save.mutate({ path: `/concerns/${concern.id}`, method: "PATCH", body: { status: "open" } })
         }
       >
-        Reopen
-      </SubmitButton>
+        {save.isPending ? "Reopening…" : "Reopen"}
+      </ConfirmButton>
       <FormError error={save.error} />
     </>
   );
@@ -180,11 +197,16 @@ export function ReopenButton({ concern }: { concern: ConcernDto }) {
 /** Record how the relationship stands, at a checkpoint or any other time. */
 export function RatingForm({ projectId, onSaved }: { projectId: string; onSaved: () => void }) {
   const save = useSave("Health recorded", onSaved);
+  const [ratingError, setRatingError] = useState<string | undefined>();
   const { values, field } = useValues({ rating: "", reason: "", checkpoint: "" }, save.reset);
   return (
     <form
       onSubmit={(event) => {
         event.preventDefault();
+        if (!values.rating) {
+          setRatingError("Choose a health rating.");
+          return;
+        }
         save.mutate({
           path: `/projects/${projectId}/health`,
           method: "POST",
@@ -195,8 +217,13 @@ export function RatingForm({ projectId, onSaved }: { projectId: string; onSaved:
       <FieldGroup className="gap-4">
         <ToggleField
           label="Rating"
+          error={ratingError}
           options={HEALTH_RATINGS.map((r) => ({ value: r, label: HEALTH_LABELS[r] }))}
-          {...field("rating")}
+          value={values.rating}
+          onChange={(value) => {
+            setRatingError(undefined);
+            field("rating").onChange(value);
+          }}
         />
         <ul className="text-sm text-muted-foreground">
           {HEALTH_RATINGS.map((r) => (

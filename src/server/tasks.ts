@@ -1,18 +1,28 @@
 // Task cards: staff work, and client-facing cards, which are the client work
 // itself. A client-facing card moves only as client-task.ts allows, whoever asks.
-import { and, asc, eq, exists, inArray, isNull, ne, notInArray, or, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, ne, notInArray, or, type SQL, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
+import { z } from "zod";
 
 import type { Db } from "../db/client";
 import {
+  projectAccountManagers,
   projectMembers,
   projects,
   type RecordChange,
   staffUsers,
+  taskChecklists,
   taskMembers,
   tasks,
 } from "../db/schema";
 import { clientMoveRefusal, whoseMove } from "../lib/client-task";
+import {
+  CommentDocError,
+  type DescriptionDoc,
+  plainText,
+  readDescriptionDoc,
+  textComment,
+} from "../lib/comment-doc";
 import { dateIn, formatDate } from "../lib/dates";
 import {
   type CardOptionsDto,
@@ -23,15 +33,16 @@ import {
   type StaffDto,
   type TaskDto,
 } from "../lib/domain";
-import { managesAccounts } from "../lib/roles";
+import { generateKeyBetween } from "../lib/fractional-index";
+import { type Actor, can, scopeOf } from "../lib/rbac";
 import {
+  canArchiveCard,
   canChangeMember,
   canChangeOwner,
   canCreateCard,
   canEditCard,
   CLOSED_STAGES,
   isClosedStage,
-  isDepartmentHead,
   moveRefusal,
   TASK_PRIORITIES,
   TASK_PRIORITY_LABELS,
@@ -39,6 +50,7 @@ import {
   type TaskPriority,
   type TaskStage,
 } from "../lib/task-board";
+import { ensureActor, loadActorById, visibleTasksWhere } from "./access";
 import { requireActiveStaff } from "./assignees";
 import {
   asClientWork,
@@ -48,46 +60,55 @@ import {
   nameIn,
 } from "./client-tasks";
 import { AppError } from "./errors";
+import { getTeamIds } from "./org-chart";
 import { isProjectMember, joined, joinProject, requireProjectView } from "./project-access";
 import { businessTimeZone } from "./time-zone";
 import { diff, recordChange } from "./timeline";
 import { compareUrgency, isOverdue } from "./urgency";
 import { parse, parseId, taskCreate, taskUpdate } from "./validation";
+import {
+  bulkTaskAction,
+  descriptionDocInput,
+  fractionalPosition,
+  taskArchiveUpdate,
+  taskPositionUpdate,
+} from "./validation-tasks";
+
+export type TaskWithMetaDto = TaskDto & {
+  position: string | null;
+  descriptionDoc: DescriptionDoc | null;
+  checklist: { done: number; total: number };
+  archivedAt: string | null;
+};
+
+const taskCreateExtended = taskCreate.extend({
+  position: fractionalPosition.optional(),
+  descriptionDoc: descriptionDocInput,
+});
+
+const taskUpdateExtended = taskUpdate.extend({
+  position: fractionalPosition.optional(),
+  descriptionDoc: descriptionDocInput,
+  archived: z.boolean().optional(),
+});
 
 const owner = alias(staffUsers, "card_owner");
 const maker = alias(staffUsers, "card_maker");
 
 /** The owner or one of the members. */
-function isTheirs(db: Db, staffId: string) {
+function isTheirs(staffId: string) {
   return or(
     eq(tasks.assigneeId, staffId),
-    exists(
-      db
-        .select({ id: taskMembers.staffId })
-        .from(taskMembers)
-        .where(and(eq(taskMembers.taskId, tasks.id), eq(taskMembers.staffId, staffId))),
-    ),
+    sql`exists (select 1 from ${taskMembers} tm where tm.task_id = ${tasks.id} and tm.staff_id = ${staffId})`,
   );
 }
 
 /**
- * The cards someone may read: all of them for account management. Others see the
- * cards of their projects, apart from those a voice agent made, which may quote
- * the client, unless the card is theirs.
+ * The cards someone may read, using 4-tier RBAC visibility (`ensureActor` + `visibleTasksWhere`).
  */
-export function readableBy(db: Db, staff: StaffDto): SQL | undefined {
-  if (managesAccounts(staff.role)) return undefined;
-  return and(
-    exists(
-      db
-        .select({ id: projectMembers.staffId })
-        .from(projectMembers)
-        .where(
-          and(eq(projectMembers.projectId, tasks.projectId), eq(projectMembers.staffId, staff.id)),
-        ),
-    ),
-    or(isNull(tasks.agentSessionId), isTheirs(db, staff.id)),
-  );
+export async function readableBy(db: Db, staff: Actor | StaffDto): Promise<SQL | undefined> {
+  const actor = await ensureActor(db, staff);
+  return visibleTasksWhere(db, actor, "tasks.read");
 }
 
 async function membersOf(db: Db, taskIds: string[]) {
@@ -106,6 +127,20 @@ async function membersOf(db: Db, taskIds: string[]) {
   return result;
 }
 
+async function checklistsOf(db: Db, taskIds: string[]) {
+  if (taskIds.length === 0) return new Map<string, { done: number; total: number }>();
+  const rows = await db
+    .select({
+      taskId: taskChecklists.taskId,
+      total: sql<number>`count(*)::int`,
+      done: sql<number>`count(*) filter (where ${taskChecklists.completedAt} is not null)::int`,
+    })
+    .from(taskChecklists)
+    .where(inArray(taskChecklists.taskId, taskIds))
+    .groupBy(taskChecklists.taskId);
+  return new Map(rows.map((r) => [r.taskId, { done: r.done, total: r.total }]));
+}
+
 type Row = typeof tasks.$inferSelect;
 
 /** What a client-facing card carries for the board. */
@@ -120,8 +155,17 @@ function clientCardOf(task: Row, manages: boolean): ClientCardDto | null {
 export async function selectTasks(
   db: Db,
   where: SQL | undefined,
-  { actor, now = new Date() }: { actor?: StaffDto; now?: Date } = {},
-): Promise<TaskDto[]> {
+  {
+    actor,
+    now = new Date(),
+    includeArchived = false,
+  }: { actor?: Actor | StaffDto; now?: Date; includeArchived?: boolean } = {},
+): Promise<TaskWithMetaDto[]> {
+  const archiveFilter = includeArchived
+    ? undefined
+    : and(isNull(tasks.archivedAt), isNull(projects.archivedAt));
+  const combinedWhere = where && archiveFilter ? and(where, archiveFilter) : (where ?? archiveFilter);
+
   const rows = await db
     .select({
       task: tasks,
@@ -133,20 +177,27 @@ export async function selectTasks(
     .innerJoin(projects, eq(tasks.projectId, projects.id))
     .innerJoin(owner, eq(tasks.assigneeId, owner.id))
     .leftJoin(maker, eq(tasks.createdById, maker.id))
-    .where(where)
-    .orderBy(asc(tasks.createdAt));
-  const members = await membersOf(
-    db,
-    rows.map((row) => row.task.id),
-  );
+    .where(combinedWhere)
+    .orderBy(asc(tasks.position), asc(tasks.createdAt));
+
+  const taskIds = rows.map((row) => row.task.id);
+  const [members, checklists] = await Promise.all([
+    membersOf(db, taskIds),
+    checklistsOf(db, taskIds),
+  ]);
   const today = dateIn(businessTimeZone(), now);
-  const manages = actor !== undefined && managesAccounts(actor.role);
+  const fullActor = actor ? await ensureActor(db, actor) : undefined;
+  const manages = fullActor !== undefined && can(fullActor, "client_comms.read");
   return rows.map(({ task, bookTitle, ownerName, createdByName }) => ({
     id: task.id,
     projectId: task.projectId,
     bookTitle,
     title: task.title,
     description: task.description,
+    descriptionDoc: task.descriptionDoc ?? null,
+    position: task.position ?? null,
+    checklist: checklists.get(task.id) ?? { done: 0, total: 0 },
+    archivedAt: task.archivedAt ? task.archivedAt.toISOString() : null,
     stage: task.stage,
     priority: task.priority,
     estimatedHours: task.estimatedHours,
@@ -170,61 +221,125 @@ export const compareCards = (a: TaskDto, b: TaskDto) =>
   compareUrgency(a, b) ||
   TASK_PRIORITIES.indexOf(b.priority) - TASK_PRIORITIES.indexOf(a.priority);
 
-export async function listProjectTasks(db: Db, actor: StaffDto, projectId: string) {
-  const id = await requireProjectView(db, actor, projectId);
-  const found = await selectTasks(db, and(eq(tasks.projectId, id), readableBy(db, actor)), { actor });
+export async function listProjectTasks(db: Db, actor: Actor | StaffDto, projectId: string) {
+  const fullActor = await ensureActor(db, actor);
+  const id = await requireProjectView(db, fullActor, projectId);
+  const readWhere = await readableBy(db, fullActor);
+  const found = await selectTasks(db, and(eq(tasks.projectId, id), readWhere), {
+    actor: fullActor,
+  });
   return found.sort(compareCards);
 }
 
 /** A card this person may read, as it is stored. To anyone else it does not exist. */
-export async function requireCard(db: Db, actor: StaffDto, taskId: string) {
+export async function requireCard(
+  db: Db,
+  actor: Actor | StaffDto,
+  taskId: string,
+  { includeArchived = false }: { includeArchived?: boolean } = {},
+) {
+  const fullActor = await ensureActor(db, actor);
+  const readWhere = await readableBy(db, fullActor);
   const [card] = await db
     .select()
     .from(tasks)
-    .where(and(eq(tasks.id, parseId(taskId)), readableBy(db, actor)));
+    .where(
+      and(
+        eq(tasks.id, parseId(taskId)),
+        includeArchived ? undefined : isNull(tasks.archivedAt),
+        readWhere,
+      ),
+    );
   if (!card) throw new AppError(404, "Task not found");
   return card;
 }
 
-/** Everyone who may read this card, which is who may be called on in a comment on it. */
+/** Everyone who may read this card, matching `visibleTasksWhere` / `readableBy`. */
 export async function readersOf(db: Db, card: typeof tasks.$inferSelect): Promise<PersonRef[]> {
   const staff = await db
-    .select({ id: staffUsers.id, name: staffUsers.name, role: staffUsers.role })
+    .select({ id: staffUsers.id, name: staffUsers.name })
     .from(staffUsers)
     .where(eq(staffUsers.isActive, true))
     .orderBy(asc(staffUsers.name), asc(staffUsers.id));
-  const onProject = new Set(
-    (
-      await db
-        .select({ staffId: projectMembers.staffId })
-        .from(projectMembers)
-        .where(eq(projectMembers.projectId, card.projectId))
-    ).map((m) => m.staffId),
+
+  const [project] = await db
+    .select({
+      pmId: projects.pmId,
+      amId: projects.amId,
+      createdById: projects.createdById,
+    })
+    .from(projects)
+    .where(eq(projects.id, card.projectId));
+
+  const extraAms = await db
+    .select({ staffId: projectAccountManagers.staffId })
+    .from(projectAccountManagers)
+    .where(eq(projectAccountManagers.projectId, card.projectId));
+
+  const projectLeadership = new Set(
+    [
+      project?.pmId,
+      project?.amId,
+      project?.createdById,
+      ...extraAms.map((a) => a.staffId),
+    ].filter((id): id is string => Boolean(id)),
   );
-  const onCard = new Set([
-    card.assigneeId,
-    ...((await membersOf(db, [card.id])).get(card.id) ?? []).map((m) => m.id),
-  ]);
-  return staff
-    .filter(
-      (s) =>
-        managesAccounts(s.role) ||
-        // The same rule as readableBy, asked about someone else.
-        (onProject.has(s.id) && (card.agentSessionId === null || onCard.has(s.id))),
-    )
-    .map(({ id, name }) => ({ id, name }));
+
+  const cardMemberIds = ((await membersOf(db, [card.id])).get(card.id) ?? []).map((m) => m.id);
+  const onCard = new Set([card.assigneeId, ...cardMemberIds]);
+
+  const readers: PersonRef[] = [];
+  for (const s of staff) {
+    const actor = await loadActorById(db, s.id);
+    if (!actor) continue;
+    const scope = scopeOf(actor, "tasks.read");
+    if (!scope) continue;
+    if (scope === "all") {
+      readers.push({ id: s.id, name: s.name });
+      continue;
+    }
+    if (scope === "own") {
+      if (onCard.has(s.id)) readers.push({ id: s.id, name: s.name });
+      continue;
+    }
+    if (scope === "assigned") {
+      if (onCard.has(s.id) || projectLeadership.has(s.id)) {
+        readers.push({ id: s.id, name: s.name });
+      }
+      continue;
+    }
+    // downline
+    const teamIds = await getTeamIds(db, s.id);
+    if (teamIds.length === 0) continue;
+    const teamSet = new Set(teamIds);
+    if (scopeOf(actor, "client_comms.read")) {
+      const hasLeadership = [...projectLeadership].some((id) => teamSet.has(id));
+      if (onCard.has(s.id) || teamSet.has(card.assigneeId) || hasLeadership) {
+        readers.push({ id: s.id, name: s.name });
+      }
+    } else {
+      const inTeam = teamSet.has(card.assigneeId) || cardMemberIds.some((id) => teamSet.has(id));
+      if (inTeam && (card.agentSessionId === null || onCard.has(s.id))) {
+        readers.push({ id: s.id, name: s.name });
+      }
+    }
+  }
+  return readers;
 }
 
 const unfinished = notInArray(tasks.stage, [...CLOSED_STAGES]);
 
 /** Unfinished cards this person owns or is a member of. */
 export async function listOpenTasksFor(db: Db, staffId: string, now = new Date()) {
-  return (await selectTasks(db, and(isTheirs(db, staffId), unfinished), { now })).sort(compareCards);
+  return (await selectTasks(db, and(isTheirs(staffId), unfinished), { now })).sort(compareCards);
 }
 
 /** Unfinished cards by project, whoever they belong to. */
 export async function listOpenTasks(db: Db) {
-  return db.select({ projectId: tasks.projectId }).from(tasks).where(unfinished);
+  return db
+    .select({ projectId: tasks.projectId })
+    .from(tasks)
+    .where(and(unfinished, isNull(tasks.archivedAt)));
 }
 
 const activeStaff = (db: Db) =>
@@ -236,18 +351,26 @@ const activeStaff = (db: Db) =>
 
 export async function getCardOptions(
   db: Db,
-  actor: StaffDto,
+  actorOrDto: Actor | StaffDto,
   projectId: string,
 ): Promise<CardOptionsDto> {
+  const actor = await ensureActor(db, actorOrDto);
   const id = await requireProjectView(db, actor, projectId);
-  const everyone = managesAccounts(actor.role);
-  const head = isDepartmentHead(actor.role);
+  const everyone = can(actor, "client_comms.write");
+  const head = !everyone && can(actor, "tasks.manage", "downline");
   const staff = await activeStaff(db);
   const ref = ({ id, name }: PersonRef) => ({ id, name });
   const related = await db
     .select()
     .from(tasks)
-    .where(and(eq(tasks.projectId, id), isClientWork, ne(tasks.stage, "cancelled")))
+    .where(
+      and(
+        eq(tasks.projectId, id),
+        isClientWork,
+        isNull(tasks.archivedAt),
+        ne(tasks.stage, "cancelled"),
+      ),
+    )
     .orderBy(asc(tasks.createdAt));
   return {
     canCreate: canCreateCard(actor, await isProjectMember(db, id, actor.id)),
@@ -269,10 +392,38 @@ async function checkRelated(db: Db, projectId: string, relatedTaskId: string | n
   const [found] = await db
     .select({ projectId: tasks.projectId })
     .from(tasks)
-    .where(and(eq(tasks.id, relatedTaskId), isClientWork));
+    .where(and(eq(tasks.id, relatedTaskId), isClientWork, isNull(tasks.archivedAt)));
   if (found?.projectId !== projectId) {
     throw new AppError(400, "That client work is not on this project");
   }
+}
+
+function resolveDescriptionPair(
+  description: string | null | undefined,
+  descriptionDoc: unknown,
+): { description?: string | null; descriptionDoc?: DescriptionDoc | null } {
+  if (descriptionDoc !== undefined) {
+    if (descriptionDoc === null) {
+      return { description: null, descriptionDoc: null };
+    }
+    try {
+      const doc = readDescriptionDoc(descriptionDoc);
+      const text = plainText(doc) || null;
+      return { description: text, descriptionDoc: doc };
+    } catch (err) {
+      throw new AppError(400, err instanceof CommentDocError ? err.message : "Invalid description");
+    }
+  }
+  if (description !== undefined) {
+    if (description === null) {
+      return { description: null, descriptionDoc: null };
+    }
+    return {
+      description,
+      descriptionDoc: textComment([{ type: "text", text: description }]),
+    };
+  }
+  return {};
 }
 
 const NOT_CLIENT_WORK = "Only client work has a type or a next step for the client";
@@ -280,16 +431,23 @@ const NOT_A_PART = "Client work cannot be part of other client work";
 
 const NOT_YOURS_TO_ADD = "You can only add or remove people who report to you, on your own cards";
 
-export async function createTask(db: Db, actor: StaffDto, projectId: string, input: unknown) {
+export async function createTask(db: Db, actorOrDto: Actor | StaffDto, projectId: string, input: unknown) {
   const {
-    ownerId = actor.id,
+    ownerId: requestedOwnerId,
     memberIds = [],
     relatedTaskId,
     clientType,
     clientNextStep,
+    position: requestedPosition,
+    descriptionDoc: rawDescriptionDoc,
     ...values
-  } = parse(taskCreate, input);
+  } = parse(taskCreateExtended, input);
   return db.transaction(async (tx) => {
+    const actor = await ensureActor(tx, actorOrDto);
+    const ownerId = requestedOwnerId ?? actor.id;
+    if (!can(actor, "tasks.create")) {
+      throw new AppError(403, "Only account management or a department head can add cards");
+    }
     const id = await requireProjectView(tx, actor, projectId);
     if (!canCreateCard(actor, await isProjectMember(tx, id, actor.id))) {
       throw new AppError(403, "Only account management or a department head can add cards");
@@ -307,7 +465,7 @@ export async function createTask(db: Db, actor: StaffDto, projectId: string, inp
     }
     checkDates(values.startDate ?? null, values.dueDate ?? null);
     if (clientType) {
-      if (!managesAccounts(actor.role)) {
+      if (!can(actor, "client_comms.write")) {
         throw new AppError(403, "Only account management can add client work");
       }
       if (relatedTaskId) throw new AppError(400, NOT_A_PART);
@@ -317,10 +475,25 @@ export async function createTask(db: Db, actor: StaffDto, projectId: string, inp
     }
     await checkRelated(tx, id, relatedTaskId ?? null);
 
+    let position = requestedPosition;
+    if (!position) {
+      const [last] = await tx
+        .select({ position: tasks.position })
+        .from(tasks)
+        .where(and(eq(tasks.projectId, id), isNull(tasks.archivedAt)))
+        .orderBy(desc(tasks.position))
+        .limit(1);
+      position = generateKeyBetween(last?.position ?? null, null);
+    }
+
+    const descPair = resolveDescriptionPair(values.description, rawDescriptionDoc);
+
     const [task] = await tx
       .insert(tasks)
       .values({
         ...values,
+        ...descPair,
+        position,
         projectId: id,
         assigneeId: ownerId,
         createdById: actor.id,
@@ -427,21 +600,37 @@ function waitingAfter(card: Row, to: TaskStage, today: string) {
   return same ? (card.waitingSince ?? today) : today;
 }
 
-export async function updateTask(db: Db, actor: StaffDto, id: string, input: unknown) {
+export async function updateTask(
+  db: Db,
+  actorOrDto: Actor | StaffDto,
+  id: string,
+  input: unknown,
+) {
   const {
     ownerId,
     addMemberIds = [],
     removeMemberIds = [],
     clientType,
     clientNextStep,
+    position,
+    descriptionDoc: rawDescriptionDoc,
+    archived,
     ...values
-  } = parse(taskUpdate, input);
+  } = parse(taskUpdateExtended, input);
   return db.transaction(async (tx) => {
+    const actor = await ensureActor(tx, actorOrDto);
+    const readWhere = await readableBy(tx, actor);
     // Locked, so two people saving at once cannot record the wrong earlier value.
     const [current] = await tx
       .select()
       .from(tasks)
-      .where(and(eq(tasks.id, parseId(id)), readableBy(tx, actor)))
+      .where(
+        and(
+          eq(tasks.id, parseId(id)),
+          archived === false ? undefined : isNull(tasks.archivedAt),
+          readWhere,
+        ),
+      )
       .for("update");
     if (!current) throw new AppError(404, "Task not found");
     const members = (await membersOf(tx, [current.id])).get(current.id) ?? [];
@@ -462,7 +651,8 @@ export async function updateTask(db: Db, actor: StaffDto, id: string, input: unk
       values.title = CLIENT_WORK_TYPE_LABELS[clientType];
     }
 
-    const next = { ...values, assigneeId: ownerId };
+    const descPair = resolveDescriptionPair(values.description, rawDescriptionDoc);
+    const next = { ...values, ...descPair, assigneeId: ownerId };
     const changes = diff<Record<Field, unknown>>(
       "task",
       current.id,
@@ -484,11 +674,15 @@ export async function updateTask(db: Db, actor: StaffDto, id: string, input: unk
       : [];
     const change = (field: string, from: string | null, to: string | null) =>
       changes.push({ entity: "task", entityId: current.id, field, from, to });
-    if (values.description !== undefined && values.description !== current.description) {
+    if (
+      (descPair.description !== undefined && descPair.description !== current.description) ||
+      (descPair.descriptionDoc !== undefined &&
+        JSON.stringify(descPair.descriptionDoc) !== JSON.stringify(current.descriptionDoc))
+    ) {
       change("description", null, null);
     }
 
-    if (isClient && !managesAccounts(actor.role)) {
+    if (isClient && !can(actor, "client_comms.write")) {
       if (told.length > 0 || changes.some((c) => TOLD.includes(c.field))) {
         throw new AppError(403, ACCOUNTS_ONLY);
       }
@@ -511,6 +705,23 @@ export async function updateTask(db: Db, actor: StaffDto, id: string, input: unk
       if (refusal) throw new AppError(403, refusal);
     }
 
+    const positionChanged = position !== undefined && position !== current.position;
+    if (positionChanged) {
+      const canReorder =
+        canEditCard(actor, card) ||
+        card.ownerId === actor.id ||
+        members.some((m) => m.id === actor.id);
+      if (!canReorder) {
+        throw new AppError(403, "Only people on this card or managers can reorder it");
+      }
+    }
+
+    const archiveChanged =
+      archived !== undefined && archived !== (current.archivedAt !== null);
+    if (archiveChanged && !canArchiveCard(actor, card)) {
+      throw new AppError(403, "Only account management, or a department head who owns it, can archive a card");
+    }
+
     const ownerAfter = newOwner ?? current.assigneeId;
     const isMember = (staffId: string) => members.some((m) => m.id === staffId);
     const adding = [...new Set(addMemberIds)].filter((m) => !isMember(m) && m !== ownerAfter);
@@ -525,8 +736,11 @@ export async function updateTask(db: Db, actor: StaffDto, id: string, input: unk
     if (newOwner && isMember(newOwner) && !removing.includes(newOwner)) removing.push(newOwner);
     if (adding.length > 0) change("membersAdded", null, adding.join(","));
     if (removing.length > 0) change("membersRemoved", removing.join(","), null);
-    if (changes.length === 0 && told.length === 0) {
-      const [dto] = await selectTasks(tx, eq(tasks.id, current.id), { actor });
+    if (changes.length === 0 && told.length === 0 && !positionChanged && !archiveChanged) {
+      const [dto] = await selectTasks(tx, eq(tasks.id, current.id), {
+        actor,
+        includeArchived: current.archivedAt !== null,
+      });
       return dto;
     }
 
@@ -550,6 +764,12 @@ export async function updateTask(db: Db, actor: StaffDto, id: string, input: unk
       .update(tasks)
       .set({
         ...next,
+        ...(positionChanged ? { position } : {}),
+        ...(archiveChanged
+          ? archived
+            ? { archivedAt: new Date(), archivedById: actor.id }
+            : { archivedAt: null, archivedById: null }
+          : {}),
         ...(isClient && {
           clientType: clientType ?? undefined,
           clientNextStep: clientNextStep === undefined && answered ? null : clientNextStep,
@@ -578,6 +798,16 @@ export async function updateTask(db: Db, actor: StaffDto, id: string, input: unk
         current.id,
       );
     }
+    if (archiveChanged) {
+      await recordChange(
+        tx,
+        actor,
+        current.projectId,
+        `Task "${current.title}" ${archived ? "archived" : "restored"}`,
+        undefined,
+        current.id,
+      );
+    }
     // Kept off the card's own activity, which people working on it can read.
     if (told.length > 0) {
       await recordChange(
@@ -592,7 +822,232 @@ export async function updateTask(db: Db, actor: StaffDto, id: string, input: unk
     if (news.length > 0) {
       await recordChange(tx, actor, current.projectId, joined(news), undefined, current.id);
     }
-    const [dto] = await selectTasks(tx, eq(tasks.id, current.id), { actor });
+    const [dto] = await selectTasks(tx, eq(tasks.id, current.id), {
+      actor,
+      includeArchived: archived === true || (archiveChanged ? false : current.archivedAt !== null),
+    });
     return dto;
+  });
+}
+
+export async function reorderTask(
+  db: Db,
+  actorOrDto: Actor | StaffDto,
+  id: string,
+  input: unknown,
+) {
+  const data = parse(taskPositionUpdate, input);
+  return updateTask(db, actorOrDto, id, data);
+}
+
+export async function archiveTask(
+  db: Db,
+  actorOrDto: Actor | StaffDto,
+  id: string,
+  input: unknown,
+) {
+  const data = parse(taskArchiveUpdate, input);
+  return updateTask(db, actorOrDto, id, data);
+}
+
+/**
+ * Atomically updates multiple tasks using sorted `FOR UPDATE` locks to prevent
+ * deadlocks. Validates all stage-gate and permission rules before writing.
+ */
+export async function bulkUpdateTasks(
+  db: Db,
+  actorOrDto: Actor | StaffDto,
+  input: unknown,
+): Promise<TaskWithMetaDto[]> {
+  const {
+    taskIds,
+    stage,
+    ownerId,
+    priority,
+    dueDate,
+    archived,
+    addMemberIds = [],
+    removeMemberIds = [],
+  } = parse(bulkTaskAction, input);
+  const sortedIds = [...new Set(taskIds)].sort();
+
+  return db.transaction(async (tx) => {
+    const actor = await ensureActor(tx, actorOrDto);
+    const readWhere = await readableBy(tx, actor);
+
+    const rows = await tx
+      .select()
+      .from(tasks)
+      .where(
+        and(
+          inArray(tasks.id, sortedIds),
+          archived === false ? undefined : isNull(tasks.archivedAt),
+          readWhere,
+        ),
+      )
+      .orderBy(asc(tasks.id))
+      .for("update");
+
+    if (rows.length !== sortedIds.length) {
+      throw new AppError(404, "One or more tasks were not found");
+    }
+
+    if (ownerId !== undefined) {
+      if (!canChangeOwner(actor)) {
+        throw new AppError(403, "Only account management can change a card’s owner");
+      }
+      await requireActiveStaff(tx, ownerId);
+    }
+
+    const memberPeople = new Map<string, { id: string; reportsToId: string | null }>();
+    for (const mId of [...new Set([...addMemberIds, ...removeMemberIds])]) {
+      const [person] = await tx
+        .select({ id: staffUsers.id, reportsToId: staffUsers.reportsToId })
+        .from(staffUsers)
+        .where(eq(staffUsers.id, mId));
+      if (!person) throw new AppError(400, "That person is not a staff member");
+      if (addMemberIds.includes(mId)) await requireActiveStaff(tx, mId);
+      memberPeople.set(mId, person);
+    }
+
+    const existingMembers = await membersOf(tx, sortedIds);
+    const today = dateIn(businessTimeZone(), new Date());
+
+    const planned: Array<{
+      current: Row;
+      updates: Partial<typeof tasks.$inferInsert>;
+      changes: RecordChange[];
+      told: RecordChange[];
+      adding: string[];
+      removing: string[];
+      archiveChanged: boolean;
+    }> = [];
+
+    for (const current of rows) {
+      const members = existingMembers.get(current.id) ?? [];
+      const card = { ownerId: current.assigneeId, members, stage: current.stage };
+      const isClient = current.clientType !== null;
+      const changes: RecordChange[] = [];
+      const told: RecordChange[] = [];
+      const updates: Partial<typeof tasks.$inferInsert> = {};
+
+      if (stage !== undefined && stage !== current.stage) {
+        const refusal = isClient
+          ? clientMoveRefusal(actor, card, stage)
+          : moveRefusal(actor, card, stage);
+        if (refusal) throw new AppError(403, refusal);
+        updates.stage = stage;
+        changes.push({ entity: "task", entityId: current.id, field: "stage", from: current.stage, to: stage });
+        if (isClient) {
+          updates.waitingSince = waitingAfter(current, stage, today);
+          if (current.stage === "waiting" && (stage === "todo" || stage === "in_progress" || stage === "review")) {
+            updates.clientNextStep = null;
+          }
+        }
+      }
+
+      const newOwner = ownerId !== undefined && ownerId !== current.assigneeId ? ownerId : null;
+      if (newOwner) {
+        updates.assigneeId = newOwner;
+        changes.push({ entity: "task", entityId: current.id, field: "assigneeId", from: current.assigneeId, to: newOwner });
+      }
+
+      if (priority !== undefined && priority !== current.priority) {
+        if (!canEditCard(actor, card)) {
+          throw new AppError(403, "Only account management, or a department head who owns it, can edit a card");
+        }
+        updates.priority = priority;
+        changes.push({ entity: "task", entityId: current.id, field: "priority", from: current.priority, to: priority });
+      }
+
+      if (dueDate !== undefined && dueDate !== current.dueDate) {
+        if (!canEditCard(actor, card)) {
+          throw new AppError(403, "Only account management, or a department head who owns it, can edit a card");
+        }
+        if (isClient && !can(actor, "client_comms.write")) {
+          throw new AppError(403, ACCOUNTS_ONLY);
+        }
+        checkDates(current.startDate, dueDate);
+        updates.dueDate = dueDate;
+        changes.push({ entity: "task", entityId: current.id, field: "dueDate", from: current.dueDate, to: dueDate });
+      }
+
+      const archiveChanged = archived !== undefined && archived !== (current.archivedAt !== null);
+      if (archiveChanged) {
+        if (!canArchiveCard(actor, card)) {
+          throw new AppError(403, "Only account management, or a department head who owns it, can archive a card");
+        }
+        updates.archivedAt = archived ? new Date() : null;
+        updates.archivedById = archived ? actor.id : null;
+      }
+
+      const ownerAfter = newOwner ?? current.assigneeId;
+      const isMember = (staffId: string) => members.some((m) => m.id === staffId);
+      const adding = [...new Set(addMemberIds)].filter((m) => !isMember(m) && m !== ownerAfter);
+      const removing = [...new Set(removeMemberIds)].filter(isMember);
+      for (const mId of [...adding, ...removing]) {
+        const person = memberPeople.get(mId)!;
+        if (!canChangeMember(actor, card, person)) throw new AppError(403, NOT_YOURS_TO_ADD);
+      }
+      if (newOwner && isMember(newOwner) && !removing.includes(newOwner)) removing.push(newOwner);
+      if (adding.length > 0) {
+        changes.push({ entity: "task", entityId: current.id, field: "membersAdded", from: null, to: adding.join(",") });
+      }
+      if (removing.length > 0) {
+        changes.push({ entity: "task", entityId: current.id, field: "membersRemoved", from: removing.join(","), to: null });
+      }
+
+      planned.push({ current, updates, changes, told, adding, removing, archiveChanged });
+    }
+
+    for (const plan of planned) {
+      const { current, updates, changes, adding, removing, archiveChanged } = plan;
+      if (Object.keys(updates).length > 0) {
+        await tx
+          .update(tasks)
+          .set({ ...updates, updatedAt: new Date() })
+          .where(eq(tasks.id, current.id));
+      }
+      if (removing.length > 0) {
+        await tx
+          .delete(taskMembers)
+          .where(and(eq(taskMembers.taskId, current.id), inArray(taskMembers.staffId, removing)));
+      }
+      if (adding.length > 0) {
+        await tx.insert(taskMembers).values(adding.map((staffId) => ({ taskId: current.id, staffId })));
+      }
+      if (changes.length > 0) {
+        await recordChange(
+          tx,
+          actor,
+          current.projectId,
+          `Task "${current.title}": ${await describe(tx, changes)}`,
+          changes,
+          current.id,
+        );
+      }
+      if (archiveChanged) {
+        await recordChange(
+          tx,
+          actor,
+          current.projectId,
+          `Task "${current.title}" ${archived ? "archived" : "restored"}`,
+          undefined,
+          current.id,
+        );
+      }
+      const joinIds = [...adding, ...(updates.assigneeId ? [updates.assigneeId] : [])];
+      if (joinIds.length > 0) {
+        const news = await joinProject(tx, current.projectId, joinIds);
+        if (news.length > 0) {
+          await recordChange(tx, actor, current.projectId, joined(news), undefined, current.id);
+        }
+      }
+    }
+
+    return selectTasks(tx, inArray(tasks.id, sortedIds), {
+      actor,
+      includeArchived: archived === true,
+    });
   });
 }

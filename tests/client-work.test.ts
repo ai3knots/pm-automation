@@ -115,6 +115,7 @@ describe("a client-facing task", () => {
         clientNextStep: "PLANTED step",
         description: "Use the blue",
         ownerId: owner.id,
+        memberIds: [member.id],
         dueDate: "2031-01-01",
       });
 

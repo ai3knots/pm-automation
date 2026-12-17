@@ -1,13 +1,13 @@
-// Who is on a project. Account management sees every project; everyone else only
-// those they have been brought onto by being given a card there.
+// Who is on a project. Visibility is governed by the actor's RBAC scope on `projects.read`.
 import { and, asc, eq, inArray } from "drizzle-orm";
 
 import type { Db } from "../db/client";
 import { projectAccountManagers, projectMembers, projects, staffUsers } from "../db/schema";
 import type { StaffDto } from "../lib/domain";
-import { managesAccounts } from "../lib/roles";
+import type { Actor } from "../lib/rbac";
+import { ensureActor, visibleProjectsWhere } from "./access";
 import { AppError } from "./errors";
-import { requireProject } from "./timeline";
+import { parseId } from "./validation";
 
 export async function isProjectMember(db: Db, projectId: string, staffId: string) {
   const [row] = await db
@@ -18,12 +18,16 @@ export async function isProjectMember(db: Db, projectId: string, staffId: string
 }
 
 /** Returns the project's ID. To someone not allowed to see it, it does not exist. */
-export async function requireProjectView(db: Db, actor: StaffDto, projectId: string) {
-  const id = await requireProject(db, projectId);
-  if (!managesAccounts(actor.role) && !(await isProjectMember(db, id, actor.id))) {
-    throw new AppError(404, "Project not found");
-  }
-  return id;
+export async function requireProjectView(db: Db, actorOrDto: Actor | StaffDto, projectId: string) {
+  const id = parseId(projectId);
+  const actor = await ensureActor(db, actorOrDto);
+  const vis = await visibleProjectsWhere(db, actor, "projects.read");
+  const [row] = await db
+    .select({ id: projects.id })
+    .from(projects)
+    .where(vis ? and(eq(projects.id, id), vis) : eq(projects.id, id));
+  if (!row) throw new AppError(404, "Project not found");
+  return row.id;
 }
 
 /**

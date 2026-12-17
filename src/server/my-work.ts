@@ -4,20 +4,22 @@ import type { InReviewItem, MyWorkPageDto } from "../lib/account-work";
 import { dateIn } from "../lib/dates";
 import {
   type AttentionItem,
-  workTitle,
   isOnAccountTeam,
   type MyTaskDto,
   type StaffDto,
   type WorkProjectDto,
+  workTitle,
 } from "../lib/domain";
-import { managesAccounts } from "../lib/roles";
+import { type Actor, can, hasFullProjectView, scopeOf } from "../lib/rbac";
 import { moveRefusal } from "../lib/task-board";
+import { ensureActor } from "./access";
 import { listProposalAlerts } from "./agent/proposals";
 import { listBriefings } from "./ai/analyst";
 import { listMyBoards } from "./card-views";
-import { listMyMentions } from "./comments";
 import { blockers, listClientWork } from "./client-tasks";
+import { listMyMentions } from "./comments";
 import { listConcernAlerts } from "./health";
+import { getDownlineIds } from "./org-chart";
 import { listProjects } from "./projects";
 import { listOpenTasks, listOpenTasksFor } from "./tasks";
 import { businessTimeZone } from "./time-zone";
@@ -34,19 +36,46 @@ function compareWork(a: WorkProjectDto, b: WorkProjectDto) {
 }
 
 /** Their cards, each saying whether they may mark it completed. */
-async function myCards(db: Db, staff: StaffDto, now: Date): Promise<MyTaskDto[]> {
-  return (await listOpenTasksFor(db, staff.id, now)).map((task) => ({
+async function myCards(db: Db, actor: Actor, now: Date): Promise<MyTaskDto[]> {
+  const canReview = can(actor, "projects.review");
+  return (await listOpenTasksFor(db, actor.id, now)).map((task) => ({
     ...task,
-    canFinish: task.client ? managesAccounts(staff.role) : moveRefusal(staff, task, "completed") === null,
+    canFinish: task.client ? canReview : moveRefusal(actor, task, "completed") === null,
   }));
 }
 
 /**
- * For someone limited to task work: their own cards, the names of the projects
- * they are on, and nothing else. Client work notes, concerns and prices are never
- * gathered, so cannot be sent.
+ * For someone without full project view: their own cards (plus downline team open
+ * cards for Dept Heads with `tasks.read: downline`), and nothing else. Client work
+ * notes, concerns and prices are never gathered, so cannot be sent.
  */
-async function getTaskWork(db: Db, staff: StaffDto, now: Date): Promise<MyWorkPageDto> {
+async function getTaskWork(db: Db, actor: Actor, now: Date): Promise<MyWorkPageDto> {
+  const ownTasks = await myCards(db, actor, now);
+  let tasks = ownTasks;
+
+  if (scopeOf(actor, "tasks.read") === "downline") {
+    const downlineIds = await getDownlineIds(db, actor.id);
+    if (downlineIds.length > 0) {
+      const seen = new Set(ownTasks.map((t) => t.id));
+      const canReview = can(actor, "projects.review");
+      const teamLists = await Promise.all(
+        downlineIds.map((id) => listOpenTasksFor(db, id, now)),
+      );
+      const extra: MyTaskDto[] = [];
+      for (const list of teamLists) {
+        for (const task of list) {
+          if (seen.has(task.id)) continue;
+          seen.add(task.id);
+          extra.push({
+            ...task,
+            canFinish: task.client ? canReview : moveRefusal(actor, task, "completed") === null,
+          });
+        }
+      }
+      tasks = [...ownTasks, ...extra];
+    }
+  }
+
   return {
     inReview: [],
     concerns: [],
@@ -54,16 +83,22 @@ async function getTaskWork(db: Db, staff: StaffDto, now: Date): Promise<MyWorkPa
     briefings: [],
     attention: [],
     projects: [],
-    tasks: await myCards(db, staff, now),
-    boards: await listMyBoards(db, staff),
-    mentions: await listMyMentions(db, staff),
+    tasks,
+    boards: await listMyBoards(db, actor),
+    mentions: await listMyMentions(db, actor),
     today: dateIn(businessTimeZone(), now),
   };
 }
 
-export async function getMyWork(db: Db, staff: StaffDto, now = new Date()): Promise<MyWorkPageDto> {
-  if (!managesAccounts(staff.role)) return getTaskWork(db, staff, now);
-  const projects = (await listProjects(db, { mineFor: staff.id })).filter(
+export async function getMyWork(
+  db: Db,
+  staff: Actor | StaffDto,
+  now = new Date(),
+): Promise<MyWorkPageDto> {
+  const actor = await ensureActor(db, staff);
+  if (!hasFullProjectView(actor)) return getTaskWork(db, actor, now);
+
+  const projects = (await listProjects(db, { mineFor: actor.id }, actor)).filter(
     (p) => p.state === "active" || p.state === "on_hold",
   );
   const clientWork = await listClientWork(
@@ -72,14 +107,14 @@ export async function getMyWork(db: Db, staff: StaffDto, now = new Date()): Prom
     { now },
   );
   const openTasks = await listOpenTasks(db);
-  const myTasks = await myCards(db, staff, now);
+  const myTasks = await myCards(db, actor, now);
   const today = dateIn(businessTimeZone(), now);
 
   // Client work I answer for: on projects I manage, or on cards I own.
   const dueWork: AttentionItem[] = projects.flatMap((project) => {
-    const manages = isOnAccountTeam(project, staff.id);
+    const manages = isOnAccountTeam(project, actor.id);
     return blockers(clientWork.filter((d) => d.projectId === project.id))
-      .filter((d) => manages || d.ownerId === staff.id)
+      .filter((d) => manages || d.ownerId === actor.id)
       .flatMap((d) =>
         d.dueDate && d.dueDate <= today
           ? [
@@ -119,7 +154,7 @@ export async function getMyWork(db: Db, staff: StaffDto, now = new Date()): Prom
 
   // Back from the team and waiting for the PM or AM to check it and send it on.
   const inReview: InReviewItem[] = projects
-    .filter((project) => isOnAccountTeam(project, staff.id))
+    .filter((project) => isOnAccountTeam(project, actor.id))
     .flatMap((project) =>
       clientWork
         .filter((d) => d.projectId === project.id && !d.cancelled && d.status === "internal_review")
@@ -136,8 +171,8 @@ export async function getMyWork(db: Db, staff: StaffDto, now = new Date()): Prom
 
   return {
     inReview,
-    concerns: await listConcernAlerts(db, staff),
-    proposals: await listProposalAlerts(db, staff),
+    concerns: await listConcernAlerts(db, actor),
+    proposals: await listProposalAlerts(db, actor),
     briefings: await listBriefings(db, projects.map((p) => p.id)),
     attention: [...dueWork, ...dueTasks].sort(compareUrgency),
     projects: projects
@@ -153,7 +188,7 @@ export async function getMyWork(db: Db, staff: StaffDto, now = new Date()): Prom
       .sort(compareWork),
     tasks: myTasks,
     boards: [],
-    mentions: await listMyMentions(db, staff),
+    mentions: await listMyMentions(db, actor),
     today,
   };
 }

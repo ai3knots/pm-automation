@@ -1,10 +1,12 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { ShieldAlert } from "lucide-react";
 
 import { CheckboxGroup, SelectField, TextAreaField, TextField } from "@/components/form-fields";
 import { SaveBar } from "@/components/layout/save-bar";
 import { Section } from "@/components/layout/section";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { api } from "@/lib/api";
 import { BRIEF_FIELDS, BRIEF_SECTIONS, type BriefField } from "@/lib/brief-fields";
 import { answerId, type AnswerValue, toAnswers, toValues } from "@/lib/brief-values";
@@ -111,10 +113,14 @@ export function BriefAnswersForm({
           Copy the client’s answers. * marks what is needed before the brief can be accepted.
         </p>
         {type === "formatting_publishing" && (
-          <p className="text-sm font-semibold">
-            The client’s form also asks for a publishing account email and password, date of birth,
-            address and phone. Do not copy any of those.
-          </p>
+          <Alert className="border-theirs/30 bg-theirs-surface text-theirs">
+            <ShieldAlert aria-hidden="true" />
+            <AlertTitle>Do not copy personal or login details</AlertTitle>
+            <AlertDescription>
+              The client’s form also asks for a publishing account email and password, date of
+              birth, address and phone. Do not copy any of those.
+            </AlertDescription>
+          </Alert>
         )}
         {BRIEF_SECTIONS[type].map((section) => (
           <Section key={section.title} title={section.title} plain className="border-t pt-4">

@@ -34,7 +34,10 @@ export function CardMembersForm({
       }),
     meta: { success: "Members saved" },
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["projects"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["projects"] }),
+        queryClient.invalidateQueries({ queryKey: ["board", "workload"] }),
+      ]);
       onSaved();
     },
   });

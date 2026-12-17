@@ -20,10 +20,12 @@ import { useUnsavedWarning } from "@/lib/unsaved";
 export function InteractionForm({
   projectId,
   corrects,
+  active = true,
   onSaved,
 }: {
   projectId: string;
   corrects?: TimelineEntryDto;
+  active?: boolean;
   onSaved?: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -35,7 +37,7 @@ export function InteractionForm({
     clientSafe: false,
   };
   const [values, setValues] = useState(blank);
-  useUnsavedWarning(JSON.stringify(values) !== JSON.stringify(blank));
+  useUnsavedWarning(active && JSON.stringify(values) !== JSON.stringify(blank));
 
   const save = useMutation({
     mutationFn: () =>

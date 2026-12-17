@@ -2,8 +2,9 @@
 
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
+import { BriefingList } from "@/components/ai/briefing-view";
 import { DueDate } from "@/components/due-date";
 import { FormError } from "@/components/form-fields";
 import { PageHeader } from "@/components/layout/page-header";
@@ -19,44 +20,92 @@ import { cn } from "@/lib/utils";
 
 import { Mentions } from "./mentions";
 import { MyProjects } from "./my-projects";
-import { BriefingList } from "@/components/ai/briefing-view";
 import { NeedsYou } from "./needs-you";
 
-function Count({ label, value, problem }: { label: string; value: number; problem?: boolean }) {
-  // The first number appears as it is; later changes count up or down to the new one.
+type QueueFilter = "all" | "overdue" | "dueToday" | "attention";
+
+function Count({
+  label,
+  value,
+  problem,
+  active,
+  onClick,
+}: {
+  label: string;
+  value: number;
+  problem?: boolean;
+  active: boolean;
+  onClick: () => void;
+}) {
   const [first] = useState(value);
   return (
-    <div className="flex flex-col-reverse gap-0.5 bg-card px-4 py-3">
-      <dt className="text-sm text-muted-foreground">{label}</dt>
-      <dd
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={cn(
+        "flex flex-col-reverse gap-0.5 bg-card px-4 py-3 text-left transition-colors hover:bg-muted/40",
+        active && "bg-accent/50 ring-1 ring-inset ring-primary/40",
+      )}
+    >
+      <span className="text-sm text-muted-foreground">{label}</span>
+      <span
         className={cn(
-          "font-heading text-2xl font-semibold",
+          "font-heading text-2xl font-semibold tabular-nums",
           value === 0 ? "text-muted-foreground" : problem && "text-destructive",
         )}
       >
         <NumberTicker value={value} startValue={first} />
-      </dd>
-    </div>
+      </span>
+    </button>
   );
 }
 
-function Summary({ items }: { items: QueueItem[] }) {
-  const count = (test: (item: QueueItem) => unknown) => items.filter(test).length;
+function Summary({
+  items,
+  proposalTotal,
+  filter,
+  onFilter,
+}: {
+  items: QueueItem[];
+  proposalTotal: number;
+  filter: QueueFilter;
+  onFilter: (next: QueueFilter) => void;
+}) {
+  const overdueCount = items.filter((i) => i.overdue).length;
+  const dueTodayCount = items.filter((i) => i.dueToday).length;
+  const attentionCount = items.filter((i) => i.kind === "concern").length + proposalTotal;
+
+  const toggle = (target: QueueFilter) => onFilter(filter === target ? "all" : target);
+
   return (
-    <dl className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-3">
-      <Count label="Overdue" value={count((i) => i.overdue)} problem />
-      <Count label="Due today" value={count((i) => i.dueToday)} />
+    <div className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-3">
       <Count
-        label="Concerns and suggestions"
-        value={count((i) => i.kind === "concern" || i.kind === "proposals")}
+        label="Overdue"
+        value={overdueCount}
+        problem
+        active={filter === "overdue"}
+        onClick={() => toggle("overdue")}
       />
-    </dl>
+      <Count
+        label="Due today"
+        value={dueTodayCount}
+        active={filter === "dueToday"}
+        onClick={() => toggle("dueToday")}
+      />
+      <Count
+        label="Concerns & suggestions"
+        value={attentionCount}
+        active={filter === "attention"}
+        onClick={() => toggle("attention")}
+      />
+    </div>
   );
 }
 
 function Tasks({ tasks, today, queued }: { tasks: MyTaskDto[]; today: string; queued: number }) {
   return (
-    <Section title="My tasks">
+    <Section title={`My tasks (${tasks.length})`}>
       {tasks.length === 0 ? (
         <p className="text-muted-foreground">
           {queued > 0
@@ -70,7 +119,7 @@ function Tasks({ tasks, today, queued }: { tasks: MyTaskDto[]; today: string; qu
               <div className="flex min-w-0 grow basis-64 flex-col gap-0.5">
                 <Link
                   href={`/projects/${task.projectId}/tasks/${task.id}`}
-                  className="wrap-anywhere hover:underline"
+                  className="font-semibold wrap-anywhere hover:underline"
                 >
                   {task.title}
                 </Link>
@@ -102,7 +151,7 @@ function InReview({ items }: { items: InReviewItem[] }) {
   if (items.length === 0) return null;
   return (
     <Section
-      title="In review, ready to send"
+      title={`In review, ready to send (${items.length})`}
       description="Check each one, then send it to the client from the file on its card."
     >
       <ul className="divide-y">
@@ -110,7 +159,7 @@ function InReview({ items }: { items: InReviewItem[] }) {
           <li key={item.id} className="flex flex-col gap-0.5 py-3 first:pt-0 last:pb-0">
             <Link
               href={`/projects/${item.projectId}/tasks/${item.id}`}
-              className="wrap-anywhere hover:underline"
+              className="font-semibold wrap-anywhere hover:underline"
             >
               {item.title}
             </Link>
@@ -128,25 +177,48 @@ function InReview({ items }: { items: InReviewItem[] }) {
   );
 }
 
-export function MyWorkView({ initialWork }: { initialWork: MyWorkPageDto }) {
+export function MyWorkView({
+  initialWork,
+  timeZone,
+}: {
+  initialWork: MyWorkPageDto;
+  timeZone?: string;
+}) {
+  const [queueFilter, setQueueFilter] = useState<QueueFilter>("all");
   const { data, error } = useQuery({
     queryKey: ["projects", "my-work"],
     queryFn: () => api<MyWorkPageDto>("/my-work"),
     initialData: initialWork,
   });
-  const items = needsYou(data);
-  // Client work is queued as such, but is also one of my cards.
-  const queuedTasks = new Set(
-    items.filter((i) => i.kind === "task" || i.kind === "client").map((i) => i.id),
+
+  const items = useMemo(() => needsYou(data), [data]);
+  const queuedTasks = useMemo(
+    () => new Set(items.filter((i) => i.kind === "task" || i.kind === "client").map((i) => i.id)),
+    [items],
   );
+  const visibleQueue = useMemo(() => {
+    if (queueFilter === "overdue") return items.filter((i) => i.overdue);
+    if (queueFilter === "dueToday") return items.filter((i) => i.dueToday);
+    if (queueFilter === "attention") return items.filter((i) => i.kind === "concern" || i.kind === "proposals");
+    return items;
+  }, [items, queueFilter]);
 
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title="My work" description={`Today is ${formatDate(data.today)}.`} />
       <FormError error={error} />
-      <Summary items={items} />
-      <BriefingList briefings={data.briefings} />
-      <NeedsYou items={items} />
+      <Summary
+        items={items}
+        proposalTotal={data.proposals.reduce((sum, p) => sum + p.count, 0)}
+        filter={queueFilter}
+        onFilter={setQueueFilter}
+      />
+      <BriefingList briefings={data.briefings} timeZone={timeZone} />
+      <NeedsYou
+        items={visibleQueue}
+        filterActive={queueFilter !== "all"}
+        onClearFilter={() => setQueueFilter("all")}
+      />
       <InReview items={data.inReview} />
       <Mentions mentions={data.mentions} />
       <Tasks

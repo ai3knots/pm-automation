@@ -2,10 +2,12 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
+import { toast } from "sonner";
 
 import { FormError } from "@/components/form-fields";
 import { Section } from "@/components/layout/section";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
 import type { MentionDto } from "@/lib/domain";
@@ -15,7 +17,11 @@ export function Mentions({ mentions }: { mentions: MentionDto[] }) {
   const queryClient = useQueryClient();
   const dismiss = useMutation({
     mutationFn: (commentId: string) => api(`/mentions/${commentId}`, { method: "DELETE" }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
+    onSuccess: () => {
+      toast.success("Mention dismissed");
+      void queryClient.invalidateQueries({ queryKey: ["projects"] });
+      void queryClient.invalidateQueries({ queryKey: ["notifications"] });
+    },
   });
   if (mentions.length === 0) return null;
 
@@ -46,9 +52,12 @@ export function Mentions({ mentions }: { mentions: MentionDto[] }) {
               variant="outline"
               size="sm"
               aria-label={`Dismiss the mention by ${mention.authorName} on ${mention.taskTitle}`}
-              disabled={dismiss.isPending}
+              disabled={dismiss.isPending && dismiss.variables === mention.commentId}
               onClick={() => dismiss.mutate(mention.commentId)}
             >
+              {dismiss.isPending && dismiss.variables === mention.commentId && (
+                <Spinner data-icon="inline-start" />
+              )}
               Dismiss
             </Button>
           </li>

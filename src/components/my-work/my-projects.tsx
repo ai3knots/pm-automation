@@ -4,6 +4,7 @@ import Link from "next/link";
 import { DueDate } from "@/components/due-date";
 import { EmptyState } from "@/components/layout/empty-state";
 import { Section } from "@/components/layout/section";
+import { ProjectMark } from "@/components/projects/project-mark";
 import { ProjectStateBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { WaitingOn } from "@/components/waiting-on";
@@ -23,7 +24,8 @@ function Project({ item, today }: { item: WorkProjectDto; today: string }) {
   return (
     <li className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+          <ProjectMark icon={project.icon} color={project.color} />
           <Link
             href={`/projects/${project.id}`}
             className="font-heading font-semibold wrap-anywhere hover:underline"
@@ -35,7 +37,7 @@ function Project({ item, today }: { item: WorkProjectDto; today: string }) {
         <span className="flex flex-wrap gap-x-4 text-sm text-muted-foreground">
           <span>{project.clientName}</span>
           <span>{STAGE_LABELS[project.stage]}</span>
-          <span>
+          <span className="tabular-nums">
             {openTasks} open task{openTasks === 1 ? "" : "s"}
           </span>
         </span>
@@ -76,7 +78,7 @@ function Project({ item, today }: { item: WorkProjectDto; today: string }) {
 
 export function MyProjects({ projects, today }: { projects: WorkProjectDto[]; today: string }) {
   return (
-    <Section title="My projects" description="Stuck ones first, most urgent at the top.">
+    <Section title={`My projects (${projects.length})`} description="Stuck ones first, most urgent at the top.">
       {projects.length === 0 ? (
         <EmptyState icon={FolderOpen} title="No active projects are assigned to you.">
           <Button asChild variant="outline">

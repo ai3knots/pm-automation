@@ -30,7 +30,10 @@ export function TaskStageButton({
   const save = useMutation({
     mutationFn: () => api(`/tasks/${taskId}`, { method: "PATCH", body: { stage: to } }),
     meta: { success: SAID[to] ?? `Task moved to ${TASK_STAGE_LABELS[to]}` },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      queryClient.invalidateQueries({ queryKey: ["board", "workload"] });
+    },
   });
   const button = {
     variant: to === "completed" ? ("outline" as const) : ("ghost" as const),

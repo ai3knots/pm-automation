@@ -10,9 +10,13 @@ type Step = { done: boolean; text: string; link?: { href: string; label: string 
 export function SetupChecklist({
   project,
   hasPackage,
+  hasClientWork,
+  handoffConfirmed,
 }: {
   project: ProjectDto;
   hasPackage: boolean;
+  hasClientWork: boolean;
+  handoffConfirmed: boolean;
 }) {
   const base = `/projects/${project.id}`;
   const steps: Step[] = [
@@ -26,17 +30,23 @@ export function SetupChecklist({
           text: "Record what the client bought",
           link: { href: `${base}/plans`, label: "Go to plans" },
         },
-    { done: false, text: "Add the first piece of client work below" },
-    {
-      done: false,
-      text: "Fill in the handoff from front sales",
-      link: { href: `${base}/handoff`, label: "Go to the handoff" },
-    },
+    hasClientWork
+      ? { done: true, text: "Client work has been added" }
+      : { done: false, text: "Add the first piece of client work below" },
+    handoffConfirmed
+      ? { done: true, text: "Handoff from front sales is confirmed" }
+      : {
+          done: false,
+          text: "Fill in and confirm the handoff from front sales",
+          link: { href: `${base}/handoff`, label: "Go to the handoff" },
+        },
   ];
+  if (steps.every((s) => s.done)) return null;
+
   return (
     <Section
       title="Setting up this book"
-      description="This list goes away once there is client work."
+      description="This list goes away once all setup steps are complete."
     >
       <ul className="flex flex-col gap-2.5">
         {steps.map(({ done, text, link }) => (

@@ -14,9 +14,11 @@ export async function generateMetadata({
 export default async function TaskBoardPage({ params }: PageProps<"/projects/[id]/tasks">) {
   const staff = await requireStaff("anyone");
   const { id } = await params;
-  const board = await loadTaskBoard(id);
   // The whole record, and the screens that go with it, are for account management only.
-  const record = managesAccounts(staff.role) ? await loadProject(id) : null;
+  const [board, record] = await Promise.all([
+    loadTaskBoard(id),
+    managesAccounts(staff.role) ? loadProject(id) : Promise.resolve(null),
+  ]);
   return (
     <TaskBoardView
       key={id}

@@ -13,6 +13,8 @@ export type ListNode = { type: "bulletList" | "orderedList"; content: ListItemNo
 export type ListItemNode = { type: "listItem"; content: BlockNode[] };
 export type BlockNode = ParagraphNode | ListNode;
 export type CommentDoc = { type: "doc"; content: BlockNode[] };
+/** Task descriptions use the exact same safe AST, without @mention nodes. */
+export type DescriptionDoc = CommentDoc;
 
 export const MAX_COMMENT_CHARS = 5000;
 export const MAX_MENTIONS = 20;
@@ -107,6 +109,18 @@ export function readCommentDoc(input: unknown): CommentDoc {
   if (count.chars > MAX_COMMENT_CHARS) refuse("That comment is too long");
   const doc: CommentDoc = { type: "doc", content };
   if (mentionedIds(doc).length > MAX_MENTIONS) refuse("That is too many mentions");
+  return doc;
+}
+
+/**
+ * Rebuilds a task description doc, rejecting any @mention nodes.
+ * Use `plainText(doc)` to extract its plain-text representation.
+ */
+export function readDescriptionDoc(input: unknown): DescriptionDoc {
+  const doc = readCommentDoc(input);
+  if (mentionedIds(doc).length > 0) {
+    refuse("Mentions are not allowed in task descriptions");
+  }
   return doc;
 }
 

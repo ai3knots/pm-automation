@@ -50,7 +50,7 @@ describe("what a drag does", () => {
   it("lets account management drag between any two stages", () =>
     rolledBack(async (db) => {
       const { pm, item, card } = await setUp(db);
-      const am = await addStaff(db, "am");
+      const am = await addStaff(db, "admin");
       const order: TaskStage[] = [
         "in_progress",
         "review",
@@ -76,7 +76,7 @@ describe("what the boards show", () => {
   it("honours mine, and shows cancelled work as cancelled", () =>
     rolledBack(async (db) => {
       const { pm, project, item } = await setUp(db);
-      const other = await addStaff(db, "am");
+      const other = await addStaff(db, "admin");
       const here = async (staff: StaffDto, mine: boolean) =>
         (await listClientTasks(db, staff, { mine })).tasks.filter((t) => t.projectId === project.id);
       expect(await here(pm, true)).toHaveLength(1);

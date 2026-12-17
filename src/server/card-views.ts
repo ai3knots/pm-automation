@@ -1,6 +1,6 @@
 // What the board and card pages are made of. People limited to task work are sent
 // these, so everything here is picked field by field, never handed over whole.
-import { and, asc, desc, eq, inArray, ne, notInArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, ne, notInArray } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import type { Db } from "../db/client";
@@ -14,6 +14,7 @@ import {
   timelineEntries,
 } from "../db/schema";
 import { FLOW_LABELS } from "../lib/agent";
+import type { DescriptionDoc } from "../lib/comment-doc";
 import { dateIn } from "../lib/dates";
 import {
   type ActivityDto,
@@ -26,17 +27,36 @@ import {
   type TaskDto,
   type TaskProjectDto,
 } from "../lib/domain";
+import type { Actor } from "../lib/rbac";
 import { departmentsLedBy } from "../lib/roles";
 import { CLOSED_STAGES } from "../lib/task-board";
-import { AppError } from "./errors";
+import { ensureActor } from "./access";
 import { listAttachments } from "./attachments";
+import { type ChecklistItemDto, listChecklists } from "./checklists";
 import { listComments } from "./comments";
 import { asClientWork, isClientWork } from "./client-tasks";
+import { AppError } from "./errors";
 import { requireProjectView } from "./project-access";
-import { getCardOptions, listProjectTasks, readableBy, readersOf, requireCard, selectTasks } from "./tasks";
+import {
+  getCardOptions,
+  listProjectTasks,
+  readableBy,
+  readersOf,
+  requireCard,
+  selectTasks,
+  type TaskWithMetaDto,
+} from "./tasks";
 import { businessTimeZone } from "./time-zone";
 import { isOverdue } from "./urgency";
 import { parseId } from "./validation";
+
+export type CardPageWithMetaDto = CardPageDto & {
+  task: TaskWithMetaDto;
+  checklists: ChecklistItemDto[];
+  descriptionDoc: DescriptionDoc | null;
+  position: string | null;
+  archivedAt: string | null;
+};
 
 async function cardWork(
   db: Db,
@@ -46,7 +66,7 @@ async function cardWork(
   const rows = await db
     .select()
     .from(tasks)
-    .where(and(isClientWork, where))
+    .where(and(isClientWork, isNull(tasks.archivedAt), where))
     .orderBy(asc(tasks.createdAt));
   const today = dateIn(businessTimeZone(), now);
   // Picked field by field: the task holds staff notes and the client's next step.
@@ -161,13 +181,15 @@ async function activityOf(db: Db, taskId: string): Promise<ActivityDto[]> {
 
 export async function getCardPage(
   db: Db,
-  actor: StaffDto,
+  actorOrDto: Actor | StaffDto,
   taskId: string,
   now = new Date(),
-): Promise<CardPageDto> {
+): Promise<CardPageWithMetaDto> {
+  const actor = await ensureActor(db, actorOrDto);
+  const readWhere = await readableBy(db, actor);
   const [task] = await selectTasks(
     db,
-    and(eq(tasks.id, parseId(taskId)), readableBy(db, actor)),
+    and(eq(tasks.id, parseId(taskId)), readWhere),
     { actor, now },
   );
   if (!task) throw new AppError(404, "Task not found");
@@ -175,6 +197,7 @@ export async function getCardPage(
     ? await cardWork(db, eq(tasks.id, task.relatedTaskId), now)
     : [];
   const readers = await readersOf(db, await requireCard(db, actor, task.id));
+  const checklists = await listChecklists(db, actor, task.id);
   return {
     task,
     project: { id: task.projectId, bookTitle: task.bookTitle },
@@ -185,11 +208,16 @@ export async function getCardPage(
     mentionable: readers.filter((person) => person.id !== actor.id),
     options: await getCardOptions(db, actor, task.projectId),
     timeZone: businessTimeZone(),
+    checklists,
+    descriptionDoc: task.descriptionDoc,
+    position: task.position,
+    archivedAt: task.archivedAt,
   };
 }
 
 /** The projects someone has been brought onto, with how many unfinished cards they can see. */
-export async function listMyBoards(db: Db, staff: StaffDto): Promise<MyBoardDto[]> {
+export async function listMyBoards(db: Db, staff: Actor | StaffDto): Promise<MyBoardDto[]> {
+  const actor = await ensureActor(db, staff);
   const mine = await db
     .select({
       id: projects.id,
@@ -200,13 +228,14 @@ export async function listMyBoards(db: Db, staff: StaffDto): Promise<MyBoardDto[
     })
     .from(projectMembers)
     .innerJoin(projects, eq(projectMembers.projectId, projects.id))
-    .where(eq(projectMembers.staffId, staff.id))
+    .where(and(eq(projectMembers.staffId, actor.id), isNull(projects.archivedAt)))
     .orderBy(asc(projects.bookTitle));
   if (mine.length === 0) return [];
+  const readWhere = await readableBy(db, actor);
   const open = await db
     .select({ projectId: tasks.projectId })
     .from(tasks)
-    .where(and(notInArray(tasks.stage, [...CLOSED_STAGES]), readableBy(db, staff)));
+    .where(and(notInArray(tasks.stage, [...CLOSED_STAGES]), isNull(tasks.archivedAt), readWhere));
   return mine
     .map((project) => ({
       ...project,
