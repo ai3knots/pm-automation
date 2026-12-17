@@ -83,7 +83,7 @@ export function ToneBadge({
 }) {
   return (
     <Badge variant={tone} className={className}>
-      {Icon && <Icon aria-hidden="true" />}
+      {Icon && <Icon data-icon="inline-start" aria-hidden="true" />}
       {children}
     </Badge>
   );
@@ -126,7 +126,7 @@ export const TaskStageBadge = ({ stage }: { stage: TaskStage }) =>
 const PRIORITY_LOOK: Record<TaskPriority, Look> = {
   low: ["idle", ArrowDown],
   medium: ["idle", Minus],
-  high: ["idle", ArrowUp],
+  high: ["theirs", ArrowUp],
   urgent: ["alert", TriangleAlert],
 };
 

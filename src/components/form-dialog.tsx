@@ -22,14 +22,6 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from "@/components/ui/sheet";
 import { useUnsavedWarning } from "@/lib/unsaved";
 import { cn } from "@/lib/utils";
 
@@ -66,8 +58,9 @@ export function FormPanel({
   const [dirty, setDirty] = useState(false);
   const [asking, setAsking] = useState(false);
   const markDirty = useCallback(() => setDirty(true), []);
+  const effectiveDirty = open && dirty;
   // Also covers reloading or closing the tab while the form is open.
-  useUnsavedWarning(open && dirty);
+  useUnsavedWarning(effectiveDirty);
 
   function close() {
     setDirty(false);
@@ -78,7 +71,7 @@ export function FormPanel({
     if (next) {
       setDirty(false);
       onOpenChange(true);
-    } else if (dirty) setAsking(true);
+    } else if (effectiveDirty) setAsking(true);
     else close();
   }
 
@@ -95,7 +88,9 @@ export function FormPanel({
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep editing</AlertDialogCancel>
-            <AlertDialogAction onClick={close}>Discard</AlertDialogAction>
+            <AlertDialogAction variant="destructive" onClick={close}>
+              Discard
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -104,37 +99,17 @@ export function FormPanel({
   // Radix warns about a missing description unless told there is none.
   const noDescription = description ? {} : { "aria-describedby": undefined };
 
-  if (side) {
-    return (
-      <Sheet open={open} onOpenChange={change}>
-        {trigger && <SheetTrigger asChild>{trigger}</SheetTrigger>}
-        <SheetContent
-          className={cn(
-            "w-full gap-0 overflow-y-auto overscroll-contain data-[side=right]:w-full",
-            wide ? "data-[side=right]:sm:max-w-2xl" : "data-[side=right]:sm:max-w-lg",
-          )}
-          {...noDescription}
-        >
-          <SheetHeader>
-            <SheetTitle className="font-heading text-lg">{title}</SheetTitle>
-            {description && <SheetDescription>{description}</SheetDescription>}
-          </SheetHeader>
-          <div className="px-4 pb-6">{body}</div>
-        </SheetContent>
-      </Sheet>
-    );
-  }
   return (
     <Dialog open={open} onOpenChange={change}>
       {trigger && <DialogTrigger asChild>{trigger}</DialogTrigger>}
       <DialogContent
         className={cn(
           "max-h-[90vh] overflow-y-auto overscroll-contain",
-          wide ? "sm:max-w-2xl" : "sm:max-w-lg",
+          wide || side ? "sm:max-w-2xl" : "sm:max-w-lg",
         )}
         {...noDescription}
       >
-        <DialogHeader>
+        <DialogHeader className="pr-8">
           <DialogTitle className="font-heading text-lg">{title}</DialogTitle>
           {description && <DialogDescription>{description}</DialogDescription>}
         </DialogHeader>
@@ -184,6 +159,7 @@ export function ConfirmButton({
   title,
   description,
   confirm,
+  confirmVariant = "destructive",
   onConfirm,
   children,
   ...button
@@ -192,6 +168,7 @@ export function ConfirmButton({
   description: React.ReactNode;
   /** The label of the button that goes ahead. */
   confirm: string;
+  confirmVariant?: "default" | "destructive";
   onConfirm: () => void;
 }) {
   return (
@@ -208,7 +185,9 @@ export function ConfirmButton({
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Go back</AlertDialogCancel>
-          <AlertDialogAction onClick={onConfirm}>{confirm}</AlertDialogAction>
+          <AlertDialogAction variant={confirmVariant} onClick={onConfirm}>
+            {confirm}
+          </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

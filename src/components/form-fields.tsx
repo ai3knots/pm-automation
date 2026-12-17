@@ -7,7 +7,7 @@ import { useMarkDirty } from "@/components/form-dialog";
 import { Alert, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Field, FieldDescription, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -31,24 +31,32 @@ function Hint({ id, children }: { id: string; children?: React.ReactNode }) {
 type TextFieldProps = Omit<React.ComponentProps<typeof Input>, "onChange"> & {
   label: string;
   hint?: React.ReactNode;
+  error?: string;
   onChange: (value: string) => void;
 };
 
-export function TextField({ label, hint, onChange, className, ...props }: TextFieldProps) {
+export function TextField({ label, hint, error, onChange, className, ...props }: TextFieldProps) {
   const id = useId();
+  const describedBy = [hint ? `${id}-hint` : null, error ? `${id}-error` : null].filter(Boolean).join(" ") || undefined;
   return (
-    <Field className={cn("gap-1.5", className)}>
+    <Field
+      className={cn("gap-1.5", className)}
+      data-invalid={error ? true : undefined}
+      data-disabled={props.disabled ? true : undefined}
+    >
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
       <Input
         id={id}
         name={nameFrom(label)}
         autoComplete="off"
         spellCheck={props.type === "email" || props.type === "url" ? false : undefined}
-        aria-describedby={hint ? `${id}-hint` : undefined}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={describedBy}
         {...props}
         onChange={(event) => onChange(event.target.value)}
       />
       <Hint id={`${id}-hint`}>{hint}</Hint>
+      {error && <FieldError id={`${id}-error`}>{error}</FieldError>}
     </Field>
   );
 }
@@ -56,23 +64,31 @@ export function TextField({ label, hint, onChange, className, ...props }: TextFi
 type TextAreaFieldProps = Omit<React.ComponentProps<typeof Textarea>, "onChange"> & {
   label: string;
   hint?: React.ReactNode;
+  error?: string;
   onChange: (value: string) => void;
 };
 
-export function TextAreaField({ label, hint, onChange, className, ...props }: TextAreaFieldProps) {
+export function TextAreaField({ label, hint, error, onChange, className, ...props }: TextAreaFieldProps) {
   const id = useId();
+  const describedBy = [hint ? `${id}-hint` : null, error ? `${id}-error` : null].filter(Boolean).join(" ") || undefined;
   return (
-    <Field className={cn("gap-1.5", className)}>
+    <Field
+      className={cn("gap-1.5", className)}
+      data-invalid={error ? true : undefined}
+      data-disabled={props.disabled ? true : undefined}
+    >
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
       <Textarea
         id={id}
         name={nameFrom(label)}
         autoComplete="off"
-        aria-describedby={hint ? `${id}-hint` : undefined}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={describedBy}
         {...props}
         onChange={(event) => onChange(event.target.value)}
       />
       <Hint id={`${id}-hint`}>{hint}</Hint>
+      {error && <FieldError id={`${id}-error`}>{error}</FieldError>}
     </Field>
   );
 }
@@ -85,6 +101,7 @@ type Choice = { value: string; label: string };
 type SelectFieldProps = {
   label: string;
   hint?: React.ReactNode;
+  error?: string;
   value: string;
   onChange: (value: string) => void;
   options: Choice[];
@@ -97,8 +114,15 @@ type SelectFieldProps = {
 export function SelectField(props: SelectFieldProps) {
   const id = useId();
   const markDirty = useMarkDirty();
+  const describedBy =
+    [props.hint ? `${id}-hint` : null, props.error ? `${id}-error` : null].filter(Boolean).join(" ") ||
+    undefined;
   return (
-    <Field className="gap-1.5">
+    <Field
+      className="gap-1.5"
+      data-invalid={props.error ? true : undefined}
+      data-disabled={props.disabled ? true : undefined}
+    >
       <FieldLabel htmlFor={id}>{props.label}</FieldLabel>
       <Select
         value={props.value || (props.noneLabel ? NONE : "")}
@@ -108,7 +132,12 @@ export function SelectField(props: SelectFieldProps) {
           props.onChange(value === NONE ? "" : value);
         }}
       >
-        <SelectTrigger id={id} className="w-full" aria-describedby={props.hint ? `${id}-hint` : undefined}>
+        <SelectTrigger
+          id={id}
+          className="w-full"
+          aria-invalid={props.error ? true : undefined}
+          aria-describedby={describedBy}
+        >
           <SelectValue placeholder={props.placeholder} />
         </SelectTrigger>
         <SelectContent>
@@ -123,6 +152,7 @@ export function SelectField(props: SelectFieldProps) {
         </SelectContent>
       </Select>
       <Hint id={`${id}-hint`}>{props.hint}</Hint>
+      {props.error && <FieldError id={`${id}-error`}>{props.error}</FieldError>}
     </Field>
   );
 }
@@ -132,16 +162,18 @@ export function ToggleField({
   label,
   options,
   value,
+  error,
   onChange,
 }: {
   label: string;
   options: Choice[];
   value: string;
+  error?: string;
   onChange: (value: string) => void;
 }) {
   const markDirty = useMarkDirty();
   return (
-    <FieldSet className="gap-1.5">
+    <FieldSet className="gap-1.5" data-invalid={error ? true : undefined}>
       <FieldLegend variant="label">{label}</FieldLegend>
       <ToggleGroup
         type="single"
@@ -166,6 +198,7 @@ export function ToggleField({
           </ToggleGroupItem>
         ))}
       </ToggleGroup>
+      {error && <FieldError>{error}</FieldError>}
     </FieldSet>
   );
 }
@@ -176,20 +209,28 @@ export function CheckField({
   checked,
   onChange,
   disabled,
+  error,
 }: {
   label: string;
   checked: boolean;
   onChange: (checked: boolean) => void;
   disabled?: boolean;
+  error?: string;
 }) {
   const id = useId();
   const markDirty = useMarkDirty();
   return (
-    <Field orientation="horizontal" className="gap-0">
+    <Field
+      orientation="horizontal"
+      className="gap-0"
+      data-invalid={error ? true : undefined}
+      data-disabled={disabled ? true : undefined}
+    >
       <Checkbox
         id={id}
         checked={checked}
         disabled={disabled}
+        aria-invalid={error ? true : undefined}
         onCheckedChange={(value) => {
           markDirty();
           onChange(value === true);
@@ -198,6 +239,7 @@ export function CheckField({
       <FieldLabel htmlFor={id} className="pl-2.5 font-normal">
         {label}
       </FieldLabel>
+      {error && <FieldError className="pl-2">{error}</FieldError>}
     </Field>
   );
 }

@@ -14,7 +14,7 @@ export default function PageError({ error, retry }: { error: unknown; retry: () 
     <EmptyState
       icon={CircleAlert}
       title="This page could not be loaded"
-      description="Nothing was changed. Check that the database is running, then try again."
+      description="Nothing was changed. Try again in a moment, or contact an admin if this keeps happening."
     >
       <Button onClick={() => retry()}>Try again</Button>
     </EmptyState>
