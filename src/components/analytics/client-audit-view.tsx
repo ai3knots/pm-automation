@@ -22,6 +22,7 @@ import {
   type AskAiDrawerRequest,
   citationHref,
 } from "@/components/ai/ask-ai-drawer";
+import { ClientAuditChat } from "@/components/ai/client-audit-chat";
 import { PageHeader } from "@/components/layout/page-header";
 import { LeadEmailsTab } from "@/components/leads/lead-emails-tab";
 import { Badge } from "@/components/ui/badge";
@@ -64,7 +65,7 @@ const HEALTH_BADGE: Record<string, string> = {
   red: "bg-alert-surface text-destructive border-destructive/30",
 };
 
-const VALID_TABS = new Set(["emails", "calls", "tasks_concerns", "files", "ai_memory", "financials"]);
+const VALID_TABS = new Set(["ai_chat", "emails", "calls", "tasks_concerns", "files", "ai_memory", "financials"]);
 
 function tabForAnchor(hash: string): string | null {
   if (hash.startsWith("#email-")) return "emails";
@@ -102,6 +103,7 @@ export function ClientAuditView({
   const [showAllTasks, setShowAllTasks] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerRequest, setDrawerRequest] = useState<AskAiDrawerRequest | null>(null);
+  const [inlineRequest, setInlineRequest] = useState<AskAiDrawerRequest | null>(null);
 
   const setActiveTab = useCallback(
     (nextTab: string) => {
@@ -139,8 +141,11 @@ export function ClientAuditView({
   }, [jumpToAnchor]);
 
   const openAiWith = (prompt: string, mode: AskAiDrawerRequest["mode"] = "qa") => {
-    setDrawerRequest({ prompt, mode, nonce: Date.now() });
-    setDrawerOpen(true);
+    setInlineRequest({ prompt, mode, nonce: Date.now() });
+    setActiveTab("ai_chat");
+    requestAnimationFrame(() => {
+      document.getElementById("client-audit-tabs")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
   };
 
   const handleCitationNavigate = (c: AuditCitation) => {
@@ -523,8 +528,12 @@ export function ClientAuditView({
       </Card>
 
       {/* Unified Client Audit Records Tabs */}
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="flex flex-col gap-4">
+      <Tabs id="client-audit-tabs" value={activeTab} onValueChange={setActiveTab} className="flex flex-col gap-4">
         <TabsList className="h-auto flex-wrap justify-start gap-1 p-1">
+          <TabsTrigger value="ai_chat" className="gap-1.5">
+            <Sparkles className="size-3.5 text-primary" aria-hidden="true" />
+            AI Audit Chat
+          </TabsTrigger>
           <TabsTrigger value="emails" className="gap-1.5">
             <Mail className="size-3.5" aria-hidden="true" />
             Emails ({dossier.emails.length})
@@ -552,6 +561,26 @@ export function ClientAuditView({
             </TabsTrigger>
           )}
         </TabsList>
+
+        <TabsContent value="ai_chat">
+          <Card className="overflow-hidden p-0">
+            <ClientAuditChat
+              clientId={client.id}
+              clientName={client.name}
+              timeZone={timeZone}
+              projects={projects.map((p) => ({ id: p.id, bookTitle: p.bookTitle }))}
+              findings={audit.findings.map((f) => ({
+                title: f.title,
+                investigatePrompt: f.investigatePrompt,
+              }))}
+              initialRequest={inlineRequest}
+              enabled={activeTab === "ai_chat"}
+              variant="inline"
+              className="h-[680px]"
+              onNavigateCitation={handleCitationNavigate}
+            />
+          </Card>
+        </TabsContent>
 
         <TabsContent value="emails">
           <LeadEmailsTab clientId={client.id} timeZone={timeZone} highlightId={highlightId} />
