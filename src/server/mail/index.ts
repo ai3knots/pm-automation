@@ -2,16 +2,21 @@
 // travels is passed in (see gmail.ts), so none of this needs a mail server.
 import { randomUUID } from "node:crypto";
 
-import { and, desc, eq, inArray, isNotNull, max, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, lte, max, or, sql } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
-import { clients, emails, projects, timelineEntries } from "../../db/schema";
+import { brands, clients, emails, mailAccounts, projects, roles, staffUserRoles, staffUsers, timelineEntries } from "../../db/schema";
 import type { UnmatchedEmailDto } from "../../lib/account-work";
 import type { ProjectEmailDto, StaffDto } from "../../lib/domain";
+import type { Actor } from "../../lib/rbac";
 import { redactText, SCREEN_REASON_LABELS, sensitiveIn } from "../../lib/screen";
+import { ensureActor, visibleLeadsWhere } from "../access";
 import { AppError } from "../errors";
 import { keepFile } from "../files/registry";
+import { notify } from "../notifications";
 import { emailPlacement, parse, parseId } from "../validation";
+import { mailboxFromAccount } from "./accounts";
+import { gmailMailbox } from "./gmail";
 import { type IncomingMail, parseMail } from "./parse";
 
 export type Outgoing = {
@@ -132,6 +137,7 @@ export async function sendEmail(
     subject: string;
     text: string;
     projectId?: string;
+    mailAccountId?: string | null;
     inReplyTo?: string;
     /** Sent as attachments. Their names are screened like the text. */
     files?: OutgoingFile[];
@@ -186,6 +192,7 @@ export async function sendEmail(
     inReplyTo: input.inReplyTo ?? null,
     clientId,
     projectId: input.projectId ?? null,
+    mailAccountId: input.mailAccountId ?? null,
     // Nobody pressed send: a reminder or other email the AI or the system sent.
     automatic: auto,
     occurredAt: now,
@@ -215,8 +222,19 @@ export async function sendEmail(
 const filesNote = (files: OutgoingFile[]) =>
   files.length === 0 ? "" : ` (${files.length === 1 ? "1 file" : `${files.length} files`} attached)`;
 
-/** Takes in one message. Returns null if it has been read before. */
-export async function ingestEmail(db: Db, mail: IncomingMail, uid: number, now = new Date()) {
+export type IngestEmailOptions = {
+  mailAccountId?: string | null;
+  isPersonalMailbox?: boolean;
+};
+
+/** Takes in one message. Returns null if it has been read before or filtered as internal staff mail. */
+export async function ingestEmail(
+  db: Db,
+  mail: IncomingMail,
+  uid: number,
+  now = new Date(),
+  options: IngestEmailOptions = {},
+) {
   return db.transaction(async (tx) => {
     const [seen] = await tx
       .select({ id: emails.id })
@@ -224,12 +242,25 @@ export async function ingestEmail(db: Db, mail: IncomingMail, uid: number, now =
       .where(eq(emails.messageId, mail.messageId));
     if (seen) return null;
 
+    if (options.isPersonalMailbox && !mail.bounce) {
+      const [staffSender] = await tx
+        .select({ id: staffUsers.id })
+        .from(staffUsers)
+        .where(and(sql`lower(${staffUsers.email}) = ${mail.from}`, eq(staffUsers.isActive, true)))
+        .limit(1);
+      if (staffSender) {
+        const knownClient = await clientAt(tx, mail.from);
+        if (!knownClient) return null;
+      }
+    }
+
     const row = {
       address: mail.from,
       messageId: mail.messageId,
       inReplyTo: mail.inReplyTo,
       senderVerified: mail.senderVerified,
       automatic: mail.automatic,
+      mailAccountId: options.mailAccountId ?? null,
       mailboxUid: uid,
       occurredAt: mail.date ?? now,
     };
@@ -422,4 +453,241 @@ export async function getProjectEmail(
     verified: row.state === "received" ? row.senderVerified : null,
     automatic: row.automatic,
   };
+}
+
+export const MAX_CONCURRENT_MAILBOXES = 3;
+
+export async function syncMailboxAccount(
+  db: Db,
+  account: typeof mailAccounts.$inferSelect,
+  options: {
+    mailboxFactory?: (account: typeof mailAccounts.$inferSelect) => Mailbox;
+    now?: Date;
+    env?: Env;
+  } = {},
+): Promise<{ accountId: string; address: string; ingested: number; skipped?: boolean; error?: string }> {
+  const now = options.now ?? new Date();
+  const isPersonal = account.purpose === "pm_personal" || account.purpose === "sales_personal";
+
+  try {
+    const result = await db.transaction(async (tx) => {
+      const { rows } = await tx.execute<{ got: boolean }>(
+        sql`SELECT pg_try_advisory_xact_lock(hashtext(${`mail_account:${account.id}`})) AS got`,
+      );
+      if (!rows[0]?.got) return { skipped: true as const, ingested: 0 };
+
+      let lastUid = account.lastSyncedUid;
+      if (lastUid === null) {
+        const [{ last }] = await tx
+          .select({ last: max(emails.mailboxUid) })
+          .from(emails)
+          .where(eq(emails.mailAccountId, account.id));
+        lastUid = last ?? null;
+      }
+
+      const mailbox = options.mailboxFactory
+        ? options.mailboxFactory(account)
+        : mailboxFromAccount(account, options.env);
+      const messages = await mailbox.fetchAfter(lastUid);
+      let ingested = 0;
+      let highestUid = lastUid;
+
+      for (const { uid, raw } of messages) {
+        if (highestUid === null || uid > highestUid) highestUid = uid;
+        const parsed = await parseMail(raw, { trustedAuthHost: account.trustedAuthHost });
+        const saved = await ingestEmail(tx, parsed, uid, now, {
+          mailAccountId: account.id,
+          isPersonalMailbox: isPersonal,
+        });
+        if (saved) ingested += 1;
+      }
+
+      await tx
+        .update(mailAccounts)
+        .set({
+          lastSyncedUid: highestUid,
+          lastSyncedAt: now,
+          lastError: null,
+          consecutiveFailures: 0,
+          pausedUntil: null,
+          updatedAt: now,
+        })
+        .where(eq(mailAccounts.id, account.id));
+
+      return { skipped: false as const, ingested };
+    });
+
+    return {
+      accountId: account.id,
+      address: account.address,
+      ingested: result.ingested,
+      ...(result.skipped ? { skipped: true } : {}),
+    };
+  } catch (err) {
+    const message = (err instanceof Error ? err.message : String(err)).slice(0, 500);
+    const failures = account.consecutiveFailures + 1;
+    const backoffMinutes = Math.min(60, 2 ** failures);
+    const pausedUntil = new Date(now.getTime() + backoffMinutes * 60_000);
+
+    await db
+      .update(mailAccounts)
+      .set({
+        consecutiveFailures: failures,
+        lastError: message,
+        pausedUntil,
+        updatedAt: now,
+      })
+      .where(eq(mailAccounts.id, account.id))
+      .catch(() => {});
+
+    if (failures >= 3) {
+      const admins = await db
+        .select({ id: staffUserRoles.staffId })
+        .from(staffUserRoles)
+        .innerJoin(roles, eq(staffUserRoles.roleId, roles.id))
+        .where(eq(roles.isSystemAdmin, true))
+        .catch(() => []);
+      for (const admin of admins) {
+        await notify(db, {
+          recipientId: admin.id,
+          kind: "mailbox_error",
+          title: `Mailbox sync failing: ${account.address}`,
+          body: message,
+          href: "/settings/mail-accounts",
+          entityType: "mail_account",
+          entityId: account.id,
+          dedupeKey: `mailbox_error:${account.id}:${failures}`,
+        }).catch(() => {});
+      }
+    }
+
+    return {
+      accountId: account.id,
+      address: account.address,
+      ingested: 0,
+      error: message,
+    };
+  }
+}
+
+export async function syncAllMailboxes(
+  db: Db,
+  options: {
+    mailboxFactory?: (account: typeof mailAccounts.$inferSelect) => Mailbox;
+    now?: Date;
+    env?: Env;
+    concurrency?: number;
+  } = {},
+) {
+  const now = options.now ?? new Date();
+  const accounts = await db
+    .select()
+    .from(mailAccounts)
+    .where(
+      and(
+        eq(mailAccounts.isActive, true),
+        eq(mailAccounts.canSync, true),
+        or(isNull(mailAccounts.pausedUntil), lte(mailAccounts.pausedUntil, now)),
+      ),
+    );
+
+  const concurrency = Math.max(1, Math.min(options.concurrency ?? MAX_CONCURRENT_MAILBOXES, MAX_CONCURRENT_MAILBOXES));
+  const results: Awaited<ReturnType<typeof syncMailboxAccount>>[] = [];
+  let index = 0;
+
+  async function worker() {
+    while (index < accounts.length) {
+      const current = accounts[index++];
+      results.push(await syncMailboxAccount(db, current, options));
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(concurrency, accounts.length) }, () => worker()));
+  return results;
+}
+
+export async function resolveOutboundMailbox(
+  db: Db,
+  options: { brandId?: string | null; staffId?: string | null; mailAccountId?: string | null } = {},
+  env: Env = process.env,
+): Promise<{ mailbox: Mailbox; mailAccountId: string | null }> {
+  const pick = async (where: ReturnType<typeof and>) => {
+    const [row] = await db
+      .select()
+      .from(mailAccounts)
+      .where(and(eq(mailAccounts.isActive, true), eq(mailAccounts.canSend, true), where))
+      .limit(1);
+    return row ?? null;
+  };
+
+  let account: typeof mailAccounts.$inferSelect | null = null;
+  if (options.mailAccountId) {
+    account = await pick(eq(mailAccounts.id, parseId(options.mailAccountId)));
+  }
+  if (!account && options.staffId) {
+    account = await pick(eq(mailAccounts.ownerStaffId, options.staffId));
+  }
+  if (!account && options.brandId) {
+    const [brand] = await db
+      .select({ defaultMailAccountId: brands.defaultMailAccountId })
+      .from(brands)
+      .where(eq(brands.id, options.brandId));
+    if (brand?.defaultMailAccountId) {
+      account = await pick(eq(mailAccounts.id, brand.defaultMailAccountId));
+    }
+    if (!account) {
+      account = await pick(and(eq(mailAccounts.brandId, options.brandId), eq(mailAccounts.purpose, "brand_shared")));
+    }
+  }
+  if (!account) {
+    account = await pick(eq(mailAccounts.isDefault, true));
+  }
+  if (account) {
+    return { mailbox: mailboxFromAccount(account, env), mailAccountId: account.id };
+  }
+  return { mailbox: gmailMailbox(env), mailAccountId: null };
+}
+
+export async function listLeadEmails(
+  db: Db,
+  actorOrDto: Actor | StaffDto,
+  clientId: string,
+) {
+  const actor = await ensureActor(db, actorOrDto);
+  const id = parseId(clientId);
+  const [exists] = await db.select({ id: clients.id }).from(clients).where(eq(clients.id, id));
+  if (!exists) throw new AppError(404, "Lead not found");
+
+  const visibility = await visibleLeadsWhere(db, actor, "client_comms.read");
+  const [visible] = await db
+    .select({ id: clients.id })
+    .from(clients)
+    .where(visibility ? and(eq(clients.id, id), visibility) : eq(clients.id, id));
+  if (!visible) throw new AppError(403, "Your role does not have access to this lead");
+
+  const rows = await db
+    .select({
+      email: emails,
+      mailAccountAddress: mailAccounts.address,
+    })
+    .from(emails)
+    .leftJoin(mailAccounts, eq(emails.mailAccountId, mailAccounts.id))
+    .where(eq(emails.clientId, id))
+    .orderBy(desc(emails.occurredAt))
+    .limit(100);
+
+  return rows.map(({ email, mailAccountAddress }) => ({
+    id: email.id,
+    projectId: email.projectId,
+    mailAccountId: email.mailAccountId,
+    mailAccountAddress: mailAccountAddress ?? null,
+    state: email.state,
+    address: email.address,
+    subject: email.subject,
+    body: email.body,
+    heldBack: email.heldBack,
+    senderVerified: email.senderVerified,
+    automatic: email.automatic,
+    occurredAt: email.occurredAt.toISOString(),
+  }));
 }

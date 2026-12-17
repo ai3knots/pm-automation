@@ -40,7 +40,7 @@ import { coordinateChanged, pilotNewMail, pilotProgressChanged } from "../src/se
 import { progressChanged } from "../src/server/ai/progress";
 import { aiConfig, geminiProvider, guardedProvider } from "../src/server/ai/provider";
 import { tokensUsedOn } from "../src/server/ai/usage";
-import { checkMailOnce, type Mailbox } from "../src/server/mail";
+import { checkMailOnce, type Mailbox, syncAllMailboxes } from "../src/server/mail";
 import { gmailMailbox } from "../src/server/mail/gmail";
 import { runReminders } from "../src/server/reminders";
 import { type Job, runJobs } from "../src/server/worker-jobs";
@@ -125,17 +125,21 @@ function jobs(db: Db): Job[] {
           },
         ]
       : []),
-    ...(mailbox
-      ? [
-          {
-            name: "mail",
-            run: async () => {
-              const taken = (await checkMailOnce(db, mailbox)) ?? [];
-              return taken.length > 0 ? `${taken.length} new email${taken.length === 1 ? "" : "s"} read` : null;
-            },
-          },
-        ]
-      : []),
+    {
+      name: "mail",
+      run: async () => {
+        const synced = await syncAllMailboxes(db);
+        if (synced.length > 0) {
+          const total = synced.reduce((n, r) => n + r.ingested, 0);
+          const errors = synced.filter((r) => r.error).length;
+          if (total === 0 && errors === 0) return null;
+          return `${total} new email${total === 1 ? "" : "s"} read across ${synced.length} mailbox${synced.length === 1 ? "" : "es"}${errors ? ` (${errors} failed)` : ""}`;
+        }
+        if (!mailbox) return null;
+        const taken = (await checkMailOnce(db, mailbox)) ?? [];
+        return taken.length > 0 ? `${taken.length} new email${taken.length === 1 ? "" : "s"} read` : null;
+      },
+    },
     ...aiJob("ai", async (ai) => {
       const briefed = await briefChanged(db, ai, config);
       if (unifiedHarness) {

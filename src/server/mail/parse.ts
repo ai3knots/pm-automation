@@ -39,18 +39,28 @@ export function newText(text: string) {
   return kept.join("\n").trim();
 }
 
+function escapeRegex(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 /**
- * What Gmail concluded about the sender. Only its own header is believed, which it
- * puts above any the sender wrote.
+ * What the mail server concluded about the sender. Only its own header is believed,
+ * which it puts above any the sender wrote.
  */
-export function verdict(header: string | undefined): boolean | null {
-  if (!header || !/^\s*mx\.google\.com\s*;/i.test(header)) return null;
+export function verdict(header: string | undefined, trustedAuthHost = "mx.google.com"): boolean | null {
+  const host = trustedAuthHost.trim();
+  if (!header || !host) return null;
+  const hostPattern = new RegExp(`^\\s*${escapeRegex(host)}\\s*;`, "i");
+  if (!hostPattern.test(header)) return null;
   if (/\bdmarc=pass\b/i.test(header)) return true;
   if (/\bdmarc=fail\b/i.test(header)) return false;
   return null;
 }
 
-export async function parseMail(raw: Uint8Array | string): Promise<IncomingMail> {
+export async function parseMail(
+  raw: Uint8Array | string,
+  options?: { trustedAuthHost?: string },
+): Promise<IncomingMail> {
   const mail = await PostalMime.parse(raw);
   const header = (name: string) => mail.headers.find((h) => h.key === name)?.value;
   const from = (mail.from?.address ?? "").trim().toLowerCase();
@@ -66,7 +76,7 @@ export async function parseMail(raw: Uint8Array | string): Promise<IncomingMail>
     inReplyTo: mail.inReplyTo ?? null,
     references: (header("references") ?? "").match(/<[^<>\s]+>/g) ?? [],
     date: date && !Number.isNaN(date.getTime()) ? date : null,
-    senderVerified: verdict(header("authentication-results")),
+    senderVerified: verdict(header("authentication-results"), options?.trustedAuthHost),
     automatic:
       isNotice ||
       (auto !== undefined && auto.toLowerCase() !== "no") ||

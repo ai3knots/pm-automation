@@ -11,7 +11,7 @@ import { answersForClient, requireAccountTeam } from "../account-team";
 import { filesToEmail, markEmailedFiles } from "../attachments";
 import { AppError } from "../errors";
 import { clientEmailSend, parse, parseId } from "../validation";
-import { type Mailbox, mayEmail, sendEmail } from "./index";
+import { type Mailbox, mayEmail, resolveOutboundMailbox, sendEmail } from "./index";
 
 type Env = Record<string, string | undefined>;
 
@@ -41,11 +41,11 @@ export async function clientEmailInfo(
 /** Sends it, and marks the files on client work as sent to the client. */
 export async function emailClient(
   db: Db,
-  mailbox: Mailbox | (() => Mailbox),
+  mailbox: Mailbox | (() => Mailbox) | null,
   actor: StaffDto,
   projectId: string,
   input: unknown,
-  { env = process.env, now = new Date() }: { env?: Env; now?: Date } = {},
+  { env = process.env, now = new Date(), mailAccountId }: { env?: Env; now?: Date; mailAccountId?: string | null } = {},
 ) {
   const { subject, text, attachmentIds = [] } = parse(clientEmailSend, input);
   const id = await requireAccountTeam(db, actor, projectId, "email the client");
@@ -53,14 +53,29 @@ export async function emailClient(
   if (!to) throw new AppError(400, "The client has no email address. Add one on their record first");
   if (!mayEmail(to, env)) throw new AppError(409, NOT_ALLOWED);
   const files = await filesToEmail(db, id, attachmentIds);
+  let resolvedMailbox: Mailbox;
+  let resolvedAccountId: string | null = mailAccountId ?? null;
+  if (mailbox) {
+    resolvedMailbox = typeof mailbox === "function" ? mailbox() : mailbox;
+  } else {
+    const [proj] = await db.select({ brandId: projects.brandId }).from(projects).where(eq(projects.id, id));
+    const resolved = await resolveOutboundMailbox(
+      db,
+      { brandId: proj?.brandId, staffId: actor.id, mailAccountId },
+      env,
+    );
+    resolvedMailbox = resolved.mailbox;
+    resolvedAccountId = resolved.mailAccountId;
+  }
   const sent = await sendEmail(
     db,
-    typeof mailbox === "function" ? mailbox() : mailbox,
+    resolvedMailbox,
     {
       to,
       subject,
       text,
       projectId: id,
+      mailAccountId: resolvedAccountId,
       files: files.map(({ name, contentType, bytes }) => ({ name, contentType, bytes })),
     },
     { env, now },
