@@ -7,13 +7,21 @@ import {
   bookDetails,
   briefs,
   clientFiles,
+  clientMemories,
   comments,
+  concerns,
+  discoveryNotes,
   emails,
   formResponses,
   formSecrets,
+  handoffResponses,
+  handoffs,
+  healthEvents,
   knowledgeEntries,
+  projectBriefings,
   projects,
   staffUsers,
+  taskChecklists,
   tasks,
 } from "../../../db/schema";
 import { FLOW_CALLS } from "../../../lib/agent";
@@ -32,6 +40,8 @@ import { aiCoverChecker, aiListingSource, lookUpListing } from "../../web/listin
 import { fitTranscript } from "../after-call";
 import { callOptions } from "../calls";
 import { candidatesFor, isProduction, loadOf, staffLoads } from "../staffing";
+import { ledgerFor } from "../../memory/ledger";
+import { isOverdue } from "../../urgency";
 import { defineTool } from "./types";
 
 const MAX_EMAIL_BODY = 6000;
@@ -198,7 +208,7 @@ export function projectReadTools(options: { projectId: string; services?: AgentS
       const [card] = await ctx.db
         .select()
         .from(tasks)
-        .where(and(eq(tasks.id, cardId), eq(tasks.projectId, projectId)));
+        .where(and(eq(tasks.id, cardId), eq(tasks.projectId, projectId), isNull(tasks.archivedAt)));
       if (!card) return { ok: false, error: "Card not found on this book" };
 
       const commentRows = await ctx.db
@@ -207,6 +217,16 @@ export function projectReadTools(options: { projectId: string; services?: AgentS
         .leftJoin(staffUsers, eq(comments.authorId, staffUsers.id))
         .where(and(eq(comments.taskId, card.id), isNull(comments.deletedAt)))
         .orderBy(asc(comments.createdAt), asc(comments.id));
+
+      const checklistRows = await ctx.db
+        .select({
+          id: taskChecklists.id,
+          title: taskChecklists.title,
+          completedAt: taskChecklists.completedAt,
+        })
+        .from(taskChecklists)
+        .where(eq(taskChecklists.taskId, card.id))
+        .orderBy(asc(taskChecklists.position), asc(taskChecklists.createdAt));
 
       return {
         ok: true,
@@ -223,6 +243,11 @@ export function projectReadTools(options: { projectId: string; services?: AgentS
             ownerId: card.assigneeId,
             clientNextStep: card.clientNextStep,
           },
+          checklists: checklistRows.map((item) => ({
+            id: item.id,
+            title: masked(item.title),
+            completed: item.completedAt !== null,
+          })),
           comments: commentRows.map(({ comment, authorName }) => ({
             id: comment.id,
             parentId: comment.parentId,
@@ -554,6 +579,180 @@ export function projectReadTools(options: { projectId: string; services?: AgentS
     },
   });
 
+  const getHandoff = defineTool({
+    name: "get_handoff",
+    description:
+      "Read the sales handoff for this book (status, written promises, spoken promises, clearance time, expectations, and held responses).",
+    access: "read",
+    schema: z.strictObject({}),
+    async execute(ctx) {
+      const [h] = await ctx.db.select().from(handoffs).where(eq(handoffs.projectId, projectId));
+      const held = await ctx.db
+        .select({ id: handoffResponses.id, held: handoffResponses.held, createdAt: handoffResponses.createdAt })
+        .from(handoffResponses)
+        .where(eq(handoffResponses.projectId, projectId))
+        .orderBy(desc(handoffResponses.createdAt))
+        .limit(10);
+      if (!h && held.length === 0) {
+        return { ok: true, output: { handoff: null, heldResponses: [] } };
+      }
+      return {
+        ok: true,
+        output: {
+          handoff: h
+            ? {
+                status: h.status,
+                promises: (h.promises ?? []).map(masked),
+                spokenPromises: (h.spokenPromises ?? []).map(masked),
+                promisesReviewedAt: h.promisesReviewedAt?.toISOString() ?? null,
+                clientExpectations: h.clientExpectations ? fence("Client expectations:", masked(h.clientExpectations)) : null,
+                notes: h.manuscriptNotes ? fence("Manuscript notes:", masked(h.manuscriptNotes)) : null,
+              }
+            : null,
+          heldResponses: held
+            .filter((r) => Boolean(r.held))
+            .map((r) => ({ id: r.id, held: r.held, createdAt: r.createdAt.toISOString() })),
+        },
+      };
+    },
+  });
+
+  const listProjectCards = defineTool({
+    name: "list_project_cards",
+    description: "List task cards on this book with stage, dueDate, overdue status, owner, and clientType.",
+    access: "read",
+    schema: z.strictObject({
+      includeClosed: z.boolean().default(false),
+    }),
+    async execute(ctx, { includeClosed }) {
+      const rows = await ctx.db
+        .select({
+          id: tasks.id,
+          title: tasks.title,
+          stage: tasks.stage,
+          clientType: tasks.clientType,
+          dueDate: tasks.dueDate,
+          waitingSince: tasks.waitingSince,
+          ownerName: staffUsers.name,
+          agentOrigin: tasks.agentOrigin,
+        })
+        .from(tasks)
+        .leftJoin(staffUsers, eq(tasks.assigneeId, staffUsers.id))
+        .where(eq(tasks.projectId, projectId))
+        .orderBy(asc(tasks.dueDate), desc(tasks.createdAt))
+        .limit(100);
+      const today = dateIn(businessTimeZone(), ctx.now);
+      const filtered = includeClosed
+        ? rows
+        : rows.filter((r) => !["approved", "completed", "cancelled"].includes(r.stage));
+      return {
+        ok: true,
+        output: {
+          cards: filtered.map((r) => ({
+            taskId: r.id,
+            title: masked(r.title),
+            stage: r.stage,
+            clientType: r.clientType,
+            dueDate: r.dueDate,
+            waitingSince: r.waitingSince,
+            overdue: isOverdue({ dueDate: r.dueDate, status: r.stage }, today),
+            ownerName: r.ownerName ?? null,
+            agentOrigin: r.agentOrigin,
+          })),
+        },
+      };
+    },
+  });
+
+  const getProjectHealthAndConcerns = defineTool({
+    name: "get_project_health_and_concerns",
+    description: "Read relationship health events, open/resolved concerns, and latest AI briefing for this book.",
+    access: "read",
+    schema: z.strictObject({}),
+    async execute(ctx) {
+      const [healthRows, concernRows, [briefing]] = await Promise.all([
+        ctx.db.select().from(healthEvents).where(eq(healthEvents.projectId, projectId)).orderBy(desc(healthEvents.sequence)).limit(10),
+        ctx.db
+          .select({ concern: concerns, ownerName: staffUsers.name })
+          .from(concerns)
+          .leftJoin(staffUsers, eq(concerns.ownerId, staffUsers.id))
+          .where(eq(concerns.projectId, projectId))
+          .orderBy(desc(concerns.createdAt))
+          .limit(20),
+        ctx.db.select().from(projectBriefings).where(eq(projectBriefings.projectId, projectId)),
+      ]);
+      return {
+        ok: true,
+        output: {
+          healthEvents: healthRows.map((h) => ({
+            rating: h.rating,
+            checkpoint: h.checkpoint,
+            reason: masked(h.reason),
+            createdAt: h.createdAt.toISOString(),
+          })),
+          concerns: concernRows.map(({ concern: c, ownerName }) => ({
+            id: c.id,
+            severity: c.severity,
+            status: c.status,
+            source: c.source,
+            summary: masked(c.summary),
+            ownerName: ownerName ?? null,
+            createdAt: c.createdAt.toISOString(),
+          })),
+          briefing: briefing
+            ? {
+                priority: briefing.priority,
+                summary: masked(briefing.summary),
+                risks: (briefing.risks ?? []).map((r) => ({
+                  kind: r.kind,
+                  title: masked(r.title),
+                  detail: masked(r.detail),
+                })),
+                nextSteps: (briefing.nextSteps ?? []).map((n) => ({
+                  title: masked(n.title),
+                  detail: masked(n.detail),
+                  who: n.who,
+                  urgency: n.urgency,
+                })),
+              }
+            : null,
+        },
+      };
+    },
+  });
+
+  const getClientLedger = defineTool({
+    name: "get_client_ledger",
+    description: "Read the cross-channel client memory ledger (commitments, open requests, preferences, client memories, and discovery notes).",
+    access: "read",
+    schema: z.strictObject({}),
+    async execute(ctx) {
+      const [proj] = await ctx.db.select({ clientId: projects.clientId }).from(projects).where(eq(projects.id, projectId));
+      if (!proj) return { ok: false, error: "Book not found" };
+      const [ledger, memRows, discRows] = await Promise.all([
+        ledgerFor(ctx.db, { clientId: proj.clientId, projectId, audience: "staff", now: ctx.now }),
+        ctx.db
+          .select()
+          .from(clientMemories)
+          .where(and(eq(clientMemories.clientId, proj.clientId), isNull(clientMemories.removedAt)))
+          .orderBy(desc(clientMemories.createdAt))
+          .limit(30),
+        ctx.db.select().from(discoveryNotes).where(eq(discoveryNotes.projectId, projectId)).orderBy(desc(discoveryNotes.createdAt)).limit(20),
+      ]);
+      return {
+        ok: true,
+        output: {
+          commitments: ledger.commitments,
+          openRequests: ledger.openRequests,
+          preferences: ledger.preferences,
+          risks: ledger.risks,
+          memories: memRows.map((m) => ({ id: m.id, body: masked(m.note), createdAt: m.createdAt.toISOString() })),
+          discoveryNotes: discRows.map((d) => ({ id: d.id, kind: d.kind, topic: d.topic, note: masked(d.text), createdAt: d.createdAt.toISOString() })),
+        },
+      };
+    },
+  });
+
   return [
     readEmail,
     listFiles,
@@ -567,5 +766,9 @@ export function projectReadTools(options: { projectId: string; services?: AgentS
     getCandidates,
     getCallOptions,
     getCallTranscript,
+    getHandoff,
+    listProjectCards,
+    getProjectHealthAndConcerns,
+    getClientLedger,
   ] as const;
 }

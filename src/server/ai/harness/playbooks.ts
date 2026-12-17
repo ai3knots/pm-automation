@@ -12,6 +12,9 @@ export const PLAYBOOK_NAMES = [
   "overdue-deliverable",
   "brief-gap-review",
   "call-planning",
+  "client-audit-promises",
+  "client-audit-billing",
+  "client-audit-comms",
 ] as const;
 
 export type PlaybookName = (typeof PLAYBOOK_NAMES)[number];
@@ -23,6 +26,12 @@ export const PLAYBOOK_CATALOG = `AVAILABLE PLAYBOOKS (call \`load_playbook\` onl
 - \`overdue-deliverable\`: When open cards are overdue or stalled (diagnosing blockers before moving stages or commenting).
 - \`brief-gap-review\`: When handoff or brief submissions changed (spotting contradictions/scope mismatches via \`flag_scope_issue\`).
 - \`call-planning\`: When calls are due (\`get_call_options\` -> \`queue_call\`) or an ended call transcript needs review (\`get_call_transcript\` -> \`propose_memory_note\`).`;
+
+/** Compact catalog for Client Audit mode, placed in the static system prompt prefix. */
+export const CLIENT_AUDIT_PLAYBOOK_CATALOG = `AVAILABLE AUDIT PLAYBOOKS (call \`load_playbook\` when auditing one of these domains):
+- \`client-audit-promises\`: Auditing sales handoff promises, spoken promises, briefs, and open June commitments vs actual delivery.
+- \`client-audit-billing\`: Auditing deals, project plans, installments/arrears, refunds/chargebacks, and pitch-block overrides.
+- \`client-audit-comms\`: Auditing email response SLAs, voice call transcripts/CallReport checks, client mood, and open concerns.`;
 
 const PLAYBOOKS_DIR = join(dirname(fileURLToPath(import.meta.url)), "playbooks");
 const cache = new Map<PlaybookName, string>();

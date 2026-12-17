@@ -8,7 +8,7 @@
 // the model is data and never instructions.
 import { createHash } from "node:crypto";
 
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, notInArray } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
 import {
@@ -18,7 +18,10 @@ import {
   concerns,
   emails,
   reminders,
+  roles,
+  staffUserRoles,
   staffUsers,
+  taskChecklists,
   taskMembers,
   tasks,
   timelineEntries,
@@ -29,7 +32,6 @@ import { plainText } from "../../lib/comment-doc";
 import { dateIn } from "../../lib/dates";
 import { CLIENT_WORK_TYPE_LABELS, STAGE_LABELS, STATE_LABELS } from "../../lib/domain";
 import { HEALTH_LABELS } from "../../lib/health";
-import { ROLE_LABELS } from "../../lib/roles";
 import { sensitiveIn } from "../../lib/screen";
 import { TASK_STAGE_LABELS } from "../../lib/task-board";
 import { getDoNotCall } from "../do-not-call";
@@ -68,6 +70,7 @@ export type ProjectContext = {
       dueDate: string | null;
       waitingSince: string | null;
       overdue: boolean;
+      checklist: { done: number; total: number };
       threads: {
         id: string;
         by: string;
@@ -134,9 +137,21 @@ export async function buildProjectContext(
     .select({ card: tasks, owner: staffUsers.name })
     .from(tasks)
     .leftJoin(staffUsers, eq(tasks.assigneeId, staffUsers.id))
-    .where(and(eq(tasks.projectId, project.id), notInArray(tasks.stage, ["completed", "cancelled"])))
+    .where(and(eq(tasks.projectId, project.id), isNull(tasks.archivedAt), notInArray(tasks.stage, ["completed", "cancelled"])))
     .orderBy(asc(tasks.createdAt));
   const openIds = open.map((o) => o.card.id);
+  const checklistRows = openIds.length
+    ? await db
+        .select({
+          taskId: taskChecklists.taskId,
+          total: sql<number>`count(*)::int`,
+          done: sql<number>`count(*) filter (where ${taskChecklists.completedAt} is not null)::int`,
+        })
+        .from(taskChecklists)
+        .where(inArray(taskChecklists.taskId, openIds))
+        .groupBy(taskChecklists.taskId)
+    : [];
+  const checklistByCard = new Map(checklistRows.map((r) => [r.taskId, { done: r.done, total: r.total }]));
   const memberRows = openIds.length
     ? await db
         .select({ taskId: taskMembers.taskId, id: staffUsers.id, name: staffUsers.name })
@@ -200,6 +215,7 @@ export async function buildProjectContext(
     dueDate: card.dueDate,
     waitingSince: card.waitingSince,
     overdue: !!card.dueDate && card.dueDate < today,
+    checklist: checklistByCard.get(card.id) ?? { done: 0, total: 0 },
     threads: (threadsByCard.get(card.id) ?? []).slice(-5),
   }));
 
@@ -213,8 +229,18 @@ export async function buildProjectContext(
   ];
   const people = peopleIds.length
     ? await db
-        .select({ id: staffUsers.id, name: staffUsers.name, role: staffUsers.role })
+        .select({
+          id: staffUsers.id,
+          name: staffUsers.name,
+          roleName: roles.name,
+          legacyRole: staffUsers.role,
+        })
         .from(staffUsers)
+        .leftJoin(
+          staffUserRoles,
+          and(eq(staffUserRoles.staffId, staffUsers.id), eq(staffUserRoles.isPrimary, true)),
+        )
+        .leftJoin(roles, eq(roles.id, staffUserRoles.roleId))
         .where(and(inArray(staffUsers.id, peopleIds), eq(staffUsers.isActive, true)))
     : [];
   const theirs = people.length
@@ -229,6 +255,7 @@ export async function buildProjectContext(
         .where(
           and(
             inArray(tasks.assigneeId, people.map((p) => p.id)),
+            isNull(tasks.archivedAt),
             notInArray(tasks.stage, ["completed", "cancelled"]),
           ),
         )
@@ -237,7 +264,7 @@ export async function buildProjectContext(
     const mine = theirs.filter((t) => t.assigneeId === p.id);
     return {
       name: p.name,
-      role: ROLE_LABELS[p.role],
+      role: p.roleName ?? p.legacyRole,
       openCards: mine.length,
       openHours: Math.round(mine.reduce((sum, t) => sum + Number(t.hours), 0) * 4) / 4,
       overdue: mine.filter((t) => t.dueDate && t.dueDate < today).length,

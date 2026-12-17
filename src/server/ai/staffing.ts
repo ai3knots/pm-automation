@@ -2,9 +2,9 @@
 import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
-import { staffUsers, tasks } from "../../db/schema";
-import { AUTOPILOT_LIMITS } from "../../lib/ai-autopilot";
+import { roles, staffUserRoles, staffUsers, tasks } from "../../db/schema";
 import { type Candidate, REASSIGN_MARGIN_HOURS, WORK_DEPARTMENT } from "../../lib/ai-assignment";
+import { AUTOPILOT_LIMITS } from "../../lib/ai-autopilot";
 import type { ClientWorkType } from "../../lib/domain";
 
 type Card = typeof tasks.$inferSelect;
@@ -34,9 +34,8 @@ export const loadOf = (loads: Map<string, Load>, id: string): Load =>
   loads.get(id) ?? { openCards: 0, openHours: 0, overdue: 0 };
 
 /**
- * The people who may be given this card: active, in the department that does this kind of work,
- * and with room under the ceiling. When the card is being moved off someone overloaded, only
- * people with clearly less on.
+ * The people who may be given this card: active, in the production pool, in the
+ * department that does this kind of work, and with room under the ceiling.
  */
 export async function candidatesFor(
   db: Db,
@@ -46,16 +45,19 @@ export async function candidatesFor(
   const type = card.clientType as ClientWorkType | null;
   const department = type ? WORK_DEPARTMENT[type] : null;
   if (!type || !department) return [];
-  const people = await db
+  const rawPeople = await db
     .select({ id: staffUsers.id, name: staffUsers.name })
     .from(staffUsers)
+    .innerJoin(staffUserRoles, eq(staffUserRoles.staffId, staffUsers.id))
+    .innerJoin(roles, eq(roles.id, staffUserRoles.roleId))
     .where(
       and(
         eq(staffUsers.isActive, true),
-        inArray(staffUsers.role, [...PRODUCTION_ROLES]),
+        eq(roles.inProductionPool, true),
         eq(staffUsers.department, department),
       ),
     );
+  const people = Array.from(new Map(rawPeople.map((p) => [p.id, p])).values());
   const current = loadOf(loads, card.assigneeId).openHours;
   const ceiling = AUTOPILOT_LIMITS.workloadCeilingHours;
   const room = people.filter((p) => {

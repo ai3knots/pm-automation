@@ -21,8 +21,12 @@ function Decide({ proposal }: { proposal: ProposalDto }) {
     mutationFn: (decision: Decision) =>
       api(`/agent-proposals/${proposal.id}`, { method: "PATCH", body: { decision } }),
     meta: { success: "Decision saved" },
-    // An approval can change a project, a brief or a client.
-    onSettled: () => queryClient.invalidateQueries(),
+    // An approval can change a project, a brief, a client, or an email.
+    onSettled: () => {
+      for (const key of [["agent"], ["projects"], ["clients"], ["emails"]]) {
+        queryClient.invalidateQueries({ queryKey: key });
+      }
+    },
   });
   const saving = (decision: Decision) => decide.isPending && decide.variables === decision;
   const what = `${proposal.title} (${proposal.bookTitle})`;

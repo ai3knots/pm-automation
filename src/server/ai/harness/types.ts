@@ -4,15 +4,27 @@ import type { z } from "zod";
 import type { Db } from "../../../db/client";
 import type { AiHarnessStatus } from "../../../db/schema";
 import type { AutopilotKind } from "../../../lib/ai-autopilot";
-import type { AiTurnResponse } from "../provider";
+import type { AiTurnMessage, AiTurnResponse } from "../provider";
 
 export type HarnessEnv = Record<string, string | undefined>;
+
+export const HARNESS_AGENTS = [
+  "inbound_coordinator",
+  "progress_coordinator",
+  "project_coordinator",
+  "client_comms",
+  "client_audit",
+] as const;
+
+export type HarnessAgent = (typeof HARNESS_AGENTS)[number];
 
 export type HarnessToolContext = {
   db: Db;
   runId: string;
   agent: string;
   projectId: string | null;
+  clientId?: string | null;
+  actorStaffId?: string | null;
   stepIndex: number;
   now: Date;
   env: HarnessEnv;
@@ -56,6 +68,8 @@ export type HarnessHooks = {
     runId: string;
     agent: string;
     projectId: string | null;
+    clientId?: string | null;
+    actorStaffId?: string | null;
     stepIndex: number;
     now: Date;
     env: HarnessEnv;
@@ -66,6 +80,8 @@ export type HarnessHooks = {
       runId: string;
       agent: string;
       projectId: string | null;
+      clientId?: string | null;
+      actorStaffId?: string | null;
       stepIndex: number;
       now: Date;
       env: HarnessEnv;
@@ -85,15 +101,27 @@ export type HarnessHooks = {
   ) => Promise<void>;
 };
 
+export type HarnessEvent =
+  | { type: "tool_start"; tool: string; callId: string; label?: string; detail?: string }
+  | { type: "tool_end"; tool: string; callId: string; ok: boolean; label?: string; detail?: string }
+  | { type: "text_delta"; delta: string }
+  | { type: "citations"; citations: unknown[] }
+  | { type: "done"; runId: string | null; status: HarnessStatus; text: string }
+  | { type: "error"; error: string };
+
 export type HarnessOptions = {
   agent: string;
   projectId?: string | null;
+  clientId?: string | null;
+  actorStaffId?: string | null;
   trigger: string;
   triggerKey?: string | null;
   model: string;
   promptVersion: string;
   system: string;
+  initialMessages?: AiTurnMessage[];
   initialUserMessage: string;
+  onEvent?: (event: HarnessEvent) => void | Promise<void>;
   tools: readonly AnyHarnessTool[];
   hooks?: HarnessHooks;
   maxSteps?: number;

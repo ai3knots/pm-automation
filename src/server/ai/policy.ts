@@ -6,7 +6,7 @@
 //            written down, and a later round tries again
 //   queue    a person decides: it goes to the Agent inbox
 //   drop     it must not happen at all, even with a person's click
-import { and, eq, gt, gte, inArray, ne, not, or, sql } from "drizzle-orm";
+import { and, eq, gt, gte, inArray, isNull, ne, not, or, sql } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
 import {
@@ -502,7 +502,14 @@ export async function gateCard(db: Db, request: CardRequest): Promise<CardVerdic
       [related = null] = await db
         .select()
         .from(tasks)
-        .where(and(eq(tasks.id, request.relatedCardId), eq(tasks.projectId, projectId), inArray(tasks.stage, OPEN)));
+        .where(
+          and(
+            eq(tasks.id, request.relatedCardId),
+            eq(tasks.projectId, projectId),
+            isNull(tasks.archivedAt),
+            inArray(tasks.stage, OPEN),
+          ),
+        );
       if (!related) return refuse(["The card it is part of was not found on this book"]);
       if (!related.clientType) return refuse(["A card can only be part of a piece of client work"]);
     }
@@ -512,6 +519,7 @@ export async function gateCard(db: Db, request: CardRequest): Promise<CardVerdic
       .where(
         and(
           eq(tasks.projectId, projectId),
+          isNull(tasks.archivedAt),
           inArray(tasks.stage, OPEN),
           sql`lower(trim(${tasks.title})) = ${request.title.trim().toLowerCase()}`,
         ),
@@ -530,6 +538,7 @@ export async function gateCard(db: Db, request: CardRequest): Promise<CardVerdic
       .from(tasks)
       .where(and(eq(tasks.id, request.cardId), eq(tasks.projectId, projectId)));
     if (!card) return refuse(["The card was not found on this book"]);
+    if (card.archivedAt !== null) return refuse(["The card is archived"]);
     if (!(OPEN as readonly string[]).includes(card.stage)) return refuse(["The card is finished or cancelled"]);
     if (request.key && (await alreadyActed(db, request.key))) {
       return refuse(["This update was already commented on"]);
@@ -564,6 +573,7 @@ export async function gateCard(db: Db, request: CardRequest): Promise<CardVerdic
     .from(tasks)
     .where(and(eq(tasks.id, request.cardId), eq(tasks.projectId, projectId)));
   if (!card) return refuse(["The card was not found on this book"]);
+  if (card.archivedAt !== null) return refuse(["The card is archived"]);
   if (!(OPEN as readonly string[]).includes(card.stage)) return refuse(["The card is finished or cancelled"]);
   const { startDate, dueDate, stage } = request.changes;
   const changes = {
@@ -635,6 +645,7 @@ export async function gateAssignment(db: Db, request: AssignmentRequest): Promis
     .from(tasks)
     .where(and(eq(tasks.id, request.cardId), eq(tasks.projectId, projectId)));
   if (!card) return refuse(["The card was not found on this book"]);
+  if (card.archivedAt !== null) return refuse(["The card is archived"], card);
   if (!card.clientType) return refuse(["The AI only chooses people for client work"]);
   if (!(["todo", "in_progress", "waiting", "review", "on_hold"] as readonly string[]).includes(card.stage)) {
     return refuse(["The card is finished or cancelled"], card);

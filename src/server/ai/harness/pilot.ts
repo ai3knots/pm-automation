@@ -1,9 +1,9 @@
 // Phase 2 pilot coordinators: Inbound Email + Progress using on-demand read tools,
 // gated internal write tools, and the isolated Client Comms sub-agent.
-import { and, desc, eq, gte, inArray, isNotNull } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 
 import type { Db } from "../../../db/client";
-import { clients, emails, projects, staffUsers, tasks } from "../../../db/schema";
+import { clients, emails, projects, staffUsers, taskChecklists, tasks } from "../../../db/schema";
 import { dateIn } from "../../../lib/dates";
 import { redactText } from "../../../lib/screen";
 import type { AgentServices } from "../../agent/services";
@@ -55,7 +55,7 @@ export async function buildCompactSnapshot(db: Db, projectId: string, now = new 
     })
     .from(projects)
     .innerJoin(clients, eq(projects.clientId, clients.id))
-    .where(eq(projects.id, projectId));
+    .where(and(eq(projects.id, projectId), isNull(projects.archivedAt)));
   if (!project) return null;
 
   const staffRows = await db
@@ -77,9 +77,24 @@ export async function buildCompactSnapshot(db: Db, projectId: string, now = new 
     .where(
       and(
         eq(tasks.projectId, projectId),
+        isNull(tasks.archivedAt),
         inArray(tasks.stage, ["todo", "in_progress", "review", "waiting", "on_hold"]),
       ),
     );
+
+  const cardIds = openCards.map((c) => c.id);
+  const checklistRows = cardIds.length
+    ? await db
+        .select({
+          taskId: taskChecklists.taskId,
+          total: sql<number>`count(*)::int`,
+          done: sql<number>`count(*) filter (where ${taskChecklists.completedAt} is not null)::int`,
+        })
+        .from(taskChecklists)
+        .where(inArray(taskChecklists.taskId, cardIds))
+        .groupBy(taskChecklists.taskId)
+    : [];
+  const checklistMap = new Map(checklistRows.map((r) => [r.taskId, { done: r.done, total: r.total }]));
 
   const snapshot = {
     today: dateIn(businessTimeZone(), now),
@@ -98,6 +113,7 @@ export async function buildCompactSnapshot(db: Db, projectId: string, now = new 
       clientType: c.clientType,
       dueDate: c.dueDate,
       owner: staffById.get(c.assigneeId) ?? null,
+      checklist: checklistMap.get(c.id) ?? { done: 0, total: 0 },
     })),
   };
 

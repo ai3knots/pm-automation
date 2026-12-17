@@ -144,13 +144,16 @@ export async function buildAgentContext(
   const [prep] = await db.select().from(callPreps).where(eq(callPreps.projectId, project.id));
   const purchased = (await listPlans(db, project.id)).filter((p) => p.status !== "cancelled");
   const plans = purchased.map((p) => {
+    const def = p.planCode ? PLAN_CATALOG[p.planCode] : null;
     const approved = approvedWording
-      ? (approvedWording[p.planCode] ?? [])
-      : PLAN_CATALOG[p.planCode].spokenInclusions;
+      ? p.planCode
+        ? (approvedWording[p.planCode] ?? [])
+        : []
+      : (def?.spokenInclusions ?? []);
     const cleared = prep?.packageLines ?? [];
     return {
       name: p.name,
-      formats: PLAN_CATALOG[p.planCode].formats.map((f) => BOOK_FORMAT_LABELS[f]),
+      formats: (def?.formats ?? []).map((f) => BOOK_FORMAT_LABELS[f]),
       // Bought by this client, and approved for saying aloud: by the business, or
       // for this book by the PM.
       included: screenedList(

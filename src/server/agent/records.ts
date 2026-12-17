@@ -3,11 +3,18 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
-import { projects, staffUsers, taskMembers, tasks, timelineEntries } from "../../db/schema";
+import {
+  projects,
+  roles,
+  staffUserRoles,
+  staffUsers,
+  taskMembers,
+  tasks,
+  timelineEntries,
+} from "../../db/schema";
 import type { Contact } from "../../lib/agent";
-import type { CardOrigin } from "../../lib/june";
 import { dateIn, formatDate } from "../../lib/dates";
-import { ADMIN_ROLES } from "../../lib/roles";
+import type { CardOrigin } from "../../lib/june";
 import { AppError } from "../errors";
 import { joined, joinProject } from "../project-access";
 import { businessTimeZone } from "../time-zone";
@@ -53,13 +60,15 @@ export async function whoHandles(db: Db, projectId: string, contact: Contact = "
   const first = named.flatMap((id) => active.filter((s) => s.id === id))[0];
   if (first) return first;
   const [admin] = await db
-    .select()
+    .select({ staff: staffUsers })
     .from(staffUsers)
-    .where(and(inArray(staffUsers.role, [...ADMIN_ROLES]), eq(staffUsers.isActive, true)))
+    .innerJoin(staffUserRoles, eq(staffUserRoles.staffId, staffUsers.id))
+    .innerJoin(roles, eq(roles.id, staffUserRoles.roleId))
+    .where(and(eq(roles.isSystemAdmin, true), eq(staffUsers.isActive, true)))
     .orderBy(asc(staffUsers.createdAt))
     .limit(1);
   if (!admin) throw new AppError(409, "There is nobody to hand this to");
-  return admin;
+  return admin.staff;
 }
 
 type FollowUp = {

@@ -1,11 +1,13 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 
 import { ConfirmButton } from "@/components/form-dialog";
 import { FormError } from "@/components/form-fields";
 import { ToneBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   AI_DECISION_LABELS,
@@ -70,9 +72,14 @@ export function AutopilotPanel({
     onSettled: done,
   });
 
+  const [bookFilter, setBookFilter] = useState("");
   const { serverEnabled, aiEnabled, kinds, books, recent, calls } = autopilot;
   const live = autopilot.master && serverEnabled && aiEnabled;
   const handsOff = books.filter((b) => b.handsOff);
+  const normalizedFilter = bookFilter.trim().toLowerCase();
+  const filteredBooks = normalizedFilter
+    ? books.filter((b) => b.bookTitle.toLowerCase().includes(normalizedFilter))
+    : books;
 
   return (
     <div className="flex flex-col gap-4 text-sm">
@@ -159,24 +166,38 @@ export function AutopilotPanel({
         <summary className="cursor-pointer text-muted-foreground">
           Books the AI leaves alone ({handsOff.length})
         </summary>
-        <ul className="mt-2 divide-y">
-          {books.map((b) => (
-            <li key={b.projectId} className="flex items-center justify-between gap-3 py-2">
-              <span>{b.bookTitle}</span>
-              {isAdmin && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={book.isPending}
-                  onClick={() => book.mutate({ projectId: b.projectId, handsOff: !b.handsOff })}
-                >
-                  {b.handsOff ? "Hand back to the AI" : "Hands off"}
-                </Button>
-              )}
-            </li>
-          ))}
-        </ul>
+        <div className="mt-2 flex flex-col gap-2">
+          <Input
+            type="search"
+            value={bookFilter}
+            onChange={(event) => setBookFilter(event.target.value)}
+            placeholder="Filter books..."
+            aria-label="Filter books the AI leaves alone"
+            className="max-w-xs"
+          />
+          {filteredBooks.length === 0 ? (
+            <p className="text-muted-foreground">No matching books.</p>
+          ) : (
+            <ul className="divide-y">
+              {filteredBooks.map((b) => (
+                <li key={b.projectId} className="flex items-center justify-between gap-3 py-2">
+                  <span>{b.bookTitle}</span>
+                  {isAdmin && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={book.isPending}
+                      onClick={() => book.mutate({ projectId: b.projectId, handsOff: !b.handsOff })}
+                    >
+                      {b.handsOff ? "Hand back to the AI" : "Hands off"}
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       </details>
 
       <div className="flex flex-col gap-2">
@@ -255,15 +276,18 @@ export function AutopilotPanel({
                           Release
                         </ConfirmButton>
                       )}
-                      <Button
-                        type="button"
+                      <ConfirmButton
                         variant="outline"
                         size="sm"
                         disabled={call.isPending}
-                        onClick={() => call.mutate({ id: c.id, action: "cancel" })}
+                        title="Cancel this call?"
+                        description={`June will not place the ${FLOW_LABELS[c.flow].toLowerCase()} for ${c.bookTitle}.`}
+                        confirm="Cancel call"
+                        confirmVariant="destructive"
+                        onConfirm={() => call.mutate({ id: c.id, action: "cancel" })}
                       >
                         Cancel
-                      </Button>
+                      </ConfirmButton>
                     </span>
                   )}
                 </span>
@@ -292,15 +316,18 @@ export function AutopilotPanel({
                     {action.bookTitle ? ` (${action.bookTitle})` : ""}
                   </span>
                   {action.undoable && (
-                    <Button
-                      type="button"
+                    <ConfirmButton
                       variant="outline"
                       size="sm"
                       disabled={undo.isPending}
-                      onClick={() => undo.mutate(action.id)}
+                      title="Undo this AI action?"
+                      description={`${action.summary}${action.bookTitle ? ` (${action.bookTitle})` : ""} will be reversed.`}
+                      confirm="Undo"
+                      confirmVariant="destructive"
+                      onConfirm={() => undo.mutate(action.id)}
                     >
                       Undo
-                    </Button>
+                    </ConfirmButton>
                   )}
                 </span>
                 <span className="text-muted-foreground">

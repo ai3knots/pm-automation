@@ -70,18 +70,45 @@ export function BriefingSection({
   );
 }
 
-/** On My work: only the books that need a look. */
-export function BriefingList({ briefings }: { briefings: BriefingDto[] }) {
+/** On My work: only the books that need a look, collapsible so Needs you stays above the fold. */
+export function BriefingList({
+  briefings,
+  timeZone,
+}: {
+  briefings: BriefingDto[];
+  timeZone?: string;
+}) {
   if (briefings.length === 0) return null;
   return (
-    <Section title="AI briefing" description="Books the AI thinks need a look, most urgent first.">
+    <Section
+      title={`AI briefing (${briefings.length})`}
+      description="Books the AI thinks need a look, most urgent first."
+    >
       <ul className="divide-y">
         {briefings.map((briefing) => (
-          <li key={briefing.projectId} className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0">
-            <Link href={`/projects/${briefing.projectId}`} className="font-semibold hover:underline">
-              {briefing.bookTitle}
-            </Link>
-            <BriefingBody briefing={briefing} />
+          <li key={briefing.projectId} className="py-3 first:pt-0 last:pb-0">
+            <details className="group">
+              <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 text-sm">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <ToneBadge tone={TONES[briefing.status]}>
+                    {BRIEFING_STATUS_LABELS[briefing.status]}
+                  </ToneBadge>
+                  <Link
+                    href={`/projects/${briefing.projectId}`}
+                    className="font-semibold hover:underline"
+                  >
+                    {briefing.bookTitle}
+                  </Link>
+                  <span className="truncate text-muted-foreground">{briefing.summary}</span>
+                </div>
+                <span className="text-xs text-muted-foreground group-open:hidden">
+                  Details
+                </span>
+              </summary>
+              <div className="mt-3">
+                <BriefingBody briefing={briefing} timeZone={timeZone} />
+              </div>
+            </details>
           </li>
         ))}
       </ul>

@@ -1,12 +1,14 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import Link from "next/link";
 import { useState } from "react";
 
 import { FormError } from "@/components/form-fields";
 import { ProblemBadge, ToneBadge } from "@/components/status";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   type AutonomyReadinessDto,
@@ -54,12 +56,15 @@ function TraceDrawer({
   });
 
   return (
-    <Sheet open={Boolean(runId)} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="w-full overflow-y-auto sm:max-w-2xl">
-        <SheetHeader>
-          <SheetTitle>Harness run trace</SheetTitle>
-        </SheetHeader>
-        <div className="flex flex-col gap-4 px-4 pb-6 text-sm">
+    <Dialog open={Boolean(runId)} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent
+        className="max-h-[90vh] overflow-y-auto overscroll-contain sm:max-w-2xl"
+        aria-describedby={undefined}
+      >
+        <DialogHeader className="pr-8">
+          <DialogTitle>Harness run trace</DialogTitle>
+        </DialogHeader>
+        <div className="flex flex-col gap-4 text-sm">
           <FormError error={detail.error} />
           {!detail.data ? (
             <Skeleton className="h-40" />
@@ -69,10 +74,12 @@ function TraceDrawer({
                 <div className="flex flex-col gap-0.5">
                   <span className="font-semibold">
                     {detail.data.run.agent}
+                    {detail.data.run.clientName ? ` · ${detail.data.run.clientName}` : ""}
                     {detail.data.run.bookTitle ? ` · ${detail.data.run.bookTitle}` : ""}
                   </span>
                   <span className="text-xs text-muted-foreground">
-                    Trigger: {detail.data.run.trigger} · Model: {detail.data.run.model} ·{" "}
+                    Trigger: {detail.data.run.trigger} · Model: {detail.data.run.model}
+                    {detail.data.run.actorStaffName ? ` · By ${detail.data.run.actorStaffName}` : ""} ·{" "}
                     {formatDateTime(detail.data.run.startedAt, timeZone)}
                   </span>
                 </div>
@@ -102,9 +109,9 @@ function TraceDrawer({
               </div>
 
               {detail.data.run.error && (
-                <p className="rounded border border-destructive/30 bg-destructive/5 p-2 text-xs text-destructive">
-                  {detail.data.run.error}
-                </p>
+                <Alert variant="destructive">
+                  <AlertDescription className="text-xs">{detail.data.run.error}</AlertDescription>
+                </Alert>
               )}
 
               <ol className="flex flex-col gap-2">
@@ -139,8 +146,8 @@ function TraceDrawer({
             </>
           )}
         </div>
-      </SheetContent>
-    </Sheet>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -201,11 +208,21 @@ export function HarnessRunsPanel({ timeZone }: { timeZone: string }) {
                 <div className="flex min-w-0 flex-col gap-0.5">
                   <span className="flex flex-wrap items-center gap-2">
                     <span className="font-medium">{run.agent}</span>
+                    {run.clientId && run.clientName && (
+                      <Link
+                        href={`/clients/${run.clientId}/audit`}
+                        className="text-xs text-primary hover:underline"
+                      >
+                        {run.clientName}
+                      </Link>
+                    )}
                     {run.bookTitle && <span>({run.bookTitle})</span>}
                     <StatusBadge status={run.status} />
                   </span>
                   <span className="text-xs text-muted-foreground">
-                    {run.trigger} · {run.stepsUsed}/{run.maxSteps} steps · {run.toolCallCount} tool call
+                    {run.trigger}
+                    {run.actorStaffName ? ` · ${run.actorStaffName}` : ""} · {run.stepsUsed}/
+                    {run.maxSteps} steps · {run.toolCallCount} tool call
                     {run.toolCallCount === 1 ? "" : "s"}
                     {run.blockedCount > 0 ? ` (${run.blockedCount} blocked)` : ""} ·{" "}
                     {run.inputTokens.toLocaleString()} in ({run.cacheHitPct}% cached) /{" "}

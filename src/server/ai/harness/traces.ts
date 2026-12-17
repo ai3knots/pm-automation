@@ -1,8 +1,15 @@
 // Observability queries for ai_harness_runs, ai_harness_steps, and 7-day autonomy readiness.
-import { asc, desc, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, notInArray, sql } from "drizzle-orm";
 
 import type { Db } from "../../../db/client";
-import { aiActions, aiHarnessRuns, aiHarnessSteps, projects } from "../../../db/schema";
+import {
+  aiActions,
+  aiHarnessRuns,
+  aiHarnessSteps,
+  clients,
+  projects,
+  staffUsers,
+} from "../../../db/schema";
 import { AUTOPILOT_KINDS, AUTOPILOT_LABELS } from "../../../lib/ai-autopilot";
 import type {
   AutonomyReadinessDto,
@@ -20,7 +27,11 @@ const READY_MIN_CLEAN_ACTIONS = 5;
 
 function toRunDto(
   row: typeof aiHarnessRuns.$inferSelect,
-  bookTitle: string | null,
+  meta: {
+    bookTitle: string | null;
+    clientName: string | null;
+    actorStaffName: string | null;
+  },
   counts: { toolCallCount: number; blockedCount: number },
 ): HarnessRunDto {
   const cacheHitPct =
@@ -31,7 +42,11 @@ function toRunDto(
     id: row.id,
     agent: row.agent,
     projectId: row.projectId,
-    bookTitle,
+    bookTitle: meta.bookTitle,
+    clientId: row.clientId,
+    clientName: meta.clientName,
+    actorStaffId: row.actorStaffId,
+    actorStaffName: meta.actorStaffName,
     trigger: row.trigger,
     model: row.model,
     promptVersion: row.promptVersion,
@@ -54,14 +69,33 @@ function toRunDto(
 /** Lists recent AI harness runs with aggregated tool-call & policy-block counts. */
 export async function listHarnessRuns(
   db: Db,
-  options: { limit?: number; projectId?: string } = {},
+  options: { limit?: number; projectId?: string; clientId?: string; agent?: string } = {},
 ): Promise<HarnessRunDto[]> {
   const limit = Math.min(Math.max(1, options.limit ?? 25), 100);
+  const filters = [];
+  if (options.projectId) filters.push(eq(aiHarnessRuns.projectId, parseId(options.projectId)));
+  if (options.clientId) filters.push(eq(aiHarnessRuns.clientId, parseId(options.clientId)));
+  if (options.agent && options.agent.trim()) {
+    const cleanAgent = options.agent.trim();
+    filters.push(
+      cleanAgent === "client_audit"
+        ? inArray(aiHarnessRuns.agent, ["client_audit", "qa_assistant"])
+        : eq(aiHarnessRuns.agent, cleanAgent),
+    );
+  }
+
   const rows = await db
-    .select({ run: aiHarnessRuns, bookTitle: projects.bookTitle })
+    .select({
+      run: aiHarnessRuns,
+      bookTitle: projects.bookTitle,
+      clientName: clients.name,
+      actorStaffName: staffUsers.name,
+    })
     .from(aiHarnessRuns)
     .leftJoin(projects, eq(aiHarnessRuns.projectId, projects.id))
-    .where(options.projectId ? eq(aiHarnessRuns.projectId, parseId(options.projectId)) : undefined)
+    .leftJoin(clients, eq(aiHarnessRuns.clientId, clients.id))
+    .leftJoin(staffUsers, eq(aiHarnessRuns.actorStaffId, staffUsers.id))
+    .where(filters.length > 0 ? and(...filters) : undefined)
     .orderBy(desc(aiHarnessRuns.startedAt))
     .limit(limit);
 
@@ -78,9 +112,17 @@ export async function listHarnessRuns(
     .groupBy(aiHarnessSteps.runId);
 
   const countMap = new Map(stepCounts.map((c) => [c.runId, c]));
-  return rows.map(({ run, bookTitle }) => {
+  return rows.map(({ run, bookTitle, clientName, actorStaffName }) => {
     const counts = countMap.get(run.id) ?? { toolCallCount: 0, blockedCount: 0 };
-    return toRunDto(run, bookTitle ?? null, counts);
+    return toRunDto(
+      run,
+      {
+        bookTitle: bookTitle ?? null,
+        clientName: clientName ?? null,
+        actorStaffName: actorStaffName ?? null,
+      },
+      counts,
+    );
   });
 }
 
@@ -88,9 +130,16 @@ export async function listHarnessRuns(
 export async function getHarnessRunDetail(db: Db, runId: string): Promise<HarnessRunDetailDto> {
   const id = parseId(runId);
   const [row] = await db
-    .select({ run: aiHarnessRuns, bookTitle: projects.bookTitle })
+    .select({
+      run: aiHarnessRuns,
+      bookTitle: projects.bookTitle,
+      clientName: clients.name,
+      actorStaffName: staffUsers.name,
+    })
     .from(aiHarnessRuns)
     .leftJoin(projects, eq(aiHarnessRuns.projectId, projects.id))
+    .leftJoin(clients, eq(aiHarnessRuns.clientId, clients.id))
+    .leftJoin(staffUsers, eq(aiHarnessRuns.actorStaffId, staffUsers.id))
     .where(eq(aiHarnessRuns.id, id));
   if (!row) throw new AppError(404, "Harness run not found");
 
@@ -105,7 +154,15 @@ export async function getHarnessRunDetail(db: Db, runId: string): Promise<Harnes
 
   return {
     run: {
-      ...toRunDto(row.run, row.bookTitle ?? null, { toolCallCount, blockedCount }),
+      ...toRunDto(
+        row.run,
+        {
+          bookTitle: row.bookTitle ?? null,
+          clientName: row.clientName ?? null,
+          actorStaffName: row.actorStaffName ?? null,
+        },
+        { toolCallCount, blockedCount },
+      ),
       finalOutput: row.run.finalOutput ?? null,
     },
     steps: steps.map((s) => ({
@@ -135,7 +192,22 @@ export async function getAutonomyReadiness(db: Db, now = new Date()): Promise<Au
       cachedTokens: sql<number>`coalesce(sum(${aiHarnessRuns.cachedInputTokens}), 0)::int`,
     })
     .from(aiHarnessRuns)
-    .where(gte(aiHarnessRuns.startedAt, since));
+    .where(
+      and(
+        gte(aiHarnessRuns.startedAt, since),
+        notInArray(aiHarnessRuns.agent, ["client_audit", "qa_assistant"]),
+      ),
+    );
+
+  const [auditAgg] = await db
+    .select({ total: sql<number>`count(*)::int` })
+    .from(aiHarnessRuns)
+    .where(
+      and(
+        gte(aiHarnessRuns.startedAt, since),
+        inArray(aiHarnessRuns.agent, ["client_audit", "qa_assistant"]),
+      ),
+    );
 
   const actionRows = await db
     .select({
@@ -198,6 +270,7 @@ export async function getAutonomyReadiness(db: Db, now = new Date()): Promise<Au
   return {
     windowDays: READINESS_WINDOW_DAYS,
     harnessRuns7d: total,
+    interactiveAuditRuns7d: auditAgg?.total ?? 0,
     completedPct: total > 0 ? Math.round((completed / total) * 100) : 0,
     totalInputTokens7d: totalInput,
     totalCachedTokens7d: totalCached,

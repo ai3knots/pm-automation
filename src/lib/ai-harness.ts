@@ -23,6 +23,10 @@ export type HarnessRunDto = {
   agent: string;
   projectId: string | null;
   bookTitle: string | null;
+  clientId: string | null;
+  clientName: string | null;
+  actorStaffId: string | null;
+  actorStaffName: string | null;
   trigger: string;
   model: string;
   promptVersion: string;
@@ -75,6 +79,7 @@ export type AutonomyReadinessRow = {
 export type AutonomyReadinessDto = {
   windowDays: number;
   harnessRuns7d: number;
+  interactiveAuditRuns7d: number;
   completedPct: number;
   totalInputTokens7d: number;
   totalCachedTokens7d: number;

@@ -95,7 +95,7 @@ export async function buildAnalysisInput(db: Db, projectId: string, now = new Da
     .filter((p) => p.status !== "cancelled")
     .map((p) => ({
       name: p.name,
-      formats: PLAN_CATALOG[p.planCode].formats.map((f) => BOOK_FORMAT_LABELS[f]),
+      formats: (p.planCode ? PLAN_CATALOG[p.planCode].formats : []).map((f) => BOOK_FORMAT_LABELS[f]),
       platforms: (p.platforms ?? []).map((platform) => PUBLISHING_PLATFORM_LABELS[platform]),
       platformCount: p.platformCount,
       inclusions: cleanList(`What ${p.name} includes`, p.inclusions),

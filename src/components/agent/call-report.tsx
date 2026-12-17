@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { ProblemBadge, ToneBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,12 @@ import { CHECK_RESULT_LABELS, type CallReport } from "@/lib/call-review";
 /** What was written up after a welcome call. */
 export function CallReportView({ report }: { report: CallReport }) {
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
   return (
     <>
       <section className="flex flex-col gap-2 text-sm">
@@ -45,8 +51,12 @@ export function CallReportView({ report }: { report: CallReport }) {
           size="sm"
           variant="outline"
           onClick={async () => {
-            await navigator.clipboard.writeText(report.summaryDraft);
-            setCopied(true);
+            try {
+              await navigator.clipboard.writeText(report.summaryDraft);
+              setCopied(true);
+            } catch {
+              setCopied(false);
+            }
           }}
         >
           {copied ? "Copied" : "Copy draft"}

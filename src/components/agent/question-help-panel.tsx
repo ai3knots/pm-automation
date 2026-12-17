@@ -89,8 +89,8 @@ export function QuestionHelpPanel({ isAdmin }: { isAdmin: boolean }) {
     <div className="flex flex-col gap-3 text-sm">
       <p className="max-w-prose text-muted-foreground">
         June gives these explanations when a client asks what a question means, and only the approved ones. Where there is
-        none she says the team will explain. {approved} of {help.data.length} are approved. The AI can write first drafts:
-        npm run ai -- explain.
+        none she says the team will explain. {approved} of {help.data.length} are approved. Edit any explanation below
+        and approve it when ready for June to use.
       </p>
       {isAdmin && drafts > 0 && (
         <div>
@@ -115,7 +115,7 @@ export function QuestionHelpPanel({ isAdmin }: { isAdmin: boolean }) {
             {help.data
               .filter((h) => h.brief === brief)
               .map((item) => (
-                <Row key={`${item.briefType}.${item.field}`} item={item} isAdmin={isAdmin} />
+                <Row key={`${item.briefType}.${item.field}:${item.status}:${item.text ?? ""}`} item={item} isAdmin={isAdmin} />
               ))}
           </ul>
         </details>

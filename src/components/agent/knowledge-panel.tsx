@@ -104,8 +104,7 @@ export function KnowledgePanel({ isAdmin }: { isAdmin: boolean }) {
       <p className="max-w-prose text-muted-foreground">
         June and the email writer explain how we work only with these words, and only the approved ones. Where nothing
         covers a question, they say the Project Manager will explain. {approved} of {entries.length} are approved.
-        {entries.length === 0 && " First drafts: npm run voice -- knowledge seed."} After approving, run npm run voice --
-        push so June has them.
+        Approved entries take effect immediately for email drafts and are synced to June on the next voice update.
       </p>
       {isAdmin && drafts > 0 && (
         <div>

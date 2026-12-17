@@ -41,13 +41,13 @@ export function composeHooks(...hooks: (HarnessHooks | undefined)[]): HarnessHoo
  */
 export function policyHooks(
   db: Db,
-  options: { env?: HarnessEnv; now?: Date; checkDailyBudget?: boolean } = {},
+  options: { env?: HarnessEnv; now?: Date; checkDailyBudget?: boolean; respectHandsOff?: boolean } = {},
 ): HarnessHooks {
   return {
     async beforeModel(ctx) {
       const env = options.env ?? ctx.env;
       const now = options.now ?? ctx.now;
-      if (ctx.projectId && (await isHandsOff(db, ctx.projectId))) {
+      if (options.respectHandsOff !== false && ctx.projectId && (await isHandsOff(db, ctx.projectId))) {
         return {
           abort: true,
           status: "stopped_budget",
@@ -86,6 +86,21 @@ export function policyHooks(
           ok: false,
           verdict: "drop",
           error: "This action kind is switched off by admin policy",
+        };
+      }
+    },
+  };
+}
+
+/** Deterministic read-only guard that blocks any write tool before execution. */
+export function readOnlyHooks(reason = "This agent mode is strictly read-only"): HarnessHooks {
+  return {
+    async beforeTool(_ctx, tool) {
+      if (tool.access !== "read") {
+        return {
+          ok: false,
+          verdict: "blocked",
+          error: reason,
         };
       }
     },

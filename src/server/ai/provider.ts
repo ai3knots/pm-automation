@@ -81,6 +81,10 @@ const INLINE_BYTES = 15 * 1024 * 1024;
 export interface AiProvider {
   generate(request: AiRequest): Promise<AiResponse>;
   generateTurn?(request: AiTurnRequest): Promise<AiTurnResponse>;
+  generateTurnStream?(
+    request: AiTurnRequest,
+    onTextDelta: (delta: string) => void | Promise<void>,
+  ): Promise<AiTurnResponse>;
 }
 
 export class AiError extends Error {}
@@ -116,6 +120,8 @@ export function geminiProvider(env: Env = process.env): AiProvider {
   return {
     generate: (request) => withTimeout((signal) => ask(request, signal), timeoutMs),
     generateTurn: (request) => withTimeout((signal) => askTurn(request, signal), timeoutMs),
+    generateTurnStream: (request, onTextDelta) =>
+      withTimeout((signal) => askTurnStream(request, onTextDelta, signal), timeoutMs),
   };
 
   /** One answer. The signal stops it when it has taken too long. */
@@ -260,6 +266,107 @@ export function geminiProvider(env: Env = process.env): AiProvider {
           : null,
     };
   }
+
+  /** Streaming multi-turn step; emits visible text deltas while preserving thoughtSignature & rawParts. */
+  async function askTurnStream(
+    { model, system, messages, tools = [], temperature = 0.2 }: AiTurnRequest,
+    onTextDelta: (delta: string) => void | Promise<void>,
+    abortSignal: AbortSignal,
+  ): Promise<AiTurnResponse> {
+    const contents: Content[] = messages.map((msg) => {
+      if (msg.role === "user") {
+        return { role: "user", parts: [{ text: msg.text }] };
+      }
+      if (msg.role === "model") {
+        if (msg.rawParts && msg.rawParts.length > 0) {
+          return { role: "model", parts: msg.rawParts as Part[] };
+        }
+        const parts: Part[] = [];
+        if (msg.text) parts.push({ text: msg.text });
+        for (const call of msg.toolCalls) {
+          parts.push({ functionCall: { id: call.id, name: call.name, args: call.args } });
+        }
+        return { role: "model", parts };
+      }
+      return {
+        role: "user",
+        parts: msg.results.map((r) =>
+          createPartFromFunctionResponse(
+            r.id,
+            r.name,
+            r.error ? { error: r.error } : { output: r.output ?? {} },
+          ),
+        ),
+      };
+    });
+
+    const stream = await client.models.generateContentStream({
+      model,
+      contents,
+      config: {
+        systemInstruction: system,
+        temperature,
+        abortSignal,
+        ...(tools.length
+          ? {
+              tools: [
+                {
+                  functionDeclarations: tools.map(
+                    (t): FunctionDeclaration => ({
+                      name: t.name,
+                      description: t.description,
+                      parametersJsonSchema: t.parameters,
+                    }),
+                  ),
+                },
+              ],
+            }
+          : {}),
+      },
+    });
+
+    const rawParts: Part[] = [];
+    const textParts: string[] = [];
+    const toolCalls: AiToolCall[] = [];
+    let usage: {
+      promptTokenCount?: number;
+      cachedContentTokenCount?: number;
+      candidatesTokenCount?: number;
+      thoughtsTokenCount?: number;
+    } | null = null;
+
+    for await (const chunk of stream) {
+      if (chunk.usageMetadata) usage = chunk.usageMetadata;
+      const parts = chunk.candidates?.[0]?.content?.parts ?? [];
+      for (const rawPart of parts) {
+        rawParts.push(rawPart);
+        const part = rawPart as Part & { thought?: boolean };
+        if (typeof part.text === "string" && !part.thought && part.text.length > 0) {
+          textParts.push(part.text);
+          await onTextDelta(part.text);
+        }
+        if (part.functionCall?.name) {
+          toolCalls.push({
+            id: part.functionCall.id || `call_${toolCalls.length}`,
+            name: part.functionCall.name,
+            args: (part.functionCall.args as Record<string, unknown> | undefined) ?? {},
+          });
+        }
+      }
+    }
+
+    return {
+      text: textParts.join("").trim(),
+      toolCalls,
+      rawParts,
+      inputTokens: usage?.promptTokenCount ?? null,
+      cachedInputTokens: usage?.cachedContentTokenCount ?? null,
+      outputTokens:
+        usage?.candidatesTokenCount != null || usage?.thoughtsTokenCount != null
+          ? (usage?.candidatesTokenCount ?? 0) + (usage?.thoughtsTokenCount ?? 0)
+          : null,
+    };
+  }
 }
 
 /**
@@ -308,6 +415,24 @@ export function guardedProvider(
             if (guard.paused()) throw new AiError("The AI is paused after several errors in a row");
             try {
               const answer = await inner.generateTurn!(request);
+              guard.onAnswer(true);
+              return answer;
+            } catch (error) {
+              guard.onAnswer(false);
+              throw error;
+            }
+          },
+        }
+      : {}),
+    ...(inner.generateTurnStream
+      ? {
+          async generateTurnStream(
+            request: AiTurnRequest,
+            onTextDelta: (delta: string) => void | Promise<void>,
+          ) {
+            if (guard.paused()) throw new AiError("The AI is paused after several errors in a row");
+            try {
+              const answer = await inner.generateTurnStream!(request, onTextDelta);
               guard.onAnswer(true);
               return answer;
             } catch (error) {

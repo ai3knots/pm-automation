@@ -48,8 +48,12 @@ export function BulkDecide({ proposals, from }: { proposals: ProposalDto[]; from
           duration: 15_000,
         });
     },
-    // An approval can change a project, a brief or a client.
-    onSettled: () => queryClient.invalidateQueries(),
+    // An approval can change a project, a brief, a client, or an email.
+    onSettled: () => {
+      for (const key of [["agent"], ["projects"], ["clients"], ["emails"]]) {
+        queryClient.invalidateQueries({ queryKey: key });
+      }
+    },
   });
 
   return (

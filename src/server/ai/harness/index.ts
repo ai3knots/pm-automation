@@ -1,3 +1,16 @@
+export {
+  askAuditThread,
+  CLIENT_AUDIT_PROMPT_VERSION,
+  CLIENT_AUDIT_SYSTEM_PROMPT,
+  createAuditThread,
+  getAuditThreadMessages,
+  getAuditThreadRunDetail,
+  listAuditThreads,
+  type AuditMessageDto,
+  type AuditMode,
+  type AuditThreadDto,
+} from "./client-audit";
+export { clientReadTools } from "./client-read-tools";
 export { CLIENT_COMMS_PROMPT, draftClientEmailTool, runClientCommsSubagent, type ClientCommsOptions, type ClientCommsOutcome } from "./client-comms";
 export {
   collectProjectTriggers,
@@ -13,7 +26,7 @@ export {
   runPassTrials,
   type PassTrialsSummary,
 } from "./eval";
-export { composeHooks, policyHooks } from "./hooks";
+export { composeHooks, policyHooks, readOnlyHooks } from "./hooks";
 export {
   buildCompactSnapshot,
   INBOUND_COORDINATOR_PROMPT,
@@ -24,7 +37,14 @@ export {
   runProgressPilot,
   type PilotRunOutcome,
 } from "./pilot";
-export { loadPlaybookTool, PLAYBOOK_CATALOG, PLAYBOOK_NAMES, readPlaybook, type PlaybookName } from "./playbooks";
+export {
+  CLIENT_AUDIT_PLAYBOOK_CATALOG,
+  loadPlaybookTool,
+  PLAYBOOK_CATALOG,
+  PLAYBOOK_NAMES,
+  readPlaybook,
+  type PlaybookName,
+} from "./playbooks";
 export { projectReadTools } from "./read-tools";
 export { canonicalToolSignature, runHarness } from "./runner";
 export { getAutonomyReadiness, getHarnessRunDetail, listHarnessRuns } from "./traces";

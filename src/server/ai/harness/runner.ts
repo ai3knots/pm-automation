@@ -63,13 +63,14 @@ export async function runHarness(
   provider: AiProvider,
   options: HarnessOptions,
 ): Promise<HarnessResult> {
-  if (!provider.generateTurn) {
+  if (!provider.generateTurn && !provider.generateTurnStream) {
     throw new AiError("The configured AI provider does not support multi-turn tool calls");
   }
-  const generateTurn = provider.generateTurn.bind(provider);
   const now = options.now ?? new Date();
   const env = options.env ?? process.env;
   const projectId = options.projectId ?? null;
+  const clientId = options.clientId ?? null;
+  const actorStaffId = options.actorStaffId ?? null;
   const persist = options.persist !== false;
   const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
   const maxTotalTokens = options.maxTotalTokens ?? DEFAULT_MAX_TOKENS;
@@ -91,6 +92,8 @@ export async function runHarness(
       .values({
         agent: options.agent,
         projectId,
+        clientId,
+        actorStaffId,
         trigger: options.trigger,
         triggerKey: options.triggerKey ?? null,
         model: options.model,
@@ -138,7 +141,10 @@ export async function runHarness(
     });
   };
 
-  const messages: AiTurnMessage[] = [{ role: "user", text: options.initialUserMessage }];
+  const messages: AiTurnMessage[] = [
+    ...(options.initialMessages ?? []),
+    { role: "user", text: options.initialUserMessage },
+  ];
   const repeatCounts = new Map<string, number>();
 
   try {
@@ -156,7 +162,17 @@ export async function runHarness(
         break;
       }
 
-      const hookCtx = { db, runId: runId ?? "ephemeral", agent: options.agent, projectId, stepIndex, now, env };
+      const hookCtx = {
+        db,
+        runId: runId ?? "ephemeral",
+        agent: options.agent,
+        projectId,
+        clientId,
+        actorStaffId,
+        stepIndex,
+        now,
+        env,
+      };
       const decision = await options.hooks?.beforeModel?.(hookCtx);
       if (decision?.abort) {
         status = decision.status ?? "stopped_budget";
@@ -167,13 +183,24 @@ export async function runHarness(
 
       stepsUsed += 1;
       const turnStart = Date.now();
-      const response = await generateTurn({
+      const turnRequest = {
         model: options.model,
         system: options.system,
         messages,
         tools: toolSpecs,
         temperature: options.temperature,
-      });
+      };
+      let streamedAnyText = false;
+      const response =
+        options.onEvent && provider.generateTurnStream
+          ? await provider.generateTurnStream(turnRequest, async (delta) => {
+              streamedAnyText = true;
+              await options.onEvent?.({ type: "text_delta", delta: redactText(delta).text });
+            })
+          : await provider.generateTurn!(turnRequest);
+      if (options.onEvent && !streamedAnyText && response.text && response.toolCalls.length === 0) {
+        await options.onEvent({ type: "text_delta", delta: redactText(response.text).text });
+      }
       const turnLatency = Date.now() - turnStart;
 
       inputTokens += response.inputTokens ?? 0;
@@ -252,10 +279,14 @@ export async function runHarness(
           runId: runId ?? "ephemeral",
           agent: options.agent,
           projectId,
+          clientId,
+          actorStaffId,
           stepIndex,
           now,
           env,
         };
+
+        await options.onEvent?.({ type: "tool_start", tool: call.name, callId: call.id });
 
         const blocked = await options.hooks?.beforeTool?.(toolCtx, tool, parsed.data as Record<string, unknown>);
         if (blocked) {
@@ -265,6 +296,7 @@ export async function runHarness(
             verdict: blocked.verdict ?? "blocked",
             payload: scrubPayload(blocked) as Record<string, unknown>,
           });
+          await options.onEvent?.({ type: "tool_end", tool: call.name, callId: call.id, ok: false });
           toolResults.push({
             id: call.id,
             name: call.name,
@@ -290,6 +322,7 @@ export async function runHarness(
           payload: scrubPayload(result) as Record<string, unknown>,
         });
         await options.hooks?.afterTool?.(toolCtx, tool, parsed.data as Record<string, unknown>, result);
+        await options.onEvent?.({ type: "tool_end", tool: call.name, callId: call.id, ok: result.ok });
 
         toolResults.push({
           id: call.id,
@@ -310,6 +343,7 @@ export async function runHarness(
     status = "failed";
     errorMessage = err instanceof Error ? err.message : String(err);
     await logStep("error", { payload: { error: errorMessage.slice(0, 500) } }).catch(() => {});
+    await options.onEvent?.({ type: "error", error: errorMessage });
   } finally {
     if (persist && runId) {
       await db
@@ -327,7 +361,7 @@ export async function runHarness(
         .where(eq(aiHarnessRuns.id, runId))
         .catch(() => {});
 
-      if (projectId && (inputTokens > 0 || outputTokens > 0 || errorMessage)) {
+      if (inputTokens > 0 || outputTokens > 0 || errorMessage) {
         await db
           .insert(aiRuns)
           .values({
@@ -346,6 +380,10 @@ export async function runHarness(
           .catch(() => {});
       }
     }
+  }
+
+  if (status !== "failed") {
+    await options.onEvent?.({ type: "done", runId, status, text: finalText });
   }
 
   return {
