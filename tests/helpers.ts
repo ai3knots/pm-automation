@@ -72,7 +72,7 @@ export async function sendToClient(db: Db, taskId: string, sent: object = {}) {
 
 /** Moves client work to Completed (client approved). */
 export async function approveByClient(db: Db, taskId: string) {
-  const staff = await addStaff(db, "am");
+  const staff = await addStaff(db, "admin");
   return updateTask(db, staff, taskId, { stage: "completed" });
 }
 

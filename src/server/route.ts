@@ -1,17 +1,17 @@
 // Shared wrapper for API routes: sign-in check, same-origin check and error responses.
 import "server-only";
 
-import { getStaff } from "@/auth/session";
+import { actorMeets, getStaff, type StaffRequirement } from "@/auth/session";
 import { getDb } from "@/db";
 import type { Db } from "@/db/client";
-import type { StaffDto } from "@/lib/domain";
-import { type Access, hasAccess } from "@/lib/roles";
+import type { Actor, Capability } from "@/lib/rbac";
+import type { Access } from "@/lib/roles";
 
 import { AppError } from "./errors";
 
 type Context = {
   db: Db;
-  staff: StaffDto;
+  staff: Actor;
   params: Record<string, string>;
   query: URLSearchParams;
   body: () => Promise<unknown>;
@@ -30,8 +30,12 @@ function isSameOrigin(request: Request) {
  */
 export function route(
   handler: (context: Context) => Promise<unknown>,
-  { access = "accounts" }: { access?: Access } = {},
+  {
+    require: req,
+    access,
+  }: { require?: Capability | "authenticated"; access?: Access } = {},
 ) {
+  const requirement: StaffRequirement = req ?? access ?? "accounts";
   return async (request: Request, context: { params: Promise<Record<string, string>> }) => {
     try {
       // Stops other websites from making changes with a signed-in user's cookie.
@@ -40,7 +44,7 @@ export function route(
       }
       const staff = await getStaff();
       if (!staff) throw new AppError(401, "Sign in to continue");
-      if (!hasAccess(staff.role, access)) {
+      if (!actorMeets(staff, requirement)) {
         throw new AppError(403, "Your role does not have access to this");
       }
       const result = await handler({
@@ -54,7 +58,7 @@ export function route(
             throw new AppError(400, "The request body must be JSON");
           }),
       });
-      // A handler that answers with something other than JSON, such as a file, builds it itself.
+      // A handler that answers with something other than JSON, such as a file or SSE stream, builds it itself.
       if (result instanceof Response) return result;
       return Response.json(result, { status: request.method === "POST" ? 201 : 200 });
     } catch (error) {

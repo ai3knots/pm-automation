@@ -147,7 +147,7 @@ describe("staff and sign-in", () => {
   it("lets only an admin manage staff", () =>
     rolledBack(async (db) => {
       const pm = await addStaff(db, "pm");
-      await expect(createStaff(db, pm, {})).rejects.toThrow(/Only an admin/);
+      await expect(createStaff(db, pm, {})).rejects.toThrow(/Only an admin|permission/i);
     }));
 
   it("stops an admin removing their own access", () =>

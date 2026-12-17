@@ -79,10 +79,11 @@ describe("signed-in pages", () => {
     expect(asking("anyone")).toEqual([
       "account/page.tsx",
       "my-work/page.tsx",
+      "notifications/page.tsx",
       "projects/[id]/tasks/[taskId]/page.tsx",
       "projects/[id]/tasks/page.tsx",
     ]);
     expect(asking("leads")).toEqual(["leads/(list)/page.tsx", "leads/[id]/page.tsx"]);
-    expect(asking("admin")).toEqual(["staff/page.tsx"]);
+    expect(asking("staff.read")).toEqual(["staff/page.tsx"]);
   });
 });

@@ -8,8 +8,16 @@ import { LoginForm } from "./login-form";
 
 export const metadata: Metadata = { title: "Sign in" };
 
-export default async function LoginPage() {
-  if (await getStaff()) redirect("/my-work");
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ next?: string; callbackUrl?: string }>;
+}) {
+  const sp = await searchParams;
+  const rawNext = sp.next ?? sp.callbackUrl ?? "";
+  const safeNext =
+    rawNext.startsWith("/") && !rawNext.startsWith("//") ? rawNext : "/my-work";
+  if (await getStaff()) redirect(safeNext);
   return (
     <main className="flex flex-1 items-center justify-center p-4 sm:p-6">
       <div className="w-full max-w-sm overflow-hidden rounded-xl border border-t-4 border-t-ours bg-card">
@@ -17,7 +25,7 @@ export default async function LoginPage() {
           <div className="flex flex-col gap-2">
             <p className="flex items-center gap-2 text-sm font-semibold text-primary">
               <BookOpen aria-hidden="true" className="size-5" />
-              PM CRM
+              <span translate="no">PM CRM</span>
             </p>
             <h1 className="font-heading text-2xl font-semibold text-balance">Sign in</h1>
             <p className="text-sm text-muted-foreground text-pretty">
@@ -25,7 +33,7 @@ export default async function LoginPage() {
               approved.
             </p>
           </div>
-          <LoginForm />
+          <LoginForm redirectTo={safeNext} />
           <p className="text-sm text-muted-foreground">
             For staff. If you cannot sign in, ask an admin.
           </p>

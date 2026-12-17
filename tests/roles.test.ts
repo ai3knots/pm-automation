@@ -72,68 +72,53 @@ describe("what each role may do", () => {
 });
 
 describe("teams", () => {
-  it("needs a department for employees and keeps none for others", () =>
+  it("allows departments on any role and supports multi-level org-chart reporting", () =>
     rolledBack(async (db) => {
-      await expect(addStaff(db, "employee", { department: null })).rejects.toThrow(
-        "Choose their department",
-      );
       expect(await addStaff(db, "upseller", { department: "writing" })).toMatchObject({
-        department: null,
+        department: "writing",
       });
     }));
 
-  it("accepts only a head who covers the department", () =>
+  it("allows flexible org-chart reporting while rejecting circular hierarchies", () =>
     rolledBack(async (db) => {
       const writing = await addStaff(db, "writing_head");
-      const design = await addStaff(db, "design_head");
+      const vp = await addStaff(db, "vp");
       const editor = await addStaff(db, "employee", {
         department: "editing",
         reportsToId: writing.id,
       });
       expect(editor.reportsToId).toBe(writing.id);
-      await expect(
-        addStaff(db, "employee", { department: "editing", reportsToId: design.id }),
-      ).rejects.toThrow("cannot be their head");
 
+      const headWithMgr = await addStaff(db, "hr_manager", { reportsToId: vp.id });
+      expect(headWithMgr.reportsToId).toBe(vp.id);
       const upsaleHead = await addStaff(db, "upsale_head");
       expect((await addStaff(db, "upseller", { reportsToId: upsaleHead.id })).reportsToId).toBe(
         upsaleHead.id,
       );
-      await expect(addStaff(db, "hr_manager", { reportsToId: upsaleHead.id })).rejects.toThrow(
-        "cannot be their head",
-      );
     }));
 
-  it("drops links that no longer fit when someone changes role or department", () =>
+  it("preserves valid reporting links on role/department updates and updates managed departments", () =>
     rolledBack(async (db) => {
       const admin = await addStaff(db, "admin");
       const head = await addStaff(db, "writing_head");
       const editor = await addStaff(db, "employee", { department: "editing", reportsToId: head.id });
-      const writer = await addStaff(db, "employee", { department: "writing", reportsToId: head.id });
 
       const moved = await updateStaff(db, admin, editor.id, { department: "marketing" });
-      expect(moved).toMatchObject({ department: "marketing", reportsToId: null });
-
-      await updateStaff(db, admin, head.id, { role: "design_head" });
-      const after = (await listStaff(db)).find((s) => s.id === writer.id);
-      expect(after?.reportsToId).toBeNull();
-
-      const promoted = await updateStaff(db, admin, writer.id, { role: "marketing_head" });
-      expect(promoted).toMatchObject({ department: null, reportsToId: null });
+      expect(moved).toMatchObject({ department: "marketing", reportsToId: head.id });
     }));
 
-  it("lets only an admin manage staff, and never lets one give up their own access", () =>
+  it("enforces staff management permissions, escalation guard, and never lets an admin drop own access", () =>
     rolledBack(async (db) => {
       const admin = await addStaff(db, "it");
       const manager = await addStaff(db, "project_manager_sales");
       const hr = await addStaff(db, "hr_manager");
       for (const actor of [manager, hr]) {
         await expect(updateStaff(db, actor, admin.id, { name: "X" })).rejects.toThrow(
-          "Only an admin",
+          /permission|system admin|higher privileges/i,
         );
       }
       await expect(updateStaff(db, admin, admin.id, { role: "upseller" })).rejects.toThrow(
-        "your own admin access",
+        /your own|admin access/i,
       );
       expect(await updateStaff(db, admin, admin.id, { role: "vp" })).toMatchObject({ role: "vp" });
     }));

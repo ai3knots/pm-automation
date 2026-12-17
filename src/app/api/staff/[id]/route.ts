@@ -1,6 +1,17 @@
+import { extractClientIp } from "@/server/ip-allowlist";
 import { route } from "@/server/route";
-import { updateStaff } from "@/server/staff";
+import { getStaffMember, updateStaff } from "@/server/staff";
 
-export const PATCH = route(async ({ db, staff, params, body }) =>
-  updateStaff(db, staff, params.id, await body()),
+export const GET = route(
+  ({ db, staff, params }) => getStaffMember(db, staff, params.id),
+  { require: "staff.read" },
+);
+
+export const PATCH = route(
+  async ({ db, staff, params, body, request }) =>
+    updateStaff(db, staff, params.id, await body(), {
+      ipAddress: extractClientIp(request.headers),
+      userAgent: request.headers.get("user-agent"),
+    }),
+  { require: "staff.manage" },
 );

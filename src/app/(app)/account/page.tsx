@@ -10,6 +10,8 @@ export const metadata: Metadata = { title: "Account" };
 
 export default async function AccountPage() {
   const staff = await requireStaff("anyone");
+  const primaryRole = staff.roles.find((r) => r.isPrimary)?.name ?? ROLE_LABELS[staff.role];
+  const allRoles = staff.roles.length > 0 ? staff.roles.map((r) => r.name).join(", ") : primaryRole;
   return (
     <div className="flex max-w-xl flex-col gap-6">
       <PageHeader title="Account" />
@@ -19,8 +21,14 @@ export default async function AccountPage() {
           <dd className="wrap-anywhere">{staff.name}</dd>
           <dt className="text-muted-foreground">Email</dt>
           <dd className="break-all">{staff.email}</dd>
-          <dt className="text-muted-foreground">Role</dt>
-          <dd>{ROLE_LABELS[staff.role]}</dd>
+          <dt className="text-muted-foreground">Primary role</dt>
+          <dd>{primaryRole}</dd>
+          {staff.roles.length > 1 && (
+            <>
+              <dt className="text-muted-foreground">Assigned roles</dt>
+              <dd>{allRoles}</dd>
+            </>
+          )}
         </dl>
       </Section>
       <Section title="Change your password">

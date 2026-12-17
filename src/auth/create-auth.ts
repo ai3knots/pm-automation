@@ -6,6 +6,9 @@ import { eq } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { accounts, sessions, staffUsers, verifications } from "../db/schema";
 import { MIN_PASSWORD_LENGTH, STAFF_ROLES } from "../lib/domain";
+import { loadActorById } from "../server/access";
+import { extractClientIp, isIpAllowed } from "../server/ip-allowlist";
+import { logSecurityAudit } from "../server/security-audit";
 
 export function createAuth(db: Db) {
   return betterAuth({
@@ -35,12 +38,55 @@ export function createAuth(db: Db) {
     databaseHooks: {
       session: {
         create: {
-          before: async (session) => {
-            const [user] = await db
-              .select({ isActive: staffUsers.isActive })
-              .from(staffUsers)
+          before: async (session, context) => {
+            const actor = await loadActorById(db, session.userId);
+            if (!actor) return false;
+
+            const hdrs = context?.headers;
+            const ipAddress =
+              (hdrs ? extractClientIp(hdrs) : null) ?? session.ipAddress ?? null;
+            const userAgent =
+              session.userAgent ?? (hdrs ? hdrs.get("user-agent") : null) ?? null;
+
+            const ipCheck = await isIpAllowed(db, ipAddress);
+            if (ipCheck.enabled && !ipCheck.allowed && !actor.bypassIpAllowlist) {
+              await logSecurityAudit(db, {
+                event: "auth.ip_blocked",
+                actorId: actor.id,
+                targetType: "staff",
+                targetId: actor.id,
+                ipAddress,
+                userAgent,
+                summary: `Blocked sign-in for ${actor.email} from non-allowlisted IP (${ipAddress ?? "unknown"})`,
+              });
+              return false;
+            }
+
+            if (ipAddress && ipAddress !== session.ipAddress) {
+              return { data: { ...session, ipAddress } };
+            }
+          },
+          after: async (session, context) => {
+            const hdrs = context?.headers;
+            const ipAddress =
+              session.ipAddress ?? (hdrs ? extractClientIp(hdrs) : null) ?? null;
+            const userAgent =
+              session.userAgent ?? (hdrs ? hdrs.get("user-agent") : null) ?? null;
+
+            await db
+              .update(staffUsers)
+              .set({ lastLoginAt: new Date() })
               .where(eq(staffUsers.id, session.userId));
-            if (!user?.isActive) return false;
+
+            await logSecurityAudit(db, {
+              event: "auth.login_success",
+              actorId: session.userId,
+              targetType: "staff",
+              targetId: session.userId,
+              ipAddress,
+              userAgent,
+              summary: "Signed in",
+            });
           },
         },
       },

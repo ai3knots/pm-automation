@@ -26,25 +26,30 @@ export function PasswordForm() {
     }
     setPending(true);
     setError(null);
-    const result = await authClient.changePassword({
-      currentPassword: values.currentPassword,
-      newPassword: values.newPassword,
-      // Signs out every other device, in case the old password was known to someone else.
-      revokeOtherSessions: true,
-    });
-    setPending(false);
-    if (result.error) {
-      setError(
-        result.error.status === 429
-          ? "Too many attempts. Wait a moment and try again."
-          : result.error.code === "INVALID_PASSWORD"
-            ? "Your current password is not correct."
-            : (result.error.message ?? "The password could not be changed."),
-      );
-      return;
+    try {
+      const result = await authClient.changePassword({
+        currentPassword: values.currentPassword,
+        newPassword: values.newPassword,
+        // Signs out every other device, in case the old password was known to someone else.
+        revokeOtherSessions: true,
+      });
+      if (result.error) {
+        setError(
+          result.error.status === 429
+            ? "Too many attempts. Wait a moment and try again."
+            : result.error.code === "INVALID_PASSWORD"
+              ? "Your current password is not correct."
+              : (result.error.message ?? "The password could not be changed."),
+        );
+        return;
+      }
+      setValues(blank);
+      setSaved(true);
+    } catch {
+      setError("Network error while changing password. Please try again.");
+    } finally {
+      setPending(false);
     }
-    setValues(blank);
-    setSaved(true);
   }
 
   const field = (name: keyof typeof values) => ({
@@ -80,7 +85,7 @@ export function PasswordForm() {
             <AlertTitle>Password changed. Your other devices have been signed out.</AlertTitle>
           </Alert>
         )}
-        <SubmitButton pending={pending} className="self-start">
+        <SubmitButton pending={pending} pendingLabel="Changing password…" className="self-start">
           Change password
         </SubmitButton>
       </FieldGroup>
