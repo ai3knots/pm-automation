@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { requireStaff } from "@/auth/session";
 import { HandoffView } from "@/components/handoff/handoff-view";
 import { getDb } from "@/db";
+import { answersForClient } from "@/server/account-team";
 import { getHandoff } from "@/server/handoff";
 import { getClient } from "@/server/leads";
 import { orNotFound } from "@/server/or-not-found";
@@ -32,6 +33,7 @@ export default async function HandoffPage({ params }: PageProps<"/projects/[id]/
       key={id}
       timeZone={businessTimeZone()}
       canClear={canReview(staff, project.pmId)}
+      canAccept={canReview(staff, project.pmId) || (await answersForClient(db, staff, id))}
       initialProject={project}
       initialClient={client}
       initialPlans={plans}

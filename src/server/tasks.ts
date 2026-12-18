@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import type { Db } from "../db/client";
 import {
+  briefs,
   projectAccountManagers,
   projectMembers,
   projects,
@@ -34,6 +35,8 @@ import {
   type TaskDto,
 } from "../lib/domain";
 import { generateKeyBetween } from "../lib/fractional-index";
+import { CARD_FORM, FORM_WAIT_LABELS } from "../lib/handoff";
+import type { BriefType } from "../lib/intake";
 import { type Actor, can, scopeOf } from "../lib/rbac";
 import {
   canArchiveCard,
@@ -152,6 +155,26 @@ function clientCardOf(task: Row, manages: boolean): ClientCardDto | null {
   };
 }
 
+/** The forms each project is still waiting on, by project. */
+async function formWaits(db: Db, projectIds: string[]) {
+  const result = new Map<string, Set<BriefType>>();
+  if (projectIds.length === 0) return result;
+  const rows = await db
+    .select({ projectId: briefs.projectId, type: briefs.type })
+    .from(briefs)
+    .where(and(inArray(briefs.projectId, projectIds), inArray(briefs.status, ["sent", "needs_information"])));
+  for (const { projectId, type } of rows) {
+    result.set(projectId, (result.get(projectId) ?? new Set()).add(type));
+  }
+  return result;
+}
+
+function formWaitOf(task: Row, waiting: Map<string, Set<BriefType>>): string | null {
+  const form = task.clientType ? CARD_FORM[task.clientType] : undefined;
+  if (!form || isClosedStage(task.stage) || !waiting.get(task.projectId)?.has(form)) return null;
+  return FORM_WAIT_LABELS[form];
+}
+
 export async function selectTasks(
   db: Db,
   where: SQL | undefined,
@@ -185,6 +208,7 @@ export async function selectTasks(
     membersOf(db, taskIds),
     checklistsOf(db, taskIds),
   ]);
+  const waiting = await formWaits(db, [...new Set(rows.map((row) => row.task.projectId))]);
   const today = dateIn(businessTimeZone(), now);
   const fullActor = actor ? await ensureActor(db, actor) : undefined;
   const manages = fullActor !== undefined && can(fullActor, "client_comms.read");
@@ -208,6 +232,7 @@ export async function selectTasks(
     members: members.get(task.id) ?? [],
     relatedTaskId: task.relatedTaskId,
     client: clientCardOf(task, manages),
+    formWait: formWaitOf(task, waiting),
     createdByName,
     fromCall: task.agentSessionId !== null,
     createdAt: task.createdAt.toISOString(),

@@ -162,12 +162,12 @@ describe("phase 3 playbooks, expanded tools, coordinator, and trace observabilit
       const [updatedCover] = await db.select().from(tasks).where(eq(tasks.id, cover.id));
       expect(updatedCover.assigneeId).toBe(designer.id);
 
-      // 2. get_call_options -> queue_call (held in suggest mode)
+      // 2. The welcome call is the PM's to schedule: it is never offered, and queue_call refuses it.
       const getCallOptions = findTool(reads, "get_call_options");
       const callOptsRes = await getCallOptions.execute(ctx, {});
       expect(callOptsRes.ok).toBe(true);
       const opts = callOptsRes.output?.options as { flow: string }[];
-      expect(opts.some((o) => o.flow === "welcome_call")).toBe(true);
+      expect(opts.some((o) => o.flow === "welcome_call")).toBe(false);
 
       const queueCall = findTool(writes, "queue_call");
       const queuedCall = await queueCall.execute(ctx, {
@@ -175,11 +175,8 @@ describe("phase 3 playbooks, expanded tools, coordinator, and trace observabilit
         rationale: "Welcome call has not happened yet.",
         evidence: ["Book stage"],
       });
-      expect(queuedCall.ok).toBe(true);
-      expect(queuedCall.verdict).toBe("queue");
-      const calls = await db.select().from(scheduledCalls).where(eq(scheduledCalls.projectId, project.id));
-      expect(calls).toHaveLength(1);
-      expect(calls[0].state).toBe("held");
+      expect(queuedCall.ok).toBe(false);
+      expect(await db.select().from(scheduledCalls).where(eq(scheduledCalls.projectId, project.id))).toHaveLength(0);
 
       // 3. flag_scope_issue + deduplication
       const flagIssue = findTool(writes, "flag_scope_issue");

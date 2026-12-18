@@ -13,6 +13,7 @@ import { BRIEF_FIELDS, isAnswered } from "../../lib/brief-fields";
 import { PLAN_CATALOG } from "../../lib/catalog";
 import { dateIn } from "../../lib/dates";
 import { CLIENT_WORK_TYPE_LABELS } from "../../lib/domain";
+import { REVISION_TERMS_LABELS } from "../../lib/handoff";
 import {
   BOOK_FORMAT_LABELS,
   BRIEF_TYPE_LABELS,
@@ -46,6 +47,13 @@ export type AnalysisInput = {
     clientExpectations: string | null;
     promises: string[];
     futureRequirements: string[];
+    /** What sales promised, and on what terms. Never the risk answers: those stay with the team. */
+    deliverables: string[];
+    revisionTerms: string | null;
+    extrasGiven: string | null;
+    goalDate: string | null;
+    dateIsFixed: boolean;
+    specialRequests: string[];
   } | null;
   briefs: {
     briefType: string;
@@ -184,6 +192,14 @@ export async function buildAnalysisInput(db: Db, projectId: string, now = new Da
           clientExpectations: clean("What the client expects", handoff.clientExpectations),
           promises: cleanList("A promise from the sale", handoff.promises),
           futureRequirements: cleanList("A future requirement", handoff.futureRequirements),
+          deliverables: cleanList("A promised deliverable", handoff.deliverablesPromised),
+          revisionTerms: handoff.revisionTerms
+            ? REVISION_TERMS_LABELS[handoff.revisionTerms as keyof typeof REVISION_TERMS_LABELS] ?? null
+            : null,
+          extrasGiven: clean("Free items or discounts", handoff.extrasGiven),
+          goalDate: handoff.targetDate,
+          dateIsFixed: handoff.dateFlexibility === "fixed",
+          specialRequests: cleanList("A special request", handoff.specialRequests),
         }
       : null,
     briefs: briefInput,

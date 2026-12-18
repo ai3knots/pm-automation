@@ -197,7 +197,7 @@ describe("plan catalog", () => {
 });
 
 describe("purchased plans", () => {
-  it("copies the terms, keeps the agreed price separate and tracks the briefs", () =>
+  it("copies the terms and keeps the agreed price separate, tracking no brief sales did not send", () =>
     rolledBack(async (db) => {
       const { pm, project } = await addProject(db);
       const bought = await addPlan(db, pm, project.id, { planCode: "publishing_global" });
@@ -206,11 +206,8 @@ describe("purchased plans", () => {
         agreedPriceCents: null,
         status: "active",
       });
-      expect((await listBriefs(db, project.id)).map((b) => [b.type, b.status])).toEqual([
-        ["editing_proofreading", "not_sent"],
-        ["formatting_publishing", "not_sent"],
-        ["cover_design", "not_sent"],
-      ]);
+      // Briefs are tracked only once front sales says which forms it sent.
+      expect(await listBriefs(db, project.id)).toEqual([]);
       await updatePlan(db, pm, bought.id, { agreedPriceCents: 150000 });
       expect(await history(db, project.id)).toContain(
         "Global Publishing Plan: Agreed price changed from not confirmed to $1,500.00",
@@ -297,45 +294,54 @@ describe("the package", () => {
 });
 
 describe("sales handoff", () => {
-  it("maps exactly the eleven SOP fields", () => {
+  it("asks the SOP's items, extended: forms sent, deadline, deliverables, revisions, payment and risk", () => {
     expect(HANDOFF_FIELDS.map((f) => f.label)).toEqual([
       "Client Name",
       "Book Title",
       "Genre",
       "Package Purchased",
       "Manuscript Status",
-      "Cover Form / Questionnaire",
-      "Client Expectations",
+      "Brief Forms Sent",
+      "Deadline",
+      "Promised Deliverables",
+      "Revision Terms",
       "Promises Made During Sale",
+      "Payment Status",
+      "Risk Flags",
       "Preferred Communication Method",
-      "Welcome Call Time",
-      "Potential Future Requirements",
     ]);
   });
 
-  it("can be confirmed only when all eleven are answered, and reopens on change", () =>
+  it("can be accepted only when everything is answered, and reopens on change", () =>
     rolledBack(async (db) => {
       const { pm, client, project } = await addProject(db);
-      // The cover form counts as answered while the book has no cover work.
-      expect((await getHandoff(db, project.id)).missing).toHaveLength(8);
+      expect((await getHandoff(db, project.id)).missing).toHaveLength(11);
       await expect(confirmHandoff(db, pm, project.id)).rejects.toThrow(/Missing: Genre/);
 
       await updateProject(db, pm, project.id, { genre: "Fantasy" });
       await updateLead(db, pm, client.id, { preferredChannel: "Email" });
       await addPlan(db, pm, project.id, { planCode: "publishing_nationwide" });
-      await saveBrief(db, pm, project.id, "cover_design", { status: "sent" });
       await saveHandoff(db, pm, project.id, {
         manuscriptStatus: "complete_unedited",
         manuscriptWordCount: 48000,
         clientExpectations: "Out before March",
         promises: [],
-        welcomeCallAt: "2026-12-03T18:00:00-06:00",
+        forms: {
+          cover_design: "sent",
+          editing_proofreading: "sent",
+          formatting_publishing: "not_sent",
+          illustration: "not_sent",
+        },
+        deadlineReason: "gift",
+        targetDate: "2027-03-01",
+        dateFlexibility: "fixed",
+        deliverablesPromised: [],
+        revisionTerms: "plan_default",
+        paymentStatus: "paid_in_full",
       });
       // Not asked is different from none.
-      expect((await getHandoff(db, project.id)).missing).toEqual([
-        "Potential Future Requirements",
-      ]);
-      await saveHandoff(db, pm, project.id, { futureRequirements: ["A second book"] });
+      expect((await getHandoff(db, project.id)).missing).toEqual(["Risk Flags"]);
+      await saveHandoff(db, pm, project.id, { riskFlags: [] });
       expect(await confirmHandoff(db, pm, project.id)).toMatchObject({
         status: "confirmed",
         confirmedBy: pm.name,
@@ -345,7 +351,7 @@ describe("sales handoff", () => {
       const changed = await saveHandoff(db, pm, project.id, { promises: ["Concept in 7 days"] });
       expect(changed).toMatchObject({ status: "draft", confirmedBy: null });
       expect(await history(db, project.id)).toContain(
-        "Handoff: Promises made changed from None to Concept in 7 days. It needs confirming again",
+        "Handoff: Promises made changed from None to Concept in 7 days. It needs accepting again",
       );
     }));
 

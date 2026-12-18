@@ -1,11 +1,13 @@
 // What a submitted sales handoff creates, who it is accepted from, and what is emailed.
 import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 
 import { and, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import type { Db } from "../src/db/client";
-import { briefs, clients, handoffs, projectPlans, projects, tasks, timelineEntries } from "../src/db/schema";
+import { brands, briefs, clients, dealItems, deals, handoffs, projectPlans, projects, tasks, timelineEntries } from "../src/db/schema";
+import { HANDOFF_TITLES, handoffFromAnswers } from "../src/server/forms/handoff";
 import { acceptHandoff, momentIn, takeHandoff } from "../src/server/forms/handoff";
 import type { FormQuestion, FormReply } from "../src/server/forms/google";
 import { mayAutoEmail, type Mailbox, type Outgoing } from "../src/server/mail";
@@ -40,11 +42,18 @@ function submission(senderEmail: string, changes: Record<string, string | string
     "Package Purchased": ["Nationwide Publishing Plan"],
     "Additional services": ["Illustrations"],
     "Manuscript Status": "Previously edited",
-    "Cover Form / Questionnaire": "Not sent yet",
+    "Cover Form": "Sent to the client",
+    "Editing and Proofreading Form": "Sent to the client",
+    "Formatting and Publishing Form": "Not sent",
+    "Illustration Form": "Already received from the client",
+    "Why a Date Matters": "No deadline",
+    "Deliverables Promised": "None",
+    "Revision Terms": "As in the plan",
     "Client Expectations": "A calm, steady process.",
     "Promises Made During Sale": "None",
+    "Payment Status": "Paid in full",
+    "Risk Flags": ["None"],
     "Preferred Communication Method": "Phone call",
-    "Welcome Call Time": "2031-01-15 14:30",
     "Client Time Zone": "America/Chicago (Central)",
     ...changes,
   };
@@ -67,13 +76,14 @@ async function projectOf(db: Db, email: string) {
 }
 
 describe("a handoff from front sales", () => {
-  it("creates the client, project, purchase, briefs, handoff and cards, and emails the forms", () =>
+  it("creates the client, project, purchase, handoff, forms decision, bare deal and cards, and emails nothing", () =>
     rolledBack(async (db) => {
       const seller = await addStaff(db, "front_seller");
       const pm = await addStaff(db, "pm");
+      await db.insert(brands).values({ slug: "test-house", name: "Test House" });
       const { questions, reply, email } = submission(seller.email);
       const { mailbox, sent } = fakeMailbox();
-      const env = { ...LINKS, EMAIL_ALLOWLIST: email, HANDOFF_PM: pm.email, HANDOFF_AM: pm.email };
+      const env = { ...LINKS, EMAIL_ALLOWLIST: email, HANDOFF_PM: pm.email, HANDOFF_AM: pm.email, HANDOFF_BRAND: "test-house" };
       const result = await takeHandoff(db, questions, reply, { senderVerified: true, mailbox, env });
       expect(result).toMatchObject({ state: "created", bookTitle: "Salt Road Home", notes: [] });
 
@@ -81,20 +91,41 @@ describe("a handoff from front sales", () => {
       expect(client).toMatchObject({ status: "closed", ownerId: seller.id, timeZone: "America/Chicago" });
       expect(project).toMatchObject({ genre: "Memoir", pmId: pm.id });
       expect(await db.select().from(projectPlans).where(eq(projectPlans.projectId, project.id))).toHaveLength(1);
+      // Complete, so it went to the PM at once.
       const [handoff] = await db.select().from(handoffs).where(eq(handoffs.projectId, project.id));
-      expect(handoff).toMatchObject({ status: "draft", promises: [], manuscriptStatus: "previously_edited" });
-      expect(handoff.welcomeCallAt?.toISOString()).toBe("2031-01-15T20:30:00.000Z");
+      expect(handoff).toMatchObject({
+        status: "submitted",
+        source: "google_form",
+        promises: [],
+        manuscriptStatus: "previously_edited",
+        deadlineReason: "none",
+        revisionTerms: "plan_default",
+        submittedById: seller.id,
+      });
+      expect(handoff.welcomeCallAt).toBeNull();
 
+      // Only what sales said it sent is tracked. Nothing is emailed again.
       const forms = await db.select().from(briefs).where(eq(briefs.projectId, project.id));
-      expect(forms.map((b) => b.status)).toEqual(["sent", "sent", "sent", "sent"]);
-      expect(sent).toHaveLength(1);
-      expect(sent[0].to).toBe(email);
-      expect(sent[0].text).toContain(`https://forms.test/cover?e=${encodeURIComponent(email)}`);
+      expect(Object.fromEntries(forms.map((b) => [b.type, b.status]))).toEqual({
+        cover_design: "sent",
+        editing_proofreading: "sent",
+        formatting_publishing: "not_needed",
+        illustration: "submitted",
+      });
+      expect(sent).toEqual([]);
+
+      // Every project has a deal: this one has no price or payment yet.
+      const [deal] = await db.select().from(deals).where(eq(deals.projectId, project.id));
+      expect(deal).toMatchObject({ grossAmountCents: 0, handoffStatus: "not_required", primarySellerId: seller.id });
+      expect(handoff.dealId).toBe(deal.id);
+      expect(deal.handoffResponseId).not.toBeNull();
+      expect(await db.select().from(dealItems).where(eq(dealItems.dealId, deal.id))).toHaveLength(1);
+
       const cards = await db.select().from(tasks).where(eq(tasks.projectId, project.id));
       expect(cards.map((c) => c.title.split(":")[0]).sort()).toEqual([
-        "Check the client's forms are back",
         "Cover",
         "Editorial review",
+        "Enter the price and payment for the deal",
         "Formatting",
         "Proofreading",
         "Publishing",
@@ -107,25 +138,70 @@ describe("a handoff from front sales", () => {
       expect(standard.every((c) => c.stage === "todo" && c.dueDate === null)).toBe(true);
 
       expect(await takeHandoff(db, questions, reply, { senderVerified: true, mailbox, env })).toBeNull();
-      expect(sent).toHaveLength(1);
+      expect(sent).toEqual([]);
     }));
 
-  it("emails nothing automatically unless the address is on the list", () =>
+  it("records no deal, and says so, when there is no brand to put it under", () =>
     rolledBack(async (db) => {
-      expect(mayAutoEmail("a@example.com", {})).toBe(false);
-      expect(mayAutoEmail("a@example.com", { EMAIL_ALLOWLIST: "*" })).toBe(true);
+      await db.delete(brands);
       const seller = await addStaff(db, "front_seller");
       const { questions, reply, email } = submission(seller.email);
-      const { mailbox, sent } = fakeMailbox();
-      const result = await takeHandoff(db, questions, reply, { senderVerified: true, mailbox, env: LINKS });
-      expect(result).toMatchObject({ state: "created", email: { held: expect.stringContaining("EMAIL_ALLOWLIST") } });
-      expect(sent).toEqual([]);
+      const result = await takeHandoff(db, questions, reply, { senderVerified: true, env: LINKS });
+      expect(result).toMatchObject({ state: "created", notes: [expect.stringContaining("No brand")] });
       const { project } = await projectOf(db, email);
-      const forms = await db.select().from(briefs).where(eq(briefs.projectId, project.id));
-      expect(new Set(forms.map((b) => b.status))).toEqual(new Set(["not_sent"]));
-      const cards = await db.select().from(tasks).where(eq(tasks.projectId, project.id));
-      expect(cards.map((c) => c.title.split(":")[0])).toContain("Send the client their form links");
+      expect(await db.select().from(deals).where(eq(deals.projectId, project.id))).toEqual([]);
     }));
+
+  it("emails nothing automatically unless the address is on the list", () => {
+    expect(mayAutoEmail("a@example.com", {})).toBe(false);
+    expect(mayAutoEmail("a@example.com", { EMAIL_ALLOWLIST: "*" })).toBe(true);
+  });
+
+  it("reads every answer into the handoff, leaving out what was not answered", () => {
+    const answers = [
+      ["Manuscript Status", "Complete, not edited"],
+      ["Manuscript Word Count", "62,000"],
+      ["Cover Form", "Sent to the client"],
+      ["Why a Date Matters", "A gift"],
+      ["Target Date", "2027-03-01"],
+      ["How Firm Is the Date", "Fixed"],
+      ["Deliverables Promised", "Cover design\nProofreading"],
+      ["Revision Terms", "Unlimited, promised verbally"],
+      ["Add-ons Discussed", "Audiobook - hot\nTranslation"],
+      ["Payment Status", "Deposit paid, balance due"],
+      ["Work May Start Before Final Payment", "No"],
+      ["Risk Flags", ["Price sensitive", "Needs reassurance"]],
+      ["Needs PM Sign-off", "Yes"],
+      ["Best Contact Days", ["Mon", "Thu"]],
+    ].map(([question, values]) => ({ question: question as string, values: [values].flat() as string[] }));
+    expect(handoffFromAnswers(answers)).toEqual({
+      manuscriptStatus: "complete_unedited",
+      manuscriptWordCount: 62000,
+      forms: { cover_design: "sent" },
+      deadlineReason: "gift",
+      targetDate: "2027-03-01",
+      dateFlexibility: "fixed",
+      deliverablesPromised: ["Cover design", "Proofreading"],
+      revisionTerms: "unlimited_verbal",
+      addons: [
+        { name: "Audiobook", interest: "hot" },
+        { name: "Translation", interest: "warm" },
+      ],
+      paymentStatus: "deposit_balance_due",
+      workMayStartUnpaid: false,
+      riskFlags: ["price_sensitive", "needs_reassurance"],
+      needsSignoff: true,
+      contactDays: ["mon", "thu"],
+    });
+  });
+
+  it("asks every question in the Google script that the parser reads", () => {
+    const script = "docs/google-forms/create-forms.gs";
+    // The script is kept out of the repository with the rest of docs/, so a clone has none to check.
+    if (!existsSync(script)) return;
+    const handoffForm = readFileSync(script, "utf8").split("function handoffForm")[1]?.split("function coverForm")[0] ?? "";
+    for (const title of HANDOFF_TITLES) expect(handoffForm, title).toContain(`"${title}"`);
+  });
 
   it("is held from a stranger or an unverified address until a person accepts it", () =>
     rolledBack(async (db) => {

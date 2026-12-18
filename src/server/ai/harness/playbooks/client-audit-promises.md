@@ -4,7 +4,7 @@ Use this SOP when auditing whether sales promises, handoff expectations, or voic
 
 ## Verification Sequence
 1. Call `get_handoff_and_briefs` for each book in scope.
-   - Check `status` (`draft` vs `confirmed`), `promises`, `spokenPromises`, `promisesReviewedAt`, `clientExpectations`, and `manuscriptNotes`.
+   - Check `status` (`draft`, `submitted`, `returned` or `confirmed`), `deliverablesPromised` against the delivered cards, `revisionTerms`, `goalDate` with `dateFlexibility`, any `openItems` the PM accepted with, `promises`, `spokenPromises`, `promisesReviewedAt`, `clientExpectations`, and `manuscriptNotes`.
    - Flag any book past onboarding where `promises` exist but `promisesReviewedAt` is null or `status` is still `draft`.
    - Check `heldResponses` and `unread` form answers (answers the client submitted that did not map into brief fields).
 2. Call `get_client_memory_ledger` to inspect `commitments` (`weSaidWeWould` from June calls) and `openRequests`.

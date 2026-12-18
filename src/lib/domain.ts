@@ -337,6 +337,8 @@ export type TaskDto = {
   relatedTaskId: string | null;
   /** Set when the card itself is client work. */
   client: ClientCardDto | null;
+  /** "Waiting for the cover form": sales sent a form this card depends on and it has not come back. Never blocks. */
+  formWait: string | null;
   /** Null for cards a voice agent made, and ones from before this was recorded. */
   createdByName: string | null;
   /** Made by a voice agent on a call, so it may carry what the client said. */

@@ -9,6 +9,20 @@ import {
   PUBLISHING_PLATFORMS,
   TRIM_SIZES,
 } from "../lib/intake";
+import {
+  DATE_FLEXIBILITIES,
+  DEADLINE_REASONS,
+  DECISION_MAKERS,
+  GOALS,
+  INTEREST_LEVELS,
+  NEXT_MOVES,
+  PAYMENT_STATUSES,
+  REVISION_TERMS,
+  RISK_FLAGS,
+  SALES_FORM_STATES,
+  SALES_FORM_TYPES,
+  WEEKDAYS,
+} from "../lib/handoff";
 import { choices, keywords } from "./brief-schemas";
 import { optionalDate, optionalTextUpTo } from "./validation";
 
@@ -83,6 +97,10 @@ export const spokenPromisesApproval = z.strictObject({
   promises: z.array(z.string().trim().min(1).max(1000)).max(50),
 });
 
+const optionalEnum = <T extends readonly [string, ...string[]]>(values: T) => z.enum(values).nullable();
+const enumList = <T extends readonly [string, ...string[]]>(values: T) =>
+  z.array(z.enum(values)).max(values.length).nullable();
+
 export const handoffUpdate = z
   .strictObject({
     manuscriptStatus: z.enum(MANUSCRIPT_STATUSES).nullable(),
@@ -90,10 +108,55 @@ export const handoffUpdate = z
     manuscriptNotes: longText,
     clientExpectations: longText,
     promises: list,
+    // Kept for older records and the voice agent. The form no longer asks for them.
     futureRequirements: list,
     welcomeCallAt: z.iso
       .datetime({ offset: true, error: "Enter a valid date and time" })
       .transform((value) => new Date(value))
       .nullable(),
+    // Which brief forms front sales sent. Saved onto the briefs, not the handoff row.
+    forms: z.partialRecord(z.enum(SALES_FORM_TYPES), z.enum(SALES_FORM_STATES)),
+    targetDate: optionalDate,
+    deadlineReason: optionalEnum(DEADLINE_REASONS),
+    dateFlexibility: optionalEnum(DATE_FLEXIBILITIES),
+    manuscriptArrivesOn: optionalDate,
+    manuscriptNextMove: optionalEnum(NEXT_MOVES),
+    goal: optionalEnum(GOALS),
+    successNote: optionalTextUpTo(500),
+    revisionTerms: optionalEnum(REVISION_TERMS),
+    deliverablesPromised: list,
+    extrasGiven: longText,
+    addons: z
+      .array(
+        z.strictObject({
+          name: z.string().trim().min(1).max(200),
+          interest: z.enum(INTEREST_LEVELS),
+        }),
+      )
+      .max(20, "Too many add-ons")
+      .nullable(),
+    paymentStatus: optionalEnum(PAYMENT_STATUSES),
+    workMayStartUnpaid: z.boolean().nullable(),
+    decisionMaker: optionalEnum(DECISION_MAKERS),
+    decisionMakerNote: optionalTextUpTo(300),
+    contactDays: enumList(WEEKDAYS),
+    contactHours: optionalTextUpTo(200),
+    language: optionalTextUpTo(100),
+    riskFlags: enumList(RISK_FLAGS),
+    riskNote: longText,
+    needsSignoff: z.boolean().nullable(),
+    signoffNote: longText,
+    comparables: longText,
+    specialRequests: list,
   })
   .partial();
+
+/** A PM sending the handoff back to sales. */
+export const handoffReturn = z.strictObject({
+  reason: z.string().trim().min(3, "Say what needs fixing").max(1000, "That is too long"),
+});
+
+/** Accepting a handoff, with whatever is still to settle. */
+export const handoffAccept = z.strictObject({
+  openItems: z.array(z.string().trim().min(1).max(300)).max(20).optional(),
+});

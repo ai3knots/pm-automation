@@ -2,7 +2,6 @@ import { and, eq, isNull } from "drizzle-orm";
 
 import type { Db } from "../db/client";
 import {
-  briefs,
   dealEvents,
   dealItems,
   deals,
@@ -20,6 +19,7 @@ import { MANUSCRIPT_STATUSES, type ManuscriptStatus } from "../lib/intake";
 import { type Actor, can } from "../lib/rbac";
 import { ensureActor } from "./access";
 import { AppError } from "./errors";
+import { getHandoff, saveHandoff, submitHandoff } from "./handoff";
 import { createPlanWork } from "./plan-work";
 import { addMonths } from "./plans";
 import { parse, parseId } from "./validation";
@@ -40,7 +40,7 @@ export type ProvisionAssignment = {
 
 /**
  * Canonical provisioning of a commercial deal into a delivery project,
- * `project_plans`, `briefs`, `handoffs` draft, onboarding cards, payment
+ * `project_plans`, `handoffs` draft, onboarding cards, payment
  * `project_id` backfill, `timeline_entries`, and `deal_events`.
  */
 export async function provisionProjectFromDeal(
@@ -186,12 +186,6 @@ export async function provisionProjectFromDeal(
       .set({ projectPlanId: plan.id })
       .where(eq(dealItems.id, item.id));
 
-    if (catalog && catalog.suggestedBriefs.length > 0) {
-      await tx
-        .insert(briefs)
-        .values(catalog.suggestedBriefs.map((type) => ({ projectId, type })))
-        .onConflictDoNothing();
-    }
   }
 
   // Standard plan work + onboarding cards
@@ -215,12 +209,21 @@ export async function provisionProjectFromDeal(
       await tx.insert(tasks).values({
         projectId,
         title: `Review and confirm handoff: ${bookTitle}`,
-        description: `Provisioned from deal ${deal.dealNumber}. Confirm onboarding details and schedule welcome call.`,
+        description: `Provisioned from deal ${deal.dealNumber}. Review the sales handoff and accept it, or send it back with what needs fixing.`,
         assigneeId: cardOwnerId,
         priority: "high",
         estimatedHours: 0.5,
         createdById: actor.id,
       });
+    }
+  }
+
+  // What sales recorded in the close-deal dialog, including which forms they sent. Saved once the
+  // plans exist, so the checklist sees them. A complete one goes to the PM straight away.
+  if (createdNewProject && draft?.handoff) {
+    await saveHandoff(tx, actor, projectId, draft.handoff);
+    if ((await getHandoff(tx, projectId)).missing.length === 0) {
+      await submitHandoff(tx, actor, projectId);
     }
   }
 

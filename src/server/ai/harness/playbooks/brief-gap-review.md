@@ -1,6 +1,6 @@
 # Playbook: Brief & Handoff Gap Review
 
-1. **Inspect structured records:** Call `get_brief_answers` for relevant `briefType`s (`editorial`, `cover_design`, `formatting_publishing`, `marketing`, `author_branding`) and `get_book_details` when checking ISBN/ASIN/format/imprint consistency.
+1. **Inspect structured records:** Call `get_brief_answers` for relevant `briefType`s (`editing_proofreading`, `cover_design`, `formatting_publishing`, `illustration`). Only forms sales marked as sent are tracked; do not chase one that is not and `get_book_details` when checking ISBN/ASIN/format/imprint consistency.
 2. **Look for genuine issues only:**
    - `ambiguity`: missing required detail needed to start work.
    - `contradiction`: handoff vs brief disagreement (e.g., manuscript complete vs not started).

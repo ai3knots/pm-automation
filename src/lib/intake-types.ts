@@ -1,6 +1,20 @@
 // What the API returns for purchases, briefs, book details and the handoff.
 import type { PlanCategory, PlanCode, PurchaseStatus } from "./catalog";
-import type { HandoffFieldKey } from "./handoff";
+import type {
+  Addon,
+  DateFlexibility,
+  DeadlineReason,
+  DecisionMaker,
+  Goal,
+  HandoffFieldKey,
+  HandoffSource,
+  NextMove,
+  PaymentStatus,
+  RevisionTerms,
+  RiskFlag,
+  SalesFormState,
+  Weekday,
+} from "./handoff";
 import type {
   BookCategory,
   BookFormat,
@@ -99,8 +113,45 @@ export type HandoffDto = {
     promises: string[] | null;
     futureRequirements: string[] | null;
     welcomeCallAt: string | null;
+    targetDate: string | null;
+    deadlineReason: DeadlineReason | null;
+    dateFlexibility: DateFlexibility | null;
+    manuscriptArrivesOn: string | null;
+    manuscriptNextMove: NextMove | null;
+    goal: Goal | null;
+    successNote: string | null;
+    revisionTerms: RevisionTerms | null;
+    deliverablesPromised: string[] | null;
+    extrasGiven: string | null;
+    addons: Addon[] | null;
+    paymentStatus: PaymentStatus | null;
+    workMayStartUnpaid: boolean | null;
+    decisionMaker: DecisionMaker | null;
+    decisionMakerNote: string | null;
+    contactDays: Weekday[] | null;
+    contactHours: string | null;
+    language: string | null;
+    /** Internal only. Never given to a voice agent or written into anything a client reads. */
+    riskFlags: RiskFlag[] | null;
+    riskNote: string | null;
+    needsSignoff: boolean | null;
+    signoffNote: string | null;
+    comparables: string | null;
+    specialRequests: string[] | null;
     updatedAt: string;
   } | null;
+  source: HandoffSource;
+  dealId: string | null;
+  submittedBy: string | null;
+  submittedAt: string | null;
+  /** Why the PM sent it back. Cleared when sales submits it again. */
+  returnedReason: string | null;
+  /** What the PM accepted with still to settle. */
+  openItems: string[];
+  /** What front sales said about each brief form. Null: nobody has said. */
+  forms: Record<BriefType, SalesFormState | null>;
+  /** Plan-based warnings for the PM. None of them stops a handoff being accepted. */
+  checks: string[];
   /** Promises a PM has cleared for a voice agent to repeat. Editing the handoff clears them. */
   spokenPromises: string[];
   /** Whether the PM has said, for every promise, if a voice agent may repeat it. */

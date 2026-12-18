@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { FormError } from "@/components/form-fields";
+import { HandoffFields, type HandoffValues, missingFrom, toBody, toValues } from "@/components/handoff/handoff-fields";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -96,6 +97,8 @@ export function CloseDealDrawer({
   const [discountDollars, setDiscountDollars] = useState("0");
   const [discountReason, setDiscountReason] = useState("");
   const [notes, setNotes] = useState("");
+  const [showHandoff, setShowHandoff] = useState(false);
+  const [handoff, setHandoff] = useState<HandoffValues>(() => toValues(null));
 
   const [items, setItems] = useState<LineItemDraft[]>([
     {
@@ -152,6 +155,20 @@ export function CloseDealDrawer({
     };
   }, [items, discountDollars]);
 
+  const planLines = useMemo(
+    () => [
+      ...new Set(
+        items.flatMap((item) => (item.planCode ? [...PLAN_CATALOG[item.planCode].inclusions] : [])),
+      ),
+    ],
+    [items],
+  );
+  const handoffMissing = useMemo(() => missingFrom(handoff), [handoff]);
+  const handoffStarted = useMemo(
+    () => JSON.stringify(handoff) !== JSON.stringify(toValues(null)),
+    [handoff],
+  );
+
   const splitTotalPercent = useMemo(
     () => splits.reduce((acc, s) => acc + (Number(s.percent) || 0), 0),
     [splits],
@@ -169,6 +186,8 @@ export function CloseDealDrawer({
       setDiscountDollars("0");
       setDiscountReason("");
       setNotes("");
+      setShowHandoff(false);
+      setHandoff(toValues(null));
       setItems([
         {
           id: "item-1",
@@ -250,7 +269,13 @@ export function CloseDealDrawer({
             discountCents: parsedDiscount,
             discountReason: discountReason.trim() || null,
             primarySellerId: splits[0]?.staffId || undefined,
-            onboardingDraft: bookTitle.trim() ? { bookTitle: bookTitle.trim() } : null,
+            onboardingDraft:
+              bookTitle.trim() || handoffStarted
+                ? {
+                    ...(bookTitle.trim() && { bookTitle: bookTitle.trim() }),
+                    ...(handoffStarted && { handoff: toBody(handoff) }),
+                  }
+                : null,
             notes: notes.trim() || null,
             items: parsedItems,
           },
@@ -776,6 +801,29 @@ export function CloseDealDrawer({
               placeholder="Handoff context, spoken promises, payment schedule…"
             />
           </Field>
+
+          <div className="flex flex-col gap-3 rounded-lg border p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-col gap-0.5">
+                <p className="text-sm font-semibold">Handoff to the delivery team</p>
+                <p className="text-xs text-muted-foreground">
+                  {handoffMissing.length === 0
+                    ? "Complete. It goes to the PM when the project is set up."
+                    : `${handoffMissing.length} items still to answer. The PM cannot accept it until they are.`}
+                </p>
+              </div>
+              <Button type="button" variant="outline" size="sm" onClick={() => setShowHandoff((v) => !v)}>
+                {showHandoff ? "Hide" : handoffStarted ? "Continue" : "Fill in"}
+              </Button>
+            </div>
+            {showHandoff && (
+              <HandoffFields
+                values={handoff}
+                set={(key, value) => setHandoff((current) => ({ ...current, [key]: value }))}
+                planLines={planLines}
+              />
+            )}
+          </div>
 
           <FormError error={submitMutation.error} />
 

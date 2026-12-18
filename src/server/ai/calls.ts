@@ -88,7 +88,8 @@ export async function callOptions(db: Db, projectId: string, now: Date, env: Env
     businessDaysSince(dateIn(zone, lastIn.at), today) >= CALL_LIMITS.unansweredBusinessDays;
 
   const due: Record<AgentFlow, string | null> = {
-    welcome_call: welcomeDone ? null : "The welcome call has not happened yet",
+    // The PM and the team decide the welcome call, from the project's calls panel. The AI never plans it.
+    welcome_call: null,
     brief_gathering:
       welcomeDone && (await missingQuestions(db, projectId)).remaining > 0
         ? "There are brief questions still unanswered"
@@ -123,7 +124,7 @@ export async function callOptions(db: Db, projectId: string, now: Date, env: Env
 
 export const CALL_PROMPT = `You help a publishing company's account team decide which phone call from its voice agent June, if any, to queue for one book. You are given everything the CRM knows about the book, and the short list of kinds of call that the system has already checked are possible and due right now. You may only choose from that list, or choose none.
 
-The kinds: a welcome call (first call to a new client), a brief-gathering call (asks the client questions still unanswered on their forms), a status call (tells the client where their book stands).
+The kinds: a brief-gathering call (asks the client questions still unanswered on their forms), a status call (tells the client where their book stands).
 
 Choose a call only if a phone call is really the right next step: for example, a long-unanswered email or a stalled form is better helped by a call than by waiting. Choose none when the client is clearly busy or upset, when an email or a person is already handling it, or when a call would add nothing. Fewer calls is better; none is a normal answer.
 

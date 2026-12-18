@@ -1,5 +1,5 @@
-// A submitted sales handoff form becomes the client, project, purchase, briefs,
-// handoff record and first tasks, and the client is emailed their forms.
+// A submitted sales handoff form becomes the client, project, purchase, handoff record,
+// a bare deal and first tasks. Which brief forms sales sent is recorded, not emailed again.
 //
 // The form is public, so it counts only when Google vouches for who sent it and
 // that person is staff who work leads. Anything else waits for a person.
@@ -7,23 +7,40 @@ import { and, asc, count, desc, eq, inArray, isNotNull, sql } from "drizzle-orm"
 
 import type { Db } from "../../db/client";
 import {
+  brands,
   clients,
+
+  deals,
   handoffResponses,
+  handoffs,
   projects,
   staffUsers,
   tasks,
   timelineEntries,
 } from "../../db/schema";
 import { PLAN_CATALOG, PLAN_CODES } from "../../lib/catalog";
+import {
+  DATE_FLEXIBILITY_LABELS,
+  DEADLINE_REASON_LABELS,
+  DECISION_MAKER_LABELS,
+  GOAL_LABELS,
+  type InterestLevel,
+  NEXT_MOVE_LABELS,
+  PAYMENT_STATUS_LABELS,
+  REVISION_TERMS_LABELS,
+  RISK_FLAG_LABELS,
+  type SalesFormState,
+  WEEKDAYS,
+} from "../../lib/handoff";
 import { dateIn } from "../../lib/dates";
 import type { StaffDto } from "../../lib/domain";
 import { MANUSCRIPT_STATUS_LABELS, MANUSCRIPT_STATUSES } from "../../lib/intake";
 import type { Actor } from "../../lib/rbac";
 import { ADMIN_ROLES, isFrontSales, worksLeads } from "../../lib/roles";
 import { holdsSecret } from "../../lib/screen";
-import { saveBrief } from "../briefs";
 import { AppError } from "../errors";
-import { saveHandoff } from "../handoff";
+import { createDeal } from "../deals";
+import { getHandoff, saveHandoff, submitHandoff } from "../handoff";
 import { closeLead, createLead, updateLead } from "../leads";
 import type { Mailbox } from "../mail";
 import { addPlan } from "../plans";
@@ -83,6 +100,109 @@ function zoneFrom(text: string | undefined) {
   }
 }
 
+/** Every question the form asks, by the words its title begins with. A test holds the script to this. */
+export const HANDOFF_TITLES = [
+  "Client Name", "Client Email", "Client Phone", "Book Title", "Genre", "Package Purchased",
+  "Manuscript Status", "Manuscript Word Count", "Manuscript Arrives On", "Who Has the Next Move",
+  "Cover Form", "Editing and Proofreading Form", "Formatting and Publishing Form", "Illustration Form",
+  "Why a Date Matters", "Target Date", "How Firm Is the Date",
+  "Deliverables Promised", "Revision Terms", "Free Items or Discounts", "Promises Made During Sale", "Add-ons Discussed",
+  "Payment Status", "Work May Start Before Final Payment",
+  "Risk Flags", "Risk Note", "Needs PM Sign-off", "Sign-off Note",
+  "Who Decides", "Best Contact Days", "Best Contact Hours", "Language", "Goal for the Book", "What Success Looks Like",
+  "Comparable Books", "Special Requests", "Client Expectations", "Preferred Communication Method", "Client Time Zone",
+] as const;
+
+/** The key whose label begins what was answered, or undefined. */
+function labelled<K extends string>(labels: Record<K, string>, text: string | undefined) {
+  const given = bare(text ?? "");
+  if (!given) return undefined;
+  return (Object.keys(labels) as K[]).find((key) => bare(labels[key]).startsWith(given) || given.startsWith(bare(labels[key])));
+}
+
+const yesNo = (text: string | undefined) => (!text ? undefined : /^y/i.test(text.trim()));
+
+/** "Sent to the client", "Already received from the client" or "Not sent yet". */
+function formState(text: string | undefined): SalesFormState | undefined {
+  const t = text?.trim().toLowerCase() ?? "";
+  if (!t) return undefined;
+  if (t.startsWith("not")) return "not_sent";
+  if (t.startsWith("already") || t.startsWith("received")) return "received";
+  if (t.startsWith("sent")) return "sent";
+  return undefined;
+}
+
+/** "Name - hot" or "Name": a line is warm unless it says hot. */
+function addons(text: string | undefined) {
+  const lines = items(text);
+  if (!lines) return undefined;
+  return lines.map((line) => {
+    const hot = /[-–:]\s*hot\s*$/i.test(line);
+    return {
+      name: line.replace(/\s*[-–:]\s*(hot|warm)\s*$/i, "").trim(),
+      interest: (hot ? "hot" : "warm") as InterestLevel,
+    };
+  });
+}
+
+/** What a submission says, as a handoff save. Pure, so it can be tested without a form. */
+export function handoffFromAnswers(answers: Answered[]) {
+  const one = (title: string) => answerTo(answers, title).join(", ").trim() || undefined;
+  const date = (title: string) => /^\d{4}-\d{2}-\d{2}$/.test(one(title) ?? "") ? one(title) : undefined;
+  const manuscript = one("Manuscript Status");
+  const words = Number(one("Manuscript Word Count")?.replace(/[, ]/g, ""));
+  const risks = answerTo(answers, "Risk Flags");
+  const noRisks = risks.length > 0 && risks.every((r) => /^none/i.test(r));
+  const riskFlags = noRisks
+    ? []
+    : risks.flatMap((r) => {
+        const key = labelled(RISK_FLAG_LABELS, r);
+        return key ? [key] : [];
+      });
+  const days = answerTo(answers, "Best Contact Days").flatMap((d) =>
+    WEEKDAYS.filter((w) => bare(d).startsWith(w)),
+  );
+  const deliverables = items(one("Deliverables Promised"));
+  const forms = {
+    cover_design: formState(one("Cover Form")),
+    editing_proofreading: formState(one("Editing and Proofreading Form")),
+    formatting_publishing: formState(one("Formatting and Publishing Form")),
+    illustration: formState(one("Illustration Form")),
+  };
+  const body = {
+    manuscriptStatus: MANUSCRIPT_STATUSES.find((st) => MANUSCRIPT_STATUS_LABELS[st] === manuscript),
+    manuscriptWordCount: Number.isInteger(words) && words > 0 ? words : undefined,
+    manuscriptArrivesOn: date("Manuscript Arrives On"),
+    manuscriptNextMove: labelled(NEXT_MOVE_LABELS, one("Who Has the Next Move")),
+    forms: Object.fromEntries(Object.entries(forms).filter(([, state]) => state)),
+    deadlineReason: labelled(DEADLINE_REASON_LABELS, one("Why a Date Matters")),
+    targetDate: date("Target Date"),
+    dateFlexibility: labelled(DATE_FLEXIBILITY_LABELS, one("How Firm Is the Date")),
+    deliverablesPromised: deliverables,
+    revisionTerms: labelled(REVISION_TERMS_LABELS, one("Revision Terms")),
+    extrasGiven: /^(none|n\/a|no)\.?$/i.test(one("Free Items or Discounts") ?? "") ? undefined : one("Free Items or Discounts"),
+    promises: items(one("Promises Made During Sale")),
+    addons: addons(one("Add-ons Discussed")),
+    paymentStatus: labelled(PAYMENT_STATUS_LABELS, one("Payment Status")),
+    workMayStartUnpaid: yesNo(one("Work May Start Before Final Payment")),
+    riskFlags: risks.length > 0 ? riskFlags : undefined,
+    riskNote: one("Risk Note"),
+    needsSignoff: yesNo(one("Needs PM Sign-off")),
+    signoffNote: one("Sign-off Note"),
+    decisionMaker: labelled(DECISION_MAKER_LABELS, one("Who Decides")),
+    contactDays: days.length > 0 ? days : undefined,
+    contactHours: one("Best Contact Hours"),
+    language: one("Language"),
+    goal: labelled(GOAL_LABELS, one("Goal for the Book")),
+    successNote: one("What Success Looks Like"),
+    comparables: one("Comparable Books"),
+    specialRequests: items(one("Special Requests")),
+    clientExpectations: one("Client Expectations"),
+  };
+  // Left out when unanswered, so a save never clears what staff recorded since.
+  return Object.fromEntries(Object.entries(body).filter(([, value]) => value !== undefined));
+}
+
 /** One item a line. "None" is an answer: an empty list. */
 function items(text: string | undefined) {
   if (!text) return undefined;
@@ -104,8 +224,65 @@ async function staffByEmail(db: Db, email: string | undefined): Promise<StaffDto
   return found;
 }
 
+async function markFromGoogle(db: Db, projectId: string) {
+  await db
+    .insert(handoffs)
+    .values({ projectId, source: "google_form" })
+    .onConflictDoUpdate({ target: handoffs.projectId, set: { source: "google_form" } });
+}
+
+/**
+ * Every project has a deal, so one is recorded here with no price or payment. It is
+ * linked to the form's answers, and an account manager is asked to add the money.
+ * Returns whether one was made.
+ */
+async function recordBareDeal(
+  db: Db,
+  acting: Actor,
+  sender: StaffDto,
+  o: { clientId: string; projectId: string; bookTitle: string; bought: string[]; rowId: string; env: Env; notes: string[] },
+) {
+  const [client] = await db.select({ brandId: clients.brandId }).from(clients).where(eq(clients.id, o.clientId));
+  let brandId = client?.brandId ?? null;
+  if (!brandId && o.env.HANDOFF_BRAND) {
+    const [named] = await db.select({ id: brands.id }).from(brands).where(eq(brands.slug, o.env.HANDOFF_BRAND));
+    brandId = named?.id ?? null;
+  }
+  if (!brandId) {
+    const active = await db.select({ id: brands.id }).from(brands).where(eq(brands.isActive, true)).limit(2);
+    if (active.length === 1) brandId = active[0].id;
+  }
+  if (!brandId) {
+    o.notes.push("No brand to record the deal under: set HANDOFF_BRAND, then add the deal by hand");
+    return false;
+  }
+  if (o.bought.length === 0) {
+    o.notes.push("No package was named, so no deal was recorded");
+    return false;
+  }
+  const lines = o.bought.map((bought) => {
+    const code = PLAN_CODES.find((c) => bare(PLAN_CATALOG[c].name) === bare(bought));
+    return code
+      ? { planCode: code, name: PLAN_CATALOG[code].name, category: PLAN_CATALOG[code].category, unitPriceCents: 0, quantity: 1 }
+      : { name: bought, category: "other" as const, unitPriceCents: 0, quantity: 1 };
+  });
+  const deal = await createDeal(db, acting, {
+    clientId: o.clientId,
+    projectId: o.projectId,
+    brandId,
+    kind: "front_sale",
+    title: `${o.bookTitle} (from the sales handoff form)`,
+    primarySellerId: sender.id,
+    notes: "Recorded from the sales handoff form. Price and payment were not entered.",
+    items: lines,
+  });
+  await db.update(deals).set({ handoffResponseId: o.rowId }).where(eq(deals.id, deal.id));
+  await db.update(handoffs).set({ dealId: deal.id }).where(eq(handoffs.projectId, o.projectId));
+  return true;
+}
+
 /** Creates everything a handoff describes. All of it, or none. */
-async function create(db: Db, sender: StaffDto, answers: Answered[], env: Env, now: Date) {
+async function create(db: Db, sender: StaffDto, answers: Answered[], env: Env, now: Date, rowId: string) {
   const one = (title: string) => answerTo(answers, title).join(", ").trim() || undefined;
   const name = one("Client Name");
   const email = one("Client Email")?.toLowerCase();
@@ -213,26 +390,24 @@ async function create(db: Db, sender: StaffDto, answers: Answered[], env: Env, n
     } else notes.push(`Package not in the catalog: ${bought}`);
   }
   for (const extra of answerTo(answers, "Additional services")) {
-    if (/^illustration/i.test(extra)) await saveBrief(db, acting, project.id, "illustration", {});
-    else notes.push(`Additional service: ${extra}`);
-  }
-  if (/already received/i.test(one("Cover Form") ?? "")) {
-    await saveBrief(db, acting, project.id, "cover_design", { status: "submitted" });
-    notes.push("Sales already has the cover questionnaire: add its answers to the brief");
+    if (!/^illustration/i.test(extra)) notes.push(`Additional service: ${extra}`);
   }
 
-  const manuscript = one("Manuscript Status");
-  const local = one("Welcome Call Time");
-  const welcomeCall = local && timeZone ? momentIn(local, timeZone) : null;
-  if (local && !welcomeCall) notes.push(`Welcome call time to confirm: ${local}`);
-  if (!local) notes.push("No welcome call time was given");
-  await saveHandoff(db, acting, project.id, {
-    manuscriptStatus: MANUSCRIPT_STATUSES.find((s) => MANUSCRIPT_STATUS_LABELS[s] === manuscript),
-    clientExpectations: one("Client Expectations"),
-    promises: items(one("Promises Made")),
-    futureRequirements: items(one("Potential Future")),
-    welcomeCallAt: welcomeCall?.toISOString(),
+  await saveHandoff(db, acting, project.id, handoffFromAnswers(answers));
+  await markFromGoogle(db, project.id);
+  const bareDealMade = await recordBareDeal(db, acting, sender, {
+    clientId,
+    projectId: project.id,
+    bookTitle,
+    bought: answerTo(answers, "Package Purchased"),
+    rowId,
+    env,
+    notes,
   });
+  // A complete handoff goes to the PM at once, and the PM is told.
+  if ((await getHandoff(db, project.id)).missing.length === 0) {
+    await submitHandoff(db, sender, project.id);
+  }
 
   // Cards go to the PM; until there is one, to an admin.
   const [admin] = await db
@@ -254,6 +429,14 @@ async function create(db: Db, sender: StaffDto, answers: Answered[], env: Env, n
   if (!pm || !am) {
     await card(`Assign the PM and AM: ${bookTitle}`, "The sales handoff does not name them.", 0.25, 0);
   }
+  if (bareDealMade) {
+    await card(
+      `Enter the price and payment for the deal: ${bookTitle}`,
+      "The sales handoff form creates the deal without a price or payment. Add them on the deal so revenue and commission are right.",
+      0.25,
+      2,
+    );
+  }
   const [{ work }] = await db
     .select({ work: count() })
     .from(tasks)
@@ -261,14 +444,14 @@ async function create(db: Db, sender: StaffDto, answers: Answered[], env: Env, n
   if (work > 0) {
     await card(
       `Set dates for the client work: ${bookTitle}`,
-      "Each piece of client work from the plan starts with no date. The welcome call needs dates on the editorial review and the cover.",
+      "Each piece of client work from the plan starts with no date.",
       0.25,
       1,
     );
   }
   await card(
     `Review and confirm the sales handoff: ${bookTitle}`,
-    ["Check what sales sent, then confirm it on the project's handoff page.", ...notes].join("\n"),
+    ["Check what sales sent, then accept it or send it back on the project's handoff page.", ...notes].join("\n"),
     0.5,
     1,
   );
@@ -294,7 +477,7 @@ async function carryOut(
   let made: Awaited<ReturnType<typeof create>>;
   try {
     made = await db.transaction(async (tx) => {
-      const created = await create(tx, sender, answers, env, now);
+      const created = await create(tx, sender, answers, env, now, rowId);
       await tx
         .update(handoffResponses)
         .set({ projectId: created.projectId, held: null, updatedAt: now })

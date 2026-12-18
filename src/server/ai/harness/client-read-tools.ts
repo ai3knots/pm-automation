@@ -454,7 +454,7 @@ export function clientReadTools(options: {
   const getHandoffAndBriefs = defineTool({
     name: "get_handoff_and_briefs",
     description:
-      "Read sales handoff (written/spoken promises, clearance timestamp, expectations), held responses, briefs, unread answers, and book details.",
+      "Read sales handoff (written/spoken promises, promised deliverables, revision terms, goal date, clearance timestamp, expectations), held responses, briefs, unread answers, and book details.",
     access: "read",
     schema: z.strictObject({
       projectId: z.string().regex(UUID).optional(),
@@ -494,6 +494,11 @@ export function clientReadTools(options: {
                     spokenPromises: (h.spokenPromises ?? []).map(masked),
                     promisesReviewedAt: h.promisesReviewedAt?.toISOString() ?? null,
                     clientExpectations: h.clientExpectations ? fence("Expectations:", masked(h.clientExpectations)) : null,
+                    deliverablesPromised: (h.deliverablesPromised ?? []).map(masked),
+                    revisionTerms: h.revisionTerms,
+                    goalDate: h.targetDate,
+                    dateFlexibility: h.dateFlexibility,
+                    openItems: (h.openItems ?? []).map(masked),
                   }
                 : null,
               heldHandoffResponses: heldRows.filter((r) => r.projectId === p.id && r.held).map((r) => ({ id: r.id, held: r.held })),

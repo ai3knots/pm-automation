@@ -13,7 +13,7 @@ import { changeScheduledCall } from "../src/server/ai/autopilot";
 import { addAttachment, listAttachments, markAttachmentSent } from "../src/server/attachments";
 import { addComment, deleteComment } from "../src/server/comments";
 import { keepFile } from "../src/server/files/registry";
-import { approveSpokenPromises, confirmHandoff, getHandoff, NO_COVER, saveHandoff } from "../src/server/handoff";
+import { approveSpokenPromises, confirmHandoff, getHandoff, saveHandoff } from "../src/server/handoff";
 import type { Mailbox, Outgoing } from "../src/server/mail";
 import { emailClient, NOT_ALLOWED } from "../src/server/mail/client";
 import { getMyWork } from "../src/server/my-work";
@@ -113,22 +113,27 @@ describe("files with a comment", () => {
 });
 
 describe("the handoff", () => {
-  it("answers the cover form for a book with no cover, and asks for it once there is cover work", () =>
+  it("asks which brief forms sales sent, and decides each one", () =>
     rolledBack(async (db) => {
       const { pm, project } = await addManagedProject(db);
-      const field = async () => (await getHandoff(db, project.id)).fields.find((f) => f.key === "coverForm")?.value;
-      expect(await field()).toBe(NO_COVER);
-      await addClientWork(db, pm, project.id, { type: "cover" });
-      expect(await field()).toBeNull();
+      const value = async () => (await getHandoff(db, project.id)).fields.find((f) => f.key === "briefForms")?.value;
+      expect(await value()).toBeNull();
+      await saveHandoff(db, pm, project.id, { forms: { cover_design: "sent", illustration: "not_sent" } });
+      expect(await value()).toBeNull();
+      expect((await getHandoff(db, project.id)).forms).toMatchObject({ cover_design: "sent", illustration: "not_sent", editing_proofreading: null });
+      await saveHandoff(db, pm, project.id, {
+        forms: { editing_proofreading: "received", formatting_publishing: "not_sent" },
+      });
+      expect(await value()).toContain("Book Cover Design Brief: Sent to the client");
     }));
 
-  it("keeps the cleared promises when only the welcome call time changes", () =>
+  it("keeps the cleared promises when only the date changes", () =>
     rolledBack(async (db) => {
       const { pm, project } = await addManagedProject(db);
       await saveHandoff(db, pm, project.id, { promises: ["Two cover concepts"] });
       await approveSpokenPromises(db, pm, project.id, { promises: ["Two cover concepts"] });
 
-      await saveHandoff(db, pm, project.id, { welcomeCallAt: "2031-03-01T15:00:00Z", clientExpectations: "Fast" });
+      await saveHandoff(db, pm, project.id, { targetDate: "2031-03-01", deadlineReason: "gift", clientExpectations: "Fast" });
       let handoff = await getHandoff(db, project.id);
       expect(handoff).toMatchObject({ promisesDecided: true, spokenPromises: ["Two cover concepts"] });
 
@@ -137,14 +142,13 @@ describe("the handoff", () => {
       expect(handoff).toMatchObject({ promisesDecided: false, spokenPromises: [] });
     }));
 
-  it("can be confirmed for a book bought without a cover", () =>
+  it("does not ask for the welcome call, and cannot be accepted until sales has answered", () =>
     rolledBack(async (db) => {
       const { pm, project } = await addManagedProject(db);
-      // Missing everything else, but not the cover form.
-      await expect(confirmHandoff(db, pm, project.id)).rejects.toMatchObject({
-        message: expect.not.stringContaining("Cover Form"),
-      });
-      expect((await getHandoff(db, project.id)).missing).not.toContain("Cover Form / Questionnaire");
+      const { missing } = await getHandoff(db, project.id);
+      expect(missing).toContain("Brief Forms Sent");
+      expect(missing.join()).not.toMatch(/welcome call/i);
+      await expect(confirmHandoff(db, pm, project.id)).rejects.toMatchObject({ status: 400 });
     }));
 });
 

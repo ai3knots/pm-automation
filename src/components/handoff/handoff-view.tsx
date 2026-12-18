@@ -1,11 +1,11 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CircleCheck, CircleDashed } from "lucide-react";
+import { CircleCheck, CircleDashed, Send, TriangleAlert, Undo2 } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
 
 import { FormDialog } from "@/components/form-dialog";
-import { FormError, SubmitButton } from "@/components/form-fields";
+import { FormError, SubmitButton, TextAreaField } from "@/components/form-fields";
 import { GuardedLink } from "@/components/layout/guarded-link";
 import { ProgressRing } from "@/components/layout/progress-ring";
 import { Section } from "@/components/layout/section";
@@ -18,7 +18,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
 import { formatDateTime } from "@/lib/dates";
 import type { LeadDto, ProjectDto } from "@/lib/domain";
-import type { HandoffFieldKey } from "@/lib/handoff";
+import { type HandoffFieldKey, SALES_FORM_STATE_LABELS, SALES_FORM_TYPES } from "@/lib/handoff";
+import { BRIEF_TYPE_LABELS } from "@/lib/intake";
 import type { HandoffDto, PlanDto } from "@/lib/intake-types";
 
 import { HandoffForm, salesId } from "./handoff-form";
@@ -45,6 +46,8 @@ export function HandoffView(props: {
   timeZone: string;
   /** Whether this person may clear promises for a voice agent. */
   canClear: boolean;
+  /** Whether this person may accept a handoff or send it back: the PM, the AM or an admin. */
+  canAccept: boolean;
   initialProject: ProjectDto;
   initialClient: LeadDto;
   initialPlans: PlanDto[];
@@ -74,13 +77,35 @@ export function HandoffView(props: {
     queryFn: () => api<HandoffDto>(`/projects/${id}/handoff`),
     initialData: props.initialHandoff,
   });
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ["projects"] });
+  const [returning, setReturning] = useState(false);
+  const [reason, setReason] = useState("");
   const confirm = useMutation({
     mutationFn: () => api(`/projects/${id}/handoff/confirm`, { method: "POST", body: {} }),
-    meta: { success: "Handoff confirmed" },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
+    meta: { success: "Handoff accepted" },
+    onSuccess: refresh,
   });
-  const { status, confirmedBy, confirmedAt, fields, missing } = handoff.data;
+  const submit = useMutation({
+    mutationFn: () => api(`/projects/${id}/handoff/submit`, { method: "POST", body: {} }),
+    meta: { success: "Handoff sent to the PM" },
+    onSuccess: refresh,
+  });
+  const sendBack = useMutation({
+    mutationFn: () => api(`/projects/${id}/handoff/return`, { method: "POST", body: { reason } }),
+    meta: { success: "Handoff sent back to sales" },
+    onSuccess: async () => {
+      setReturning(false);
+      setReason("");
+      await refresh();
+    },
+  });
+  const { status, confirmedBy, confirmedAt, fields, missing, checks, forms, returnedReason, openItems, submittedBy } =
+    handoff.data;
   const confirmed = status === "confirmed";
+  const submitted = status === "submitted";
+  const planLines = [
+    ...new Set(plans.data.filter((p) => p.status !== "cancelled").flatMap((p) => p.inclusions)),
+  ];
   const hasPlans = plans.data.some((p) => p.status !== "cancelled");
   const answered = fields.filter((f) => f.value).length;
 
@@ -108,8 +133,6 @@ export function HandoffView(props: {
         ));
       case "packagePurchased":
         return screen("plans", "Plans");
-      case "coverForm":
-        return screen("briefs", "Briefs");
       default:
         return (
           <Button
@@ -134,11 +157,19 @@ export function HandoffView(props: {
         actions={
           confirmed ? (
             <ToneBadge tone="done" icon={CircleCheck}>
-              Confirmed
+              Accepted
+            </ToneBadge>
+          ) : submitted ? (
+            <ToneBadge tone="idle" icon={Send}>
+              With the PM
+            </ToneBadge>
+          ) : status === "returned" ? (
+            <ToneBadge tone="idle" icon={Undo2}>
+              Sent back
             </ToneBadge>
           ) : (
             <ToneBadge tone="idle" icon={CircleDashed}>
-              Not confirmed
+              Draft
             </ToneBadge>
           )
         }
@@ -148,29 +179,81 @@ export function HandoffView(props: {
           <div className="flex min-w-0 flex-1 basis-56 flex-col gap-0.5">
             <p className="font-semibold">
               {missing.length === 0
-                ? "All 11 fields are answered."
+                ? `All ${fields.length} fields are answered.`
                 : `${missing.length} of ${fields.length} fields still missing.`}
             </p>
             <p className="text-sm text-muted-foreground">
               {confirmed && confirmedAt
-                ? `Confirmed by ${confirmedBy} on ${formatDateTime(confirmedAt, props.timeZone)}.`
-                : missing.length === 0
-                  ? "Check them over, then confirm the handoff."
-                  : "It can be confirmed once every field is answered."}
+                ? `Accepted by ${confirmedBy} on ${formatDateTime(confirmedAt, props.timeZone)}.`
+                : submitted
+                  ? `Sent to the PM by ${submittedBy ?? "sales"}.`
+                  : missing.length === 0
+                    ? "Check it over, then send it to the PM."
+                    : "It can be sent once every field is answered."}
             </p>
           </div>
-          {!confirmed && (
+          {!confirmed && !submitted && (
             <SubmitButton
               type="button"
-              pending={confirm.isPending}
+              pending={submit.isPending}
               disabled={missing.length > 0 || handoffDirty}
-              pendingLabel="Confirming…"
-              onClick={() => confirm.mutate()}
+              pendingLabel="Sending…"
+              onClick={() => submit.mutate()}
             >
-              {handoffDirty ? "Save changes below before confirming" : "Confirm handoff"}
+              {handoffDirty ? "Save changes below before sending" : "Send to the PM"}
             </SubmitButton>
           )}
+          {!confirmed && props.canAccept && (
+            <div className="flex flex-wrap gap-2">
+              <SubmitButton
+                type="button"
+                pending={confirm.isPending}
+                disabled={missing.length > 0 || handoffDirty}
+                pendingLabel="Accepting…"
+                onClick={() => confirm.mutate()}
+              >
+                Accept handoff
+              </SubmitButton>
+              <Button type="button" variant="outline" onClick={() => setReturning((open) => !open)}>
+                Send back
+              </Button>
+            </div>
+          )}
         </div>
+        {returning && (
+          <div className="flex flex-col gap-2 rounded-lg border bg-background p-4">
+            <TextAreaField label="What needs fixing" value={reason} onChange={setReason} />
+            <div>
+              <SubmitButton
+                type="button"
+                pending={sendBack.isPending}
+                disabled={reason.trim().length < 3}
+                pendingLabel="Sending…"
+                onClick={() => sendBack.mutate()}
+              >
+                Send back to sales
+              </SubmitButton>
+            </div>
+            <FormError error={sendBack.error} />
+          </div>
+        )}
+        {status === "returned" && returnedReason && (
+          <p role="status" className="flex items-start gap-2 rounded-lg border border-theirs/30 bg-theirs-surface p-3 text-sm text-theirs">
+            <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+            <span>The PM sent it back: {returnedReason}</span>
+          </p>
+        )}
+        {confirmed && openItems.length > 0 && (
+          <p className="text-sm text-muted-foreground">Accepted with open items: {openItems.join("; ")}</p>
+        )}
+        {checks.length > 0 && (
+          <ul aria-label="Worth a second look" className="flex list-disc flex-col gap-1 pl-5 text-sm text-muted-foreground">
+            {checks.map((check) => (
+              <li key={check}>{check}</li>
+            ))}
+          </ul>
+        )}
+        <FormError error={submit.error} />
         <FormError error={confirm.error} />
         <ul aria-label="Handoff fields" className="divide-y">
           {fields.map((field) => (
@@ -195,10 +278,26 @@ export function HandoffView(props: {
         </ul>
       </Section>
 
+      <Section title="Brief forms">
+        <ul aria-label="Brief forms" className="divide-y text-sm">
+          {SALES_FORM_TYPES.map((type) => (
+            <li key={type} className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0">
+              <span className="font-semibold">{BRIEF_TYPE_LABELS[type]}</span>
+              <span className="text-muted-foreground">
+                {forms[type] ? SALES_FORM_STATE_LABELS[forms[type]!] : "Not decided"}
+              </span>
+            </li>
+          ))}
+        </ul>
+        <Button asChild variant="outline" size="sm" className="self-start">
+          <GuardedLink href={`/projects/${id}/briefs`}>Open the briefs</GuardedLink>
+        </Button>
+      </Section>
+
       <Section title="From front sales">
-        {/* Rendered in the browser only, because the call time is shown in its time zone. */}
+        {/* Rendered in the browser only, because dates are shown in the browser's own time. */}
         {inBrowser ? (
-          <HandoffForm handoff={handoff.data} onDirtyChange={setHandoffDirty} />
+          <HandoffForm handoff={handoff.data} planLines={planLines} onDirtyChange={setHandoffDirty} />
         ) : (
           <Skeleton className="h-96" />
         )}

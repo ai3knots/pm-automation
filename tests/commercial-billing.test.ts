@@ -255,7 +255,8 @@ describe("Phase 2 commercial billing & ledger", () => {
         .select()
         .from(briefs)
         .where(eq(briefs.projectId, prov.projectId));
-      expect(projBriefs.length).toBeGreaterThan(0);
+      // Briefs are tracked once front sales says which forms it sent, not assumed from the plan.
+      expect(projBriefs).toEqual([]);
 
       const [backfilledPayment] = await db
         .select()

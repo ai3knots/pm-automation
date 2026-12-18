@@ -447,7 +447,7 @@ export function projectWriteTools(options: {
     access: "write",
     autopilotKind: "call_queue",
     schema: z.strictObject({
-      flow: z.enum(["welcome_call", "brief_gathering", "status_update"]),
+      flow: z.enum(["brief_gathering", "status_update"]),
       rationale: z.string().min(1).max(300),
       evidence: z.array(z.string().max(200)).max(5),
     }),

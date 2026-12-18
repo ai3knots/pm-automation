@@ -353,7 +353,18 @@ export function TaskKanban({
         refusal={(card, to) =>
           card.client ? clientMoveRefusal(viewer, card, to) : moveRefusal(viewer, card, to)
         }
-        onMove={(card, to) => move.mutate({ id: card.id, title: card.title, from: card.stage, to })}
+        onMove={(card, to) => {
+          // Warn only: the form is the client's to return, and the team may carry on without it.
+          const starting = to === "in_progress" || to === "review" || to === "completed";
+          if (
+            card.formWait &&
+            starting &&
+            !window.confirm(`${card.formWait}. It has not come back yet. Move anyway?`)
+          ) {
+            return;
+          }
+          move.mutate({ id: card.id, title: card.title, from: card.stage, to });
+        }}
       >
         {(card) => {
           const list = stageLists.get(card.stage) ?? [];

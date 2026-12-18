@@ -108,7 +108,8 @@ export const MANUSCRIPT_STATUSES = [
   "final_approved",
 ] as const;
 
-export const HANDOFF_STATUSES = ["draft", "confirmed"] as const;
+// "confirmed" is an accepted handoff. "submitted" is waiting for the PM; "returned" went back to sales.
+export const HANDOFF_STATUSES = ["draft", "submitted", "returned", "confirmed"] as const;
 
 export type BookCategory = (typeof BOOK_CATEGORIES)[number];
 export type BookFormat = (typeof BOOK_FORMATS)[number];

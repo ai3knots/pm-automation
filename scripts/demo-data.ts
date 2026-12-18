@@ -8,6 +8,7 @@ import {
   agentProposals,
   agentSessions,
   attachments,
+  briefs,
   callPreps,
   clients,
   comments,
@@ -18,6 +19,7 @@ import {
 } from "../src/db/schema";
 import { type InlineNode, textComment } from "../src/lib/comment-doc";
 import { dateIn } from "../src/lib/dates";
+import { SALES_FORM_TYPES } from "../src/lib/handoff";
 import { screenText } from "../src/lib/screen";
 import { type StaffDto } from "../src/lib/domain";
 import type { AgentFlow, AgentToolName, TranscriptLine } from "../src/lib/agent";
@@ -34,7 +36,7 @@ import { addComment } from "../src/server/comments";
 import { isProjectMember } from "../src/server/project-access";
 import { addDiscoveryNote, getCallPrep, saveCallPrep } from "../src/server/call-prep";
 import { setDoNotCall } from "../src/server/do-not-call";
-import { approveSpokenPromises, confirmHandoff, getHandoff, saveHandoff } from "../src/server/handoff";
+import { approveSpokenPromises, confirmHandoff as acceptHandoff, getHandoff, saveHandoff } from "../src/server/handoff";
 import { raiseConcern, recordHealth, updateConcern } from "../src/server/health";
 import { closeLead, createLead, listLeads, reopenLead, updateLead } from "../src/server/leads";
 import { addPlan, updatePlan } from "../src/server/plans";
@@ -341,11 +343,29 @@ async function build(db: Db, you: StaffDto, password: string) {
   const brief = (by: StaffDto, p: Ref, type: string, input: object) =>
     saveBrief(db, by, p.id, type, input);
   const handoff = (by: StaffDto, p: Ref, input: object) => saveHandoff(db, by, p.id, input);
+  // Accepting needs every answer. A form with no brief yet was not sent by sales; the rest stand as they are.
+  const confirmHandoff = async (_db: Db, by: StaffDto, id: string) => {
+    const rows = await db.select({ type: briefs.type, status: briefs.status }).from(briefs).where(eq(briefs.projectId, id));
+    const forms = Object.fromEntries(
+      SALES_FORM_TYPES.filter((type) => !rows.some((r) => r.type === type && r.status !== "not_sent")).map((type) => [type, "not_sent"]),
+    );
+    await saveHandoff(db, by, id, {
+      forms,
+      deadlineReason: "none",
+      deliverablesPromised: [],
+      revisionTerms: "plan_default",
+      paymentStatus: "paid_in_full",
+      riskFlags: [],
+    });
+    return acceptHandoff(db, by, id);
+  };
 
   // ── Onboarding: just sold, handoff half filled ────────────────────────────
   const lighthouse = await project(eleanor, "The Lighthouse Keeper’s Daughter", "Historical fiction", you, marcus);
   await buy(marcus, lighthouse, "publishing_kickstarter", 649, 6);
   await brief(marcus, lighthouse, "cover_design", { status: "sent", sentOn: day(-5) });
+  // Not decided yet: a row for the form, not yet sent.
+  await brief(marcus, lighthouse, "formatting_publishing", {});
   await brief(marcus, lighthouse, "editing_proofreading", { status: "sent", sentOn: day(-5) });
   await handoff(marcus, lighthouse, {
     manuscriptStatus: "complete_unedited",
@@ -410,6 +430,14 @@ async function build(db: Db, you: StaffDto, password: string) {
     clientExpectations: "Wants to be consulted on every cover direction.",
     promises: ["Two cover concepts to choose from", "A call every other week"],
     futureRequirements: ["May want an audiobook next year"],
+    forms: { illustration: "not_sent" },
+    deadlineReason: "event",
+    targetDate: day(120),
+    dateFlexibility: "prefer",
+    deliverablesPromised: ["Two cover concepts to choose from"],
+    revisionTerms: "plan_default",
+    paymentStatus: "paid_in_full",
+    riskFlags: [],
     welcomeCallAt: ahead(1, 15),
   });
   await add(you, cedar, {

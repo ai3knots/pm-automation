@@ -523,7 +523,7 @@ export function projectReadTools(options: { projectId: string; services?: AgentS
   const getCallOptions = defineTool({
     name: "get_call_options",
     description:
-      "Check which voice call flows (welcome_call, brief_gathering, status_update) are currently eligible and due for this book.",
+      "Check which voice call flows (brief_gathering, status_update) are currently eligible and due for this book. The welcome call is scheduled by the PM, never by you.",
     access: "read",
     schema: z.strictObject({}),
     async execute(ctx) {
@@ -582,7 +582,7 @@ export function projectReadTools(options: { projectId: string; services?: AgentS
   const getHandoff = defineTool({
     name: "get_handoff",
     description:
-      "Read the sales handoff for this book (status, written promises, spoken promises, clearance time, expectations, and held responses).",
+      "Read the sales handoff for this book (status, written promises, promised deliverables, revision terms, goal date, special requests, spoken promises, clearance time, expectations, and held responses). Risk answers are not shown here: they stay with the team.",
     access: "read",
     schema: z.strictObject({}),
     async execute(ctx) {
@@ -607,6 +607,13 @@ export function projectReadTools(options: { projectId: string; services?: AgentS
                 promisesReviewedAt: h.promisesReviewedAt?.toISOString() ?? null,
                 clientExpectations: h.clientExpectations ? fence("Client expectations:", masked(h.clientExpectations)) : null,
                 notes: h.manuscriptNotes ? fence("Manuscript notes:", masked(h.manuscriptNotes)) : null,
+                deliverablesPromised: (h.deliverablesPromised ?? []).map(masked),
+                revisionTerms: h.revisionTerms,
+                goalDate: h.targetDate,
+                dateFlexibility: h.dateFlexibility,
+                extrasGiven: h.extrasGiven ? fence("Free items or discounts:", masked(h.extrasGiven)) : null,
+                specialRequests: (h.specialRequests ?? []).map(masked),
+                openItems: (h.openItems ?? []).map(masked),
               }
             : null,
           heldResponses: held

@@ -2,7 +2,7 @@
 import { and, asc, eq, ne } from "drizzle-orm";
 
 import type { Db } from "../db/client";
-import { briefs, projectPlans, projects, type RecordChange } from "../db/schema";
+import { projectPlans, projects, type RecordChange } from "../db/schema";
 import { PLAN_CATALOG } from "../lib/catalog";
 import { formatDate } from "../lib/dates";
 import { type StaffDto } from "../lib/domain";
@@ -121,13 +121,6 @@ export async function addPlan(
       })
       .returning();
 
-    // So that every brief this plan calls for is tracked from the start.
-    if (plan.suggestedBriefs.length > 0) {
-      await tx
-        .insert(briefs)
-        .values(plan.suggestedBriefs.map((type) => ({ projectId: id, type })))
-        .onConflictDoNothing();
-    }
     await recordChange(
       tx,
       actor,

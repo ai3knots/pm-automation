@@ -962,6 +962,40 @@ export const handoffs = pgTable("handoffs", {
   spokenPromises: text("spoken_promises").array(),
   // When the PM last decided every promise. Any change to the handoff clears it.
   promisesReviewedAt: timestamp("promises_reviewed_at", { withTimezone: true }),
+  // Where it came from, and the deal it belongs to. Null: sold before deals, or no deal yet.
+  source: text("source").notNull().default("app"),
+  dealId: uuid("deal_id").references((): AnyPgColumn => deals.id, { onDelete: "set null" }),
+  submittedById: uuid("submitted_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+  submittedAt: timestamp("submitted_at", { withTimezone: true }),
+  returnedReason: text("returned_reason"),
+  // What the PM accepted with still to settle.
+  openItems: text("open_items").array(),
+  // Null means nobody has said. An empty list means "none", which is an answer.
+  targetDate: date("target_date", { mode: "string" }),
+  deadlineReason: text("deadline_reason"),
+  dateFlexibility: text("date_flexibility"),
+  manuscriptArrivesOn: date("manuscript_arrives_on", { mode: "string" }),
+  manuscriptNextMove: text("manuscript_next_move"),
+  goal: text("goal"),
+  successNote: text("success_note"),
+  revisionTerms: text("revision_terms"),
+  deliverablesPromised: text("deliverables_promised").array(),
+  extrasGiven: text("extras_given"),
+  addons: jsonb("addons").$type<{ name: string; interest: "hot" | "warm" }[] | null>(),
+  paymentStatus: text("payment_status"),
+  workMayStartUnpaid: boolean("work_may_start_unpaid"),
+  decisionMaker: text("decision_maker"),
+  decisionMakerNote: text("decision_maker_note"),
+  contactDays: text("contact_days").array(),
+  contactHours: text("contact_hours"),
+  language: text("language"),
+  // Internal only: never read to a voice agent or written into anything a client sees.
+  riskFlags: text("risk_flags").array(),
+  riskNote: text("risk_note"),
+  needsSignoff: boolean("needs_signoff"),
+  signoffNote: text("signoff_note"),
+  comparables: text("comparables"),
+  specialRequests: text("special_requests").array(),
   status: handoffStatus("status").notNull().default("draft"),
   confirmedById: uuid("confirmed_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
   confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
@@ -1708,6 +1742,8 @@ export type DealOnboardingDraft = {
   promises?: string[];
   futureRequirements?: string[];
   welcomeCallAt?: string | null;
+  // The sales handoff, as the close-deal dialog collects it. Same shape as a handoff save.
+  handoff?: Record<string, unknown>;
 };
 
 export const deals = pgTable(
