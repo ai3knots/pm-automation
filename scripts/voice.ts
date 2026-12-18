@@ -214,6 +214,26 @@ const webhooksFor = (made: Made, flow: AgentFlow) =>
     ? { post_call_webhook_id: made.webhookId, events: ["transcript", "call_initiation_failure"], transcript_format: "json" }
     : QUIET_WEBHOOKS;
 
+/** The ids of the knowledge documents ElevenLabs has now, or null if they could not be listed. */
+async function liveKnowledgeIds() {
+  try {
+    const ids = new Set<string>();
+    let cursor: string | undefined;
+    for (let page = 0; page < 20; page += 1) {
+      const answer = await eleven<{ documents?: { id: string }[]; has_more?: boolean; next_cursor?: string | null }>(
+        "GET",
+        `/v1/convai/knowledge-base?page_size=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+      );
+      for (const doc of answer.documents ?? []) ids.add(doc.id);
+      if (!answer.has_more || !answer.next_cursor) return ids;
+      cursor = answer.next_cursor;
+    }
+    return ids;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Puts each approved, client-safe knowledge entry in ElevenLabs as its own text document, named
  * mph_kb_<topic>, replacing changed ones and removing ones no longer approved. Never a client's own facts.
@@ -222,11 +242,13 @@ async function pushKnowledge(made: Made, db: Db) {
   const approved = await approvedKnowledge(db, "client_safe");
   const kept: NonNullable<Made["knowledge"]> = {};
   const before = made.knowledge ?? {};
+  // A document someone deleted in ElevenLabs is made again, not pointed at.
+  const live = await liveKnowledgeIds();
   for (const entry of approved) {
     const text = `${entry.question}\n\n${entry.answer}`;
     const version = hash(text);
     const had = before[entry.topic];
-    if (had && had.hash === version) {
+    if (had && had.hash === version && (!live || live.has(had.id))) {
       kept[entry.topic] = had;
       continue;
     }

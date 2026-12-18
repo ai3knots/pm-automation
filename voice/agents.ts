@@ -125,8 +125,8 @@ export const SOUND = {
   expressive: true,
   /** No "one second" filler: on a real call it was heard after most saves. -1 is off. */
   fillerAfterSeconds: -1,
-  /** Waits longer before replying. */
-  patient: ["welcome_call"] as AgentFlow[],
+  /** Waits longer before replying. Brief gathering was set to patient by ear, so it stays so. */
+  patient: ["welcome_call", "brief_gathering"] as AgentFlow[],
   /** No "let me pull that up": the prompt has her answer first, then look. */
   quietWhileLooking: ["get_status"] as AgentToolName[],
   /** Speaking over the goodbye made it start again. */

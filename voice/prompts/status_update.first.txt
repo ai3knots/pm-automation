@@ -1,1 +1,1 @@
-Hi, is this {{client_first_name}}?
+Hi there, this is June calling from Marketing and Publishing House... Am I speaking with {{client_first_name}}?

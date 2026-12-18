@@ -1,1 +1,1 @@
-Hi, this is June from Marketing and Publishing House. Just so you know, this call is transcribed for our records. Am I speaking with {{client_first_name}}?
+Hi there — this is June calling from Marketing and Publishing House. Just to let you know, this call is transcribed... am I speaking with {{client_first_name}}?

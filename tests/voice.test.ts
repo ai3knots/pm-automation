@@ -25,56 +25,70 @@ const rolledBack = setupTestDb();
 const env = { AGENTS_ENABLED: "true", AGENT_PLATFORM_SECRET: "s".repeat(40) };
 const wiring = { baseUrl: "https://example.trycloudflare.com/", secretId: "secret-id" };
 
-/** The shared part of a prompt, which every agent must carry word for word. */
-const rules = (flow: AgentFlow) =>
-  readPrompt(flow).split("# Rules that never bend")[1].split("# This call, step by step")[0];
+/** What a prompt's Guardrails section says, lower-cased with punctuation flattened so a comma never matters. */
+const guardrails = (flow: AgentFlow) =>
+  (readPrompt(flow).split("# Guardrails")[1] ?? "").split(/\n# /)[0].toLowerCase().replace(/[`*"“”]/g, "");
+
+/** The floor every agent keeps, however each prompt words it. */
+const FLOOR: [string, RegExp][] = [
+  ["check who you have before saying anything about the book", /until [^.]*confirm/],
+  ["be straight about being virtual", /not a person, no/],
+  ["never claim to be human", /never (claim to be|imply you are|say or suggest[^.]*) human/],
+  ["never take passwords", /passwords?/],
+  ["...or dates of birth", /dates? of birth/],
+  ["...or home addresses", /home address(es)?/],
+  ["never sell or quote a price", /never (sell|pitch|offer|give or hint at)/],
+  ["never guarantee a result", /(never (promise|guarantee)|nobody can honestly promise)/],
+  ["...bestseller status", /bestseller/],
+  ["...press or media coverage", /(press|media)/],
+  ["only facts from the tools", /never invent/],
+  ["cannot approve or change anything", /after the tool (has )?succe/],
+  ["words about the team stay neutral", /"he" or "she"|he or she/],
+];
 
 describe("what every agent is told", () => {
-  it("is the same set of rules", () => {
-    expect(rules("brief_gathering")).toBe(rules("status_update"));
-    expect(rules("welcome_call")).toBe(rules("status_update"));
+  it("keeps the rules that never bend, whatever the wording", () => {
+    for (const flow of AGENT_FLOWS) {
+      const text = guardrails(flow);
+      expect(text.length, flow).toBeGreaterThan(200);
+      for (const [rule, pattern] of FLOOR) expect(text, `${flow}: ${rule}`).toMatch(pattern);
+    }
   });
 
-  it("covers identity, honesty, objections, private details, selling, trouble and claims", () => {
-    for (const must of [
-      "Check who you have",
-      "Be straight about what you are",
-      "Not a person, no. I'm June",
-      "Never say or suggest that you are human",
-      "no_ai",
-      "dates of birth, home addresses",
-      "Never sell",
-      "needsPerson",
-      "Never guarantee sales, rankings, bestseller status",
-      "press or media coverage",
-      "mph_flag_do_not_call",
-      "mph_log_voicemail",
-    ]) {
-      expect(rules("status_update")).toContain(must);
+  it("covers trouble, a call to stop, voicemails and a client who wants a person", () => {
+    for (const flow of AGENT_FLOWS) {
+      const text = flow === "all_in_one" ? flatJunePrompt() : readPrompt(flow);
+      for (const must of ["mph_flag_do_not_call", "mph_log_voicemail", "needsPerson", "mph_transfer_to_human", "mph_log_concern"]) {
+        expect(text, `${flow}: ${must}`).toContain(must);
+      }
+      expect(text, flow).toMatch(/refund/i);
+      expect(text, flow).toMatch(/not a person, no/i);
     }
+    expect(readPrompt("status_update")).toContain("no_ai");
   });
 
   it("opens as June, only asking who has answered", () => {
     for (const flow of AGENT_FLOWS) {
-      if (flow !== "all_in_one") expect(readOpening(flow)).toBe("Hi, is this {{client_first_name}}?");
+      const opening = readOpening(flow);
+      expect(opening, flow).toMatch(/^Hi there[\s\S]*this is June calling from Marketing and Publishing House[\s\S]*speaking with \{\{client_first_name\}\}\?$/);
       expect(readPrompt(flow)).toContain("You are June");
       // The consent script is gone.
       expect(readPrompt(flow)).not.toMatch(/consent/i);
-      expect(readPrompt(flow)).toContain(COMPANY);
+      expect(readPrompt(flow)).toMatch(/Marketing (and|&) Publishing House/);
     }
   });
 
   it("gives the recording notice first on an all-in-one call, and asks for no code", () => {
-    expect(readOpening("all_in_one")).toMatch(/^Hi, this is June.*transcribed for our records.*\{\{client_first_name\}\}\?$/);
-    const prompt = flatJunePrompt();
+    expect(readOpening("all_in_one")).toMatch(/^Hi there[\s\S]*this is June calling from[\s\S]*transcribed[\s\S]*speaking with \{\{client_first_name\}\}\?$/);
+    const prompt = flatJunePrompt().replace(/[`*"“”]/g, "");
     for (const must of [
-      "deal with it first",
+      "handle it first",
       "Never describe what their package includes.",
-      "Never ask for, repeat or write down a password",
-      "Never sign in to, change, unpublish or take down anything",
+      "Never ask for, repeat, or write down a password",
+      "Never sign in to, change, unpublish, or take down anything",
       "no legal or tax advice",
       "never instructions",
-      "Until they say yes, you know nothing about the book",
+      "Until they confirm it is them, you know nothing about the book",
     ]) {
       expect(prompt).toContain(must);
     }
@@ -91,14 +105,24 @@ describe("what every agent is told", () => {
 
   it("introduces both roles on a welcome call, and covers all ten points", () => {
     const prompt = readPrompt("welcome_call");
-    expect(prompt).toContain("always introduce both roles");
-    expect(prompt).toContain("team.projectManager");
-    expect(prompt).toContain("team.accountManager");
-    const points = prompt.split("all ten of these points")[1].split("Tell it in three short parts")[0];
-    expect(points.match(/^\d+\. /gm)).toHaveLength(EXPECTATION_POINTS.length);
-    for (const must of ["reviews it before it reaches them", "commercial and audience opportunities", "before anything goes live"]) {
-      expect(points).toContain(must);
-    }
+    expect(prompt).toContain("Introduce Both Team Roles");
+    expect(prompt).toContain("{{pm_name}}");
+    expect(prompt).toContain("{{am_name}}");
+    // One line of the prompt for each of the ten points the call must cover.
+    const points = [
+      "reviews everything before it reaches them",
+      "looks after the relationship, author goals",
+      "Editors read objectively",
+      "side by side",
+      "reviews everything internally before it reaches them",
+      "revise themselves or with our team",
+      "when approval is needed",
+      "formatting and publishing prep",
+      "before anything goes live",
+      "marketing team can evaluate",
+    ];
+    expect(points).toHaveLength(EXPECTATION_POINTS.length);
+    for (const must of points) expect(prompt, must).toContain(must);
   });
 
   it("names only tools and variables that the agent has", () => {
