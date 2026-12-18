@@ -277,7 +277,7 @@ function plain(value: unknown): RecordChange["from"] {
 }
 
 /** Sets each brief to what front sales said, never moving one backwards. */
-async function syncForms(
+export async function syncForms(
   tx: Db,
   projectId: string,
   decided: Partial<Record<BriefType, SalesFormState>>,
@@ -415,7 +415,7 @@ export async function saveHandoff(db: Db, actor: StaffDto, projectId: string, in
   });
 }
 
-async function teamOf(db: Db, projectId: string) {
+export async function teamOf(db: Db, projectId: string) {
   const [row] = await db
     .select({ pmId: projects.pmId, amId: projects.amId, title: projects.bookTitle })
     .from(projects)
@@ -459,7 +459,7 @@ export async function submitHandoff(db: Db, actor: StaffDto, projectId: string) 
   });
 }
 
-async function requireAcceptor(tx: Db, actor: StaffDto, projectId: string, doing: string) {
+export async function requireAcceptor(tx: Db, actor: StaffDto, projectId: string, doing: string) {
   const team = await teamOf(tx, projectId);
   if (!canReview(actor, team.pmId) && !(await answersForClient(tx, actor, projectId))) {
     throw new AppError(403, `Only the project's PM or AM, or an admin, can ${doing}`);
@@ -498,6 +498,22 @@ export async function returnHandoff(db: Db, actor: StaffDto, projectId: string, 
 }
 
 const DELIVERABLE_NOTE = "Promised in the sales handoff, not part of the plan:";
+
+/**
+ * Puts what sales promised beyond the plan on the list of promises the PM clears, so a voice agent
+ * can repeat it once the PM says it may. Nothing is cleared here: it only becomes a line to decide.
+ */
+export async function offerPromisesForClearing(tx: Db, projectId: string, lines: string[]) {
+  if (lines.length === 0) return;
+  const [row] = await tx.select({ promises: handoffs.promises }).from(handoffs).where(eq(handoffs.projectId, projectId)).for("update");
+  const have = row?.promises ?? [];
+  const add = [...new Set(lines)].filter((line) => !have.some((p) => p.trim().toLowerCase() === line.trim().toLowerCase()));
+  if (add.length === 0) return;
+  await tx
+    .insert(handoffs)
+    .values({ projectId, promises: [...have, ...add] })
+    .onConflictDoUpdate({ target: handoffs.projectId, set: { promises: [...have, ...add], updatedAt: new Date() } });
+}
 
 /** Accepting writes the facts to where the board, the call prep and June read them. */
 export async function confirmHandoff(db: Db, actor: StaffDto, projectId: string, input: unknown = {}) {
@@ -579,6 +595,7 @@ export async function confirmHandoff(db: Db, actor: StaffDto, projectId: string,
     const existing = new Set(
       (await tx.select({ title: tasks.title }).from(tasks).where(eq(tasks.projectId, id))).map((t) => t.title),
     );
+    await offerPromisesForClearing(tx, id, extras);
     for (const extra of extras) {
       const title = `Promised at sale: ${extra}`;
       if (existing.has(title)) continue;

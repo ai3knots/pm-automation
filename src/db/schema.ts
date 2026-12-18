@@ -80,6 +80,7 @@ import {
   JOB_KINDS,
   JOB_STATES,
 } from "../lib/june";
+import type { UpsellAddendum } from "../lib/handoff";
 import { KNOWLEDGE_AUDIENCES, KNOWLEDGE_STATES } from "../lib/knowledge";
 
 export const staffRole = pgEnum("staff_role", STAFF_ROLES);
@@ -1777,6 +1778,8 @@ export const deals = pgTable(
     assignedPmId: uuid("assigned_pm_id").references(() => staffUsers.id, { onDelete: "restrict" }),
     assignedAmId: uuid("assigned_am_id").references(() => staffUsers.id, { onDelete: "restrict" }),
     onboardingDraft: jsonb("onboarding_draft").$type<DealOnboardingDraft | null>(),
+    // What sales handed over about an upsell on a running project. Null for a front sale.
+    upsellAddendum: jsonb("upsell_addendum").$type<UpsellAddendum | null>(),
     handoffResponseId: uuid("handoff_response_id").references(() => handoffResponses.id, {
       onDelete: "restrict",
     }),

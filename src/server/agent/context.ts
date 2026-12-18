@@ -20,6 +20,8 @@ import {
   type Withheld,
 } from "../../lib/agent";
 import { callbackSlots } from "../../lib/call-slots";
+import { parseContactHours } from "../../lib/contact-window";
+import { WEEKDAY_NAMES, type Weekday } from "../../lib/handoff";
 import { PLAN_CATALOG, type PlanCode } from "../../lib/catalog";
 import { dateIn } from "../../lib/dates";
 import {
@@ -213,6 +215,9 @@ export async function buildAgentContext(
       promises: handoffs.promises,
       cleared: handoffs.spokenPromises,
       manuscriptStatus: handoffs.manuscriptStatus,
+      contactDays: handoffs.contactDays,
+      contactHours: handoffs.contactHours,
+      language: handoffs.language,
     })
     .from(handoffs)
     .where(eq(handoffs.projectId, project.id));
@@ -262,7 +267,15 @@ export async function buildAgentContext(
       concernsToRaise: screenedList("A worry to raise gently", prep?.concernLines ?? []),
       recentUpdates,
       promises,
-      callbackSlots: callbackSlots(today),
+      callbackSlots: callbackSlots(today, {
+        hours: parseContactHours(handoff?.contactHours),
+        days: (handoff?.contactDays as Weekday[] | null | undefined) ?? null,
+      }),
+      contact: {
+        bestDays: handoff?.contactDays?.length ? handoff.contactDays.map((d) => WEEKDAY_NAMES[d as Weekday]) : null,
+        bestHours: screened("The client's best contact hours", handoff?.contactHours ?? null),
+        language: screened("The client's language", handoff?.language ?? null),
+      },
       memory: await memoriesForJune(db, project.clientId, now),
       rules: {
         mayOfferServices: false,

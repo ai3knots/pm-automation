@@ -7,23 +7,23 @@ import { createHash } from "node:crypto";
 import { and, desc, eq, gte, inArray, isNotNull, ne } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
-import { agentSessions, aiRuns, clients, emails, projects, scheduledCalls } from "../../db/schema";
+import { agentSessions, aiRuns, emails, projects, scheduledCalls } from "../../db/schema";
 import { AGENT_FLOWS, type AgentFlow, FLOW_CALLS } from "../../lib/agent";
 import {
   CALL_LIMITS,
   CALL_PROMPT_VERSION,
   callPlan,
-  DEFAULT_CALL_HOURS,
   nextCallWindow,
 } from "../../lib/ai-calls";
 import { dateIn } from "../../lib/dates";
 import { hardRulesBlock } from "../../lib/hard-rules";
-import { businessDaysSince, parseBusinessHours } from "../../lib/reminders";
+import { businessDaysSince } from "../../lib/reminders";
 import { sensitiveIn } from "../../lib/screen";
 import { missingQuestions } from "../agent/questions";
 import { callReadiness } from "../agent/readiness";
 import { type AgentEnv, requireFlowOn } from "../agent/settings";
 import { businessTimeZone } from "../time-zone";
+import { callPreference } from "../call-preference";
 import { logAiAction, autonomyFor, isHandsOff } from "./autopilot";
 import { buildContextOrNothing } from "./context-run";
 import { renderContext } from "./context";
@@ -173,8 +173,12 @@ export async function planCall(
   const record = (values: Partial<typeof aiRuns.$inferInsert>) =>
     db.insert(aiRuns).values({ job: JOB, projectId, inputHash: key, model: config.analysisModel, promptVersion: CALL_PROMPT_VERSION, createdAt: now, ...values });
 
+  // The client's own days and hours from the handoff, else the company's call hours.
+  const preference = await callPreference(db, projectId, env);
   const input = [
     `Today is ${today}.`,
+    "",
+    `WHEN THIS CLIENT MAY BE RUNG: ${preference.summary}${preference.asked ? " (the client asked for this)" : ""}`,
     "",
     "KINDS OF CALL THAT ARE POSSIBLE AND DUE NOW:",
     JSON.stringify(options.map((o) => ({ flow: o.flow, call: FLOW_CALLS[o.flow], whyDue: o.why }))),
@@ -191,12 +195,6 @@ export async function planCall(
     return { status: "failed", error: message };
   }
 
-  const [client] = await db
-    .select({ zone: clients.timeZone })
-    .from(projects)
-    .innerJoin(clients, eq(projects.clientId, clients.id))
-    .where(eq(projects.id, projectId));
-  const clientZone = client?.zone || null;
   const notes: string[] = [];
   for (const action of answered.data.actions) {
     if (action.type === "none") {
@@ -205,9 +203,8 @@ export async function planCall(
     }
     const rationale = sensitiveIn(action.rationale).length > 0 ? "(withheld)" : action.rationale;
     const option = options.find((o) => o.flow === action.flow);
-    // The window is in the client's own hours: the gate checks the same zone when it rings.
-    const zone = clientZone ?? businessTimeZone();
-    const window = nextCallWindow(now, zone, parseBusinessHours(env.CALL_HOURS || DEFAULT_CALL_HOURS));
+    // The window is in the client's own hours and days: the gate checks the same ones when it rings.
+    const window = nextCallWindow(now, preference.zone, preference.hours, 30, preference.days);
     if (!option || !window) {
       await logAiAction(db, { projectId, kind: "call_queue", mode: "off", decision: "dropped", summary: "Stopped a call from being queued", reason: option ? "No call hours are coming up" : "That kind of call was not on the list", now });
       notes.push("stopped a call");

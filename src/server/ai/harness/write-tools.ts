@@ -4,19 +4,18 @@ import { createHash } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 
-import { agentProposals, agentSessions, clients, projects, scheduledCalls } from "../../../db/schema";
+import { agentProposals, agentSessions, scheduledCalls } from "../../../db/schema";
 import { FLOW_CALLS } from "../../../lib/agent";
-import { DEFAULT_CALL_HOURS, nextCallWindow } from "../../../lib/ai-calls";
+import { nextCallWindow } from "../../../lib/ai-calls";
 import { alike, MEMORY_LIMITS, noteProblem } from "../../../lib/ai-memory";
 import { CARD_OWNERS, COMMENT_MENTIONS } from "../../../lib/ai-progress";
 import { sourceRef } from "../../../lib/comment-sources";
-import { parseBusinessHours } from "../../../lib/reminders";
 import { redactText, screenText, sensitiveIn } from "../../../lib/screen";
 import { liveNotes } from "../../agent/memory";
 import { addSystemProposal, pendingProposal } from "../../agent/proposals";
 import { verifyCommentSources } from "../../comment-sources";
 import { repeatedAiComment, withoutTagWords } from "../../comments";
-import { businessTimeZone } from "../../time-zone";
+import { callPreference } from "../../call-preference";
 import {
   assignAiCard,
   commentAiCard,
@@ -463,17 +462,8 @@ export function projectWriteTools(options: {
 
       const options = await callOptions(ctx.db, projectId, ctx.now, ctx.env);
       const option = options.find((o) => o.flow === args.flow);
-      const [client] = await ctx.db
-        .select({ zone: clients.timeZone })
-        .from(projects)
-        .innerJoin(clients, eq(projects.clientId, clients.id))
-        .where(eq(projects.id, projectId));
-      const zone = client?.zone || businessTimeZone();
-      const window = nextCallWindow(
-        ctx.now,
-        zone,
-        parseBusinessHours(ctx.env.CALL_HOURS || DEFAULT_CALL_HOURS),
-      );
+      const preference = await callPreference(ctx.db, projectId, ctx.env);
+      const window = nextCallWindow(ctx.now, preference.zone, preference.hours, 30, preference.days);
       const rationale = sensitiveIn(args.rationale).length > 0 ? "(withheld)" : clean(args.rationale);
 
       if (!option || !window) {

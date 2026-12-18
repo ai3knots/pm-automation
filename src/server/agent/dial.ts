@@ -10,6 +10,7 @@ import { CALL_LIMITS, DEFAULT_CALL_HOURS, nextCallWindow } from "../../lib/ai-ca
 import { FLOW_LABELS } from "../../lib/agent";
 import { dateIn } from "../../lib/dates";
 import { parseBusinessHours } from "../../lib/reminders";
+import { callPreference } from "../call-preference";
 import { logAiAction } from "../ai/autopilot";
 import { gateCall } from "../ai/policy";
 import { addSystemCard, projectPeople } from "../system-cards";
@@ -70,9 +71,11 @@ async function clientOf(db: Db, projectId: string) {
 
 /** Queues the one retry after a voicemail, for the next business day's call hours. */
 async function retryNextDay(db: Db, call: typeof scheduledCalls.$inferSelect, zone: string, now: Date, env: Env) {
-  const hours = parseBusinessHours(env.CALL_HOURS || DEFAULT_CALL_HOURS);
+  // A call a person approved is rung in the company's hours. One the AI queued keeps to the client's.
+  const preference = call.approvedById ? null : await callPreference(db, call.projectId, env);
+  const hours = preference?.hours ?? parseBusinessHours(env.CALL_HOURS || DEFAULT_CALL_HOURS);
   const tomorrow = new Date(now.getTime() + 86_400_000);
-  const window = nextCallWindow(new Date(Date.parse(`${dateIn(zone, tomorrow)}T00:00:00Z`)), zone, hours);
+  const window = nextCallWindow(new Date(Date.parse(`${dateIn(zone, tomorrow)}T00:00:00Z`)), zone, hours, 30, preference?.days ?? null);
   if (!window) return false;
   const made = await db
     .insert(scheduledCalls)

@@ -20,6 +20,7 @@ import { isAdmin } from "../../lib/roles";
 import { redactTranscript } from "../../lib/screen";
 import { AppError } from "../errors";
 import { parse, parseId, sessionChange, sessionStart } from "../validation";
+import { cancelOvertakenCalls } from "./overtaken";
 import { callReadiness } from "./readiness";
 import { buildReport } from "./report";
 import { type AgentEnv, requireFlowOn } from "./settings";
@@ -222,6 +223,8 @@ export async function endSession(db: Db, sessionId: string, endReason: AgentEndR
     .update(agentSessions)
     .set({ endedAt: now, endReason })
     .where(eq(agentSessions.id, sessionId));
+  // A call that reached the client makes the calls still waiting for them unnecessary.
+  if (endReason === "completed" || endReason === "handed_over") await cancelOvertakenCalls(db, sessionId, now);
 }
 
 /** Keeps what was said on a call, with anything never to be stored taken out. */

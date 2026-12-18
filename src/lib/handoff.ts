@@ -134,6 +134,17 @@ export type Addon = { name: string; interest: InterestLevel };
 export const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
 export type Weekday = (typeof WEEKDAYS)[number];
 
+/** How a day is said aloud. */
+export const WEEKDAY_NAMES: Record<Weekday, string> = {
+  mon: "Monday",
+  tue: "Tuesday",
+  wed: "Wednesday",
+  thu: "Thursday",
+  fri: "Friday",
+  sat: "Saturday",
+  sun: "Sunday",
+};
+
 /** Suggestions for the special-requests list. Anything else may be typed. */
 export const SPECIAL_REQUEST_SUGGESTIONS = [
   "Publish under a pen name",
@@ -163,3 +174,30 @@ export const FORM_WAIT_LABELS: Record<BriefType, string> = {
 /** The source of a handoff: filled in the app, or taken in from the Google handoff form. */
 export const HANDOFF_SOURCES = ["app", "google_form"] as const;
 export type HandoffSource = (typeof HANDOFF_SOURCES)[number];
+
+/** What sales recorded when they sold something more to a client whose project is already running. */
+export type UpsellAddendum = {
+  /** Promised on top of what the plan includes, one per line. */
+  deliverables: string[];
+  /** Per brief form: sent, received or not sent. Only the forms sales spoke to are here. */
+  forms: Partial<Record<BriefType, SalesFormState>>;
+  targetDate: string | null;
+  dateFlexibility: DateFlexibility | null;
+  extrasGiven: string | null;
+  notes: string | null;
+  needsSignoff: boolean;
+  signoffNote: string | null;
+  status: "submitted" | "accepted";
+  submittedById: string;
+  submittedAt: string;
+  acceptedById: string | null;
+  acceptedAt: string | null;
+};
+
+export type UpsellAddendumDto = UpsellAddendum & {
+  dealId: string;
+  dealNumber: string;
+  title: string;
+  submittedBy: string | null;
+  acceptedBy: string | null;
+};

@@ -5,7 +5,9 @@ import { z } from "zod";
 
 import { AGENT_FLOWS } from "./agent";
 import { dateIn } from "./dates";
-import { type BusinessHours, isWeekday } from "./reminders";
+import { mayCallOn } from "./contact-window";
+import type { Weekday } from "./handoff";
+import type { BusinessHours } from "./reminders";
 
 export const CALL_PROMPT_VERSION = "calls-1";
 
@@ -96,16 +98,17 @@ export function zonedTime(date: string, minutes: number, timeZone: string) {
   return new Date(wanted - offsetAt(first));
 }
 
-/** The next stretch of call hours that still has at least this long to run, in the client's zone. */
+/** The next stretch of call hours that still has at least this long to run, in the client's zone, on a day they may be rung. */
 export function nextCallWindow(
   now: Date,
   timeZone: string,
   hours: BusinessHours,
   atLeastMinutes = 30,
+  days: readonly Weekday[] | null = null,
 ) {
   for (let ahead = 0; ahead < 10; ahead += 1) {
     const day = dateIn(timeZone, new Date(now.getTime() + ahead * 86_400_000));
-    if (!isWeekday(day)) continue;
+    if (!mayCallOn(day, days)) continue;
     const start = zonedTime(day, hours.start, timeZone);
     const end = zonedTime(day, hours.end, timeZone);
     if (end.getTime() - now.getTime() < atLeastMinutes * 60_000) continue;

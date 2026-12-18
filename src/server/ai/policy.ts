@@ -6,7 +6,7 @@
 //            written down, and a later round tries again
 //   queue    a person decides: it goes to the Agent inbox
 //   drop     it must not happen at all, even with a person's click
-import { and, eq, gt, gte, inArray, isNull, ne, not, or, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNull, not, or, sql } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
 import {
@@ -33,6 +33,7 @@ import {
   type SendIntent,
   type InboundClass,
 } from "../../lib/ai-outreach";
+import { inCallWindow } from "../../lib/contact-window";
 import { dateIn } from "../../lib/dates";
 import { screenText } from "../../lib/screen";
 import {
@@ -40,7 +41,8 @@ import {
   inBusinessHours,
   parseBusinessHours,
 } from "../../lib/reminders";
-import { missingQuestions } from "../agent/questions";
+import { callOvertaken } from "../agent/overtaken";
+import { callPreference } from "../call-preference";
 import { callReadiness } from "../agent/readiness";
 import { mayAutoRing, mayRing } from "../agent/sessions";
 import { type AgentEnv, requireFlowOn } from "../agent/settings";
@@ -708,55 +710,6 @@ export type CallVerdict = {
 /** Readiness checks that mean a person, not June, should be in touch: the call is cancelled. */
 const PERSON_SHOULD_CALL = ["Do not call is off", "No Red health or open major concern"] as const;
 
-/** Calls that reached the client and so count as having made the call. */
-const REACHED_ENDS = ["completed", "handed_over"] as const;
-
-/**
- * Why a queued call is no longer needed, or null: a call reached the client after it was
- * queued (a person placed it by hand, say), or what it was for has been done since.
- */
-export async function callOvertaken(
-  db: Db,
-  call: Pick<typeof scheduledCalls.$inferSelect, "projectId" | "flow" | "createdAt" | "sessionId">,
-  clientId: string,
-) {
-  const [reached] = await db
-    .select({ id: agentSessions.id })
-    .from(agentSessions)
-    .where(
-      and(
-        eq(agentSessions.clientId, clientId),
-        eq(agentSessions.mode, "phone"),
-        eq(agentSessions.connected, true),
-        gt(agentSessions.createdAt, call.createdAt),
-        // Any call tells a client where things stand; otherwise the same kind, or the all-in-one call.
-        call.flow === "status_update" ? undefined : inArray(agentSessions.flow, [call.flow, "all_in_one"]),
-        call.sessionId ? ne(agentSessions.id, call.sessionId) : undefined,
-      ),
-    )
-    .limit(1);
-  if (reached) return "The client was reached by another call after this one was queued";
-  if (call.flow === "welcome_call") {
-    const [welcomed] = await db
-      .select({ id: agentSessions.id })
-      .from(agentSessions)
-      .where(
-        and(
-          eq(agentSessions.projectId, call.projectId),
-          eq(agentSessions.mode, "phone"),
-          inArray(agentSessions.flow, ["welcome_call", "all_in_one"]),
-          inArray(agentSessions.endReason, [...REACHED_ENDS]),
-        ),
-      )
-      .limit(1);
-    if (welcomed) return "The welcome call has already happened";
-  }
-  if (call.flow === "brief_gathering" && (await missingQuestions(db, call.projectId)).remaining === 0) {
-    return "There are no brief questions left to ask";
-  }
-  return null;
-}
-
 export async function gateCall(
   db: Db,
   call: typeof scheduledCalls.$inferSelect,
@@ -805,10 +758,22 @@ export async function gateCall(
     return stop("The number is not on CALL_ALLOWLIST, so it cannot be rung");
   }
 
+  // A call a person approved keeps to the company's hours. One the AI queued also keeps to the days
+  // and hours the client asked for in the handoff.
   const zone = row.zone || businessTimeZone();
-  const hours = parseBusinessHours(env.CALL_HOURS || DEFAULT_CALL_HOURS);
-  if (!inBusinessHours(now, zone, hours)) {
-    return { verdict: "wait", reasons: ["Outside the client’s call hours"], raise: false };
+  if (approved) {
+    if (!inBusinessHours(now, zone, parseBusinessHours(env.CALL_HOURS || DEFAULT_CALL_HOURS))) {
+      return { verdict: "wait", reasons: ["Outside the client’s call hours"], raise: false };
+    }
+  } else {
+    const preference = await callPreference(db, call.projectId, env);
+    if (!inCallWindow(now, zone, preference.hours, preference.days)) {
+      return {
+        verdict: "wait",
+        reasons: [preference.asked ? "Outside the days and hours the client asked to be rung" : "Outside the client’s call hours"],
+        raise: false,
+      };
+    }
   }
   if (call.earliestAt.getTime() > now.getTime()) {
     return { verdict: "wait", reasons: ["Not yet"], raise: false };

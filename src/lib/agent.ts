@@ -330,8 +330,10 @@ export type AgentContext = {
   recentUpdates: { occurredAt: string; summary: string }[];
   /** Promises from the sale that a PM has cleared for repeating. */
   promises: string[];
-  /** Two times to offer when this one is bad. A person confirms. */
+  /** Two times to offer when this one is bad. A person confirms. They follow the client's own days and hours. */
   callbackSlots: string[];
+  /** What the client asked sales for: when to be rung and in what language. Null: nothing was said. */
+  contact: { bestDays: string[] | null; bestHours: string | null; language: string | null };
   /** Things a person approved June remembering about this client from earlier calls. */
   memory: string[];
   rules: {

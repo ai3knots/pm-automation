@@ -25,6 +25,7 @@ import type { HandoffDto, PlanDto } from "@/lib/intake-types";
 import { HandoffForm, salesId } from "./handoff-form";
 import { CallPrep } from "./call-prep";
 import { SpokenPromises } from "./spoken-promises";
+import { UpsellAddenda } from "./upsell-addenda";
 
 const subscribe = () => () => {};
 /** False while rendering on the server, true in the browser. */
@@ -293,6 +294,8 @@ export function HandoffView(props: {
           <GuardedLink href={`/projects/${id}/briefs`}>Open the briefs</GuardedLink>
         </Button>
       </Section>
+
+      <UpsellAddenda projectId={id} canAccept={props.canAccept} timeZone={props.timeZone} />
 
       <Section title="From front sales">
         {/* Rendered in the browser only, because dates are shown in the browser's own time. */}

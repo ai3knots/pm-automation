@@ -23,6 +23,7 @@ import { ensureActor, visibleLeadsWhere, visibleProjectsWhere } from "./access";
 import { AppError } from "./errors";
 import { pitchBlocks } from "./health";
 import { getTeamIds } from "./org-chart";
+import { attachUpsellAddendum, parseUpsellAddendum } from "./upsell-addendum";
 import { parse, parseId } from "./validation";
 import { dealAmend, dealCreate } from "./validation-commercial";
 
@@ -311,13 +312,18 @@ export async function createUpsellDeal(
     brandId = defaultBrand.id;
   }
 
-  return createDeal(db, actor, {
-    ...input,
+  // The handoff is checked before the deal is made, so a bad one leaves nothing behind.
+  const { addendum, ...dealInput } = input;
+  const handoff = addendum === undefined || addendum === null ? null : parseUpsellAddendum(addendum);
+  const deal = await createDeal(db, actor, {
+    ...dealInput,
     clientId: project.clientId,
     projectId: project.id,
     brandId,
     kind: "upsell",
   });
+  if (handoff) await attachUpsellAddendum(db, actor, deal.id, handoff);
+  return deal;
 }
 
 export async function amendDeal(
