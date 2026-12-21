@@ -3,7 +3,10 @@
 import type { AddressInfo } from "node:net";
 import { createServer, type Server } from "node:http";
 
+import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
+
+import { clients } from "../src/db/schema";
 
 import { AGENT_FLOWS, type AgentFlow, type AgentToolName, FLOW_TOOLS } from "../src/lib/agent";
 import { BRIEF_FIELDS } from "../src/lib/brief-fields";
@@ -11,6 +14,8 @@ import { EXPECTATION_POINTS } from "../src/lib/call-review";
 import { callTool } from "../src/server/agent/dispatch";
 import { handleAgentRequest } from "../src/server/agent/http";
 import { missingQuestions } from "../src/server/agent/questions";
+import type { AgentServices } from "../src/server/agent/services";
+import type { Mailbox, Outgoing } from "../src/server/mail";
 import { startSimulatedSession } from "../src/server/agent/sessions";
 import { setFlowSwitch } from "../src/server/agent/settings";
 import { saveBrief } from "../src/server/briefs";
@@ -110,13 +115,13 @@ describe("what every agent is told", () => {
     expect(prompt).toContain("{{am_name}}");
     // One line of the prompt for each of the ten points the call must cover.
     const points = [
-      "reviews everything before it reaches them",
-      "looks after the relationship, author goals",
-      "Editors read objectively",
+      "oversee delivery and quality",
+      "focus on the relationship, understanding your goals as an author",
+      "approaches your manuscript objectively",
       "side by side",
-      "reviews everything internally before it reaches them",
-      "revise themselves or with our team",
-      "when approval is needed",
+      "reviews everything internally before it reaches you",
+      "whether you make the recommended changes yourself",
+      "when your approval is needed",
       "formatting and publishing prep",
       "before anything goes live",
       "marketing team can evaluate",
@@ -136,6 +141,37 @@ describe("what every agent is told", () => {
       }
     }
   });
+});
+
+describe("the welcome call's email", () => {
+  it("emails the client on the call, once, and hands it to the team when it cannot", () =>
+    rolledBack(async (db) => {
+      const { pm, project, client } = await addManagedProject(db);
+      const admin = await addStaff(db, "admin");
+      await readyForWelcome(db, pm, project.id);
+      await db.update(clients).set({ email: "author@example.com" }).where(eq(clients.id, client.id));
+      await setFlowSwitch(db, admin, "welcome_call", { enabled: true });
+      const sent: Outgoing[] = [];
+      const mailbox: Mailbox = { address: "team@example.com", send: async (mail) => void sent.push(mail), fetchAfter: async () => [] };
+      const open = { ...env, EMAIL_ALLOWLIST: "*" };
+      const services = (box: Mailbox | null): AgentServices => ({ env: open, mailbox: () => box, ai: () => null, forms: () => null, keepAlive: () => {} });
+      const { token } = await startSimulatedSession(db, admin, { projectId: project.id, flow: "welcome_call" }, { env: open });
+      const email = { subject: "Your welcome call recap", body: "Thanks for talking with us today." };
+      const call = (box: Mailbox | null) => callTool(db, { token, tool: "send_email", input: email }, { env: open, services: services(box) });
+      await expect(call(mailbox)).resolves.toMatchObject({ sent: true });
+      expect(sent).toHaveLength(1);
+      expect(sent[0].to).toBe("author@example.com");
+      expect(sent[0].text).toContain("Thanks for talking with us today.");
+      // The same email is not sent twice.
+      await expect(call(mailbox)).resolves.toMatchObject({ sent: true });
+      expect(sent).toHaveLength(1);
+      // With no mailbox it is passed to the team, and June is told not to say it went.
+      const other = { subject: "Another note", body: "A second email." };
+      await expect(callTool(db, { token, tool: "send_email", input: other }, { env: open, services: services(null) })).resolves.toMatchObject({ sent: false });
+      // Passwords are refused before anything is sent.
+      await expect(callTool(db, { token, tool: "send_email", input: { subject: "Login", body: "My password is hunter2 for the portal" } }, { env: open, services: services(mailbox) })).rejects.toMatchObject({ status: 400 });
+      expect(sent).toHaveLength(1);
+    }));
 });
 
 describe("the ElevenLabs configuration", () => {
@@ -219,6 +255,7 @@ describe("what the agents send", () => {
     look_up_listing: { book: "The Lighthouse Keeper", asin: "B0ABCDEFGH", isbn: "978-1-23456-789-7" },
     choose_book: { book: "The Lighthouse Keeper" },
     send_follow_up: { kind: "form_link", detail: "the cover form", briefType: "cover_design" },
+    send_email: { subject: "Your welcome call recap", body: "Thanks for talking with us today." },
   };
 
   it("matches the fields each tool is described with", () => {

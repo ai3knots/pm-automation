@@ -25,7 +25,7 @@
 // Moving off the tunnel later: set PUBLIC_BASE_URL (https) and run push; the tools then
 // point there, and disconnect points them back there instead of nowhere.
 import { spawn, type ChildProcess } from "node:child_process";
-import { appendFileSync, existsSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 
@@ -208,6 +208,36 @@ async function pushAgent(made: Made, flow: AgentFlow, force: boolean) {
   return "updated";
 }
 
+/**
+ * The welcome call's FAQ (voice/prompts/welcome_call.faq.md) as one text document that is always
+ * in the agent's prompt, so no search is needed. Made again if someone deleted it in ElevenLabs.
+ */
+async function pushWelcomeFaq(made: Made) {
+  const agent = made.agents.welcome_call;
+  if (!agent) return;
+  const text = readFileSync(new URL("../voice/prompts/welcome_call.faq.md", import.meta.url), "utf8").replace(/\r\n/g, "\n").trim();
+  const version = hash(text);
+  const live = await liveKnowledgeIds();
+  const had = made.welcomeFaq;
+  let doc = had && had.hash === version && (!live || live.has(had.id)) ? had : null;
+  if (!doc) {
+    const { id } = await eleven<{ id: string }>("POST", "/v1/convai/knowledge-base/text", { text, name: "mph_welcome_faq" });
+    doc = { id, hash: version };
+    made.welcomeFaq = doc;
+    saveMade(made);
+    console.log(`welcome FAQ: ${had ? "updated" : "added"}`);
+  }
+  await eleven("PATCH", `/v1/convai/agents/${agent.id}`, {
+    conversation_config: {
+      agent: { prompt: { knowledge_base: [{ type: "text", name: "mph_welcome_faq", id: doc.id, usage_mode: "prompt" }] } },
+    },
+  });
+  made.agents.welcome_call = { ...agent, remote: hash(remoteAgent(await getAgent(agent.id))) };
+  saveMade(made);
+  if (had && had.id !== doc.id) await eleven("DELETE", `/v1/convai/knowledge-base/${had.id}?force=true`).catch(() => {});
+  console.log("      welcome FAQ: always in the prompt");
+}
+
 /** June's calls tell our own webhook when they end or fail to start; the others stay quiet. */
 const webhooksFor = (made: Made, flow: AgentFlow) =>
   flow === "all_in_one" && made.webhookId
@@ -320,6 +350,7 @@ async function push(force: boolean) {
     console.log(`      sign-in required: ${settings?.auth?.enable_auth === true}`);
     console.log(`      post-call webhook setting: ${JSON.stringify(settings?.workspace_overrides?.webhooks ?? null)}`);
   }
+  await pushWelcomeFaq(made);
   const pool = createPool();
   try {
     await pushJune(made, createDb(pool));
@@ -640,6 +671,7 @@ async function variablesFor(db: Db, book: Setup["book"], token: string) {
     book_title: book.bookTitle,
     pm_name: context.team.projectManager?.split(" ")[0] ?? PLACEHOLDERS.pm_name,
     am_name: context.team.accountManager?.split(" ")[0] ?? PLACEHOLDERS.am_name,
+    preferred_channel: context.client.preferredChannel ?? PLACEHOLDERS.preferred_channel,
     [TOKEN_VARIABLE]: token,
   };
 }

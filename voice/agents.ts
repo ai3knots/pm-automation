@@ -19,6 +19,8 @@ export const PLACEHOLDERS: Record<string, string> = {
   // Needed before the status is read, for a voicemail.
   pm_name: "your Project Manager",
   am_name: "your Account Manager",
+  // How the client likes to be reached, for the welcome call.
+  preferred_channel: "the way you prefer",
   retry_window: VOICEMAIL_RETRY,
   // An outbound call rings the number on record; only an inbound call can be a stranger.
   caller_known: "yes",
@@ -77,8 +79,8 @@ export const VOICE_AGENTS: Record<AgentFlow, VoiceAgent> = {
       "propose_correction",
       "propose_checkpoint",
       "log_discovery",
-      "capture_revision_feedback",
       "propose_client_update",
+      "send_email",
     ],
     maxMinutes: 20,
   },

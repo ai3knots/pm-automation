@@ -58,6 +58,7 @@ export function elevenLabsDialer(db: Db, env: Env = process.env): Dialer {
         book_title: book.title,
         pm_name: context.team.projectManager?.split(" ")[0] ?? PLACEHOLDERS.pm_name,
         am_name: context.team.accountManager?.split(" ")[0] ?? PLACEHOLDERS.am_name,
+        preferred_channel: context.client.preferredChannel ?? PLACEHOLDERS.preferred_channel,
         [TOKEN_VARIABLE]: token,
       };
       const placed = await dialSip({ agentId: agent.id, phoneNumberId, to, variables });

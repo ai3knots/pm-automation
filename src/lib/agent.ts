@@ -76,6 +76,7 @@ export const AGENT_TOOLS = [
   "look_up_listing",
   "choose_book",
   "send_follow_up",
+  "send_email",
 ] as const;
 /** Who on the team something is for. The PM looks after the work, the AM the relationship. */
 export const CONTACTS = ["project_manager", "account_manager"] as const;
@@ -128,7 +129,15 @@ const EVERY_CALL: AgentToolName[] = [
 export const FLOW_TOOLS: Record<AgentFlow, readonly AgentToolName[]> = {
   status_update: EVERY_CALL,
   brief_gathering: [...EVERY_CALL, "get_missing_questions", "propose_answer"],
-  welcome_call: [...EVERY_CALL, "get_missing_questions", "propose_answer", "propose_checkpoint"],
+  // The welcome call has no use for cover feedback: that is another call's job. It can email the
+  // client at once, so what was promised on the phone is in writing before they hang up.
+  welcome_call: [
+    ...EVERY_CALL.filter((t) => t !== "capture_revision_feedback"),
+    "get_missing_questions",
+    "propose_answer",
+    "propose_checkpoint",
+    "send_email",
+  ],
   // The note and the close are one tool here, so they cannot arrive out of order.
   all_in_one: [
     ...EVERY_CALL.filter((t) => t !== "log_call_note" && t !== "end_call"),
@@ -269,6 +278,7 @@ const TOOL_LABELS: Record<AgentToolName, string> = {
   look_up_listing: "Checked the book's public listing",
   choose_book: "Moved the call to another of the client's books",
   send_follow_up: "Noted an email to send after the call",
+  send_email: "Emailed the client during the call",
 };
 /** Everything that can appear in the record of calls, including what staff did. */
 export const EVENT_LABELS: Record<string, string> = {

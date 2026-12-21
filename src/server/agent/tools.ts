@@ -1,11 +1,11 @@
 // What an agent can do. No tool takes a project: the session already names one.
 // Each either reads the safe view, adds something that only makes people look
 // sooner, or suggests a change for a person to approve.
-import { and, count, eq, isNull } from "drizzle-orm";
+import { and, count, eq, gte, isNull } from "drizzle-orm";
 import { z } from "zod";
 
 import type { Db } from "../../db/client";
-import { agentProposals, agentSessions, briefs, clients, concerns, discoveryNotes } from "../../db/schema";
+import { agentProposals, agentSessions, briefs, clients, concerns, discoveryNotes, emails, projects } from "../../db/schema";
 import {
   type AgentToolName,
   CALL_VERSIONS,
@@ -28,6 +28,7 @@ import { BRIEF_ANSWERS } from "../brief-schemas";
 import { clientSafe, listClientWork } from "../client-tasks";
 import { AppError } from "../errors";
 import { pitchBlocks } from "../health";
+import { sendEmail } from "../mail";
 import { leadUpdate, projectUpdate } from "../validation";
 import { buildAgentContext } from "./context";
 import { addProposal } from "./proposals";
@@ -69,6 +70,10 @@ export const STOP_HERE = "Something needs a person first. Stop here and offer a 
 export const WHICH_WORK = "Name the piece of work exactly as the project status gives it";
 export const NEEDS_PERSON_GUIDANCE =
   "Something on this account needs a person. Acknowledge how they feel, reassure them with what you can see, answer simple questions about where things stand, never pitch, and offer a call from the team early.";
+
+/** What June may email during a call: not the same one twice, and no more than this in two hours. */
+const EMAIL_WINDOW_MS = 2 * 60 * 60 * 1000;
+const EMAILS_PER_CALL = 5;
 
 const answer = z.union([words(5000), z.number(), z.boolean(), z.array(words(300)).max(30)]);
 const contact = z.enum(CONTACTS).optional();
@@ -201,6 +206,54 @@ const CORE_TOOLS: Record<Exclude<AgentToolName, ReadToolName>, ToolRun> = {
   send_follow_up: tool(
     z.strictObject({ kind: z.enum(FOLLOW_UP_KINDS), detail: words(300).optional(), briefType: z.enum(BRIEF_TYPES).optional() }),
     ({ db, session, services, now }, values) => requestFollowUp(db, session, services, values, now),
+  ),
+
+  // Written by June on the call and sent at once, to the address on record only. What it says is
+  // screened for passwords and the like by sendEmail, and it is on the project's timeline. A
+  // backstop of a few per call keeps a stuck conversation from sending the same email over and over.
+  send_email: tool(
+    z.strictObject({ subject: words(150), body: words(3000) }),
+    async ({ db, session, services, now }, { subject, body }) => {
+      const [client] = await db
+        .select({ name: clients.name, email: clients.email })
+        .from(projects)
+        .innerJoin(clients, eq(clients.id, projects.clientId))
+        .where(eq(projects.id, session.projectId));
+      const mailbox = services.mailbox();
+      const unsent = async (why: string) => {
+        await followUp(db, session, `Email the client: ${subject}`, now, {
+          description: `They asked for it on a call and it could not be sent: ${why}.\n\n${body}`,
+        });
+        return { sent: false, say: "I couldn't send that just now, so I've passed it to the team to send." };
+      };
+      if (!client?.email) return unsent("there is no email address on record");
+      if (!mailbox) return unsent("email is not set up");
+      // The same email is not sent twice, and a stuck conversation cannot send more than a few.
+      const recent = await db
+        .select({ subject: emails.subject })
+        .from(emails)
+        .where(
+          and(
+            eq(emails.projectId, session.projectId),
+            eq(emails.automatic, true),
+            gte(emails.occurredAt, new Date(now.getTime() - EMAIL_WINDOW_MS)),
+          ),
+        );
+      if (recent.some((e) => sameWords(e.subject, subject))) return { sent: true, say: "That email has already gone to you." };
+      if (recent.length >= EMAILS_PER_CALL) return unsent("one call may send only so many emails");
+      try {
+        await sendEmail(
+          db,
+          mailbox,
+          { to: client.email, subject, text: `${body}\n\nMarketing and Publishing House`, projectId: session.projectId },
+          { env: services.env, now, auto: true },
+        );
+      } catch (error) {
+        return unsent(error instanceof Error ? error.message : "the mail server did not take it");
+      }
+      await agentEntry(db, session, `Emailed the client during the call: ${subject}`, now);
+      return { sent: true, say: "Sent. It's in your inbox now." };
+    },
   ),
 
   log_open_question: tool(

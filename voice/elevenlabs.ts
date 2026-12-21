@@ -28,6 +28,8 @@ export type Made = {
   agents: Partial<Record<AgentFlow, { id: string; local: string; remote: string }>>;
   /** June's knowledge base: one text document per approved entry, by topic. */
   knowledge?: Record<string, { id: string; hash: string }>;
+  /** The welcome call's FAQ: one text document that is always in the prompt. */
+  welcomeFaq?: { id: string; hash: string };
   /** Our own post-call webhook in the workspace, for June's calls. */
   webhookId?: string;
 };

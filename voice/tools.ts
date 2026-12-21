@@ -331,6 +331,15 @@ export const VOICE_TOOLS: Record<AgentToolName, VoiceTool> = {
       briefType: { ...choice("For form_link only: which form.", BRIEF_TYPES), optional: true },
     },
   },
+  send_email: {
+    name: "mph_send_email",
+    description:
+      "Email the client right now, to the address we have on record, when they ask you to send or write something on this call: a recap, a link, what you just went over, or a reply to something they said. Write it yourself in plain, warm language, in the client's name for the greeting, with no bracketed placeholders. Never put passwords, security codes or card details in it. Say it is on its way only after this tool says sent; if it says it could not send, say what it tells you. Do not send the same email twice.",
+    params: {
+      subject: text("The subject line, in a few words, such as 'Your welcome call recap'."),
+      body: text("The whole email, written to the client by first name, ending without a signature (one is added). At most 3000 characters."),
+    },
+  },
 };
 
 export type Wiring = {
