@@ -17,16 +17,23 @@ export type { ClientStatus };
 /** The status a client would be told, mapped directly from the card's stage. */
 export function clientStatus(stage: TaskStage): ClientStatus {
   switch (stage) {
+    case "onboarded":
     case "todo":
       return "not_started";
     case "in_progress":
       return "in_progress";
     case "review":
       return "internal_review";
+    case "revisions":
+      return "revising";
+    case "ready":
+      return "ready_to_send";
     case "waiting":
       return "with_client";
     case "completed":
       return "approved";
+    case "published":
+      return "published";
     case "on_hold":
     case "cancelled":
       return "on_hold";
@@ -36,7 +43,7 @@ export function clientStatus(stage: TaskStage): ClientStatus {
 /** Who has the next move. It follows from the stage and is never typed in. */
 export function whoseMove(stage: TaskStage): WaitingOn {
   if (stage === "waiting") return "client";
-  if (stage === "completed" || stage === "on_hold" || stage === "cancelled") return "nobody";
+  if (stage === "completed" || stage === "on_hold" || stage === "cancelled" || stage === "published") return "nobody";
   return "team";
 }
 
@@ -55,9 +62,11 @@ export function canReview(viewer: Viewer, pmId: string | null) {
 /** Stages that only account management may move client-facing work into or out of. */
 export const CLIENT_MANAGED_STAGES: readonly TaskStage[] = [
   "waiting",
+  "ready",
   "completed",
   "on_hold",
   "cancelled",
+  "published",
 ];
 
 /**

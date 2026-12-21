@@ -4,7 +4,7 @@
 // whether the card is handed over now (routine work that has not started) or suggested.
 import { createHash } from "node:crypto";
 
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
 import { agentProposals, aiRuns, projects, staffUsers, tasks } from "../../db/schema";
@@ -61,7 +61,7 @@ async function targetsOf(db: Db, projectId: string, today: string): Promise<Targ
     .select({ card: tasks, owner: staffUsers.name, role: staffUsers.role })
     .from(tasks)
     .innerJoin(staffUsers, eq(tasks.assigneeId, staffUsers.id))
-    .where(and(eq(tasks.projectId, projectId), eq(tasks.stage, "todo")));
+    .where(and(eq(tasks.projectId, projectId), inArray(tasks.stage, ["onboarded", "todo"])));
   const suggested = new Set(
     (
       await db

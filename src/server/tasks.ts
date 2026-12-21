@@ -463,7 +463,14 @@ const NOT_A_PART = "Client work cannot be part of other client work";
 
 const NOT_YOURS_TO_ADD = "You can only add or remove people who report to you, on your own cards";
 
-export async function createTask(db: Db, actorOrDto: Actor | StaffDto, projectId: string, input: unknown) {
+/** `stage` is for the CRM's own cards, such as the work a plan starts. A person's request cannot set it. */
+export async function createTask(
+  db: Db,
+  actorOrDto: Actor | StaffDto,
+  projectId: string,
+  input: unknown,
+  options: { stage?: TaskStage } = {},
+) {
   const {
     ownerId: requestedOwnerId,
     memberIds = [],
@@ -525,6 +532,7 @@ export async function createTask(db: Db, actorOrDto: Actor | StaffDto, projectId
       .values({
         ...values,
         ...descPair,
+        ...(options.stage && { stage: options.stage }),
         position,
         projectId: id,
         assigneeId: ownerId,
@@ -630,8 +638,8 @@ async function describe(db: Db, changes: RecordChange[]) {
 /** How long it has been someone's move, after a change of stage. */
 function waitingAfter(card: Row, to: TaskStage, today: string) {
   if (whoseMove(to) === "nobody") return null;
-  // Moving into or out of internal review starts a fresh clock for the 1-day PM review reminder.
-  if (to === "review" || card.stage === "review") {
+  // Moving into or out of internal review, or Ready for Client, starts a fresh clock for its reminder.
+  if (to === "review" || card.stage === "review" || to === "ready" || card.stage === "ready") {
     return card.stage === to ? (card.waitingSince ?? today) : today;
   }
   const same = whoseMove(card.stage) === whoseMove(to);
@@ -797,7 +805,7 @@ export async function updateTask(
     const answered =
       isClient &&
       current.stage === "waiting" &&
-      (to === "todo" || to === "in_progress" || to === "review");
+      (to === "todo" || to === "in_progress" || to === "review" || to === "revisions");
     await tx
       .update(tasks)
       .set({
@@ -978,7 +986,7 @@ export async function bulkUpdateTasks(
         changes.push({ entity: "task", entityId: current.id, field: "stage", from: current.stage, to: stage });
         if (isClient) {
           updates.waitingSince = waitingAfter(current, stage, today);
-          if (current.stage === "waiting" && (stage === "todo" || stage === "in_progress" || stage === "review")) {
+          if (current.stage === "waiting" && (stage === "todo" || stage === "in_progress" || stage === "review" || stage === "revisions")) {
             updates.clientNextStep = null;
           }
         }

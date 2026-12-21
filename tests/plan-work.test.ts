@@ -23,7 +23,7 @@ const work = (db: Parameters<typeof addPlan>[0], projectId: string) =>
     .where(and(eq(tasks.projectId, projectId), isNotNull(tasks.clientType)));
 
 describe("the work a purchase starts with", () => {
-  it("is the plan's list, in To Do with no date, for the project's PM", () =>
+  it("is the plan's list, in Project Onboarded with no date, for the project's PM", () =>
     rolledBack(async (db) => {
       const { pm, project } = await addManagedProject(db);
       await buy(db, pm, project.id, "publishing_nationwide");
@@ -32,7 +32,7 @@ describe("the work a purchase starts with", () => {
         ["Cover", "Editorial review", "Formatting", "Proofreading", "Publishing"].sort(),
       );
       for (const task of made) {
-        expect(task.stage).toBe("todo");
+        expect(task.stage).toBe("onboarded");
         expect(task.dueDate).toBeNull();
         expect(task.assigneeId).toBe(pm.id);
       }

@@ -135,7 +135,7 @@ describe("a handoff from front sales", () => {
       // The plan's client work is the PM's to date, and starts with no date.
       const standard = cards.filter((c) => c.clientType !== null);
       expect(standard).toHaveLength(5);
-      expect(standard.every((c) => c.stage === "todo" && c.dueDate === null)).toBe(true);
+      expect(standard.every((c) => c.stage === "onboarded" && c.dueDate === null)).toBe(true);
 
       expect(await takeHandoff(db, questions, reply, { senderVerified: true, mailbox, env })).toBeNull();
       expect(sent).toEqual([]);

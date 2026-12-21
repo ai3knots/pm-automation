@@ -37,8 +37,11 @@ export const CLIENT_STATUSES = [
   "not_started",
   "in_progress",
   "internal_review",
+  "revising",
+  "ready_to_send",
   "with_client",
   "approved",
+  "published",
   "on_hold",
 ] as const;
 export const WAITING_ON = ["team", "client", "nobody"] as const;
@@ -81,8 +84,11 @@ export const CLIENT_STATUS_LABELS: Record<ClientStatus, string> = {
   not_started: "Not started",
   in_progress: "In progress",
   internal_review: "Internal review",
+  revising: "Making your changes",
+  ready_to_send: "Ready to send to you",
   with_client: "With client",
   approved: "Approved",
+  published: "Published",
   on_hold: "On hold",
 };
 

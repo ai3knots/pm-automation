@@ -62,7 +62,7 @@ describe("the rules", () => {
 
   it("lets members move work along, but only managers and the owner close or reopen it", () => {
     for (const stage of TASK_STAGES.filter((s) => s !== held.stage)) {
-      const closing = stage === "completed" || stage === "cancelled";
+      const closing = stage === "completed" || stage === "cancelled" || stage === "published";
       expect(moveRefusal(who("project_manager_sales"), held, stage)).toBeNull();
       expect(moveRefusal(who("employee", "owner"), held, stage)).toBeNull();
       expect(moveRefusal(who("employee", "member"), held, stage) === null).toBe(!closing);

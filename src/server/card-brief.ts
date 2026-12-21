@@ -17,7 +17,7 @@ import { AppError } from "./errors";
 import { businessTimeZone } from "./time-zone";
 import { parseId } from "./validation";
 
-const OPEN = ["todo", "in_progress", "waiting", "review", "on_hold"] as const;
+const OPEN = ["onboarded", "todo", "in_progress", "revisions", "waiting", "ready", "review", "on_hold"] as const;
 
 export const hashRows = (rows: { key: string; value: string }[]) =>
   createHash("sha256").update(JSON.stringify(rows.map((r) => [r.key, r.value]))).digest("hex").slice(0, 32);

@@ -1,7 +1,7 @@
 // Client work already part-way along, for the demo data and the tests. The card is
 // added as anyone would add it, or taken from the standard work a plan started the
 // project with, if that piece is still untouched.
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 
 import type { Db } from "../src/db/client";
 import { projects, tasks } from "../src/db/schema";
@@ -38,7 +38,7 @@ export async function addClientWork(db: Db, actor: StaffDto, projectId: string, 
         eq(tasks.projectId, projectId),
         eq(tasks.clientType, type),
         eq(tasks.title, title),
-        eq(tasks.stage, "todo"),
+        inArray(tasks.stage, ["onboarded", "todo"]),
         isNull(tasks.dueDate),
         isNull(tasks.clientNextStep),
       ),
@@ -68,7 +68,8 @@ export async function addClientWork(db: Db, actor: StaffDto, projectId: string, 
           estimatedHours: 1,
         })
       ).id;
-  if (stage !== "todo" || waitingSince) {
+  // A plan's card waits in Project Onboarded: work added by hand is triaged straight away.
+  if (stage !== "todo" || waitingSince || spare) {
     await db
       .update(tasks)
       .set({
@@ -76,7 +77,7 @@ export async function addClientWork(db: Db, actor: StaffDto, projectId: string, 
         waitingSince:
           waitingSince !== undefined
             ? waitingSince
-            : stage === "completed" || stage === "on_hold" || stage === "cancelled"
+            : stage === "completed" || stage === "on_hold" || stage === "cancelled" || stage === "published"
               ? null
               : undefined,
       })

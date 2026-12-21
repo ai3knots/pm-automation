@@ -1,5 +1,5 @@
 // Scoped on-demand read tools for the CRM AI harness. Every query is strictly fenced by projectId.
-import { and, asc, desc, eq, isNull, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import { z } from "zod";
 
 import {
@@ -496,7 +496,7 @@ export function projectReadTools(options: { projectId: string; services?: AgentS
         .select({ card: tasks, role: staffUsers.role, ownerName: staffUsers.name })
         .from(tasks)
         .innerJoin(staffUsers, eq(tasks.assigneeId, staffUsers.id))
-        .where(and(eq(tasks.projectId, projectId), eq(tasks.stage, "todo")));
+        .where(and(eq(tasks.projectId, projectId), inArray(tasks.stage, ["onboarded", "todo"])));
 
       const targets = [];
       for (const { card, role, ownerName } of waiting) {

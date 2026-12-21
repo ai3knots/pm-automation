@@ -34,7 +34,7 @@ import { PeopleStack } from "./people";
 const COLUMNS: Column<TaskStage>[] = TASK_STAGES.map((stage) => ({
   id: stage,
   label: TASK_STAGE_LABELS[stage],
-  marker: stage === "completed" ? "bg-done" : "bg-foreground/45",
+  marker: stage === "completed" || stage === "published" ? "bg-done" : "bg-foreground/45",
 }));
 
 const PRIORITY_WEIGHT: Record<TaskPriority, number> = {
@@ -355,7 +355,8 @@ export function TaskKanban({
         }
         onMove={(card, to) => {
           // Warn only: the form is the client's to return, and the team may carry on without it.
-          const starting = to === "in_progress" || to === "review" || to === "completed";
+          const starting =
+            to === "in_progress" || to === "review" || to === "revisions" || to === "ready" || to === "completed";
           if (
             card.formWait &&
             starting &&

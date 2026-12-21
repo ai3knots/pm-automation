@@ -215,7 +215,7 @@ export function CardView({
     task.client ? clientMoveRefusal(viewer, task, to) : moveRefusal(viewer, task, to);
   const allowed = (to: TaskStage) => refusal(to) === null;
 
-  const done = task.stage === "completed";
+  const done = task.stage === "completed" || task.stage === "published";
   const toggleTo: TaskStage = done ? "todo" : "completed";
   const canToggle = !isArchived && task.stage !== "cancelled" && allowed(toggleTo);
   const stages = TASK_STAGES.filter((s) => s === task.stage || allowed(s));

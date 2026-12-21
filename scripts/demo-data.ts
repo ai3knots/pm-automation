@@ -834,6 +834,9 @@ async function build(db: Db, you: StaffDto, password: string) {
   await add(marcus, cookbook, { type: "formatting", stage: "completed" });
   await add(marcus, cookbook, { type: "other", name: "Author Central page", stage: "in_progress", dueDate: day(0), clientNextStep: "Your Author Central page goes live" });
   await add(marcus, cookbook, { type: "other", name: "Video trailer script", stage: "waiting", dueDate: day(7), clientNextStep: "Approve the trailer script" });
+  await add(marcus, cookbook, { type: "other", name: "Author bio page", stage: "revisions", dueDate: day(3), clientNextStep: "The bio with your notes" });
+  await add(marcus, cookbook, { type: "other", name: "Launch social media pack", stage: "ready", dueDate: day(2), clientNextStep: "The launch posts, ready to send" });
+  await add(marcus, cookbook, { type: "other", name: "Author Central listing", stage: "published" });
   await add(marcus, cookbook, {
     type: "cover",
     name: "Hardcover jacket",
@@ -1007,6 +1010,10 @@ export async function seedDemoTaskCards(db: Db) {
       startDate: day(-2),
       memberIds: [ivy.id],
     });
+    await task(admin, banyan, "Agree the print specifications", felix, day(6), "onboarded");
+    await task(admin, banyan, "Rework the dedication page after the author’s notes", nora, day(3), "revisions");
+    await task(admin, banyan, "Package the proof for the client", felix, day(1), "ready");
+    await task(admin, banyan, "Set up the book’s landing page", ivy, day(-9), "published");
     await task(admin, banyan, "Draft the back cover copy", nora, day(8), "todo", {
       description: "Two short paragraphs and a one-line biography. The author has the final say.",
       estimatedHours: 3,
@@ -1086,6 +1093,10 @@ const card = (
 /** The departments' work, book by book. Beneath the Banyan has its board already. */
 const BOARDS: Record<string, BoardCard[]> = {
   "Salt and Cedar": [
+    card("Collect the boathouse photo permissions", "priya", "onboarded", "medium", 0.5, [null, 8]),
+    card("Rework the chapter two edit after the author’s notes", "nora", "revisions", "high", 3, [-2, 3], { members: ["leo"], about: "editorial" }),
+    card("Package the cover proof for the client", "felix", "ready", "medium", 1, [-1, 1], { about: "cover" }),
+    card("Publish the book page on the author’s site", "arjun", "published", "low", 1, [-10, -8]),
     card("Edit the first three chapters", "nora", "review", "high", 12, [-6, 2], {
       members: ["leo"],
       about: "editorial",
@@ -1101,6 +1112,10 @@ const BOARDS: Record<string, BoardCard[]> = {
     card("Order a physical mood board", "felix", "cancelled", "low", 3, [-8, -2]),
   ],
   "The Clockwork Harbor": [
+    card("Confirm the map’s print size", "felix", "onboarded", "medium", 0.5, [null, 7]),
+    card("Rework the harbour animation after notes", "yuki", "revisions", "medium", 4, [-2, 4], { members: ["ada"] }),
+    card("Package the final cover proof", "felix", "ready", "medium", 1, [-1, 1]),
+    card("Publish the trailer teaser", "daniel", "published", "low", 1, [-12, -10]),
     card("Redraw the gull in chapter four", "felix", "in_progress", "high", 3, [-1, 2], {
       members: ["ivy"],
       about: "openers",
@@ -1120,6 +1135,10 @@ const BOARDS: Record<string, BoardCard[]> = {
     }),
   ],
   "Northern Table: A Winter Cookbook": [
+    card("Collect the recipe photo credits", "priya", "onboarded", "medium", 0.5, [null, 9]),
+    card("Rework the pastry chapter after the author’s notes", "nora", "revisions", "medium", 3, [-3, 3], { members: ["leo"] }),
+    card("Package the interior proof for the client", "noah", "ready", "medium", 1, [-1, 1], { about: "formatting" }),
+    card("Publish the cookbook’s retailer listing", "daniel", "published", "low", 1, [-8, -6]),
     card("Set up the retail platform listings", "chloe", "in_progress", "high", 5, [-2, 5], { members: ["noah"] }),
     card("Proof the recipe measurements", "nora", "review", "medium", 4, [-3, 1], { members: ["leo"] }),
     card("Cut the trailer animatic", "yuki", "todo", "medium", 12, [3, 14], { members: ["ada"], about: "trailer" }),

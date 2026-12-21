@@ -171,7 +171,7 @@ export async function collectProjectTriggers(
       .select({ card: tasks, role: staffUsers.role })
       .from(tasks)
       .innerJoin(staffUsers, eq(tasks.assigneeId, staffUsers.id))
-      .where(and(eq(tasks.projectId, projectId), eq(tasks.stage, "todo")));
+      .where(and(eq(tasks.projectId, projectId), inArray(tasks.stage, ["onboarded", "todo"])));
     for (const { card, role } of waiting) {
       if (!card.clientType) continue;
       const overloaded = loadOf(loads, card.assigneeId).openHours >= AUTOPILOT_LIMITS.workloadCeilingHours;

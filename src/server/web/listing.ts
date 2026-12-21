@@ -336,7 +336,7 @@ export async function lookUpListing(
         and(
           eq(tasks.projectId, use.projectId),
           like(tasks.title, `${CARD}%`),
-          inArray(tasks.stage, ["todo", "in_progress", "review", "waiting"]),
+          inArray(tasks.stage, ["onboarded", "todo", "in_progress", "review", "revisions", "waiting", "ready"]),
         ),
       )
       .limit(1);

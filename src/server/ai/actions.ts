@@ -528,7 +528,7 @@ export async function undoAiAction(db: Db, actor: StaffDto, actionId: string) {
   if (!card) throw new AppError(409, "The card is gone");
   const now = new Date();
   if (undo.type === "cancel_card") {
-    if (card.stage !== "todo") throw new AppError(409, "Someone has started this card, so it was left alone");
+    if (card.stage !== "todo" && card.stage !== "onboarded") throw new AppError(409, "Someone has started this card, so it was left alone");
     await db.update(tasks).set({ stage: "cancelled", updatedAt: now }).where(eq(tasks.id, card.id));
     await recordChange(db, actor, card.projectId, `Cancelled "${card.title}", which the AI assistant had added`, undefined, card.id);
   } else if (undo.type === "restore_description") {

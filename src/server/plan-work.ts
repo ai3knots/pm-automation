@@ -1,5 +1,5 @@
 // The client work a purchase starts with, as its plan in the catalog lists it. It is
-// created in To Do with no date, for the project's PM to date and own.
+// created in Project Onboarded with no date, for the project's PM to triage into To Do, date and own.
 import { eq } from "drizzle-orm";
 
 import type { Db } from "../db/client";
@@ -36,13 +36,19 @@ export async function createPlanWork(
   let created = 0;
   for (const item of templates) {
     const title = item.name ?? CLIENT_WORK_TYPE_LABELS[item.type];
-    await createTask(db, asAccountManager(actor), projectId, {
-      title,
-      clientType: item.type,
-      ownerId,
-      priority: "medium",
-      estimatedHours: 1,
-    });
+    await createTask(
+      db,
+      asAccountManager(actor),
+      projectId,
+      {
+        title,
+        clientType: item.type,
+        ownerId,
+        priority: "medium",
+        estimatedHours: 1,
+      },
+      { stage: "onboarded" },
+    );
     created += 1;
   }
   return created;

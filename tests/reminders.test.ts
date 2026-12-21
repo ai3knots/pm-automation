@@ -139,6 +139,18 @@ describe("client work", () => {
       expect(card?.assigneeId).toBe(pm.id);
     }));
 
+  it("ready for the client but not sent is reminded at 2 business days, for the AM, with no email", () =>
+    rolledBack(async (db) => {
+      const { pm, am, project } = await setUp(db);
+      await addClientWork(db, pm, project.id, { type: "cover", stage: "ready", waitingSince: "2026-11-02" });
+      expect(await runReminders(db, { now: at("2026-11-03"), env: ENV })).toEqual([]);
+      const raised = await runReminders(db, { now: at("2026-11-04"), env: ENV });
+      expect(raised).toMatchObject([{ kind: "ready_unsent", level: 1, draft: false }]);
+      const [card] = (await cardsOf(db, project.id)).filter((t) => t.id === raised[0].cardId);
+      expect(card.assigneeId).toBe(am.id);
+      expect(card.title).toContain("Ready for the client, not sent");
+    }));
+
   it("is not reminded once the work moves on", () =>
     rolledBack(async (db) => {
       const { pm, project } = await setUp(db);

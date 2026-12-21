@@ -14,9 +14,11 @@ export function WaitingOn({
   const since =
     item.status === "internal_review"
       ? "In review since"
-      : item.waitingOn === "client"
-        ? "Their move since"
-        : "Since";
+      : item.status === "ready_to_send"
+        ? "Ready since"
+        : item.waitingOn === "client"
+          ? "Their move since"
+          : "Since";
   const dot = (
     <span aria-hidden="true" className={cn("mt-1.5 size-2 shrink-0 rounded-full", DOT[item.waitingOn])} />
   );

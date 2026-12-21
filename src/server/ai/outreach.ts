@@ -752,7 +752,7 @@ async function matchOpenDeliverable(db: Db, projectId: string, text: string) {
 export async function handleReminder(w: Omit<Writing, "projectId">, reminderId: string): Promise<Done> {
   const { db, config, now } = w;
   const [row] = await db.select().from(reminders).where(eq(reminders.id, reminderId));
-  if (!row || row.level !== 1 || row.proposalId || row.kind === "review_waiting") {
+  if (!row || row.level !== 1 || row.proposalId || row.kind === "review_waiting" || row.kind === "ready_unsent") {
     return { status: "skipped", reason: "not an email reminder" };
   }
   const seen = await attempts(db, "nudge", row.id);

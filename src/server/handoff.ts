@@ -150,7 +150,7 @@ export async function getHandoff(db: Db, projectId: string): Promise<HandoffDto>
       and(
         eq(tasks.projectId, id),
         isNotNull(tasks.clientType),
-        inArray(tasks.stage, ["in_progress", "review"]),
+        inArray(tasks.stage, ["in_progress", "review", "revisions", "ready"]),
       ),
     )
     .limit(1);
@@ -583,7 +583,7 @@ export async function confirmHandoff(db: Db, actor: StaffDto, projectId: string,
       .where(
         and(
           eq(tasks.projectId, id),
-          inArray(tasks.stage, ["todo", "in_progress", "review"]),
+          inArray(tasks.stage, ["onboarded", "todo", "in_progress", "review", "revisions"]),
           eq(tasks.title, `Review and confirm handoff: ${team.title}`),
         ),
       );

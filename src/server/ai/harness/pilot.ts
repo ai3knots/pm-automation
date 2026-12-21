@@ -78,7 +78,7 @@ export async function buildCompactSnapshot(db: Db, projectId: string, now = new 
       and(
         eq(tasks.projectId, projectId),
         isNull(tasks.archivedAt),
-        inArray(tasks.stage, ["todo", "in_progress", "review", "waiting", "on_hold"]),
+        inArray(tasks.stage, ["onboarded", "todo", "in_progress", "review", "revisions", "waiting", "ready", "on_hold"]),
       ),
     );
 

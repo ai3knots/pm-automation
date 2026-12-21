@@ -23,8 +23,8 @@ import { type AiConfig, type AiProvider, askStructured } from "./provider";
 type Env = Record<string, string | undefined>;
 type Card = typeof tasks.$inferSelect;
 
-const OPEN = ["todo", "in_progress", "waiting", "review", "on_hold"] as const;
-const STARTED = new Set(["in_progress", "waiting", "review", "on_hold"]);
+const OPEN = ["onboarded", "todo", "in_progress", "revisions", "waiting", "ready", "review", "on_hold"] as const;
+const STARTED = new Set(["in_progress", "revisions", "waiting", "ready", "review", "on_hold"]);
 const RETRY_AFTER_MS = 60 * 60 * 1000;
 
 export const CARD_BRIEF_PROMPT = `You prepare one piece of client work for the person who will do it, at a company that publishes and ghostwrites e-books. You are given the answers the client gave in their brief form for this work, and, when they changed their answers, what changed.

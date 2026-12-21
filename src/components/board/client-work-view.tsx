@@ -65,13 +65,15 @@ type TriageKey =
   | "due_week"
   | "needs_assignment"
   | "qa_review"
+  | "ready_client"
   | "waiting_client";
 
 const TRIAGE_PILLS: { id: Exclude<TriageKey, "">; label: string }[] = [
   { id: "overdue", label: "Overdue" },
   { id: "due_week", label: "Due this week" },
   { id: "needs_assignment", label: "Needs assignment" },
-  { id: "qa_review", label: "In QA Review" },
+  { id: "qa_review", label: "In QA / Review" },
+  { id: "ready_client", label: "Ready for Client" },
   { id: "waiting_client", label: "Waiting on client" },
 ];
 
@@ -168,6 +170,7 @@ export function ClientWorkView({
     let overdue = 0;
     let dueWeek = 0;
     let qaReview = 0;
+    let readyClient = 0;
     let waitingClient = 0;
     for (const card of ownerScopedTasks) {
       if (card.overdue) overdue++;
@@ -175,6 +178,7 @@ export function ClientWorkView({
         dueWeek++;
       }
       if (card.stage === "review") qaReview++;
+      if (card.stage === "ready") readyClient++;
       if (card.stage === "waiting") waitingClient++;
     }
     return {
@@ -182,6 +186,7 @@ export function ClientWorkView({
       due_week: dueWeek,
       needs_assignment: needsAssignment ? ownerScopedTasks.length : null,
       qa_review: qaReview,
+      ready_client: readyClient,
       waiting_client: waitingClient,
     } satisfies Record<Exclude<TriageKey, "">, number | null>;
   }, [ownerScopedTasks, today, weekEnd, needsAssignment]);
@@ -198,6 +203,7 @@ export function ClientWorkView({
         );
       }
       if (triage === "qa_review") return card.stage === "review";
+      if (triage === "ready_client") return card.stage === "ready";
       if (triage === "waiting_client") return card.stage === "waiting";
       return true;
     });

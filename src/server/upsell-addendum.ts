@@ -124,7 +124,7 @@ export async function acceptUpsellAddendum(db: Db, actor: StaffDto, projectId: s
     await tx
       .update(tasks)
       .set({ stage: "completed", updatedAt: now })
-      .where(and(eq(tasks.projectId, id), inArray(tasks.stage, ["todo", "in_progress", "review"]), eq(tasks.title, reviewTitle(deal.title))));
+      .where(and(eq(tasks.projectId, id), inArray(tasks.stage, ["onboarded", "todo", "in_progress", "review", "revisions"]), eq(tasks.title, reviewTitle(deal.title))));
 
     const owner = team.pmId ?? team.amId ?? actor.id;
     const existing = new Set((await tx.select({ title: tasks.title }).from(tasks).where(eq(tasks.projectId, id))).map((t) => t.title));

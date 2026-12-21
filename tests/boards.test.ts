@@ -52,13 +52,17 @@ describe("what a drag does", () => {
       const { pm, item, card } = await setUp(db);
       const am = await addStaff(db, "admin");
       const order: TaskStage[] = [
+        "onboarded",
         "in_progress",
         "review",
+        "revisions",
+        "ready",
         "waiting",
         "in_progress",
         "on_hold",
         "cancelled",
         "completed",
+        "published",
         "todo",
       ];
       for (const stage of order) {
@@ -67,7 +71,7 @@ describe("what a drag does", () => {
         await updateTask(db, am, item.id, { stage });
         expect((await card()).stage).toBe(stage);
       }
-      expect(CLIENT_MANAGED_STAGES).toEqual(["waiting", "completed", "on_hold", "cancelled"]);
+      expect(CLIENT_MANAGED_STAGES).toEqual(["waiting", "ready", "completed", "on_hold", "cancelled", "published"]);
       expect((await card(pm)).stage).toBe("todo");
     }));
 });

@@ -12,10 +12,12 @@ import {
   type LucideIcon,
   Minus,
   OctagonAlert,
+  PackageCheck,
   PauseCircle,
   PencilLine,
   RotateCcw,
   Send,
+  Sparkles,
   TriangleAlert,
 } from "lucide-react";
 
@@ -43,8 +45,11 @@ export const CLIENT_STATUS_LOOK: Record<ClientStatus, Look> = {
   not_started: ["idle", CircleDashed],
   in_progress: ["ours", PencilLine],
   internal_review: ["ours", Eye],
+  revising: ["ours", RotateCcw],
+  ready_to_send: ["ours", PackageCheck],
   with_client: ["theirs", Send],
   approved: ["done", CircleCheck],
+  published: ["done", Sparkles],
   on_hold: ["idle", PauseCircle],
 };
 
@@ -110,13 +115,17 @@ export const PurchaseStatusBadge = ({ status }: { status: PurchaseStatus }) =>
   badge(PURCHASE_LOOK[status], PURCHASE_STATUS_LABELS[status]);
 
 const STAGE_LOOK: Record<TaskStage, Look> = {
+  onboarded: ["idle", CircleDashed],
   todo: ["idle", CircleDashed],
   in_progress: ["ours", PencilLine],
   review: ["ours", Eye],
+  revisions: ["ours", RotateCcw],
   waiting: ["theirs", Send],
+  ready: ["ours", PackageCheck],
   completed: ["done", CircleCheck],
   on_hold: ["idle", PauseCircle],
   cancelled: ["idle", CircleSlash],
+  published: ["done", Sparkles],
 };
 
 export const TaskStageBadge = ({ stage }: { stage: TaskStage }) =>

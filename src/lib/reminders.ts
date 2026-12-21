@@ -4,7 +4,7 @@
 // Days are business days: Monday to Friday, never weekends. Nothing is raised outside
 // business hours, so no card appears in the middle of the night.
 
-export const REMINDER_KINDS = ["forms_unreturned", "client_waiting", "review_waiting"] as const;
+export const REMINDER_KINDS = ["forms_unreturned", "client_waiting", "review_waiting", "ready_unsent"] as const;
 export type ReminderKind = (typeof REMINDER_KINDS)[number];
 
 /** Business days a thing may wait before the first reminder. */
@@ -15,6 +15,8 @@ export const REMINDER_LIMITS: Record<ReminderKind, number> = {
   client_waiting: 5,
   // Client work waiting for the PM's internal review.
   review_waiting: 1,
+  // Client work that passed review and is ready for the client, but has not been sent.
+  ready_unsent: 2,
 };
 
 /** A reminder that is still standing after this many limits goes to the PM and the AM. */
@@ -24,6 +26,7 @@ export const REMINDER_LABELS: Record<ReminderKind, string> = {
   forms_unreturned: "Forms not returned",
   client_waiting: "Waiting on the client",
   review_waiting: "Waiting for internal review",
+  ready_unsent: "Ready for the client, not sent",
 };
 
 const DAY = 24 * 60 * 60 * 1000;

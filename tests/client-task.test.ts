@@ -80,25 +80,33 @@ describe("client task stage permissions", () => {
 describe("what a client-facing task reads as", () => {
   it("maps every stage 1:1 to a client-safe status", () => {
     expect(TASK_STAGES.map(clientStatus)).toEqual([
-      "not_started",
+      "not_started", // onboarded
+      "not_started", // todo
       "in_progress",
-      "internal_review",
-      "with_client",
-      "approved",
+      "internal_review", // review
+      "revising",
+      "with_client", // waiting
+      "ready_to_send",
+      "approved", // completed
       "on_hold",
-      "on_hold",
+      "on_hold", // cancelled
+      "published",
     ]);
   });
 
   it("says whose move it is from the stage alone", () => {
     expect(TASK_STAGES.map(whoseMove)).toEqual([
-      "team",
-      "team",
-      "team",
-      "client",
-      "nobody",
-      "nobody",
-      "nobody",
+      "team", // onboarded
+      "team", // todo
+      "team", // in progress
+      "team", // review
+      "team", // revisions
+      "client", // waiting
+      "team", // ready: the account team sends it
+      "nobody", // completed
+      "nobody", // on hold
+      "nobody", // cancelled
+      "nobody", // published
     ]);
   });
 });

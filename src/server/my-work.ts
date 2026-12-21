@@ -157,7 +157,7 @@ export async function getMyWork(
     .filter((project) => isOnAccountTeam(project, actor.id))
     .flatMap((project) =>
       clientWork
-        .filter((d) => d.projectId === project.id && !d.cancelled && d.status === "internal_review")
+        .filter((d) => d.projectId === project.id && !d.cancelled && (d.status === "internal_review" || d.status === "ready_to_send"))
         .map((d) => ({
           id: d.id,
           projectId: project.id,

@@ -450,7 +450,7 @@ export type CardVerdict = Verdict & {
   parentCommentId?: string | null;
 };
 
-const OPEN = ["todo", "in_progress", "waiting", "review", "on_hold"] as const;
+const OPEN = ["onboarded", "todo", "in_progress", "revisions", "waiting", "ready", "review", "on_hold"] as const;
 
 function addDays(date: string, days: number) {
   const d = new Date(`${date}T00:00:00Z`);
@@ -585,8 +585,8 @@ export async function gateCard(db: Db, request: CardRequest): Promise<CardVerdic
   };
   if (Object.keys(changes).length === 0) return refuse(["There is nothing to change"]);
   if (changes.stage) {
-    if (card.stage !== "todo" && card.stage !== "in_progress") {
-      return refuse(["The AI only moves cards between To do and In progress"]);
+    if (card.stage !== "onboarded" && card.stage !== "todo" && card.stage !== "in_progress") {
+      return refuse(["The AI only moves cards between Project Onboarded, To Do and In Progress"]);
     }
   }
   if (!inRange(changes.startDate) || (changes.dueDate !== undefined && changes.dueDate !== null && changes.dueDate < today)) {
@@ -649,7 +649,7 @@ export async function gateAssignment(db: Db, request: AssignmentRequest): Promis
   if (!card) return refuse(["The card was not found on this book"]);
   if (card.archivedAt !== null) return refuse(["The card is archived"], card);
   if (!card.clientType) return refuse(["The AI only chooses people for client work"]);
-  if (!(["todo", "in_progress", "waiting", "review", "on_hold"] as readonly string[]).includes(card.stage)) {
+  if (!(OPEN as readonly string[]).includes(card.stage)) {
     return refuse(["The card is finished or cancelled"], card);
   }
 
@@ -666,7 +666,7 @@ export async function gateAssignment(db: Db, request: AssignmentRequest): Promis
 
   const waits: string[] = [];
   if (autonomy.mode !== "auto") waits.push(autonomy.why ?? "This kind of action waits for a person");
-  if (card.stage !== "todo") waits.push("The work has started");
+  if (card.stage !== "todo" && card.stage !== "onboarded") waits.push("The work has started");
   if (!(ROUTINE_WORK as readonly string[]).includes(card.clientType)) {
     waits.push("This is not routine work, so a person chooses");
   }

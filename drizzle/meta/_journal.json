@@ -379,6 +379,13 @@
       "when": 1797792800000,
       "tag": "0053_card_brief",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1797879200000,
+      "tag": "0054_card_stages",
+      "breakpoints": true
     }
   ]
 }

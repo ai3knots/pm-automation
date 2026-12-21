@@ -145,7 +145,7 @@ async function whatIsWaiting(db: Db, timeZone: string, env: Env): Promise<Waitin
     .where(
       and(
         isNotNull(tasks.clientType),
-        inArray(tasks.stage, ["waiting", "review"]),
+        inArray(tasks.stage, ["waiting", "review", "ready"]),
         eq(projects.state, "active"),
       ),
     );
@@ -161,6 +161,16 @@ async function whatIsWaiting(db: Db, timeZone: string, env: Env): Promise<Waitin
         projectId: task.projectId,
         bookTitle,
         what: `the ${title}, waiting for internal review`,
+        client: { name, email },
+      });
+    } else if (task.stage === "ready") {
+      found.push({
+        kind: "ready_unsent",
+        subjectId: task.id,
+        since: task.waitingSince,
+        projectId: task.projectId,
+        bookTitle,
+        what: `the ${title}, ready for the client but not yet sent`,
         client: { name, email },
       });
     } else {
