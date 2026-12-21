@@ -256,6 +256,7 @@ describe("what the agents send", () => {
     choose_book: { book: "The Lighthouse Keeper" },
     send_follow_up: { kind: "form_link", detail: "the cover form", briefType: "cover_design" },
     send_email: { subject: "Your welcome call recap", body: "Thanks for talking with us today." },
+    send_form_links: {},
   };
 
   it("matches the fields each tool is described with", () => {

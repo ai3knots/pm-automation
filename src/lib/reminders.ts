@@ -4,13 +4,24 @@
 // Days are business days: Monday to Friday, never weekends. Nothing is raised outside
 // business hours, so no card appears in the middle of the night.
 
-export const REMINDER_KINDS = ["forms_unreturned", "client_waiting", "review_waiting", "ready_unsent"] as const;
+export const REMINDER_KINDS = [
+  "forms_unreturned",
+  "forms_call",
+  "dates_unconfirmed",
+  "client_waiting",
+  "review_waiting",
+  "ready_unsent",
+] as const;
 export type ReminderKind = (typeof REMINDER_KINDS)[number];
 
 /** Business days a thing may wait before the first reminder. */
 export const REMINDER_LIMITS: Record<ReminderKind, number> = {
-  // Forms emailed to the client and not sent back.
-  forms_unreturned: 3,
+  // Forms emailed to the client and not sent back: a reminder email the next business day.
+  forms_unreturned: 1,
+  // Still not back after three: June is lined up to ring them, for the account team to approve.
+  forms_call: 3,
+  // A form came back and its client work still has no dates: the PM promised them within a day.
+  dates_unconfirmed: 1,
   // Client work with the client, or waiting on something from them.
   client_waiting: 5,
   // Client work waiting for the PM's internal review.
@@ -21,9 +32,13 @@ export const REMINDER_LIMITS: Record<ReminderKind, number> = {
 
 /** A reminder that is still standing after this many limits goes to the PM and the AM. */
 const ESCALATE_AFTER_LIMITS = 2;
+/** The forms reminder is first sent at one day, and escalates only once the call is due as well. */
+const ESCALATE_FACTOR: Partial<Record<ReminderKind, number>> = { forms_unreturned: 3 };
 
 export const REMINDER_LABELS: Record<ReminderKind, string> = {
   forms_unreturned: "Forms not returned",
+  forms_call: "Forms still not returned, call June to chase",
+  dates_unconfirmed: "Dates still to confirm after a form came back",
   client_waiting: "Waiting on the client",
   review_waiting: "Waiting for internal review",
   ready_unsent: "Ready for the client, not sent",
@@ -59,8 +74,20 @@ export function businessDaysSince(from: string, to: string) {
 export function reminderLevel(kind: ReminderKind, since: string, today: string): 0 | 1 | 2 {
   const waited = businessDaysSince(since, today);
   const limit = REMINDER_LIMITS[kind];
-  if (waited >= limit * ESCALATE_AFTER_LIMITS) return 2;
+  if (waited >= limit * (ESCALATE_FACTOR[kind] ?? ESCALATE_AFTER_LIMITS)) return 2;
   return waited >= limit ? 1 : 0;
+}
+
+/** The next weekday that is at least `days` weekdays after `from` (YYYY-MM-DD). */
+export function addBusinessDays(from: string, days: number) {
+  let at = asUtc(from);
+  let left = days;
+  while (left > 0) {
+    at += DAY;
+    const day = new Date(at).getUTCDay();
+    if (day !== 0 && day !== 6) left -= 1;
+  }
+  return new Date(at).toISOString().slice(0, 10);
 }
 
 export type BusinessHours = { start: number; end: number };

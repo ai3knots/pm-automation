@@ -77,6 +77,7 @@ export const AGENT_TOOLS = [
   "choose_book",
   "send_follow_up",
   "send_email",
+  "send_form_links",
 ] as const;
 /** Who on the team something is for. The PM looks after the work, the AM the relationship. */
 export const CONTACTS = ["project_manager", "account_manager"] as const;
@@ -137,6 +138,7 @@ export const FLOW_TOOLS: Record<AgentFlow, readonly AgentToolName[]> = {
     "propose_answer",
     "propose_checkpoint",
     "send_email",
+    "send_form_links",
   ],
   // The note and the close are one tool here, so they cannot arrive out of order.
   all_in_one: [
@@ -279,6 +281,7 @@ const TOOL_LABELS: Record<AgentToolName, string> = {
   choose_book: "Moved the call to another of the client's books",
   send_follow_up: "Noted an email to send after the call",
   send_email: "Emailed the client during the call",
+  send_form_links: "Emailed the client their form links during the call",
 };
 /** Everything that can appear in the record of calls, including what staff did. */
 export const EVENT_LABELS: Record<string, string> = {
@@ -313,6 +316,21 @@ export type AgentContext = {
     targetDate: { date: string; reason: string | null; tight: boolean } | null;
   };
   team: { projectManager: string | null; accountManager: string | null };
+  /**
+   * The brief forms sales marked as sent for this book, and where each stands. A form not listed
+   * is not expected, so the agent never asks about it. What each is for is said in plain words.
+   */
+  forms: {
+    form: string;
+    status: string;
+    purpose: string;
+    unlocks: string;
+    /** How many questions it has, and how many the client has answered. */
+    questions: number;
+    answered: number;
+    /** Required answers still missing. Zero once everything needed is in. */
+    stillNeeded: number;
+  }[];
   stage: string;
   state: string;
   /** Current purchases: names, book formats, and only the inclusion lines cleared for saying aloud. */

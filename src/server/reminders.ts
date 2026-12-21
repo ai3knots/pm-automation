@@ -4,7 +4,7 @@
 // nudge that goes unanswered for as long again is escalated to the PM and the AM.
 //
 // Nothing here emails or rings anyone. The CRM raises cards and drafts; people decide.
-import { and, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 
 import type { Db } from "../db/client";
 import {
@@ -12,9 +12,11 @@ import {
   clients,
   projects,
   reminders,
+  scheduledCalls,
   tasks,
 } from "../db/schema";
 import { dateIn, formatDate } from "../lib/dates";
+import { FORM_CARD_TYPES, FORM_WORK_NAMES } from "../lib/handoff";
 import { spokenTitle } from "../lib/domain";
 import { BRIEF_TYPE_LABELS, type BriefType } from "../lib/intake";
 import {
@@ -32,6 +34,7 @@ import { autonomyFor } from "./ai/autopilot";
 import { asClientWork } from "./client-tasks";
 import { formLink } from "./forms";
 import { FORM_TITLES } from "./forms/send";
+import { nextBusinessDayWindow } from "./scheduled-calls";
 import { addSystemCard, projectPeople } from "./system-cards";
 import { businessTimeZone } from "./time-zone";
 
@@ -133,6 +136,62 @@ async function whatIsWaiting(db: Db, timeZone: string, env: Env): Promise<Waitin
         first.email && forms.length > 0
           ? formsEmail({ name: first.name, book: first.bookTitle, forms })
           : undefined,
+    });
+    // Three business days on, June is lined up to ring them about the forms.
+    found.push({
+      kind: "forms_call",
+      subjectId: projectId,
+      since,
+      projectId,
+      bookTitle: first.bookTitle,
+      what: `the ${rows.map((r) => BRIEF_TYPE_LABELS[r.type]).join(", ")} form${rows.length === 1 ? "" : "s"}, still not back`,
+      client: { name: first.name, email: first.email },
+    });
+  }
+
+  // A form came back, and the work it starts still has no dates: the PM promised them within a day.
+  const back = await db
+    .select({
+      projectId: projects.id,
+      bookTitle: projects.bookTitle,
+      type: briefs.type,
+      submittedOn: briefs.submittedOn,
+      name: clients.name,
+      email: clients.email,
+    })
+    .from(briefs)
+    .innerJoin(projects, eq(briefs.projectId, projects.id))
+    .innerJoin(clients, eq(projects.clientId, clients.id))
+    .where(
+      and(
+        inArray(briefs.status, ["submitted", "needs_information", "accepted"]),
+        isNotNull(briefs.submittedOn),
+        eq(projects.state, "active"),
+      ),
+    );
+  for (const row of back) {
+    const undated = await db
+      .select({ id: tasks.id })
+      .from(tasks)
+      .where(
+        and(
+          eq(tasks.projectId, row.projectId),
+          inArray(tasks.clientType, FORM_CARD_TYPES[row.type] as never[]),
+          isNull(tasks.dueDate),
+          isNull(tasks.archivedAt),
+          inArray(tasks.stage, ["onboarded", "todo", "in_progress", "review", "revisions"]),
+        ),
+      )
+      .limit(1);
+    if (undated.length === 0) continue;
+    found.push({
+      kind: "dates_unconfirmed",
+      subjectId: `${row.projectId}:${row.type}`,
+      since: row.submittedOn!,
+      projectId: row.projectId,
+      bookTitle: row.bookTitle,
+      what: `the ${FORM_WORK_NAMES[row.type]} work, whose form came back but which has no dates`,
+      client: { name: row.name, email: row.email },
     });
   }
 
@@ -284,6 +343,29 @@ async function raise(
         },
         now,
       );
+      // A held call to chase the forms. A person approves it, and only the call hours are used.
+      if (waiting.kind === "forms_call") {
+        const [owner] = await tx
+          .select({ zone: clients.timeZone })
+          .from(projects)
+          .innerJoin(clients, eq(projects.clientId, clients.id))
+          .where(eq(projects.id, waiting.projectId));
+        const window = nextBusinessDayWindow(now, owner?.zone || businessTimeZone(), env);
+        if (window) {
+          await tx
+            .insert(scheduledCalls)
+            .values({
+              projectId: waiting.projectId,
+              flow: "brief_gathering",
+              state: "held",
+              earliestAt: window.earliestAt,
+              latestAt: window.latestAt,
+              reason: `Forms not back after ${REMINDER_LIMITS.forms_call} business days: ${waiting.what}`,
+              createdAt: now,
+            })
+            .onConflictDoNothing();
+        }
+      }
       const made = await tx
         .insert(reminders)
         .values({

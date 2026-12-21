@@ -255,7 +255,7 @@ describe("a reminder while the AI cannot write", () => {
   const remind = async (db: Db, aiAvailable: boolean) => {
     const made = await setUp(db);
     await saveBrief(db, made.pm, made.project.id, "cover_design", { status: "sent", sentOn: "2026-11-02" });
-    return runReminders(db, { now: new Date("2026-11-05T11:00:00Z"), env, aiAvailable });
+    return runReminders(db, { now: new Date("2026-11-03T11:00:00Z"), env, aiAvailable });
   };
 
   it("gets the standard draft for a person", () =>

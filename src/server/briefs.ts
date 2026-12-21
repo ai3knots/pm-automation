@@ -15,6 +15,7 @@ import { BRIEF_ANSWERS, requiredAnswers } from "./brief-schemas";
 import { syncCardBriefs } from "./card-brief";
 import { AppError } from "./errors";
 import { briefSave } from "./intake-validation";
+import { cameBack, onFormReceived } from "./form-received";
 import { businessTimeZone } from "./time-zone";
 import { recordChange, requireProject } from "./timeline";
 import { parse } from "./validation";
@@ -52,6 +53,7 @@ export async function saveBrief(
     throw new AppError(400, "A brief date cannot be in the future");
   }
 
+  let backWithUs = false;
   const saved = await db.transaction(async (tx) => {
     const id = await requireProject(tx, projectId);
     const [current] = await tx
@@ -102,9 +104,11 @@ export async function saveBrief(
       })
       .returning();
     await recordChange(tx, actor, id, `${BRIEF_TYPE_LABELS[type]}: ${changed.join("; ")}`);
+    backWithUs = cameBack(current?.status, status);
     return toDto(row);
   });
   // The cards that draw on these answers carry them in their descriptions.
   await syncCardBriefs(db, projectId, type);
+  if (backWithUs) await onFormReceived(db, projectId, type);
   return saved;
 }

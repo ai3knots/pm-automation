@@ -331,6 +331,12 @@ export const VOICE_TOOLS: Record<AgentToolName, VoiceTool> = {
       briefType: { ...choice("For form_link only: which form.", BRIEF_TYPES), optional: true },
     },
   },
+  send_form_links: {
+    name: "mph_send_form_links",
+    description:
+      "Email the client the links to the forms they still owe, right now, to the address on record. Use it when they say they did not get the forms, lost them, or ask you to send them again. It sends only the forms still outstanding, so do not use it to send anything else. Say it is on its way only after this tool says sent; if it says it could not send, say what it tells you, and do not offer to send them again. If it says nothing is outstanding, tell them the forms are all in.",
+    params: {},
+  },
   send_email: {
     name: "mph_send_email",
     description:

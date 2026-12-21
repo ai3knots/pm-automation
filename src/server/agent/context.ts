@@ -21,7 +21,8 @@ import {
 } from "../../lib/agent";
 import { callbackSlots } from "../../lib/call-slots";
 import { parseContactHours } from "../../lib/contact-window";
-import { WEEKDAY_NAMES, type Weekday } from "../../lib/handoff";
+import { BRIEF_FIELDS, isAnswered } from "../../lib/brief-fields";
+import { FORM_FACTS, WEEKDAY_NAMES, type Weekday } from "../../lib/handoff";
 import { PLAN_CATALOG, type PlanCode } from "../../lib/catalog";
 import { dateIn } from "../../lib/dates";
 import {
@@ -43,6 +44,7 @@ import { clientSafe, listClientWork } from "../client-tasks";
 import { healthSummaries, pitchBlocks } from "../health";
 import { listPlans } from "../plans";
 import { getProject } from "../projects";
+import { FORM_TITLES } from "../forms/send";
 import { listClientSafeEntries } from "../status";
 import { businessTimeZone } from "../time-zone";
 import { memoriesForJune } from "./memory";
@@ -174,7 +176,7 @@ export async function buildAgentContext(
     .where(eq(clients.id, project.clientId));
 
   const tracked = await db
-    .select({ type: briefs.type, status: briefs.status })
+    .select({ type: briefs.type, status: briefs.status, answers: briefs.answers })
     .from(briefs)
     .where(eq(briefs.projectId, project.id))
     .orderBy(asc(briefs.type));
@@ -256,6 +258,23 @@ export async function buildAgentContext(
             : null,
       },
       team: { projectManager: project.pmName, accountManager: project.amName },
+      forms: tracked.flatMap((b) => {
+        const status = QUESTIONNAIRE_SPOKEN[b.status];
+        if (status === null) return [];
+        const fields = BRIEF_FIELDS[b.type];
+        const given = (key: string) => (b.answers as Record<string, unknown> | null)?.[key];
+        return [
+          {
+            form: FORM_TITLES[b.type],
+            status,
+            purpose: FORM_FACTS[b.type].purpose,
+            unlocks: FORM_FACTS[b.type].unlocks,
+            questions: fields.length,
+            answered: fields.filter((f) => isAnswered(f, given(f.key))).length,
+            stillNeeded: fields.filter((f) => f.required && !isAnswered(f, given(f.key))).length,
+          },
+        ];
+      }),
       stage: STAGE_LABELS[project.stage],
       state: STATE_LABELS[project.state],
       plans,

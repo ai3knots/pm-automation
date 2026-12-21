@@ -163,6 +163,45 @@ export const CARD_FORM: Partial<Record<string, BriefType>> = {
   illustrations: "illustration",
 };
 
+/** The client work each form unlocks: the reverse of CARD_FORM. */
+export const FORM_CARD_TYPES: Record<BriefType, string[]> = {
+  cover_design: ["cover"],
+  editing_proofreading: ["editorial_review", "proofreading"],
+  formatting_publishing: ["formatting", "publishing"],
+  illustration: ["illustrations"],
+};
+
+/** How the work a form starts reads in a sentence: "the cover work". */
+export const FORM_WORK_NAMES: Record<BriefType, string> = {
+  cover_design: "cover design",
+  editing_proofreading: "editing and proofreading",
+  formatting_publishing: "formatting and publishing",
+  illustration: "illustration",
+};
+
+/**
+ * What an agent may say about a form on a call: why it matters and what it starts. Plain
+ * words, and never a promise about how long the work then takes.
+ */
+export const FORM_FACTS: Record<BriefType, { purpose: string; unlocks: string }> = {
+  cover_design: {
+    purpose: "tells the designers your style, mood and ideas for the cover",
+    unlocks: "the cover design work",
+  },
+  editing_proofreading: {
+    purpose: "tells the editors about your manuscript, your goals and any worries",
+    unlocks: "the editorial review and proofreading",
+  },
+  formatting_publishing: {
+    purpose: "gives the team your formatting preferences and publishing details",
+    unlocks: "formatting and publishing preparation",
+  },
+  illustration: {
+    purpose: "describes the illustrations you would like",
+    unlocks: "the illustration work",
+  },
+};
+
 /** How a card of this kind reads when its form has not come back. */
 export const FORM_WAIT_LABELS: Record<BriefType, string> = {
   cover_design: "Waiting for the cover form",

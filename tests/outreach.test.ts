@@ -437,7 +437,7 @@ describe("a reminder the AI writes", () => {
   async function remind(db: Db) {
     const made = await setUp(db);
     await saveBrief(db, made.pm, made.project.id, "cover_design", { status: "sent", sentOn: "2026-11-02" });
-    const raised = await runReminders(db, { now: new Date("2026-11-05T11:00:00Z"), env: ENV });
+    const raised = await runReminders(db, { now: new Date("2026-11-03T11:00:00Z"), env: ENV });
     return { ...made, raised };
   }
 
@@ -462,7 +462,7 @@ describe("a reminder the AI writes", () => {
     rolledBack(async (db) => {
       const made = await setUp(db);
       await saveBrief(db, made.pm, made.project.id, "cover_design", { status: "sent", sentOn: "2026-11-02" });
-      const plain = await runReminders(db, { now: new Date("2026-11-05T11:00:00Z"), env: { ...ENV, AI_ENABLED: undefined } });
+      const plain = await runReminders(db, { now: new Date("2026-11-03T11:00:00Z"), env: { ...ENV, AI_ENABLED: undefined } });
       expect(plain).toMatchObject([{ draft: true }]);
     }));
 

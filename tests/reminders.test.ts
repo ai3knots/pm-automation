@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { addClientWork } from "../scripts/client-work";
 import type { Db } from "../src/db/client";
-import { agentProposals, reminders, taskMembers, tasks } from "../src/db/schema";
+import { agentProposals, reminders, scheduledCalls, taskMembers, tasks } from "../src/db/schema";
 import { decideProposal, listProposals } from "../src/server/agent/proposals";
 import { saveBrief } from "../src/server/briefs";
 import { updateLead } from "../src/server/leads";
@@ -43,14 +43,14 @@ async function setUp(db: Db) {
 const cardsOf = (db: Db, projectId: string) => db.select().from(tasks).where(eq(tasks.projectId, projectId));
 
 describe("forms the client has not sent back", () => {
-  it("are reminded at 3 business days, escalated at 6, and never twice", () =>
+  it("are reminded the next business day, escalated at 3 with a call to chase, and never twice", () =>
     rolledBack(async (db) => {
       const { pm, am, project } = await setUp(db);
       await saveBrief(db, pm, project.id, "cover_design", { status: "sent", sentOn: "2026-11-02" });
 
-      expect(await runReminders(db, { now: at("2026-11-04"), env: ENV })).toEqual([]);
+      expect(await runReminders(db, { now: at("2026-11-02", "15:00"), env: ENV })).toEqual([]);
 
-      const first = await runReminders(db, { now: at("2026-11-05"), env: ENV });
+      const first = await runReminders(db, { now: at("2026-11-03"), env: ENV });
       expect(first).toMatchObject([{ kind: "forms_unreturned", level: 1, draft: true }]);
       const [card] = (await cardsOf(db, project.id)).filter((t) => t.id === first[0].cardId);
       expect(card.assigneeId).toBe(am.id);
@@ -62,19 +62,27 @@ describe("forms the client has not sent back", () => {
       expect(draft.payload).toMatchObject({ kind: "email_draft", to: "client@example.invalid" });
       expect(JSON.stringify(draft.payload)).toContain("https://forms.test/cover?e=client%40example.invalid");
 
-      expect(await runReminders(db, { now: at("2026-11-05", "15:00"), env: ENV })).toEqual([]);
-      expect(await runReminders(db, { now: at("2026-11-09"), env: ENV })).toEqual([]);
+      expect(await runReminders(db, { now: at("2026-11-03", "15:00"), env: ENV })).toEqual([]);
+      expect(await runReminders(db, { now: at("2026-11-04"), env: ENV })).toEqual([]);
 
-      const second = await runReminders(db, { now: at("2026-11-10"), env: ENV });
-      expect(second).toMatchObject([{ kind: "forms_unreturned", level: 2, draft: false }]);
-      const [escalation] = (await cardsOf(db, project.id)).filter((t) => t.id === second[0].cardId);
+      // Three business days on: the escalation, and a call to chase the forms.
+      const second = await runReminders(db, { now: at("2026-11-05"), env: ENV });
+      expect(second).toHaveLength(2);
+      const escalationRaised = second.find((r) => r.kind === "forms_unreturned")!;
+      expect(escalationRaised).toMatchObject({ level: 2, draft: false });
+      const [escalation] = (await cardsOf(db, project.id)).filter((t) => t.id === escalationRaised.cardId);
       // The PM owns the escalation, and the AM is on it too.
       expect(escalation.assigneeId).toBe(pm.id);
       expect(escalation.priority).toBe("high");
       const members = await db.select().from(taskMembers).where(eq(taskMembers.taskId, escalation.id));
       expect(members.map((m) => m.staffId)).toEqual([am.id]);
-      expect(await runReminders(db, { now: at("2026-11-11"), env: ENV })).toEqual([]);
-      expect(await db.select().from(reminders).where(eq(reminders.projectId, project.id))).toHaveLength(2);
+      // The call is held for the account team to approve, and asks the brief questions.
+      expect(second.find((r) => r.kind === "forms_call")).toMatchObject({ level: 1, draft: false });
+      const calls = await db.select().from(scheduledCalls).where(eq(scheduledCalls.projectId, project.id));
+      expect(calls).toMatchObject([{ flow: "brief_gathering", state: "held" }]);
+      expect(calls[0].reason).toContain("Forms not back after 3 business days");
+      expect(await runReminders(db, { now: at("2026-11-06"), env: ENV })).toEqual([]);
+      expect(await db.select().from(reminders).where(eq(reminders.projectId, project.id))).toHaveLength(3);
     }));
 
   it("are left alone once they come back", () =>
@@ -90,11 +98,11 @@ describe("when reminders are raised", () => {
     rolledBack(async (db) => {
       const { pm, project } = await setUp(db);
       await saveBrief(db, pm, project.id, "cover_design", { status: "sent", sentOn: "2026-11-02" });
-      expect(await runReminders(db, { now: at("2026-11-05", "08:59"), env: ENV })).toEqual([]);
-      expect(await runReminders(db, { now: at("2026-11-05", "18:00"), env: ENV })).toEqual([]);
+      expect(await runReminders(db, { now: at("2026-11-03", "08:59"), env: ENV })).toEqual([]);
+      expect(await runReminders(db, { now: at("2026-11-03", "18:00"), env: ENV })).toEqual([]);
       // Saturday.
       expect(await runReminders(db, { now: at("2026-11-07", "11:00"), env: ENV })).toEqual([]);
-      expect(await runReminders(db, { now: at("2026-11-05", "08:59"), env: ENV, anyTime: true })).toHaveLength(1);
+      expect(await runReminders(db, { now: at("2026-11-03", "08:59"), env: ENV, anyTime: true })).toHaveLength(1);
     }));
 
   it("never for a book that is on hold", () =>

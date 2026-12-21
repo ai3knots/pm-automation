@@ -30,11 +30,19 @@ describe("business days", () => {
 
 describe("the level of a reminder", () => {
   it("is a nudge at the limit and an escalation at twice the limit", () => {
-    // Forms: 3 days. Sent Monday.
-    expect(reminderLevel("forms_unreturned", "2031-03-03", "2031-03-05")).toBe(0);
-    expect(reminderLevel("forms_unreturned", "2031-03-03", "2031-03-06")).toBe(1);
-    expect(reminderLevel("forms_unreturned", "2031-03-03", "2031-03-10")).toBe(1);
-    expect(reminderLevel("forms_unreturned", "2031-03-03", "2031-03-11")).toBe(2);
+    // Forms: a reminder the next business day, escalated at three. Sent Monday.
+    expect(reminderLevel("forms_unreturned", "2031-03-03", "2031-03-03")).toBe(0);
+    expect(reminderLevel("forms_unreturned", "2031-03-03", "2031-03-04")).toBe(1);
+    expect(reminderLevel("forms_unreturned", "2031-03-03", "2031-03-05")).toBe(1);
+    expect(reminderLevel("forms_unreturned", "2031-03-03", "2031-03-06")).toBe(2);
+    // Still not back after three business days, June is lined up to ring; escalated at six.
+    expect(reminderLevel("forms_call", "2031-03-03", "2031-03-05")).toBe(0);
+    expect(reminderLevel("forms_call", "2031-03-03", "2031-03-06")).toBe(1);
+    expect(reminderLevel("forms_call", "2031-03-03", "2031-03-10")).toBe(1);
+    expect(reminderLevel("forms_call", "2031-03-03", "2031-03-11")).toBe(2);
+    // Dates owed after a form came back: the next business day.
+    expect(reminderLevel("dates_unconfirmed", "2031-03-03", "2031-03-03")).toBe(0);
+    expect(reminderLevel("dates_unconfirmed", "2031-03-03", "2031-03-04")).toBe(1);
     // The 1 day review limit is a nudge the next working day.
     expect(reminderLevel("review_waiting", "2031-03-07", "2031-03-07")).toBe(0);
     expect(reminderLevel("review_waiting", "2031-03-07", "2031-03-10")).toBe(1);

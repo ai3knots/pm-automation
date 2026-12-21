@@ -1,7 +1,7 @@
 // What an agent can do. No tool takes a project: the session already names one.
 // Each either reads the safe view, adds something that only makes people look
 // sooner, or suggests a change for a person to approve.
-import { and, count, eq, gte, isNull } from "drizzle-orm";
+import { and, count, eq, gte, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 
 import type { Db } from "../../db/client";
@@ -28,6 +28,8 @@ import { BRIEF_ANSWERS } from "../brief-schemas";
 import { clientSafe, listClientWork } from "../client-tasks";
 import { AppError } from "../errors";
 import { pitchBlocks } from "../health";
+import { formLink } from "../forms";
+import { FORM_TITLES } from "../forms/send";
 import { sendEmail } from "../mail";
 import { leadUpdate, projectUpdate } from "../validation";
 import { buildAgentContext } from "./context";
@@ -255,6 +257,73 @@ const CORE_TOOLS: Record<Exclude<AgentToolName, ReadToolName>, ToolRun> = {
       return { sent: true, say: "Sent. It's in your inbox now." };
     },
   ),
+
+  // The forms still owed, sent again on request: their own links, to the address on record only.
+  // Nothing else goes in it, so it cannot be used to send anything the client did not ask for.
+  send_form_links: tool(nothing, async ({ db, session, services, now }) => {
+    const [client] = await db
+      .select({ email: clients.email, book: projects.bookTitle })
+      .from(projects)
+      .innerJoin(clients, eq(clients.id, projects.clientId))
+      .where(eq(projects.id, session.projectId));
+    const owed = await db
+      .select({ type: briefs.type })
+      .from(briefs)
+      .where(
+        and(
+          eq(briefs.projectId, session.projectId),
+          inArray(briefs.status, ["sent", "needs_information"]),
+        ),
+      );
+    if (owed.length === 0) return { sent: false, say: "There's nothing outstanding to send you: the forms we're expecting are all in." };
+    const mailbox = services.mailbox();
+    const forms = client?.email
+      ? owed.flatMap(({ type }) => {
+          const link = formLink(type, client.email!, services.env);
+          return link ? [{ type, link }] : [];
+        })
+      : [];
+    const subject = `Your forms for ${client?.book ?? "your book"}`;
+    const unsent = async (why: string) => {
+      await followUp(db, session, `Send the client their forms: ${owed.map((o) => FORM_TITLES[o.type]).join(", ")}`, now, {
+        description: `They asked for the links on a call and they could not be sent: ${why}.`,
+      });
+      return { sent: false, say: "I couldn't send that just now, so I've asked the team to send the links over." };
+    };
+    if (!client?.email) return unsent("there is no email address on record");
+    if (!mailbox) return unsent("email is not set up");
+    if (forms.length === 0) return unsent("the form links are not set up");
+    const recent = await db
+      .select({ subject: emails.subject })
+      .from(emails)
+      .where(
+        and(
+          eq(emails.projectId, session.projectId),
+          eq(emails.automatic, true),
+          gte(emails.occurredAt, new Date(now.getTime() - EMAIL_WINDOW_MS)),
+        ),
+      );
+    if (recent.some((e) => sameWords(e.subject, subject))) return { sent: true, say: "Those links have already gone to you." };
+    if (recent.length >= EMAILS_PER_CALL) return unsent("one call may send only so many emails");
+    const list = forms.map((f) => `${FORM_TITLES[f.type]}\n${f.link}`).join("\n\n");
+    try {
+      await sendEmail(
+        db,
+        mailbox,
+        {
+          to: client.email,
+          subject,
+          text: `Hello,\n\nHere are the forms we spoke about, so our team can start your work:\n\n${list}\n\nEach link already has your email address filled in. Please keep it, so your answers reach the right book. If anything is unclear, just reply to this email.\n\nMarketing and Publishing House`,
+          projectId: session.projectId,
+        },
+        { env: services.env, now, auto: true },
+      );
+    } catch (error) {
+      return unsent(error instanceof Error ? error.message : "the mail server did not take it");
+    }
+    await agentEntry(db, session, `Emailed the client their form links during the call`, now);
+    return { sent: true, say: "Sent. The links are in your inbox now." };
+  }),
 
   log_open_question: tool(
     z.strictObject({ question: words(400), forClient: words(400).optional(), for: contact }),
