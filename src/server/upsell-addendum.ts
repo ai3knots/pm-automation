@@ -5,7 +5,9 @@ import { and, asc, eq, inArray, isNotNull } from "drizzle-orm";
 
 import type { Db } from "../db/client";
 import { deals, projects, staffUsers, tasks } from "../db/schema";
-import { type UpsellAddendum, type UpsellAddendumDto } from "../lib/handoff";
+import { promisedCard } from "../lib/card-brief";
+import { formatDate } from "../lib/dates";
+import { DATE_FLEXIBILITY_LABELS, type UpsellAddendum, type UpsellAddendumDto } from "../lib/handoff";
 import type { StaffDto } from "../lib/domain";
 import { holdsSecret } from "../lib/screen";
 import { AppError } from "./errors";
@@ -133,7 +135,13 @@ export async function acceptUpsellAddendum(db: Db, actor: StaffDto, projectId: s
       await tx.insert(tasks).values({
         projectId: id,
         title,
-        description: `Promised when ${deal.title} was sold: ${extra}`,
+        ...promisedCard({
+          intro: `Promised when ${deal.title} was sold: ${extra}`,
+          targetDate: addendum.targetDate ? formatDate(addendum.targetDate) : null,
+          flexibility: addendum.dateFlexibility ? DATE_FLEXIBILITY_LABELS[addendum.dateFlexibility].toLowerCase() : null,
+          extrasGiven: addendum.extrasGiven,
+          notes: addendum.notes,
+        }),
         assigneeId: owner,
         priority: "medium",
         estimatedHours: 0.5,

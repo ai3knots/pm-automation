@@ -13,6 +13,7 @@ import type { FormResponseDto } from "../../lib/intake-types";
 import { isAdmin } from "../../lib/roles";
 import { holdsSecret } from "../../lib/screen";
 import { requiredAnswers } from "../brief-schemas";
+import { syncCardBriefs } from "../card-brief";
 import { AppError } from "../errors";
 import { guessContentType, listDriveFile } from "../files/registry";
 import { businessTimeZone } from "../time-zone";
@@ -141,6 +142,7 @@ async function fileInBrief(db: Db, projectId: string, responseRowId: string) {
     .set({ projectId, unread, updatedAt: new Date() })
     .where(eq(formResponses.id, responseRowId));
   await listUploads(db, projectId, response);
+  await syncCardBriefs(db, projectId, type);
   const left =
     missing.length > 0
       ? `still missing: ${missing.map((f) => f.label).join("; ")}`

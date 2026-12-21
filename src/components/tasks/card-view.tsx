@@ -193,6 +193,15 @@ export function CardView({
     },
   });
 
+  const refreshBrief = useMutation({
+    mutationFn: () => api(`/tasks/${id}/brief`, { method: "POST", body: {} }),
+    meta: { success: "Description refreshed from the brief" },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: cardQueryKey });
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
+    },
+  });
+
   const pendingField = change.isPending ? change.variables : undefined;
   const stagePending = pendingField?.stage !== undefined;
   const ownerPending = pendingField?.ownerId !== undefined;
@@ -661,6 +670,22 @@ export function CardView({
               </button>
             ) : (
               <p className="text-sm text-muted-foreground">No description.</p>
+            )}
+            {task.briefFrom && !editingDesc && (
+              <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                <span>
+                  Kept up to date from the {task.briefFrom.label} form · updated{" "}
+                  {new Date(task.briefFrom.syncedAt).toLocaleDateString()}
+                </span>
+                {editable && !isArchived && (
+                  <Button type="button" variant="ghost" size="sm" disabled={refreshBrief.isPending} onClick={() => refreshBrief.mutate()}>
+                    Refresh from brief
+                  </Button>
+                )}
+                <Button asChild variant="ghost" size="sm">
+                  <Link href={`/projects/${project.id}/briefs`}>Open the brief</Link>
+                </Button>
+              </div>
             )}
           </Section>
 

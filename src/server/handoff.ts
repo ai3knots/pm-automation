@@ -17,9 +17,11 @@ import {
   tasks,
 } from "../db/schema";
 import { canReview } from "../lib/client-task";
-import { dateIn } from "../lib/dates";
+import { promisedCard } from "../lib/card-brief";
+import { dateIn, formatDate } from "../lib/dates";
 import type { StaffDto } from "../lib/domain";
 import {
+  DATE_FLEXIBILITY_LABELS,
   DEADLINE_REASON_LABELS,
   GOAL_LABELS,
   HANDOFF_FIELDS,
@@ -600,7 +602,14 @@ export async function confirmHandoff(db: Db, actor: StaffDto, projectId: string,
       const title = `Promised at sale: ${extra}`;
       if (existing.has(title)) continue;
       await tx.insert(tasks).values({
-        projectId: id, title, description: `${DELIVERABLE_NOTE} ${extra}`, assigneeId: owner,
+        projectId: id, title, assigneeId: owner,
+        ...promisedCard({
+          intro: `${DELIVERABLE_NOTE} ${extra}`,
+          targetDate: d?.targetDate ? formatDate(d.targetDate) : null,
+          flexibility: d?.dateFlexibility ? DATE_FLEXIBILITY_LABELS[d.dateFlexibility].toLowerCase() : null,
+          extrasGiven: d?.extrasGiven,
+          requests: d?.specialRequests,
+        }),
         priority: "medium", estimatedHours: 0.5, createdById: actor.id,
       });
     }

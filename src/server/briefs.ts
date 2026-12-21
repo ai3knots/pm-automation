@@ -12,6 +12,7 @@ import type { StaffDto } from "../lib/domain";
 import { BRIEF_STATUS_LABELS, BRIEF_TYPES, BRIEF_TYPE_LABELS, type BriefType } from "../lib/intake";
 import type { BriefDto } from "../lib/intake-types";
 import { BRIEF_ANSWERS, requiredAnswers } from "./brief-schemas";
+import { syncCardBriefs } from "./card-brief";
 import { AppError } from "./errors";
 import { briefSave } from "./intake-validation";
 import { businessTimeZone } from "./time-zone";
@@ -51,7 +52,7 @@ export async function saveBrief(
     throw new AppError(400, "A brief date cannot be in the future");
   }
 
-  return db.transaction(async (tx) => {
+  const saved = await db.transaction(async (tx) => {
     const id = await requireProject(tx, projectId);
     const [current] = await tx
       .select()
@@ -103,4 +104,7 @@ export async function saveBrief(
     await recordChange(tx, actor, id, `${BRIEF_TYPE_LABELS[type]}: ${changed.join("; ")}`);
     return toDto(row);
   });
+  // The cards that draw on these answers carry them in their descriptions.
+  await syncCardBriefs(db, projectId, type);
+  return saved;
 }

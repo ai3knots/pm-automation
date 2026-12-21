@@ -4,6 +4,7 @@
 //   npm run ai -- analyse --book "Title"              read one book now (uses the AI, costs a little)
 //   npm run ai -- analyse --book "Title" --force      read it again even if nothing changed
 //   npm run ai -- coordinate --book "Title" [--force] run the unified AI harness coordinator on one book
+//   npm run ai -- cards --book "Title" [--read]      fill the book's open cards from its briefs now (--read also has the AI write what matters most)
 //   npm run ai -- runs [--limit 15]                   recent AI harness runs and cache hit ratios
 //   npm run ai -- cost [--days 7]                     tokens (and dollars, if AI_PRICES is set) used
 //   npm run ai -- digest [--day 2026-12-09]            what the AI did on a day
@@ -15,7 +16,13 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { parseArgs } from "node:util";
 
+import { and, eq, isNotNull, isNull } from "drizzle-orm";
+
 import { createDb, createPool } from "../src/db/client";
+import { tasks } from "../src/db/schema";
+import { BRIEF_TYPES } from "../src/lib/intake";
+import { syncCardBriefs } from "../src/server/card-brief";
+import { readCardBriefs } from "../src/server/ai/card-briefs";
 import { draftHelp } from "../src/server/agent/help";
 import { defaultServices } from "../src/server/agent/services";
 import { analyseProject } from "../src/server/ai/analyse";
@@ -33,6 +40,7 @@ const { positionals, values } = parseArgs({
   options: {
     book: { type: "string" },
     force: { type: "boolean" },
+    read: { type: "boolean" },
     days: { type: "string" },
     day: { type: "string" },
     limit: { type: "string" },
@@ -110,6 +118,16 @@ async function main() {
       } else {
         console.log(`Skipped: ${outcome.reason.replaceAll("_", " ")}. Use --force to read it again.`);
       }
+    } else if (command === "cards") {
+      const open = await db.select().from(tasks).where(and(eq(tasks.projectId, project.id), isNull(tasks.archivedAt), isNotNull(tasks.clientType)));
+      let filled = 0;
+      for (const type of BRIEF_TYPES) filled += await syncCardBriefs(db, project.id, type);
+      console.log(`${filled} of ${open.length} client cards given what the client said in their brief.`);
+      if (values.read) {
+        const config = aiConfig();
+        const read = await readCardBriefs(db, geminiProvider(), config, { limit: 12 });
+        console.log(`The AI read ${read.length} card${read.length === 1 ? "" : "s"}: ${read.map((r) => r.status).join(", ") || "nothing to read"}.`);
+      }
     } else if (command === "coordinate") {
       const config = aiConfig();
       console.log(`Coordinating "${project.bookTitle}" with ${config.analysisModel}...`);
@@ -128,7 +146,7 @@ async function main() {
         console.log(`Skipped: ${outcome.reason.replaceAll("_", " ")}. Use --force to run anyway.`);
       }
     } else {
-      throw new Error('Commands: show, analyse, coordinate, runs, digest, explain, cost, eval. Example: npm run ai -- show --book "Title"');
+      throw new Error('Commands: show, analyse, cards, coordinate, runs, digest, explain, cost, eval. Example: npm run ai -- show --book "Title"');
     }
   } finally {
     await pool.end();

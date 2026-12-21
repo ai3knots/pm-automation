@@ -17,6 +17,9 @@ import {
   tasks,
 } from "../db/schema";
 import { clientMoveRefusal, whoseMove } from "../lib/client-task";
+import { CARD_BRIEF } from "../lib/card-brief";
+import { BRIEF_TYPE_LABELS } from "../lib/intake";
+import { syncNewCardBrief } from "./card-brief";
 import {
   CommentDocError,
   type DescriptionDoc,
@@ -233,6 +236,10 @@ export async function selectTasks(
     relatedTaskId: task.relatedTaskId,
     client: clientCardOf(task, manages),
     formWait: formWaitOf(task, waiting),
+    briefFrom:
+      task.briefHash && task.briefSyncedAt && task.clientType && CARD_BRIEF[task.clientType]
+        ? { label: BRIEF_TYPE_LABELS[CARD_BRIEF[task.clientType].brief], syncedAt: task.briefSyncedAt.toISOString() }
+        : null,
     createdByName,
     fromCall: task.agentSessionId !== null,
     createdAt: task.createdAt.toISOString(),
@@ -467,7 +474,7 @@ export async function createTask(db: Db, actorOrDto: Actor | StaffDto, projectId
     descriptionDoc: rawDescriptionDoc,
     ...values
   } = parse(taskCreateExtended, input);
-  return db.transaction(async (tx) => {
+  const created = await db.transaction(async (tx) => {
     const actor = await ensureActor(tx, actorOrDto);
     const ownerId = requestedOwnerId ?? actor.id;
     if (!can(actor, "tasks.create")) {
@@ -548,6 +555,12 @@ export async function createTask(db: Db, actorOrDto: Actor | StaffDto, projectId
     const [dto] = await selectTasks(tx, eq(tasks.id, task.id), { actor });
     return dto;
   });
+  // Work that draws on a brief that is already in starts with what the client said.
+  if (clientType && (await syncNewCardBrief(db, created.id))) {
+    const [again] = await selectTasks(db, eq(tasks.id, created.id), { actor: await ensureActor(db, actorOrDto) });
+    return again ?? created;
+  }
+  return created;
 }
 
 const FIELD_LABELS = {

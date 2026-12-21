@@ -22,6 +22,7 @@ import { addSystemCard, projectPeople } from "../system-cards";
 import { businessTimeZone } from "../time-zone";
 import { isDuplicate, logAiAction } from "./autopilot";
 import { alreadyActed, kindFor } from "./policy";
+import type { DescriptionDoc } from "../../lib/comment-doc";
 
 type Env = Record<string, string | undefined>;
 
@@ -502,6 +503,7 @@ export async function undoAiAction(db: Db, actor: StaffDto, actionId: string) {
     | { type: "restore_card"; cardId: string; before: CardChange; after: CardChange }
     | { type: "restore_owner"; cardId: string; before: string; after: string }
     | { type: "delete_comment"; cardId: string; commentId: string }
+    | { type: "restore_description"; cardId: string; before: { description: string | null; descriptionDoc: DescriptionDoc | null }; afterText: string | null }
     | { type: "cancel_call"; callId: string };
   if (undo.type === "cancel_call") {
     const [call] = await db.select().from(scheduledCalls).where(eq(scheduledCalls.id, undo.callId)).for("update");
@@ -529,6 +531,10 @@ export async function undoAiAction(db: Db, actor: StaffDto, actionId: string) {
     if (card.stage !== "todo") throw new AppError(409, "Someone has started this card, so it was left alone");
     await db.update(tasks).set({ stage: "cancelled", updatedAt: now }).where(eq(tasks.id, card.id));
     await recordChange(db, actor, card.projectId, `Cancelled "${card.title}", which the AI assistant had added`, undefined, card.id);
+  } else if (undo.type === "restore_description") {
+    if ((card.description ?? null) !== undo.afterText) throw new AppError(409, "This description has been edited since, so it was left alone");
+    await db.update(tasks).set({ ...undo.before, updatedAt: now }).where(eq(tasks.id, card.id));
+    await recordChange(db, actor, card.projectId, `Undid the AI assistant’s note in the description of "${card.title}"`, undefined, card.id);
   } else if (undo.type === "restore_owner") {
     if (card.assigneeId !== undo.after) throw new AppError(409, "This card has a different owner now, so it was left alone");
     await db.update(tasks).set({ assigneeId: undo.before, updatedAt: now }).where(eq(tasks.id, card.id));

@@ -58,6 +58,7 @@ describe("API routes", () => {
       "projects/[id]/board/route.ts",
       "projects/[id]/tasks/route.ts",
       "tasks/[id]/attachments/route.ts",
+      "tasks/[id]/brief/route.ts",
       "tasks/[id]/comments/route.ts",
       "tasks/[id]/route.ts",
     ]);

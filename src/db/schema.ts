@@ -634,6 +634,13 @@ export const tasks = pgTable(
     agentOrigin: cardOrigin("agent_origin"),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     archivedById: uuid("archived_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    // The client brief a client work card draws on. The hash is of the answers now in the
+    // description; the snapshot is what they said when the summary below was last written.
+    briefHash: text("brief_hash"),
+    briefSnapshot: jsonb("brief_snapshot").$type<Record<string, string>>(),
+    briefSummary: jsonb("brief_summary").$type<{ summary: string[]; open: string[] }>(),
+    briefSummaryHash: text("brief_summary_hash"),
+    briefSyncedAt: timestamp("brief_synced_at", { withTimezone: true }),
     ...timestamps,
   },
   (t) => [

@@ -339,6 +339,8 @@ export type TaskDto = {
   client: ClientCardDto | null;
   /** "Waiting for the cover form": sales sent a form this card depends on and it has not come back. Never blocks. */
   formWait: string | null;
+  /** On client work that carries its brief: which form it is kept up to date from, and when it last was. */
+  briefFrom?: { label: string; syncedAt: string } | null;
   /** Null for cards a voice agent made, and ones from before this was recorded. */
   createdByName: string | null;
   /** Made by a voice agent on a call, so it may carry what the client said. */

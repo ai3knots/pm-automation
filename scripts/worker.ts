@@ -24,6 +24,7 @@ import { googleForms } from "../src/server/forms/google";
 import { checkHandoffs } from "../src/server/forms/handoff";
 import { analyseChanged } from "../src/server/ai/analyse";
 import { briefChanged } from "../src/server/ai/analyst";
+import { readCardBriefs } from "../src/server/ai/card-briefs";
 import { afterCalls } from "../src/server/ai/after-call";
 import { planCalls } from "../src/server/ai/calls";
 import { handleNewMail, handleNewReminders } from "../src/server/ai/outreach";
@@ -151,6 +152,14 @@ function jobs(db: Db): Job[] {
       const notes = briefed.length > 0 ? `${briefed.length} briefing${briefed.length === 1 ? "" : "s"} written. ` : "";
       if (read.length === 0) return notes ? notes.trim() : null;
       return `${notes}read ${read.length} book${read.length === 1 ? "" : "s"}, ${made} suggestion${made === 1 ? "" : "s"} to look at${failed ? `, ${failed} failed` : ""}`;
+    }),
+    // What the client said in their brief, written into the cards that depend on it.
+    ...aiJob("card briefs", async (ai) => {
+      const read = await readCardBriefs(db, ai, config);
+      const written = read.filter((r) => r.status === "written").length;
+      const failed = read.filter((r) => r.status === "failed").length;
+      if (written === 0 && failed === 0) return null;
+      return `${plural(written, "card")} given what the client said in their brief${failed ? `, ${failed} failed` : ""}`;
     }),
     // Suggestions about a card that has moved on, or that waited a week, leave the inbox.
     {
