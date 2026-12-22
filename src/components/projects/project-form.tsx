@@ -1,11 +1,8 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { UserPlus } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-import { QuickLead } from "@/components/leads/quick-lead";
 import {
   CheckboxGroup,
   FormError,
@@ -14,12 +11,10 @@ import {
   TextAreaField,
   TextField,
 } from "@/components/form-fields";
-import { Button } from "@/components/ui/button";
 import { FieldGroup, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
 import {
-  type LeadDto,
   parseTags,
   PROJECT_STAGES,
   PROJECT_STATES,
@@ -51,29 +46,17 @@ function Part({ title, children }: { title: string; children: React.ReactNode })
 export function ProjectForm({
   project,
   hasPlans,
-  client,
   onSaved,
 }: {
-  project?: ProjectDto;
+  project: ProjectDto;
   /** With purchased plans recorded, there is nothing to type about the package. */
   hasPlans?: boolean;
-  /** A new project started from a client's page is theirs. */
-  client?: Pick<LeadDto, "id" | "name">;
   onSaved?: () => void;
 }) {
   const queryClient = useQueryClient();
-  const router = useRouter();
   const staff = useQuery({ queryKey: ["staff"], queryFn: () => api<StaffDto[]>("/staff") });
-  const leads = useQuery({
-    queryKey: ["leads"],
-    queryFn: () => api<LeadDto[]>("/leads"),
-    enabled: !project && !client,
-  });
-  const [newClient, setNewClient] = useState(false);
-  const [clientError, setClientError] = useState<string | undefined>();
 
   const [initial] = useState({
-    clientId: client?.id ?? "",
     bookTitle: project?.bookTitle ?? "",
     genre: project?.genre ?? "",
     package: project?.package ?? "",
@@ -100,7 +83,6 @@ export function ProjectForm({
   const save = useMutation({
     mutationFn: () => {
       const {
-        clientId,
         pmId,
         amId,
         additionalAmIds,
@@ -108,7 +90,7 @@ export function ProjectForm({
         budget,
         estimatedHours,
         ...rest
-      } = project ? changedFields(values, initial) : values;
+      } = changedFields(values, initial);
       // Fields left out of an edit stay undefined, and so are not sent.
       const body = {
         ...rest,
@@ -124,17 +106,12 @@ export function ProjectForm({
               ? null
               : Number(estimatedHours),
       };
-      return api<ProjectDto>(project ? `/projects/${project.id}` : "/projects", {
-        method: project ? "PATCH" : "POST",
-        body: project ? body : { ...body, clientId },
-      });
+      return api<ProjectDto>(`/projects/${project.id}`, { method: "PATCH", body });
     },
-    meta: { success: project ? "Project saved" : "Project created" },
-    onSuccess: async (saved) => {
+    meta: { success: "Project saved" },
+    onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["projects"] });
       onSaved?.();
-      // A new project opens, where the next things to do are listed.
-      if (!project) router.push(`/projects/${saved.id}`);
     },
   });
 
@@ -153,66 +130,15 @@ export function ProjectForm({
       .map((s) => ({ value: s.id, label: s.isActive ? s.name : `${s.name} (inactive)` }));
   const others = listed(values.additionalAmIds).filter((id) => id !== values.amId);
 
-  const closedLeads = (leads.data ?? [])
-    .filter((lead) => lead.status === "closed")
-    .map((lead) => ({ value: lead.id, label: lead.name }));
-
   return (
     <form
       onSubmit={(event) => {
         event.preventDefault();
-        if (!project && !client && !values.clientId) {
-          setClientError("Choose a client or add a new one.");
-          return;
-        }
         save.mutate();
       }}
     >
       <FieldGroup>
         <Part title="The book">
-          {!project &&
-            (client ? (
-              <p className="text-sm">
-                For <span className="font-semibold">{client.name}</span>
-              </p>
-            ) : newClient ? (
-              <QuickLead
-                onAdded={(id) => {
-                  field("clientId").onChange(id);
-                  setNewClient(false);
-                }}
-                onCancel={() => setNewClient(false)}
-              />
-            ) : (
-              <div className="flex flex-col gap-1">
-                <SelectField
-                  label="Lead (client)"
-                  placeholder="Choose a client"
-                  hint={
-                    leads.data && closedLeads.length === 0
-                      ? "No closed (paid) leads yet. Add a client below or mark a lead closed."
-                      : "Leads marked closed (paid)."
-                  }
-                  error={clientError}
-                  options={closedLeads}
-                  value={values.clientId}
-                  onChange={(value) => {
-                    setClientError(undefined);
-                    field("clientId").onChange(value);
-                  }}
-                />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="self-start"
-                  onClick={() => setNewClient(true)}
-                >
-                  <UserPlus data-icon="inline-start" aria-hidden="true" />
-                  The client is not listed
-                </Button>
-              </div>
-            ))}
           <TextField label="Book title" required {...field("bookTitle")} />
           <TextField label="Genre" {...field("genre")} />
           <TextAreaField
@@ -328,10 +254,8 @@ export function ProjectForm({
         )}
 
         <div className="sticky -bottom-4 z-10 -mx-4 -mb-4 flex flex-col gap-2 rounded-b-xl border-t bg-card px-4 py-3 shadow-[0_-4px_12px_-4px_rgba(0,0,0,0.06)]">
-          <FormError error={save.error ?? staff.error ?? leads.error} />
-          <SubmitButton pending={save.isPending}>
-            {project ? "Save changes" : "Create project"}
-          </SubmitButton>
+          <FormError error={save.error ?? staff.error} />
+          <SubmitButton pending={save.isPending}>Save changes</SubmitButton>
         </div>
       </FieldGroup>
     </form>

@@ -58,14 +58,14 @@ export function AskAiDrawer({
             </div>
             <div className="min-w-0">
               <DialogTitle className="font-heading text-base">
-                Client Audit AI
+                Ask AI
               </DialogTitle>
               <DialogDescription className="truncate text-xs">
                 {bookTitle
-                  ? `Read-only audit over ${clientName ?? "client"} · ${bookTitle}`
+                  ? `Read-only answers about ${clientName ?? "client"} · ${bookTitle}`
                   : clientName
-                    ? `Read-only 360° Client Audit over ${clientName}`
-                    : "Read-only Client Audit powered by the Internal AI Harness."}
+                    ? `Read-only answers about ${clientName}`
+                    : "Read-only answers from the client's records."}
               </DialogDescription>
             </div>
           </div>
@@ -82,7 +82,6 @@ export function AskAiDrawer({
           initialRequest={initialRequest}
           enabled={open}
           variant="modal"
-          showAuditLink={!onNavigateCitation}
           onNavigateCitation={onNavigateCitation}
           onCloseModal={() => onOpenChange(false)}
         />
@@ -97,7 +96,7 @@ export function AskAiButton({
   clientName,
   bookTitle,
   timeZone,
-  label = "Client Audit AI",
+  label = "Ask AI",
 }: {
   clientId: string;
   projectId?: string | null;

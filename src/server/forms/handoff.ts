@@ -1,5 +1,5 @@
 // A submitted sales handoff form becomes the client, project, purchase, handoff record,
-// a bare deal and first tasks. Which brief forms sales sent is recorded, not emailed again.
+// first tasks. Which brief forms sales sent is recorded, not emailed again.
 //
 // The form is public, so it counts only when Google vouches for who sent it and
 // that person is staff who work leads. Anything else waits for a person.
@@ -7,10 +7,7 @@ import { and, asc, count, desc, eq, inArray, isNotNull, sql } from "drizzle-orm"
 
 import type { Db } from "../../db/client";
 import {
-  brands,
   clients,
-
-  deals,
   handoffResponses,
   handoffs,
   projects,
@@ -34,7 +31,6 @@ import type { Actor } from "../../lib/rbac";
 import { ADMIN_ROLES, isFrontSales, worksLeads } from "../../lib/roles";
 import { holdsSecret } from "../../lib/screen";
 import { AppError } from "../errors";
-import { createDeal } from "../deals";
 import { getHandoff, saveHandoff, submitHandoff } from "../handoff";
 import { closeLead, createLead, updateLead } from "../leads";
 import type { Mailbox } from "../mail";
@@ -207,58 +203,8 @@ async function markFromGoogle(db: Db, projectId: string) {
     .onConflictDoUpdate({ target: handoffs.projectId, set: { source: "google_form" } });
 }
 
-/**
- * Every project has a deal, so one is recorded here with no price or payment. It is
- * linked to the form's answers, and an account manager is asked to add the money.
- * Returns whether one was made.
- */
-async function recordBareDeal(
-  db: Db,
-  acting: Actor,
-  sender: StaffDto,
-  o: { clientId: string; projectId: string; bookTitle: string; bought: string[]; rowId: string; env: Env; notes: string[] },
-) {
-  const [client] = await db.select({ brandId: clients.brandId }).from(clients).where(eq(clients.id, o.clientId));
-  let brandId = client?.brandId ?? null;
-  if (!brandId && o.env.HANDOFF_BRAND) {
-    const [named] = await db.select({ id: brands.id }).from(brands).where(eq(brands.slug, o.env.HANDOFF_BRAND));
-    brandId = named?.id ?? null;
-  }
-  if (!brandId) {
-    const active = await db.select({ id: brands.id }).from(brands).where(eq(brands.isActive, true)).limit(2);
-    if (active.length === 1) brandId = active[0].id;
-  }
-  if (!brandId) {
-    o.notes.push("No brand to record the deal under: set HANDOFF_BRAND, then add the deal by hand");
-    return false;
-  }
-  if (o.bought.length === 0) {
-    o.notes.push("No package was named, so no deal was recorded");
-    return false;
-  }
-  const lines = o.bought.map((bought) => {
-    const code = PLAN_CODES.find((c) => bare(PLAN_CATALOG[c].name) === bare(bought));
-    return code
-      ? { planCode: code, name: PLAN_CATALOG[code].name, category: PLAN_CATALOG[code].category, unitPriceCents: 0, quantity: 1 }
-      : { name: bought, category: "other" as const, unitPriceCents: 0, quantity: 1 };
-  });
-  const deal = await createDeal(db, acting, {
-    clientId: o.clientId,
-    projectId: o.projectId,
-    brandId,
-    kind: "front_sale",
-    title: `${o.bookTitle} (from the sales handoff form)`,
-    primarySellerId: sender.id,
-    notes: "Recorded from the sales handoff form. Price and payment were not entered.",
-    items: lines,
-  });
-  await db.update(deals).set({ handoffResponseId: o.rowId }).where(eq(deals.id, deal.id));
-  await db.update(handoffs).set({ dealId: deal.id }).where(eq(handoffs.projectId, o.projectId));
-  return true;
-}
-
 /** Creates everything a handoff describes. All of it, or none. */
-async function create(db: Db, sender: StaffDto, answers: Answered[], env: Env, now: Date, rowId: string) {
+async function create(db: Db, sender: StaffDto, answers: Answered[], env: Env, now: Date) {
   const one = (title: string) => answerTo(answers, title).join(", ").trim() || undefined;
   const name = one("Client Name");
   const email = one("Client Email")?.toLowerCase();
@@ -370,15 +316,6 @@ async function create(db: Db, sender: StaffDto, answers: Answered[], env: Env, n
 
   await saveHandoff(db, acting, project.id, handoffFromAnswers(answers));
   await markFromGoogle(db, project.id);
-  const bareDealMade = await recordBareDeal(db, acting, sender, {
-    clientId,
-    projectId: project.id,
-    bookTitle,
-    bought: answerTo(answers, "Package Purchased"),
-    rowId,
-    env,
-    notes,
-  });
   // A complete handoff goes to the PM at once, and the PM is told.
   if ((await getHandoff(db, project.id)).missing.length === 0) {
     await submitHandoff(db, sender, project.id);
@@ -403,14 +340,6 @@ async function create(db: Db, sender: StaffDto, answers: Answered[], env: Env, n
     });
   if (!pm || !am) {
     await card(`Assign the PM and AM: ${bookTitle}`, "The sales handoff does not name them.", 0.25, 0);
-  }
-  if (bareDealMade) {
-    await card(
-      `Enter the price and payment for the deal: ${bookTitle}`,
-      "The sales handoff form creates the deal without a price or payment. Add them on the deal so revenue and commission are right.",
-      0.25,
-      2,
-    );
   }
   const [{ work }] = await db
     .select({ work: count() })
@@ -452,7 +381,7 @@ async function carryOut(
   let made: Awaited<ReturnType<typeof create>>;
   try {
     made = await db.transaction(async (tx) => {
-      const created = await create(tx, sender, answers, env, now, rowId);
+      const created = await create(tx, sender, answers, env, now);
       await tx
         .update(handoffResponses)
         .set({ projectId: created.projectId, held: null, updatedAt: now })

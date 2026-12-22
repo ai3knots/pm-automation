@@ -6,7 +6,7 @@ import { and, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import type { Db } from "../src/db/client";
-import { brands, briefs, clients, dealItems, deals, handoffs, projectPlans, projects, tasks, timelineEntries } from "../src/db/schema";
+import { brands, briefs, clients, handoffs, projectPlans, projects, tasks, timelineEntries } from "../src/db/schema";
 import { HANDOFF_TITLES, handoffFromAnswers } from "../src/server/forms/handoff";
 import { acceptHandoff, momentIn, takeHandoff } from "../src/server/forms/handoff";
 import type { FormQuestion, FormReply } from "../src/server/forms/google";
@@ -73,7 +73,7 @@ async function projectOf(db: Db, email: string) {
 }
 
 describe("a handoff from front sales", () => {
-  it("creates the client, project, purchase, handoff, forms decision, bare deal and cards, and emails nothing", () =>
+  it("creates the client, project, purchase, handoff, forms decision and cards, and emails nothing", () =>
     rolledBack(async (db) => {
       const seller = await addStaff(db, "front_seller");
       const pm = await addStaff(db, "pm");
@@ -109,18 +109,10 @@ describe("a handoff from front sales", () => {
       });
       expect(sent).toEqual([]);
 
-      // Every project has a deal: this one has no price or payment yet.
-      const [deal] = await db.select().from(deals).where(eq(deals.projectId, project.id));
-      expect(deal).toMatchObject({ grossAmountCents: 0, handoffStatus: "not_required", primarySellerId: seller.id });
-      expect(handoff.dealId).toBe(deal.id);
-      expect(deal.handoffResponseId).not.toBeNull();
-      expect(await db.select().from(dealItems).where(eq(dealItems.dealId, deal.id))).toHaveLength(1);
-
       const cards = await db.select().from(tasks).where(eq(tasks.projectId, project.id));
       expect(cards.map((c) => c.title.split(":")[0]).sort()).toEqual([
         "Cover",
         "Editorial review",
-        "Enter the price and payment for the deal",
         "Formatting",
         "Proofreading",
         "Publishing",
@@ -134,17 +126,6 @@ describe("a handoff from front sales", () => {
 
       expect(await takeHandoff(db, questions, reply, { senderVerified: true, mailbox, env })).toBeNull();
       expect(sent).toEqual([]);
-    }));
-
-  it("records no deal, and says so, when there is no brand to put it under", () =>
-    rolledBack(async (db) => {
-      await db.delete(brands);
-      const seller = await addStaff(db, "front_seller");
-      const { questions, reply, email } = submission(seller.email);
-      const result = await takeHandoff(db, questions, reply, { senderVerified: true, env: LINKS });
-      expect(result).toMatchObject({ state: "created", notes: [expect.stringContaining("No brand")] });
-      const { project } = await projectOf(db, email);
-      expect(await db.select().from(deals).where(eq(deals.projectId, project.id))).toEqual([]);
     }));
 
   it("emails nothing automatically unless the address is on the list", () => {

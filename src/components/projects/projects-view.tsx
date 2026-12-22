@@ -1,19 +1,13 @@
 "use client";
 
-import { FolderPlus, Plus } from "lucide-react";
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
 import { ProjectBoard } from "@/components/board/lazy";
-import { FormDialog } from "@/components/form-dialog";
 import { PageHeader } from "@/components/layout/page-header";
 import { Segments } from "@/components/layout/segments";
-import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
 import type { BoardProjectDto } from "@/lib/board";
 
-import { type PendingDealRow, PmSheetView, type SheetStaffOption } from "./pm-sheet-view";
-import { ProjectForm } from "./project-form";
+import { PmSheetView, type SheetStaffOption } from "./pm-sheet-view";
 import { ProjectList } from "./project-list";
 
 /** The projects as a list, board by stage, or editable PM sheet. */
@@ -21,13 +15,11 @@ export function ProjectsView({
   viewMode,
   mine,
   initialProjects,
-  initialPendingDeals = [],
   staffList = [],
 }: {
   viewMode: "list" | "board" | "sheet";
   mine: boolean;
   initialProjects: BoardProjectDto[];
-  initialPendingDeals?: PendingDealRow[];
   staffList?: SheetStaffOption[];
 }) {
   const searchParams = useSearchParams();
@@ -57,18 +49,7 @@ export function ProjectsView({
       data-wide={viewMode === "board" || viewMode === "sheet" ? true : undefined}
       className="flex min-w-0 flex-col gap-5"
     >
-      <PageHeader
-        title="Projects"
-        actions={
-          <FormDialog
-            title="New project"
-            icon={<Plus data-icon="inline-start" aria-hidden="true" />}
-            side
-          >
-            {(close) => <ProjectForm onSaved={close} />}
-          </FormDialog>
-        }
-      />
+      <PageHeader title="Projects" />
       <div className="flex flex-wrap gap-3">
         <Segments
           label="Filter projects"
@@ -86,23 +67,6 @@ export function ProjectsView({
           ]}
         />
       </div>
-      {initialPendingDeals.length > 0 && viewMode !== "sheet" && (
-        <Alert>
-          <FolderPlus aria-hidden="true" />
-          <AlertTitle>
-            {initialPendingDeals.length}{" "}
-            {initialPendingDeals.length === 1 ? "deal is" : "deals are"} waiting for PM assignment
-          </AlertTitle>
-          <AlertDescription>
-            Closed deals need a Project Manager assigned before they are provisioned into projects.
-          </AlertDescription>
-          <AlertAction>
-            <Button asChild size="sm" variant="outline">
-              <Link href={sheetHref(mine)}>Assign in Sheet</Link>
-            </Button>
-          </AlertAction>
-        </Alert>
-      )}
       <h2 className="sr-only">
         {viewMode === "board" ? "Board" : viewMode === "sheet" ? "Sheet" : "List"}
       </h2>
@@ -112,7 +76,6 @@ export function ProjectsView({
         <PmSheetView
           mine={mine}
           initialProjects={initialProjects}
-          initialPendingDeals={initialPendingDeals}
           staffList={staffList}
         />
       ) : (

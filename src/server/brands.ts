@@ -1,7 +1,7 @@
-import { and, asc, eq, sql } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 
 import type { Db } from "../db/client";
-import { brands, leadSources, paymentModes } from "../db/schema";
+import { brands } from "../db/schema";
 import type { StaffDto } from "../lib/domain";
 import { type Actor, can } from "../lib/rbac";
 import { ensureActor } from "./access";
@@ -10,10 +10,6 @@ import { parse, parseId } from "./validation";
 import {
   brandCreate,
   brandUpdate,
-  leadSourceCreate,
-  leadSourceUpdate,
-  paymentModeCreate,
-  paymentModeUpdate,
 } from "./validation-commercial";
 
 async function requireCatalogAdmin(db: Db, actorOrDto: Actor | StaffDto) {
@@ -77,126 +73,5 @@ export async function updateBrand(db: Db, actor: Actor | StaffDto, id: string, i
   }
 
   const [row] = await db.update(brands).set(values).where(eq(brands.id, brandId)).returning();
-  return row;
-}
-
-// ---------------------------------------------------------------------------
-// Lead Sources
-// ---------------------------------------------------------------------------
-
-export async function listLeadSources(
-  db: Db,
-  { includeInactive = false }: { includeInactive?: boolean } = {},
-) {
-  return db
-    .select()
-    .from(leadSources)
-    .where(includeInactive ? undefined : eq(leadSources.isActive, true))
-    .orderBy(asc(leadSources.name));
-}
-
-export async function getLeadSource(db: Db, id: string) {
-  const [row] = await db.select().from(leadSources).where(eq(leadSources.id, parseId(id)));
-  if (!row) throw new AppError(404, "Lead source not found");
-  return row;
-}
-
-export async function createLeadSource(db: Db, actor: Actor | StaffDto, input: unknown) {
-  await requireCatalogAdmin(db, actor);
-  const values = parse(leadSourceCreate, input);
-  const [existing] = await db
-    .select({ id: leadSources.id })
-    .from(leadSources)
-    .where(sql`lower(${leadSources.slug}) = ${values.slug}`);
-  if (existing) throw new AppError(409, `Lead source slug "${values.slug}" already exists`);
-
-  const [row] = await db.insert(leadSources).values(values).returning();
-  return row;
-}
-
-export async function updateLeadSource(db: Db, actor: Actor | StaffDto, id: string, input: unknown) {
-  await requireCatalogAdmin(db, actor);
-  const sourceId = parseId(id);
-  const values = parse(leadSourceUpdate, input);
-  const [current] = await db.select().from(leadSources).where(eq(leadSources.id, sourceId));
-  if (!current) throw new AppError(404, "Lead source not found");
-
-  if (values.slug && values.slug !== current.slug) {
-    const [existing] = await db
-      .select({ id: leadSources.id })
-      .from(leadSources)
-      .where(sql`lower(${leadSources.slug}) = ${values.slug}`);
-    if (existing && existing.id !== sourceId) {
-      throw new AppError(409, `Lead source slug "${values.slug}" already exists`);
-    }
-  }
-
-  const [row] = await db
-    .update(leadSources)
-    .set(values)
-    .where(eq(leadSources.id, sourceId))
-    .returning();
-  return row;
-}
-
-// ---------------------------------------------------------------------------
-// Payment Modes
-// ---------------------------------------------------------------------------
-
-export async function listPaymentModes(
-  db: Db,
-  { includeInactive = false, brandId }: { includeInactive?: boolean; brandId?: string } = {},
-) {
-  const filters = [];
-  if (!includeInactive) filters.push(eq(paymentModes.isActive, true));
-  if (brandId) filters.push(eq(paymentModes.brandId, parseId(brandId)));
-  return db
-    .select()
-    .from(paymentModes)
-    .where(filters.length > 0 ? and(...filters) : undefined)
-    .orderBy(asc(paymentModes.name));
-}
-
-export async function getPaymentMode(db: Db, id: string) {
-  const [row] = await db.select().from(paymentModes).where(eq(paymentModes.id, parseId(id)));
-  if (!row) throw new AppError(404, "Payment mode not found");
-  return row;
-}
-
-export async function createPaymentMode(db: Db, actor: Actor | StaffDto, input: unknown) {
-  await requireCatalogAdmin(db, actor);
-  const values = parse(paymentModeCreate, input);
-  const [existing] = await db
-    .select({ id: paymentModes.id })
-    .from(paymentModes)
-    .where(sql`lower(${paymentModes.slug}) = ${values.slug}`);
-  if (existing) throw new AppError(409, `Payment mode slug "${values.slug}" already exists`);
-
-  const [row] = await db.insert(paymentModes).values(values).returning();
-  return row;
-}
-
-export async function updatePaymentMode(db: Db, actor: Actor | StaffDto, id: string, input: unknown) {
-  await requireCatalogAdmin(db, actor);
-  const modeId = parseId(id);
-  const values = parse(paymentModeUpdate, input);
-  const [current] = await db.select().from(paymentModes).where(eq(paymentModes.id, modeId));
-  if (!current) throw new AppError(404, "Payment mode not found");
-
-  if (values.slug && values.slug !== current.slug) {
-    const [existing] = await db
-      .select({ id: paymentModes.id })
-      .from(paymentModes)
-      .where(sql`lower(${paymentModes.slug}) = ${values.slug}`);
-    if (existing && existing.id !== modeId) {
-      throw new AppError(409, `Payment mode slug "${values.slug}" already exists`);
-    }
-  }
-
-  const [row] = await db
-    .update(paymentModes)
-    .set(values)
-    .where(eq(paymentModes.id, modeId))
-    .returning();
   return row;
 }

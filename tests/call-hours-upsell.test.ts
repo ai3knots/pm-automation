@@ -1,10 +1,10 @@
-// The days and hours a client asked to be rung, and the handover that comes with an upsell.
+// The days and hours a client asked to be rung, and the calls still waiting after one ends.
 import { randomUUID } from "node:crypto";
 
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { agentSessions, briefs, clients, deals, handoffs, notifications, projects, scheduledCalls, tasks } from "../src/db/schema";
+import { agentSessions, clients, handoffs, scheduledCalls } from "../src/db/schema";
 import { AGENT_FLOWS } from "../src/lib/agent";
 import { buildAgentContext } from "../src/server/agent/context";
 import { cancelOvertakenCalls } from "../src/server/agent/overtaken";
@@ -12,10 +12,7 @@ import { endSession } from "../src/server/agent/sessions";
 import { setFlowSwitch } from "../src/server/agent/settings";
 import { setMaster } from "../src/server/ai/autopilot";
 import { gateCall } from "../src/server/ai/policy";
-import { createBrand } from "../src/server/brands";
 import { callPreference } from "../src/server/call-preference";
-import { createUpsellDeal } from "../src/server/deals";
-import { acceptUpsellAddendum, listUpsellAddenda } from "../src/server/upsell-addendum";
 import { addManagedProject, addStaff, readyForWelcome, setupTestDb } from "./helpers";
 
 const rolledBack = setupTestDb();
@@ -108,99 +105,6 @@ describe("a client's own call hours", () => {
       const { context } = await buildAgentContext(db, project.id, { now: NOW });
       expect(context.contact).toEqual({ bestDays: ["Tuesday", "Thursday"], bestHours: "after 5", language: "Spanish" });
       expect(context.callbackSlots).toEqual(["tomorrow evening", "Tuesday evening"]);
-    }));
-});
-
-describe("the handover that comes with an upsell", () => {
-  async function upsellSetUp(db: Parameters<Parameters<typeof rolledBack>[0]>[0]) {
-    const made = await addManagedProject(db, "Salt Road");
-    const admin = await addStaff(db, "admin");
-    const seller = await addStaff(db, "upseller");
-    const brand = await createBrand(db, admin, { slug: `brand-${randomUUID().slice(0, 8)}`, name: "House" });
-    await db.update(projects).set({ brandId: brand.id }).where(eq(projects.id, made.project.id));
-    return { ...made, admin, seller, brand };
-  }
-  const ADDENDUM = {
-    deliverables: ["A 30-second book trailer"],
-    forms: { cover_design: "sent", illustration: "not_sent" },
-    targetDate: "2031-06-01",
-    dateFlexibility: "fixed",
-    extrasGiven: "A free social card",
-    notes: "Wants the trailer for the launch.",
-    needsSignoff: true,
-    signoffNote: "Check the trailer length",
-  };
-  const items = [{ planCode: "marketing_starter", unitPriceCents: 149_900, quantity: 1 }];
-
-  it("records it, tells the PM, and turns the promises into cards when it is accepted", () =>
-    rolledBack(async (db) => {
-      const { admin, seller, pm, project } = await upsellSetUp(db);
-      const deal = await createUpsellDeal(db, admin, project.id, { title: "Trailer upsell", items, addendum: ADDENDUM });
-      const [row] = await db.select().from(deals).where(eq(deals.id, deal.id));
-      expect(row.upsellAddendum).toMatchObject({ status: "submitted", deliverables: ["A 30-second book trailer"], needsSignoff: true, submittedById: admin.id });
-
-      // The form the upseller sent is tracked, and one they did not send is not.
-      const status = async (type: string) =>
-        (await db.select().from(briefs).where(and(eq(briefs.projectId, project.id), eq(briefs.type, type as never))))[0]?.status;
-      expect(await status("cover_design")).toBe("sent");
-      expect(await status("illustration")).toBe("not_needed");
-
-      const review = await db.select().from(tasks).where(and(eq(tasks.projectId, project.id), eq(tasks.title, "Review upsell handoff: Trailer upsell")));
-      expect(review).toHaveLength(1);
-      expect(review[0].assigneeId).toBe(pm.id);
-      const told = await db.select().from(notifications).where(and(eq(notifications.recipientId, pm.id), eq(notifications.kind, "pm_handoff")));
-      expect(told.map((n) => n.title)).toContain("Upsell handoff: Salt Road");
-
-      // Only the team may accept it.
-      await expect(acceptUpsellAddendum(db, seller, project.id, deal.id)).rejects.toMatchObject({ status: 403 });
-      await acceptUpsellAddendum(db, pm, project.id, deal.id);
-
-      const titles = (await db.select({ title: tasks.title, stage: tasks.stage }).from(tasks).where(eq(tasks.projectId, project.id)));
-      expect(titles.map((t) => t.title)).toEqual(
-        expect.arrayContaining(["Promised at sale: A 30-second book trailer", "PM sign-off before the client hears it: Trailer upsell"]),
-      );
-      expect(titles.find((t) => t.title === "Review upsell handoff: Trailer upsell")?.stage).toBe("completed");
-      const [book] = await db.select({ date: projects.clientTargetDate }).from(projects).where(eq(projects.id, project.id));
-      expect(book.date).toBe("2031-06-01");
-
-      // What was promised can now be cleared for June to repeat, but is not cleared yet.
-      const [hand] = await db.select().from(handoffs).where(eq(handoffs.projectId, project.id));
-      expect(hand.promises).toContain("A 30-second book trailer");
-      expect(hand.spokenPromises ?? []).not.toContain("A 30-second book trailer");
-
-      const listed = await listUpsellAddenda(db, project.id);
-      expect(listed).toHaveLength(1);
-      expect(listed[0]).toMatchObject({ status: "accepted", dealNumber: deal.dealNumber, acceptedBy: pm.name });
-      // Accepting twice does nothing more.
-      await acceptUpsellAddendum(db, pm, project.id, deal.id);
-      expect((await db.select().from(tasks).where(eq(tasks.projectId, project.id))).filter((t) => t.title.startsWith("Promised at sale")).length).toBe(1);
-    }));
-
-  it("never moves a date the PM already works to", () =>
-    rolledBack(async (db) => {
-      const { admin, pm, project } = await upsellSetUp(db);
-      await db.update(projects).set({ clientTargetDate: "2030-01-15" }).where(eq(projects.id, project.id));
-      const deal = await createUpsellDeal(db, admin, project.id, { title: "Another upsell", items, addendum: ADDENDUM });
-      await acceptUpsellAddendum(db, pm, project.id, deal.id);
-      const [book] = await db.select({ date: projects.clientTargetDate }).from(projects).where(eq(projects.id, project.id));
-      expect(book.date).toBe("2030-01-15");
-    }));
-
-  it("refuses a handover that holds a password, and makes no deal", () =>
-    rolledBack(async (db) => {
-      const { admin, project } = await upsellSetUp(db);
-      await expect(
-        createUpsellDeal(db, admin, project.id, { title: "Leaky upsell", items, addendum: { ...ADDENDUM, notes: "Her password: hunter2hunter2" } }),
-      ).rejects.toMatchObject({ status: 400 });
-      expect(await db.select().from(deals).where(eq(deals.title, "Leaky upsell"))).toHaveLength(0);
-    }));
-
-  it("still takes an upsell with no handover, as before", () =>
-    rolledBack(async (db) => {
-      const { admin, project } = await upsellSetUp(db);
-      const deal = await createUpsellDeal(db, admin, project.id, { title: "Plain upsell", items });
-      expect(deal.kind).toBe("upsell");
-      expect(await listUpsellAddenda(db, project.id)).toHaveLength(0);
     }));
 });
 

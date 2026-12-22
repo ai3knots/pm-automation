@@ -23,7 +23,6 @@ import {
   Wrench,
   XCircle,
 } from "lucide-react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -102,7 +101,6 @@ export type ClientAuditChatProps = {
   initialRequest?: AskAiDrawerRequest | null;
   enabled?: boolean;
   variant?: "inline" | "modal";
-  showAuditLink?: boolean;
   className?: string;
   onNavigateCitation?: (citation: AuditCitation) => void;
   onCloseModal?: () => void;
@@ -197,7 +195,6 @@ export function ClientAuditChat({
   initialRequest = null,
   enabled = true,
   variant = "inline",
-  showAuditLink = false,
   className,
   onNavigateCitation,
   onCloseModal,
@@ -658,15 +655,6 @@ export function ClientAuditChat({
                   <History className="size-3" aria-hidden="true" />
                   Internal AI Harness · Read-only
                 </span>
-                {showAuditLink && (
-                  <Link
-                    href={`/clients/${clientId}/audit`}
-                    className="text-[11px] font-medium text-primary hover:underline"
-                    onClick={onCloseModal}
-                  >
-                    Open Client Audit
-                  </Link>
-                )}
               </div>
 
               {chat.streaming ? (

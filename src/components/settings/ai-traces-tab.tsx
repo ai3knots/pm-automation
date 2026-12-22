@@ -153,7 +153,7 @@ export function AiTracesTab({ timeZone }: { timeZone: string }) {
                           {run.clientId && run.clientName ? (
                             <>
                               <Link
-                                href={`/clients/${run.clientId}/audit`}
+                                href={`/clients/${run.clientId}`}
                                 className="hover:underline"
                               >
                                 {run.clientName}

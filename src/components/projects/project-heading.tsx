@@ -7,7 +7,6 @@ import { PitchBanner } from "@/components/health/pitch-banner";
 import { GuardedLink } from "@/components/layout/guarded-link";
 import { PageHeader } from "@/components/layout/page-header";
 import { ProjectStateBadge } from "@/components/status";
-import { Button } from "@/components/ui/button";
 import type { ProjectDto } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 
@@ -73,15 +72,12 @@ export function ProjectHeading({
         mark={<ProjectMark icon={project.icon} color={project.color} />}
         badges={project.state !== "active" && <ProjectStateBadge state={project.state} />}
         description={
-          <GuardedLink className="hover:underline" href={`/leads/${project.clientId}`}>
+          <GuardedLink className="hover:underline" href={`/clients/${project.clientId}`}>
             {project.clientName}
           </GuardedLink>
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" size="sm" asChild>
-              <GuardedLink href={`/clients/${project.clientId}/audit`}>Client Audit</GuardedLink>
-            </Button>
             <AskAiButton
               clientId={project.clientId}
               projectId={project.id}

@@ -1,7 +1,6 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, BadgeDollarSign, Users } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 
@@ -14,7 +13,6 @@ import { ProjectMark } from "@/components/projects/project-mark";
 import { PriorityBadge, ProjectStateBadge, TaskStageBadge } from "@/components/status";
 import { ClientBadges } from "@/components/tasks/client-badges";
 import { TaskStageButton } from "@/components/tasks/task-stage-button";
-import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { api } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
@@ -25,15 +23,7 @@ import { Mentions } from "./mentions";
 type TaskFilter = "all" | "overdue" | "high";
 
 /** My work for someone limited to task work: their cards, and the boards they are on. */
-export function TaskWorkView({
-  initialWork,
-  canLeads = false,
-  canSales = false,
-}: {
-  initialWork: MyWorkDto;
-  canLeads?: boolean;
-  canSales?: boolean;
-}) {
+export function TaskWorkView({ initialWork }: { initialWork: MyWorkDto }) {
   const [filter, setFilter] = useState<TaskFilter>("all");
   const { data, error } = useQuery({
     queryKey: ["projects", "my-work"],
@@ -47,38 +37,12 @@ export function TaskWorkView({
     return data.tasks;
   }, [data.tasks, filter]);
 
-  const showSalesDesk = canLeads && data.tasks.length === 0 && data.boards.length === 0;
-
   return (
     <div className="flex max-w-3xl flex-col gap-6">
       <PageHeader title="My work" description={`Today is ${formatDate(data.today)}.`} />
       <FormError error={error} />
       <Mentions mentions={data.mentions} />
 
-      {showSalesDesk ? (
-        <Section
-          title="Sales desk"
-          description="Your role focuses on leads and deals rather than production cards."
-        >
-          <div className="flex flex-wrap gap-3">
-            <Button asChild>
-              <Link href="/leads">
-                <Users data-icon="inline-start" aria-hidden="true" />
-                Open Leads
-                <ArrowRight data-icon="inline-end" aria-hidden="true" />
-              </Link>
-            </Button>
-            {canSales && (
-              <Button asChild variant="outline">
-                <Link href="/sales">
-                  <BadgeDollarSign data-icon="inline-start" aria-hidden="true" />
-                  Sales &amp; Billing
-                </Link>
-              </Button>
-            )}
-          </div>
-        </Section>
-      ) : (
         <>
           <Section
             title={`My tasks (${data.tasks.length})`}
@@ -176,7 +140,6 @@ export function TaskWorkView({
             )}
           </Section>
         </>
-      )}
     </div>
   );
 }

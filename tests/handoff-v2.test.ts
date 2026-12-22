@@ -1,5 +1,4 @@
 // The sales handoff: which forms sales sent, what accepting does, who may decide, and what stays private.
-import { randomUUID } from "node:crypto";
 
 import { and, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
@@ -14,12 +13,8 @@ import {
   timelineEntries,
 } from "../src/db/schema";
 import { type CheckInput, handoffChecks } from "../src/lib/handoff-checks";
-import { createBrand } from "../src/server/brands";
-import { createDeal } from "../src/server/deals";
 import { saveBrief } from "../src/server/briefs";
 import { confirmHandoff, getHandoff, returnHandoff, saveHandoff, submitHandoff } from "../src/server/handoff";
-import { createLead } from "../src/server/leads";
-import { provisionProjectFromDeal } from "../src/server/provisioning";
 import { listProjectTasks } from "../src/server/tasks";
 import { addManagedProject, addStaff, setupTestDb } from "./helpers";
 
@@ -275,33 +270,4 @@ describe("warnings for the PM", () => {
   it("is not told about a deal's sign-off once the PM is asked for it", () => {
     expect(handoffChecks({ ...base, revisionTerms: "unlimited_verbal", needsSignoff: true })).toEqual([]);
   });
-});
-
-describe("a handoff filled in when the deal is closed", () => {
-  it("is saved with the project, and is accepted at once when it is complete and clean", () =>
-    rolledBack(async (db) => {
-      const admin = await addStaff(db, "admin");
-      const pm = await addStaff(db, "pm");
-      const brand = await createBrand(db, admin, { slug: `brand-${randomUUID().slice(0, 8)}`, name: "House" });
-      const lead = await createLead(db, admin, { name: "Dana", email: `${randomUUID()}@example.com`, preferredChannel: "Email" });
-      const deal = await createDeal(db, admin, {
-        clientId: lead.id,
-        brandId: brand.id,
-        kind: "front_sale",
-        title: "Deal",
-        onboardingDraft: { bookTitle: "The Great Novel", genre: "Fiction", handoff: COMPLETE },
-        items: [{ planCode: "publishing_kickstarter", unitPriceCents: 69_900, quantity: 1 }],
-      });
-      const provisioned = await provisionProjectFromDeal(db, admin, deal.id, { pmId: pm.id });
-      const handoff = await getHandoff(db, provisioned.projectId);
-      expect(handoff).toMatchObject({ status: "confirmed", confirmedBy: null, missing: [] });
-      expect(handoff.forms.cover_design).toBe("sent");
-      // Forms are tracked only when sales said so: none are assumed from the plan.
-      expect((await db.select().from(briefs).where(eq(briefs.projectId, provisioned.projectId))).map((b) => b.type).sort()).toEqual([
-        "cover_design",
-        "editing_proofreading",
-        "formatting_publishing",
-        "illustration",
-      ]);
-    }));
 });

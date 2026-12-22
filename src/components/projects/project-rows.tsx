@@ -28,7 +28,7 @@ export function ProjectRows({ projects }: { projects: BoardProjectDto[] }) {
                 {project.bookTitle}
               </Link>
               <Link
-                href={`/leads/${project.clientId}`}
+                href={`/clients/${project.clientId}`}
                 className="wrap-anywhere text-muted-foreground hover:underline"
               >
                 {project.clientName}

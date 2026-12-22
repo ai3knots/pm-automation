@@ -3,9 +3,7 @@ import type { Metadata } from "next";
 import { requireStaff } from "@/auth/session";
 import { ProjectsView } from "@/components/projects/projects-view";
 import { getDb } from "@/db";
-import { can } from "@/lib/rbac";
 import { listBoardProjects } from "@/server/boards";
-import { listDeals } from "@/server/deals";
 import { listAssignableStaff } from "@/server/staff";
 
 export const metadata: Metadata = { title: "Projects" };
@@ -17,12 +15,9 @@ export default async function ProjectsPage({ searchParams }: PageProps<"/project
   const mine = view === "mine" || whose === "mine";
 
   const db = getDb();
-  const [projects, assignable, pendingDeals] = await Promise.all([
+  const [projects, assignable] = await Promise.all([
     listBoardProjects(db, staff, { mine }),
     viewMode === "sheet" ? listAssignableStaff(db) : Promise.resolve([]),
-    can(staff, "projects.financials.read")
-      ? listDeals(db, staff, { handoffStatus: "pending_pm" })
-      : Promise.resolve([]),
   ]);
 
   return (
@@ -31,7 +26,6 @@ export default async function ProjectsPage({ searchParams }: PageProps<"/project
       viewMode={viewMode}
       mine={mine}
       initialProjects={projects}
-      initialPendingDeals={pendingDeals}
       staffList={assignable.map((s) => ({
         id: s.id,
         name: s.name,

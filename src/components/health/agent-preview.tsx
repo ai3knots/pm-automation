@@ -22,7 +22,7 @@ import { ProjectCalls } from "./project-calls";
 function fixFor(label: string, projectId: string, clientId: string) {
   const book = `/projects/${projectId}`;
   const fixes: Record<string, [string, string]> = {
-    "Do not call is off": [`/leads/${clientId}`, "Open the client"],
+    "Do not call is off": [`/clients/${clientId}`, "Open the client"],
     "Handoff confirmed": [`${book}/handoff`, "Open the handoff"],
     "Every sales promise decided": [`${book}/handoff`, "Decide the promises"],
     "First dates set": [`${book}/tasks?show=client`, "Open the client work"],

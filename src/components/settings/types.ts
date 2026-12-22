@@ -21,18 +21,6 @@ export const PROCESSOR_LABELS: Record<ProcessorType, string> = {
   other: "Other",
 };
 
-export type PaymentModeItem = {
-  id: string;
-  slug: string;
-  name: string;
-  processorType: ProcessorType;
-  brandId: string | null;
-  defaultFeeBps: number;
-  isActive: boolean;
-  createdAt: string;
-  updatedAt: string;
-};
-
 export type LeadChannel =
   | "google_ads"
   | "meta_ads"
@@ -54,16 +42,6 @@ export const LEAD_CHANNEL_LABELS: Record<LeadChannel, string> = {
   partner: "Partner",
   import: "Import",
   other: "Other",
-};
-
-export type LeadSourceItem = {
-  id: string;
-  slug: string;
-  name: string;
-  channel: LeadChannel;
-  isActive: boolean;
-  createdAt: string;
-  updatedAt: string;
 };
 
 export type MailAccountPurpose = "brand_shared" | "pm_personal" | "sales_personal" | "support";

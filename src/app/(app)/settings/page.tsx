@@ -9,7 +9,6 @@ export const metadata: Metadata = { title: "Settings" };
 
 const VALID_TABS = new Set<string>([
   "brands",
-  "payment-modes",
   "mailboxes",
   "templates",
   "ai",

@@ -210,7 +210,7 @@ export function HarnessRunsPanel({ timeZone }: { timeZone: string }) {
                     <span className="font-medium">{run.agent}</span>
                     {run.clientId && run.clientName && (
                       <Link
-                        href={`/clients/${run.clientId}/audit`}
+                        href={`/clients/${run.clientId}`}
                         className="text-xs text-primary hover:underline"
                       >
                         {run.clientName}

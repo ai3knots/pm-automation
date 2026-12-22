@@ -9,15 +9,15 @@ vi.mock("server-only", () => ({}));
 
 import {
   aiRuns,
-  brands,
+  
   clientMemories,
   concerns,
   deals,
   emails,
   handoffs,
-  paymentModes,
-  payments,
-  paymentSplits,
+  
+  
+  
 } from "../src/db/schema";
 import { loadActorById } from "../src/server/access";
 import {
@@ -31,7 +31,6 @@ import {
   computeClientAuditFindings,
   getClientAuditDossier,
 } from "../src/server/analytics/client-audit";
-import { getRevenueAnalytics } from "../src/server/analytics/revenue";
 import { verifyAuditCitations } from "../src/server/comment-sources";
 import { unseal } from "../src/server/crypto/vault";
 import { createEmailTemplate, renderEmailTemplate } from "../src/server/email-templates";
@@ -71,151 +70,7 @@ function fakeStreamProvider(turns: AiTurnResponse[]): AiProvider {
   };
 }
 
-describe("Phase 4: Revenue Analytics, Unified Client Audit AI, Multi-Mailbox, Notifications & Templates", () => {
-  it("computes multi-currency revenue analytics and respects RBAC scoping", () =>
-    rolledBack(async (db) => {
-      const admin = await addStaff(db, "admin");
-      const actor = (await loadActorById(db, admin.id))!;
-      const { client } = await addManagedProject(db);
-
-      const [brand] = await db
-        .insert(brands)
-        .values({ name: "Test Press", slug: `test-press-${randomUUID().slice(0, 8)}` })
-        .returning();
-
-      const [mode] = await db
-        .insert(paymentModes)
-        .values({
-          name: "Stripe Test",
-          slug: `stripe-test-${randomUUID().slice(0, 6)}`,
-          processorType: "card",
-          isActive: true,
-        })
-        .returning();
-
-      const [deal] = await db
-        .insert(deals)
-        .values({
-          clientId: client.id,
-          brandId: brand.id,
-          primarySellerId: admin.id,
-          closedById: admin.id,
-          dealNumber: `D-${randomUUID().slice(0, 6)}`,
-          title: "Publishing Package",
-          kind: "front_sale",
-          status: "closed_won",
-          handoffStatus: "provisioned",
-          currency: "USD",
-          subtotalCents: 200_000,
-          grossAmountCents: 200_000,
-          closedAt: NOW,
-        })
-        .returning();
-
-      const [p1] = await db
-        .insert(payments)
-        .values({
-          dealId: deal.id,
-          clientId: client.id,
-          paymentModeId: mode.id,
-          kind: "front_sale",
-          amountCents: 100_000,
-          processorFeeCents: 3_000,
-          approvalStatus: "approved",
-          decidedById: admin.id,
-          decidedAt: NOW,
-          occurredAt: NOW,
-          recordedById: admin.id,
-        })
-        .returning();
-
-      const [p2] = await db
-        .insert(payments)
-        .values({
-          dealId: deal.id,
-          clientId: client.id,
-          paymentModeId: mode.id,
-          kind: "upsell",
-          amountCents: 50_000,
-          processorFeeCents: 1_500,
-          approvalStatus: "approved",
-          decidedById: admin.id,
-          decidedAt: NOW,
-          occurredAt: NOW,
-          recordedById: admin.id,
-        })
-        .returning();
-
-      const [pPending] = await db
-        .insert(payments)
-        .values({
-          dealId: deal.id,
-          clientId: client.id,
-          paymentModeId: mode.id,
-          kind: "front_sale",
-          amountCents: 25_000,
-          processorFeeCents: 0,
-          approvalStatus: "pending",
-          occurredAt: NOW,
-          recordedById: admin.id,
-        })
-        .returning();
-
-      await db.insert(paymentSplits).values([
-        { paymentId: p1.id, staffId: admin.id, roleAtSale: "front_seller", shareBps: 10_000, amountCents: 100_000 },
-        { paymentId: p2.id, staffId: admin.id, roleAtSale: "upseller", shareBps: 10_000, amountCents: 50_000 },
-        { paymentId: pPending.id, staffId: admin.id, roleAtSale: "front_seller", shareBps: 10_000, amountCents: 25_000 },
-      ]);
-
-      const [refund] = await db
-        .insert(payments)
-        .values({
-          dealId: deal.id,
-          clientId: client.id,
-          paymentModeId: mode.id,
-          kind: "refund",
-          amountCents: 10_000,
-          processorFeeCents: 0,
-          approvalStatus: "approved",
-          decidedById: admin.id,
-          decidedAt: NOW,
-          occurredAt: NOW,
-          recordedById: admin.id,
-        })
-        .returning();
-      await db.insert(paymentSplits).values({
-        paymentId: refund.id,
-        staffId: admin.id,
-        roleAtSale: "front_seller",
-        shareBps: 10_000,
-        amountCents: 10_000,
-      });
-
-      const analytics = await getRevenueAnalytics(db, actor, {
-        from: "2026-12-01",
-        to: "2026-12-31",
-        brandId: brand.id,
-        granularity: "day",
-      });
-
-      expect(analytics.kpis).toMatchObject({
-        grossCollectedCents: 150_000,
-        refundCents: 10_000,
-        chargebackCents: 0,
-        processorFeeCents: 4_500,
-        netCollectedCents: 135_500,
-        pendingCents: 25_000,
-      });
-      expect(analytics.leaderboard[0]).toMatchObject({
-        staffId: admin.id,
-        frontSaleCents: 100_000,
-        upsellCents: 50_000,
-        totalCents: 150_000,
-      });
-      expect(analytics.byBrand[0]).toMatchObject({ brandId: brand.id, grossCents: 150_000 });
-      expect(analytics.byMode[0]).toMatchObject({ paymentModeId: mode.id, grossCents: 150_000 });
-    }));
-
+describe("Client chat, Multi-Mailbox, Notifications & Templates", () => {
   it("computes deterministic Client Audit findings, verifies expanded citations, streams, meters client-level ai_runs, and has zero vault imports", () =>
     rolledBack(async (db) => {
       const auditSource = readFileSync(

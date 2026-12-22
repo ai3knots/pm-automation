@@ -160,7 +160,7 @@ function EmailRowCard({
   );
 }
 
-export function LeadEmailsTab({
+export function ClientEmailsTab({
   clientId,
   initialEmails,
   timeZone = "UTC",

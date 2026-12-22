@@ -24,7 +24,7 @@ type PaletteItem = {
   label: string;
   sublabel?: string;
   href: string;
-  group: "Pages" | "Projects" | "Leads";
+  group: "Pages" | "Projects" | "Clients";
 };
 
 const NAV_DESTINATIONS: {
@@ -36,9 +36,6 @@ const NAV_DESTINATIONS: {
   { label: "Client work", href: "/client-work", capability: "canClientWork" },
   { label: "Projects", href: "/projects", capability: "canProjects" },
   { label: "PM Sheet", href: "/projects?view=sheet", capability: "canProjects" },
-  { label: "Leads", href: "/leads", capability: "canLeads" },
-  { label: "Sales & Billing", href: "/sales", capability: "canSales" },
-  { label: "Revenue Analytics", href: "/analytics", capability: "canAnalytics" },
   { label: "Agent inbox", href: "/agent-inbox", capability: "canAgentInbox" },
   { label: "Notifications", href: "/notifications" },
   { label: "Staff & Access", href: "/staff", capability: "canStaff" },
@@ -105,14 +102,14 @@ export function CommandPalette({ capabilities }: { capabilities: AppCapabilities
               api<{ id: string; name: string; email: string | null }[]>(
                 `/leads?q=${encodeURIComponent(q)}`,
               )
-                .then((leads) => {
-                  for (const l of leads.slice(0, 5)) {
+                .then((clients) => {
+                  for (const l of clients.slice(0, 5)) {
                     results.push({
-                      id: `lead-${l.id}`,
+                      id: `client-${l.id}`,
                       label: l.name,
-                      sublabel: l.email ?? "Lead",
-                      href: `/leads/${l.id}`,
-                      group: "Leads",
+                      sublabel: l.email ?? "Client",
+                      href: `/clients/${l.id}`,
+                      group: "Clients",
                     });
                   }
                 })
@@ -192,7 +189,7 @@ export function CommandPalette({ capabilities }: { capabilities: AppCapabilities
         <DialogContent className="gap-0 overflow-hidden p-0 sm:max-w-lg">
           <DialogHeader className="sr-only">
             <DialogTitle>Quick jump</DialogTitle>
-            <DialogDescription>Search pages, books, and leads.</DialogDescription>
+            <DialogDescription>Search pages, books and clients.</DialogDescription>
           </DialogHeader>
           <div className="flex items-center border-b px-3">
             <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -215,7 +212,7 @@ export function CommandPalette({ capabilities }: { capabilities: AppCapabilities
                 }
               }}
               placeholder="Jump to a page, book, or lead…"
-              aria-label="Search pages, books, and leads"
+              aria-label="Search pages, books and clients"
               className="border-0 shadow-none focus-visible:ring-0"
             />
           </div>
@@ -244,7 +241,7 @@ export function CommandPalette({ capabilities }: { capabilities: AppCapabilities
                       <span className="flex min-w-0 items-center gap-2">
                         {item.group === "Projects" ? (
                           <BookOpen className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                        ) : item.group === "Leads" ? (
+                        ) : item.group === "Clients" ? (
                           <Users className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                         ) : null}
                         <span className="truncate font-medium">{item.label}</span>

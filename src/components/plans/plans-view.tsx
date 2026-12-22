@@ -1,15 +1,13 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Package, Pencil, Plus, TrendingUp } from "lucide-react";
-import { useState } from "react";
+import { Package, Pencil, Plus } from "lucide-react";
 
 import { FormDialog } from "@/components/form-dialog";
 import { FormError } from "@/components/form-fields";
 import { EmptyState } from "@/components/layout/empty-state";
 import { ProjectHeading } from "@/components/projects/project-heading";
 import { PurchaseStatusBadge } from "@/components/status";
-import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { PLAN_CATALOG } from "@/lib/catalog";
 import { type ProjectDto } from "@/lib/domain";
@@ -21,7 +19,6 @@ import { AddPlanForm } from "./add-plan-form";
 import { EditPlanForm } from "./edit-plan-form";
 import { describePlatforms, describeTerm, Facts, Inclusions } from "./plan-facts";
 import { StaffCautions } from "./staff-cautions";
-import { UpsellDrawer } from "./upsell-drawer";
 
 function PlanCard({ plan, parent }: { plan: PlanDto; parent?: PlanDto }) {
   const term = describeTerm(plan);
@@ -78,7 +75,6 @@ export function PlansView({
   initialPlans: PlanDto[];
 }) {
   const { id } = initialProject;
-  const [upsellOpen, setUpsellOpen] = useState(false);
   const project = useQuery({
     queryKey: ["projects", id],
     queryFn: () => api<ProjectDto>(`/projects/${id}`),
@@ -96,14 +92,6 @@ export function PlansView({
         project={project.data}
         actions={
           <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setUpsellOpen(true)}
-            >
-              <TrendingUp data-icon="inline-start" aria-hidden="true" />
-              Record upsell
-            </Button>
             <FormDialog
               title="Add purchased plan"
               size="sm"
@@ -133,12 +121,6 @@ export function PlansView({
           ))}
         </div>
       )}
-      <UpsellDrawer
-        open={upsellOpen}
-        onOpenChange={setUpsellOpen}
-        projectId={id}
-        bookTitle={project.data.bookTitle}
-      />
     </div>
   );
 }

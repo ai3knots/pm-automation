@@ -88,35 +88,30 @@ export function formatToolLabel(tool: string): string {
 }
 
 export function citationHref(clientId: string, c: AuditCitation): string {
+  const client = `/clients/${clientId}`;
   switch (c.kind) {
     case "email":
-      return `/clients/${clientId}/audit#email-${c.emailId}`;
-    case "call":
-      return `/clients/${clientId}/audit#call-${c.sessionId}`;
-    case "file":
-      return `/clients/${clientId}/audit#file-${c.fileId}`;
+      return `${client}?tab=emails`;
     case "card":
     case "comment":
       return `/projects/${c.projectId}/tasks/${c.taskId}`;
-    case "payment":
-      return `/clients/${clientId}/audit#payment-${c.paymentId}`;
-    case "deal":
-      return `/clients/${clientId}/audit#deal-${c.dealId}`;
+    case "file":
+      return `/projects/${c.projectId}/files`;
     case "concern":
-      return `/clients/${clientId}/audit#concern-${c.concernId}`;
+      return `/projects/${c.projectId}`;
     case "proposal":
       return `/agent-inbox`;
     case "brief":
-      return c.projectId
-        ? `/projects/${c.projectId}/briefs/${c.briefType}`
-        : `/clients/${clientId}/audit`;
+      return c.projectId ? `/projects/${c.projectId}/briefs/${c.briefType}` : client;
     case "handoff":
-      return c.projectId
-        ? `/projects/${c.projectId}/handoff`
-        : `/clients/${clientId}/audit`;
+      return c.projectId ? `/projects/${c.projectId}/handoff` : client;
+    case "call":
+      return c.projectId ? `/projects/${c.projectId}` : client;
+    case "payment":
+    case "deal":
     case "lead_note":
     case "memory":
-      return `/clients/${clientId}/audit#memory-${c.kind === "memory" ? c.memoryId : c.noteId}`;
+      return client;
   }
 }
 

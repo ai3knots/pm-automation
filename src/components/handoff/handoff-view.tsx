@@ -9,7 +9,7 @@ import { FormError, SubmitButton, TextAreaField } from "@/components/form-fields
 import { GuardedLink } from "@/components/layout/guarded-link";
 import { ProgressRing } from "@/components/layout/progress-ring";
 import { Section } from "@/components/layout/section";
-import { LeadForm } from "@/components/leads/lead-form";
+import { ClientForm } from "@/components/clients/client-form";
 import { ProjectForm } from "@/components/projects/project-form";
 import { ProjectHeading } from "@/components/projects/project-heading";
 import { ProblemBadge, ToneBadge } from "@/components/status";
@@ -25,7 +25,6 @@ import type { HandoffDto, PlanDto } from "@/lib/intake-types";
 import { HandoffForm, salesId } from "./handoff-form";
 import { CallPrep } from "./call-prep";
 import { SpokenPromises } from "./spoken-promises";
-import { UpsellAddenda } from "./upsell-addenda";
 
 const subscribe = () => () => {};
 /** False while rendering on the server, true in the browser. */
@@ -132,7 +131,7 @@ export function HandoffView(props: {
     );
     switch (key) {
       case "clientName":
-        return dialog("Edit client", (close) => <LeadForm lead={client.data} onSaved={close} />);
+        return dialog("Edit client", (close) => <ClientForm client={client.data} onSaved={close} />);
       case "bookTitle":
       case "genre":
         return dialog("Edit project", (close) => (
@@ -306,7 +305,6 @@ export function HandoffView(props: {
         </Button>
       </Section>
 
-      <UpsellAddenda projectId={id} canAccept={props.canAccept} timeZone={props.timeZone} />
 
       <Section title="From front sales">
         {/* Rendered in the browser only, because dates are shown in the browser's own time. */}

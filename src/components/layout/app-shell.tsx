@@ -1,8 +1,6 @@
 "use client";
 
 import {
-  BadgeDollarSign,
-  BarChart3,
   Bell,
   BookOpen,
   Bot,
@@ -11,7 +9,6 @@ import {
   type LucideIcon,
   Settings,
   ShieldCheck,
-  Users,
 } from "lucide-react";
 import { usePathname } from "next/navigation";
 
@@ -69,14 +66,6 @@ const NAV_GROUPS: NavGroup[] = [
       { label: "Client work", href: "/client-work", icon: Layers, capability: "canClientWork" },
       { label: "Projects", href: "/projects", icon: BookOpen, capability: "canProjects" },
       { label: "Notifications", href: "/notifications", icon: Bell },
-    ],
-  },
-  {
-    label: "Pipeline",
-    items: [
-      { label: "Leads", href: "/leads", icon: Users, capability: "canLeads" },
-      { label: "Sales", href: "/sales", icon: BadgeDollarSign, capability: "canSales" },
-      { label: "Analytics", href: "/analytics", icon: BarChart3, capability: "canAnalytics" },
     ],
   },
   {

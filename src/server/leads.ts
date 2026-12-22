@@ -26,7 +26,6 @@ import {
   leadCreateCommercial,
   leadNoteCreate,
   leadNoteUpdate,
-  leadReleaseSchema,
   leadUpdateCommercial,
 } from "./validation-commercial";
 
@@ -494,92 +493,6 @@ export async function reopenLead(db: Db, actorOrDto: Actor | StaffDto, id: strin
  * Atomically claims an unowned lead from the Open Pool.
  * Uses `WHERE owner_id IS NULL RETURNING *` and throws 409 on race.
  */
-export async function claimLead(db: Db, actorOrDto: Actor | StaffDto, id: string) {
-  const actor = await ensureActor(db, actorOrDto);
-  requireLeadWrite(actor);
-  const leadId = parseId(id);
-
-  return db.transaction(async (tx) => {
-    const [claimed] = await tx
-      .update(clients)
-      .set({
-        ownerId: actor.id,
-        poolEnteredAt: null,
-      })
-      .where(
-        and(
-          eq(clients.id, leadId),
-          eq(clients.status, "open"),
-          isNull(clients.ownerId),
-          sql`${clients.leadStage} not in ('lost', 'unqualified')`,
-        ),
-      )
-      .returning();
-
-    if (!claimed) {
-      const [exists] = await tx
-        .select({ id: clients.id })
-        .from(clients)
-        .where(eq(clients.id, leadId));
-      if (!exists) throw new AppError(404, "Lead not found");
-      throw new AppError(409, "This lead has already been claimed or is not in the open pool");
-    }
-
-    await record(tx, actor, leadId, "claimed", `Claimed from Open Pool by ${actor.name}`, [
-      { field: "ownerId", from: null, to: actor.id },
-    ]);
-    return getClient(tx, leadId);
-  });
-}
-
-/** Releases an owned open lead back into the Open Pool. */
-export async function releaseLead(
-  db: Db,
-  actorOrDto: Actor | StaffDto,
-  id: string,
-  input: unknown = {},
-) {
-  const actor = await ensureActor(db, actorOrDto);
-  requireLeadWrite(actor);
-  const { reason } = parse(leadReleaseSchema, input);
-
-  return db.transaction(async (tx) => {
-    const before = await lockLead(tx, actor, id);
-    if (before.status !== "open") {
-      throw new AppError(409, "Closed leads cannot be released to the open pool");
-    }
-    if (before.ownerId === null) {
-      throw new AppError(409, "This lead is already in the open pool");
-    }
-    const canReassign = Boolean(scopeOf(actor, "leads.assign"));
-    if (before.ownerId !== actor.id && !canReassign && !actor.traits.isSystemAdmin) {
-      throw new AppError(403, "You can only release your own leads");
-    }
-
-    await tx
-      .update(clients)
-      .set({
-        ownerId: null,
-        poolEnteredAt: new Date(),
-      })
-      .where(eq(clients.id, before.id));
-
-    await record(
-      tx,
-      actor,
-      before.id,
-      "released",
-      reason ? `Released to Open Pool: ${reason}` : "Released to Open Pool",
-      [{ field: "ownerId", from: before.ownerId, to: null }],
-    );
-    return getClient(tx, before.id);
-  });
-}
-
-// ---------------------------------------------------------------------------
-// Lead Notes CRUD
-// ---------------------------------------------------------------------------
-
 export async function listLeadNotes(db: Db, actorOrDto: Actor | StaffDto, clientId: string) {
   const lead = await getLead(db, actorOrDto, clientId);
   const rows = await db
