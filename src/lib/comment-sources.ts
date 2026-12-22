@@ -17,8 +17,6 @@ export type AuditCitation =
   | { kind: "handoff"; projectId?: string; label: string; quote?: string }
   | { kind: "file"; fileId: string; projectId: string; label: string; quote?: string }
   | { kind: "card"; taskId: string; projectId: string; label: string; quote?: string }
-  | { kind: "payment"; paymentId: string; clientId: string; label: string; quote?: string }
-  | { kind: "deal"; dealId: string; clientId: string; label: string; quote?: string }
   | { kind: "concern"; concernId: string; projectId: string; label: string; quote?: string }
   | { kind: "proposal"; proposalId: string; projectId: string; label: string; quote?: string }
   | { kind: "comment"; commentId: string; taskId: string; projectId: string; label: string; quote?: string }

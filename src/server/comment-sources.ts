@@ -12,11 +12,9 @@ import {
   clientMemories,
   comments,
   concerns,
-  deals,
   emails,
   handoffs,
   leadNotes,
-  payments,
   projects,
   tasks,
 } from "../db/schema";
@@ -150,16 +148,6 @@ export const auditCitationRef = z.discriminatedUnion("kind", [
     quote: z.string().max(200).optional(),
   }),
   z.strictObject({
-    kind: z.literal("payment"),
-    paymentId: z.string().min(1).max(60),
-    quote: z.string().max(200).optional(),
-  }),
-  z.strictObject({
-    kind: z.literal("deal"),
-    dealId: z.string().min(1).max(60),
-    quote: z.string().max(200).optional(),
-  }),
-  z.strictObject({
     kind: z.literal("concern"),
     concernId: z.string().min(1).max(60),
     quote: z.string().max(200).optional(),
@@ -190,7 +178,6 @@ export type AuditCitationRef = z.infer<typeof auditCitationRef>;
 export type AuditCitationScope = {
   clientId: string;
   projectId?: string | null;
-  canReadFinancials?: boolean;
 };
 
 /**
@@ -348,55 +335,6 @@ export async function verifyAuditCitations(
         taskId: card.id,
         projectId: card.projectId,
         label: `Card: ${safeTitle}`,
-        ...(quote ? { quote } : {}),
-      });
-    } else if (ref.kind === "payment") {
-      if (!scope.canReadFinancials) continue;
-      if (!UUID.test(ref.paymentId)) continue;
-      const key = `payment:${ref.paymentId}`;
-      if (seen.has(key)) continue;
-      const [payment] = await db
-        .select({
-          id: payments.id,
-          amountCents: payments.amountCents,
-          kind: payments.kind,
-          currency: payments.currency,
-        })
-        .from(payments)
-        .where(and(eq(payments.id, ref.paymentId), eq(payments.clientId, scope.clientId)));
-      if (!payment) continue;
-      seen.add(key);
-      const amount = (payment.amountCents / 100).toFixed(2);
-      verified.push({
-        kind: "payment",
-        paymentId: payment.id,
-        clientId: scope.clientId,
-        label: `Payment: ${payment.currency} ${amount} (${payment.kind})`,
-        ...(quote ? { quote } : {}),
-      });
-    } else if (ref.kind === "deal") {
-      if (!scope.canReadFinancials) continue;
-      if (!UUID.test(ref.dealId)) continue;
-      const key = `deal:${ref.dealId}`;
-      if (seen.has(key)) continue;
-      const [deal] = await db
-        .select({
-          id: deals.id,
-          dealNumber: deals.dealNumber,
-          grossAmountCents: deals.grossAmountCents,
-          currency: deals.currency,
-          status: deals.status,
-        })
-        .from(deals)
-        .where(and(eq(deals.id, ref.dealId), eq(deals.clientId, scope.clientId)));
-      if (!deal) continue;
-      seen.add(key);
-      const amount = (deal.grossAmountCents / 100).toFixed(2);
-      verified.push({
-        kind: "deal",
-        dealId: deal.id,
-        clientId: scope.clientId,
-        label: `Deal ${deal.dealNumber}: ${deal.currency} ${amount} (${deal.status})`,
         ...(quote ? { quote } : {}),
       });
     } else if (ref.kind === "concern") {

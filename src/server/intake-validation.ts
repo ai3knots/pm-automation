@@ -142,15 +142,3 @@ export const handoffReturn = z.strictObject({
 export const handoffAccept = z.strictObject({
   openItems: z.array(z.string().trim().min(1).max(300)).max(20).optional(),
 });
-
-/** What the upseller records when they sell more to a client whose project is already running. */
-export const upsellAddendumInput = z.strictObject({
-  deliverables: z.array(z.string().trim().min(1).max(300)).max(20).default([]),
-  forms: z.partialRecord(z.enum(SALES_FORM_TYPES), z.enum(SALES_FORM_STATES)).default({}),
-  targetDate: optionalDate,
-  dateFlexibility: optionalEnum(DATE_FLEXIBILITIES).default(null),
-  extrasGiven: optionalTextUpTo(500),
-  notes: optionalTextUpTo(2000),
-  needsSignoff: z.boolean().default(false),
-  signoffNote: optionalTextUpTo(500),
-});

@@ -12,7 +12,6 @@ import {
   
   clientMemories,
   concerns,
-  deals,
   emails,
   handoffs,
   
@@ -156,18 +155,16 @@ describe("Client chat, Multi-Mailbox, Notifications & Templates", () => {
       expect(summary.findings.some((f) => f.code === "UNCONFIRMED_SPOKEN_PROMISES")).toBe(true);
       expect(summary.findings.some((f) => f.code === "UNANSWERED_CLIENT_EMAIL")).toBe(true);
 
-      // Expanded citation verification & financial RBAC isolation
+      // Expanded citation verification: another client's email is dropped
       const verified = await verifyAuditCitations(
         db,
-        { clientId: client.id, projectId: project.id, canReadFinancials: false },
+        { clientId: client.id, projectId: project.id },
         [
           { kind: "email", emailId: mail.id, quote: "Looks great" },
           { kind: "email", emailId: otherMail.id },
           { kind: "concern", concernId: concern.id },
           { kind: "handoff", projectId: project.id },
           { kind: "memory", memoryId: mem.id },
-          { kind: "payment", paymentId: randomUUID() },
-          { kind: "deal", dealId: randomUUID() },
         ],
       );
       expect(verified).toHaveLength(4);

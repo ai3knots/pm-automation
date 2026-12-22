@@ -61,11 +61,10 @@ export function clientReadTools(options: {
   actor: Actor;
   clientId: string;
   projectId: string | null;
-  canReadFinancials: boolean;
   services?: AgentServices;
   onCitations: (citations: AuditCitation[]) => Promise<void> | void;
 }) {
-  const { actor, clientId, projectId, canReadFinancials, services, onCitations } = options;
+  const { actor, clientId, projectId, services, onCitations } = options;
 
   async function scopedProjectRows(
     db: Parameters<typeof ledgerFor>[0],
@@ -805,24 +804,6 @@ export function clientReadTools(options: {
     },
   });
 
-  const getClientFinancials = defineTool({
-    name: "get_client_financials",
-    description:
-      "Read full financial ledger for this client: deals, project plans, payments, payment splits, overdue installment arrears, refunds/chargebacks, and rollups.",
-    access: "read",
-    schema: z.strictObject({}),
-    async execute(ctx) {
-      if (!canReadFinancials) {
-        return { ok: false, error: "You do not have permission to read client financials" };
-      }
-      const dossier = await getClientAuditDossier(ctx.db, actor, clientId);
-      if (!dossier.financials) {
-        return { ok: false, error: "Financial records unavailable" };
-      }
-      return { ok: true, output: dossier.financials };
-    },
-  });
-
   const citeSources = defineTool({
     name: "cite_sources",
     description:
@@ -834,7 +815,7 @@ export function clientReadTools(options: {
     async execute(ctx, { citations }) {
       const verified = await verifyAuditCitations(
         ctx.db,
-        { clientId, projectId, canReadFinancials },
+        { clientId, projectId },
         citations,
       );
       if (verified.length > 0) {
@@ -851,7 +832,7 @@ export function clientReadTools(options: {
     },
   });
 
-  const baseTools = [
+  return [
     getClientAuditSignals,
     getClientMemoryLedger,
     listClientProjects,
@@ -872,6 +853,4 @@ export function clientReadTools(options: {
     loadPlaybookTool(),
     citeSources,
   ];
-
-  return canReadFinancials ? [...baseTools, getClientFinancials] : baseTools;
 }

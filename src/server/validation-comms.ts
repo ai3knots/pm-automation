@@ -25,7 +25,6 @@ export const revenueAnalyticsQuery = z.strictObject({
 export const AUDIT_MODES = [
   "qa",
   "full_audit",
-  "financial_audit",
   "promise_audit",
   "comms_audit",
 ] as const;

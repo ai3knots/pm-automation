@@ -15,7 +15,6 @@ import {
   clientMemories,
   clients,
   concerns,
-  deals,
   discoveryNotes,
   emails,
   formResponses,
@@ -25,12 +24,7 @@ import {
   leadEvents,
   leadNotes,
   mailAccounts,
-  paymentDocuments,
-  paymentModes,
-  payments,
-  paymentSplits,
   projectBriefings,
-  projectPlans,
   projects,
   staffUsers,
   tasks,
@@ -45,7 +39,7 @@ import {
   PITCH_BLOCK_LABELS,
   type PitchBlock,
 } from "@/lib/health";
-import { type Actor, scopeOf } from "@/lib/rbac";
+import { type Actor } from "@/lib/rbac";
 
 import { ensureActor, visibleLeadsWhere } from "../access";
 import { AppError } from "../errors";
@@ -65,7 +59,7 @@ import { parseId } from "../validation";
 
 export type AuditSeverity = "critical" | "warning" | "info";
 export type AuditStatus = "healthy" | "watch" | "at_risk" | "critical";
-export type AuditCategory = "financial" | "promises" | "health_voice" | "delivery_comms" | "ai_governance";
+export type AuditCategory = "promises" | "health_voice" | "delivery_comms" | "ai_governance";
 
 export type ClientAuditFindingDto = {
   id: string;
@@ -93,8 +87,6 @@ export type ClientAuditSummaryDto = {
   slaMetrics: {
     unansweredEmailHours: number | null;
     overdueClientTasks: number;
-    arrearsCents: number;
-    overdueInstallments: number;
     openMajorConcerns: number;
     pendingProposals: number;
     unconfirmedPromises: number;
@@ -122,50 +114,6 @@ export type ClientAuditDossierDto = {
     closedAt: string | null;
   };
   audit: ClientAuditSummaryDto;
-  financials: {
-    contractedCents: number;
-    plansContractedCents: number;
-    collectedCents: number;
-    pendingCents: number;
-    rejectedCount: number;
-    refundedCents: number;
-    chargebackCents: number;
-    expenseCents: number;
-    arrearsCents: number;
-    overdueInstallmentCount: number;
-    feeCents: number;
-    netCents: number;
-    outstandingCents: number;
-    deals: {
-      id: string;
-      dealNumber: string;
-      title: string;
-      kind: string;
-      status: string;
-      handoffStatus: string;
-      grossAmountCents: number;
-      discountCents: number;
-      discountReason: string | null;
-      pitchBlockOverrideReason: string | null;
-      documentCount: number;
-      closedAt: string;
-    }[];
-    payments: {
-      id: string;
-      dealId: string;
-      kind: string;
-      amountCents: number;
-      processorFeeCents: number;
-      approvalStatus: string;
-      dueDate: string | null;
-      fulfillsPaymentId: string | null;
-      reversesPaymentId: string | null;
-      modeName: string | null;
-      occurredAt: string;
-      splits: { staffId: string; staffName: string; roleAtSale: string; amountCents: number }[];
-    }[];
-    repSplits: { staffId: string; staffName: string; amountCents: number }[];
-  } | null;
   projects: {
     id: string;
     bookTitle: string;
@@ -334,7 +282,6 @@ export function computeClientAuditFindings(
   now = new Date(),
 ): ClientAuditSummaryDto {
   const findings: ClientAuditFindingDto[] = [];
-  const today = dateIn(businessTimeZone(), now);
   const pitchBlockReasons: string[] = [];
 
   for (const p of dossier.projects) {
@@ -345,86 +292,6 @@ export function computeClientAuditFindings(
     } else if (p.health.rating === "red") {
       const pb: PitchBlock = { projectId: p.id, bookTitle: p.bookTitle, reason: "red_rating" };
       pitchBlockReasons.push(`${pb.bookTitle} ${PITCH_BLOCK_LABELS[pb.reason]}`);
-    }
-  }
-
-  let arrearsCents = 0;
-  let overdueInstallments = 0;
-  if (dossier.financials) {
-    arrearsCents = dossier.financials.arrearsCents;
-    overdueInstallments = dossier.financials.overdueInstallmentCount;
-    const fin = dossier.financials;
-
-    if (fin.chargebackCents > 0) {
-      const cbPayment = fin.payments.find((p) => p.kind === "chargeback" && p.approvalStatus === "approved");
-      findings.push({
-        id: "fin-chargeback",
-        code: "CHARGEBACK_RECORDED",
-        category: "financial",
-        severity: "critical",
-        title: `Chargeback recorded ($${(fin.chargebackCents / 100).toFixed(2)})`,
-        detail: `Approved chargebacks total $${(fin.chargebackCents / 100).toFixed(2)} against $${(fin.collectedCents / 100).toFixed(2)} collected.`,
-        detectedAt: cbPayment?.occurredAt,
-        entity: cbPayment ? { kind: "payment", id: cbPayment.id } : undefined,
-        recommendedAction: "Review chargeback evidence, freeze new upsells, and reconcile delivery records.",
-        investigatePrompt: "Audit the chargeback payment and check all related emails, calls, and deliverables.",
-      });
-    }
-
-    if (fin.arrearsCents > 0) {
-      findings.push({
-        id: "fin-arrears",
-        code: "INSTALLMENTS_OVERDUE",
-        category: "financial",
-        severity: fin.overdueInstallmentCount >= 2 ? "critical" : "warning",
-        title: `${fin.overdueInstallmentCount} overdue installment(s) ($${(fin.arrearsCents / 100).toFixed(2)})`,
-        detail: `Scheduled installments past due before ${today} with no approved fulfilling payment.`,
-        recommendedAction: "Follow up with billing/AM to collect overdue installments or update the payment plan.",
-        investigatePrompt: "Audit overdue scheduled installments and recent client correspondence about billing.",
-      });
-    }
-
-    const pendingPmDeals = fin.deals.filter((d) => d.status === "closed_won" && d.handoffStatus === "pending_pm");
-    if (pendingPmDeals.length > 0) {
-      findings.push({
-        id: "fin-pending-pm",
-        code: "DEAL_PENDING_PM",
-        category: "financial",
-        severity: "warning",
-        title: `${pendingPmDeals.length} closed deal(s) awaiting PM provisioning`,
-        detail: `Deal ${pendingPmDeals[0].dealNumber} is closed_won but still in pending_pm handoff status.`,
-        entity: { kind: "deal", id: pendingPmDeals[0].id },
-        recommendedAction: "Assign a Project Manager and provision the project from the Sales hub.",
-        investigatePrompt: "Check deals awaiting PM provisioning and confirm whether onboarding has started.",
-      });
-    }
-
-    const overrideDeals = fin.deals.filter((d) => d.pitchBlockOverrideReason);
-    if (overrideDeals.length > 0) {
-      findings.push({
-        id: "fin-pitch-override",
-        code: "PITCH_BLOCK_OVERRIDDEN",
-        category: "financial",
-        severity: "warning",
-        title: `Upsell closed with pitch-block override`,
-        detail: `Deal ${overrideDeals[0].dealNumber} overrode a pitch block: "${overrideDeals[0].pitchBlockOverrideReason}".`,
-        entity: { kind: "deal", id: overrideDeals[0].id },
-        recommendedAction: "Verify leadership approved this upsell override and that open concerns are being resolved.",
-        investigatePrompt: "Audit deals with pitch-block overrides alongside open concerns and client sentiment.",
-      });
-    }
-
-    if (fin.plansContractedCents > 0 && Math.abs(fin.contractedCents - fin.plansContractedCents) > 100) {
-      findings.push({
-        id: "fin-plan-variance",
-        code: "DEAL_PLAN_VARIANCE",
-        category: "financial",
-        severity: "warning",
-        title: "Deal vs. project plan value mismatch",
-        detail: `Closed deals total $${(fin.contractedCents / 100).toFixed(2)} while active project plans total $${(fin.plansContractedCents / 100).toFixed(2)}.`,
-        recommendedAction: "Reconcile deal items against agreed project plans.",
-        investigatePrompt: "Reconcile closed deals against active project plans and payments to explain the variance.",
-      });
     }
   }
 
@@ -593,8 +460,6 @@ export function computeClientAuditFindings(
     slaMetrics: {
       unansweredEmailHours,
       overdueClientTasks,
-      arrearsCents,
-      overdueInstallments,
       openMajorConcerns,
       pendingProposals,
       unconfirmedPromises,
@@ -736,180 +601,6 @@ export async function getClientAuditDossier(
     for (const s of staffRows) staffMap.set(s.id, s.name);
   }
 
-  let financials: ClientAuditDossierDto["financials"] = null;
-  if (scopeOf(actor, "projects.financials.read")) {
-    const [dealRows, paymentRows, planRows] = await Promise.all([
-      db.select().from(deals).where(eq(deals.clientId, id)).orderBy(desc(deals.closedAt)),
-      db
-        .select({ payment: payments, modeName: paymentModes.name })
-        .from(payments)
-        .leftJoin(paymentModes, eq(payments.paymentModeId, paymentModes.id))
-        .where(eq(payments.clientId, id))
-        .orderBy(desc(payments.occurredAt)),
-      projectIds.length > 0
-        ? db.select().from(projectPlans).where(inArray(projectPlans.projectId, projectIds))
-        : Promise.resolve([]),
-    ]);
-
-    const paymentIds = paymentRows.map((p) => p.payment.id);
-    const dealIds = dealRows.map((d) => d.id);
-    const [splitRows, docRows] = await Promise.all([
-      paymentIds.length > 0
-        ? db
-            .select({
-              paymentId: paymentSplits.paymentId,
-              staffId: paymentSplits.staffId,
-              staffName: staffUsers.name,
-              roleAtSale: paymentSplits.roleAtSale,
-              amountCents: paymentSplits.amountCents,
-            })
-            .from(paymentSplits)
-            .innerJoin(staffUsers, eq(paymentSplits.staffId, staffUsers.id))
-            .where(inArray(paymentSplits.paymentId, paymentIds))
-        : Promise.resolve([]),
-      dealIds.length > 0
-        ? db
-            .select({ dealId: paymentDocuments.dealId })
-            .from(paymentDocuments)
-            .where(inArray(paymentDocuments.dealId, dealIds))
-        : Promise.resolve([]),
-    ]);
-
-    const docCountByDeal = new Map<string, number>();
-    for (const d of docRows) {
-      if (d.dealId) docCountByDeal.set(d.dealId, (docCountByDeal.get(d.dealId) ?? 0) + 1);
-    }
-
-    const splitsByPayment = new Map<
-      string,
-      { staffId: string; staffName: string; roleAtSale: string; amountCents: number }[]
-    >();
-    const repTotals = new Map<string, { staffId: string; staffName: string; amountCents: number }>();
-
-    for (const s of splitRows) {
-      const list = splitsByPayment.get(s.paymentId) ?? [];
-      list.push({
-        staffId: s.staffId,
-        staffName: s.staffName,
-        roleAtSale: s.roleAtSale,
-        amountCents: s.amountCents,
-      });
-      splitsByPayment.set(s.paymentId, list);
-    }
-
-    const fulfilledScheduledIds = new Set(
-      paymentRows
-        .filter((p) => p.payment.approvalStatus === "approved" && p.payment.fulfillsPaymentId)
-        .map((p) => p.payment.fulfillsPaymentId!),
-    );
-    const todayStr = dateIn(businessTimeZone(), new Date());
-
-    let collectedCents = 0;
-    let pendingCents = 0;
-    let rejectedCount = 0;
-    let refundedCents = 0;
-    let chargebackCents = 0;
-    let expenseCents = 0;
-    let arrearsCents = 0;
-    let overdueInstallmentCount = 0;
-    let feeCents = 0;
-
-    for (const { payment } of paymentRows) {
-      if (payment.approvalStatus === "rejected") {
-        rejectedCount += 1;
-        continue;
-      }
-      if (payment.kind === "installment_scheduled") {
-        if (
-          payment.dueDate &&
-          payment.dueDate < todayStr &&
-          !fulfilledScheduledIds.has(payment.id)
-        ) {
-          arrearsCents += payment.amountCents;
-          overdueInstallmentCount += 1;
-        }
-        continue;
-      }
-      if (payment.approvalStatus === "pending") {
-        if (payment.kind === "front_sale" || payment.kind === "upsell") {
-          pendingCents += payment.amountCents;
-        }
-        continue;
-      }
-      if (payment.kind === "front_sale" || payment.kind === "upsell") {
-        collectedCents += payment.amountCents;
-        feeCents += payment.processorFeeCents;
-        for (const s of splitsByPayment.get(payment.id) ?? []) {
-          const prev = repTotals.get(s.staffId) ?? {
-            staffId: s.staffId,
-            staffName: s.staffName,
-            amountCents: 0,
-          };
-          prev.amountCents += s.amountCents;
-          repTotals.set(s.staffId, prev);
-        }
-      } else if (payment.kind === "refund") {
-        refundedCents += payment.amountCents;
-      } else if (payment.kind === "chargeback") {
-        chargebackCents += payment.amountCents;
-      } else if (payment.kind === "expense") {
-        expenseCents += payment.amountCents;
-      }
-    }
-
-    const contractedCents = dealRows
-      .filter((d) => d.status === "closed_won")
-      .reduce((sum, d) => sum + d.grossAmountCents, 0);
-    const plansContractedCents = planRows
-      .filter((pl) => pl.status !== "cancelled")
-      .reduce((sum, pl) => sum + (pl.agreedPriceCents ?? 0), 0);
-
-    financials = {
-      contractedCents,
-      plansContractedCents,
-      collectedCents,
-      pendingCents,
-      rejectedCount,
-      refundedCents,
-      chargebackCents,
-      expenseCents,
-      arrearsCents,
-      overdueInstallmentCount,
-      feeCents,
-      netCents: collectedCents - refundedCents - chargebackCents - expenseCents - feeCents,
-      outstandingCents: Math.max(0, contractedCents - collectedCents),
-      deals: dealRows.map((d) => ({
-        id: d.id,
-        dealNumber: d.dealNumber,
-        title: d.title,
-        kind: d.kind,
-        status: d.status,
-        handoffStatus: d.handoffStatus,
-        grossAmountCents: d.grossAmountCents,
-        discountCents: d.discountCents,
-        discountReason: d.discountReason,
-        pitchBlockOverrideReason: d.pitchBlockOverrideReason,
-        documentCount: docCountByDeal.get(d.id) ?? 0,
-        closedAt: d.closedAt.toISOString(),
-      })),
-      payments: paymentRows.map(({ payment, modeName }) => ({
-        id: payment.id,
-        dealId: payment.dealId,
-        kind: payment.kind,
-        amountCents: payment.amountCents,
-        processorFeeCents: payment.processorFeeCents,
-        approvalStatus: payment.approvalStatus,
-        dueDate: payment.dueDate,
-        fulfillsPaymentId: payment.fulfillsPaymentId,
-        reversesPaymentId: payment.reversesPaymentId,
-        modeName: modeName ?? null,
-        occurredAt: payment.occurredAt.toISOString(),
-        splits: splitsByPayment.get(payment.id) ?? [],
-      })),
-      repSplits: [...repTotals.values()].sort((a, b) => b.amountCents - a.amountCents),
-    };
-  }
-
   const today = dateIn(businessTimeZone(), new Date());
   const openTasks = taskRows.filter((t) => !["approved", "completed", "cancelled"].includes(t.stage));
   const taskItems = taskRows.slice(0, 60).map((t) => ({
@@ -955,7 +646,6 @@ export async function getClientAuditDossier(
       createdAt: clientRow.client.createdAt.toISOString(),
       closedAt: clientRow.client.closedAt?.toISOString() ?? null,
     },
-    financials,
     projects: projectRows.map((p) => {
       const latestHealth = healthRows.find((h) => h.projectId === p.id) ?? null;
       const projConcerns = concernRows.filter((c) => c.projectId === p.id);

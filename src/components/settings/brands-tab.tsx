@@ -173,7 +173,7 @@ export function BrandsTab() {
                 <Building2 className="size-4" />
               </EmptyMedia>
               <EmptyTitle>No brands configured</EmptyTitle>
-              <EmptyDescription>Add your first imprint to assign leads, deals, and default mailboxes.</EmptyDescription>
+              <EmptyDescription>Add your first imprint to assign clients and default mailboxes.</EmptyDescription>
             </EmptyHeader>
           </Empty>
         ) : (
@@ -249,7 +249,7 @@ export function BrandsTab() {
           <DialogHeader>
             <DialogTitle>{editing ? `Edit ${editing.name}` : "New brand"}</DialogTitle>
             <DialogDescription>
-              Brands group deals, payment modes, email templates, and default outbound mailboxes.
+              Brands group email templates and default outbound mailboxes.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleSubmit} className="flex flex-col gap-5">
@@ -389,7 +389,7 @@ export function BrandsTab() {
           <AlertDialogHeader>
             <AlertDialogTitle>Deactivate &ldquo;{pendingDeactivate?.name}&rdquo;?</AlertDialogTitle>
             <AlertDialogDescription>
-              Inactive brands are hidden from new lead, deal, and template selectors.
+              Inactive brands are hidden from client and template selectors.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

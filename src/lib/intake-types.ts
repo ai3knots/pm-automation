@@ -126,7 +126,6 @@ export type HandoffDto = {
     updatedAt: string;
   } | null;
   source: HandoffSource;
-  dealId: string | null;
   submittedBy: string | null;
   submittedAt: string | null;
   /** Why the PM sent it back. Cleared when sales submits it again. */

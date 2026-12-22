@@ -181,7 +181,6 @@ export async function getHandoff(db: Db, projectId: string): Promise<HandoffDto>
     confirmedAt: handoff?.confirmedAt?.toISOString() ?? null,
     details,
     source: (handoff?.source as HandoffDto["source"]) ?? "app",
-    dealId: handoff?.dealId ?? null,
     submittedBy,
     submittedAt: handoff?.submittedAt?.toISOString() ?? null,
     returnedReason: handoff?.returnedReason ?? null,

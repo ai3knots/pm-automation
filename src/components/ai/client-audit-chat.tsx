@@ -5,7 +5,6 @@ import {
   Check,
   CheckCircle2,
   Copy,
-  CreditCard,
   Eye,
   FileText,
   FolderKanban,
@@ -112,9 +111,6 @@ function citationIcon(kind: AuditCitation["kind"]) {
       return <Mail className="size-3" aria-hidden="true" />;
     case "call":
       return <Phone className="size-3" aria-hidden="true" />;
-    case "payment":
-    case "deal":
-      return <CreditCard className="size-3" aria-hidden="true" />;
     case "card":
     case "comment":
       return <FolderKanban className="size-3" aria-hidden="true" />;

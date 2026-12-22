@@ -28,7 +28,6 @@ export type ToolCallChip = {
 export const AUDIT_MODE_OPTIONS: { value: AuditMode; label: string }[] = [
   { value: "qa", label: "Q&A" },
   { value: "full_audit", label: "Full Audit" },
-  { value: "financial_audit", label: "Financial" },
   { value: "promise_audit", label: "Promises" },
   { value: "comms_audit", label: "Comms" },
 ];
@@ -37,14 +36,8 @@ export const DEFAULT_STARTERS = [
   {
     label: "Run Full Client Audit",
     prompt:
-      "Run a comprehensive Client Audit across billing, promises, comms, voice calls, and delivery.",
+      "Run a comprehensive Client Audit across promises, comms, voice calls, and delivery.",
     mode: "full_audit" as AuditMode,
-  },
-  {
-    label: "Audit billing & arrears",
-    prompt:
-      "Audit all deals, payments, installment arrears, refunds, and chargebacks for this client.",
-    mode: "financial_audit" as AuditMode,
   },
   {
     label: "Check sales promises vs delivery",
@@ -79,7 +72,6 @@ export const TOOL_LABELS: Record<string, string> = {
   compare_files: "Comparing files",
   search_knowledge: "Searching SOPs",
   load_playbook: "Loading audit SOP",
-  get_client_financials: "Checking billing ledger",
   cite_sources: "Verifying citations",
 };
 
@@ -107,8 +99,6 @@ export function citationHref(clientId: string, c: AuditCitation): string {
       return c.projectId ? `/projects/${c.projectId}/handoff` : client;
     case "call":
       return c.projectId ? `/projects/${c.projectId}` : client;
-    case "payment":
-    case "deal":
     case "lead_note":
     case "memory":
       return client;
@@ -127,10 +117,6 @@ export function citationKindLabel(c: AuditCitation): string {
       return "Task Card";
     case "comment":
       return "Task Comment";
-    case "payment":
-      return "Payment";
-    case "deal":
-      return "Deal";
     case "concern":
       return "Concern";
     case "proposal":

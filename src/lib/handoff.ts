@@ -167,28 +167,3 @@ export const HANDOFF_SOURCES = ["app", "google_form"] as const;
 export type HandoffSource = (typeof HANDOFF_SOURCES)[number];
 
 /** What sales recorded when they sold something more to a client whose project is already running. */
-export type UpsellAddendum = {
-  /** Promised on top of what the plan includes, one per line. */
-  deliverables: string[];
-  /** Per brief form: sent, received or not sent. Only the forms sales spoke to are here. */
-  forms: Partial<Record<BriefType, SalesFormState>>;
-  targetDate: string | null;
-  dateFlexibility: DateFlexibility | null;
-  extrasGiven: string | null;
-  notes: string | null;
-  needsSignoff: boolean;
-  signoffNote: string | null;
-  status: "submitted" | "accepted";
-  submittedById: string;
-  submittedAt: string;
-  acceptedById: string | null;
-  acceptedAt: string | null;
-};
-
-export type UpsellAddendumDto = UpsellAddendum & {
-  dealId: string;
-  dealNumber: string;
-  title: string;
-  submittedBy: string | null;
-  acceptedBy: string | null;
-};
