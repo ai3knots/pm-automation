@@ -169,6 +169,11 @@
       "id": "tool_7401macy1f7ve7v94e9nrbjxamvs",
       "local": "8f8115aaf7ba70d9",
       "remote": "e04ddc0f16e044b9"
+    },
+    "log_contact_window": {
+      "id": "tool_3401mafg6wpqfz3batths8wsy3fn",
+      "local": "0ed363d89b6443cd",
+      "remote": "fdd0012945de499e"
     }
   },
   "agents": {
@@ -184,8 +189,8 @@
     },
     "welcome_call": {
       "id": "agent_8901m8yksnzafj98de0x1vp1bfpq",
-      "local": "dffbc51b7e92a422",
-      "remote": "dffbc51b7e92a422"
+      "local": "42c4a25e0d259dc5",
+      "remote": "42c4a25e0d259dc5"
     },
     "all_in_one": {
       "id": "agent_9201m9tbf2s5e20sfte220jb60m2",
