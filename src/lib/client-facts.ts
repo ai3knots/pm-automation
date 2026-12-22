@@ -51,7 +51,7 @@ export type FactDto = {
 export function factSourceHref(clientId: string, source: FactSource): string {
   switch (source.kind) {
     case "email":
-      return `/clients/${clientId}?tab=emails`;
+      return `/clients/${clientId}?tab=history&show=email&item=${source.id}`;
     case "call":
       return `/agent-inbox?session=${encodeURIComponent(source.id)}`;
     case "comment":

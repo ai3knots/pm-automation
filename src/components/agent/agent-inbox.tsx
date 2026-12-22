@@ -171,7 +171,9 @@ export function AgentInbox({
                       </div>
                       <ul className="divide-y">
                         {group.proposals.map((proposal) => (
-                          <ProposalCard key={proposal.id} proposal={proposal} timeZone={timeZone} />
+                          <li key={proposal.id} className="py-4 first:pt-0 last:pb-0">
+                            <ProposalCard proposal={proposal} timeZone={timeZone} />
+                          </li>
                         ))}
                       </ul>
                     </div>

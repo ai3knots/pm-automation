@@ -8,9 +8,7 @@ import type { Db } from "../../db/client";
 import { brands, clientFiles, clients, emails, mailAccounts, projects, roles, staffUserRoles, staffUsers, timelineEntries } from "../../db/schema";
 import type { UnmatchedEmailDto } from "../../lib/account-work";
 import type { ProjectEmailDto, StaffDto } from "../../lib/domain";
-import type { Actor } from "../../lib/rbac";
 import { redactText, SCREEN_REASON_LABELS, sensitiveIn } from "../../lib/screen";
-import { ensureActor, visibleLeadsWhere } from "../access";
 import { AppError } from "../errors";
 import { keepFile } from "../files/registry";
 import { notify } from "../notifications";
@@ -683,48 +681,4 @@ export async function resolveOutboundMailbox(
     return { mailbox: mailboxFromAccount(account, env), mailAccountId: account.id };
   }
   return { mailbox: gmailMailbox(env), mailAccountId: null };
-}
-
-export async function listLeadEmails(
-  db: Db,
-  actorOrDto: Actor | StaffDto,
-  clientId: string,
-) {
-  const actor = await ensureActor(db, actorOrDto);
-  const id = parseId(clientId);
-  const [exists] = await db.select({ id: clients.id }).from(clients).where(eq(clients.id, id));
-  if (!exists) throw new AppError(404, "Lead not found");
-
-  const visibility = await visibleLeadsWhere(db, actor, "client_comms.read");
-  const [visible] = await db
-    .select({ id: clients.id })
-    .from(clients)
-    .where(visibility ? and(eq(clients.id, id), visibility) : eq(clients.id, id));
-  if (!visible) throw new AppError(403, "Your role does not have access to this lead");
-
-  const rows = await db
-    .select({
-      email: emails,
-      mailAccountAddress: mailAccounts.address,
-    })
-    .from(emails)
-    .leftJoin(mailAccounts, eq(emails.mailAccountId, mailAccounts.id))
-    .where(eq(emails.clientId, id))
-    .orderBy(desc(emails.occurredAt))
-    .limit(100);
-
-  return rows.map(({ email, mailAccountAddress }) => ({
-    id: email.id,
-    projectId: email.projectId,
-    mailAccountId: email.mailAccountId,
-    mailAccountAddress: mailAccountAddress ?? null,
-    state: email.state,
-    address: email.address,
-    subject: email.subject,
-    body: email.body,
-    heldBack: email.heldBack,
-    senderVerified: email.senderVerified,
-    automatic: email.automatic,
-    occurredAt: email.occurredAt.toISOString(),
-  }));
 }

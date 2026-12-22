@@ -26,7 +26,10 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { ChatOpening, waitingCount } from "@/components/workspace/chat-opening";
+import { useWorkspace } from "@/components/workspace/use-workspace";
 import { WorkspaceOverview } from "@/components/workspace/workspace-overview";
+import { WorkspacePanel } from "@/components/workspace/workspace-panel";
 import type { DoNotCallDto } from "@/lib/agent";
 import { api } from "@/lib/api";
 import type { BoardProjectDto } from "@/lib/board";
@@ -37,8 +40,8 @@ import { isAdmin, type StaffRole } from "@/lib/roles";
 import { cn } from "@/lib/utils";
 import type { CommercialLeadDto } from "@/server/leads";
 
-import { ClientEmailsTab } from "./client-emails-tab";
 import { ClientForm } from "./client-form";
+import { ClientHistoryTab } from "./client-history-tab";
 import { DoNotCallSection } from "./do-not-call-section";
 
 export type ClientAccount = { projects: BoardProjectDto[]; doNotCall: DoNotCallDto };
@@ -76,6 +79,34 @@ function Projects({ clientId, initial }: { clientId: string; initial: BoardProje
   );
 }
 
+/** The chat with the client's agent, and its plan beside it where there is room. */
+function Workspace({ clientId, name, initial, timeZone }: { clientId: string; name: string; initial: WorkspaceDto; timeZone: string }) {
+  const { data = initial, error } = useWorkspace(clientId, initial);
+  return (
+    <div className="flex min-h-0 flex-1">
+      <ClientAuditChat
+        clientId={clientId}
+        clientName={name}
+        timeZone={timeZone}
+        className="min-w-0"
+        waiting={waitingCount(data)}
+        opening={
+          <>
+            <FormError error={error} />
+            <ChatOpening clientId={clientId} data={data} timeZone={timeZone} />
+          </>
+        }
+      />
+      <aside
+        aria-label="Plan"
+        className="hidden w-88 shrink-0 overflow-y-auto overscroll-contain border-l bg-card p-4 xl:block"
+      >
+        <WorkspacePanel clientId={clientId} data={data} timeZone={timeZone} />
+      </aside>
+    </div>
+  );
+}
+
 export function ClientDetail({
   role,
   currentUserId,
@@ -99,8 +130,9 @@ export function ClientDetail({
   const queryClient = useQueryClient();
   const { id } = initialClient;
   const asked = useSearchParams().get("tab");
+  // Without the workspace there is no history to read either.
   const tab =
-    asked === "emails" || asked === "books" || asked === "details" ? asked : workspace ? "workspace" : "details";
+    asked === "books" || asked === "details" || (asked === "history" && workspace) ? asked : workspace ? "workspace" : "details";
   const onChat = tab === "workspace";
 
   const [noteBody, setNoteBody] = useState("");
@@ -148,7 +180,7 @@ export function ClientDetail({
     // On the chat tab the page is exactly the window under the top bar, so only the messages scroll.
     <Tabs
       value={tab}
-      // The address holds the tab, so a source link to ?tab=emails opens it from here too.
+      // The address holds the tab, so a source link into the history opens it from here too.
       onValueChange={(next) => window.history.replaceState(null, "", `?tab=${next}`)}
       data-wide={workspace ? true : undefined}
       data-fill={onChat ? true : undefined}
@@ -170,9 +202,9 @@ export function ClientDetail({
         </div>
         <TabsList>
           {workspace && <TabsTrigger value="workspace">Chat</TabsTrigger>}
+          {workspace && <TabsTrigger value="history">History</TabsTrigger>}
           {account && <TabsTrigger value="books">Books</TabsTrigger>}
           <TabsTrigger value="details">Details</TabsTrigger>
-          <TabsTrigger value="emails">Emails</TabsTrigger>
         </TabsList>
         <div className="ml-auto flex items-center gap-2">
           {onChat && workspace && <WorkspaceOverview clientId={id} initial={workspace} timeZone={timeZone} />}
@@ -192,7 +224,13 @@ export function ClientDetail({
 
       {workspace && (
         <TabsContent value="workspace" className="flex min-h-0 flex-col">
-          <ClientAuditChat clientId={id} clientName={name} timeZone={timeZone} />
+          <Workspace clientId={id} name={name} initial={workspace} timeZone={timeZone} />
+        </TabsContent>
+      )}
+
+      {workspace && (
+        <TabsContent value="history">
+          <ClientHistoryTab clientId={id} books={workspace.books} canUndo={workspace.canManage} timeZone={timeZone} />
         </TabsContent>
       )}
 
@@ -327,10 +365,6 @@ export function ClientDetail({
             </ol>
           )}
         </Section>
-      </TabsContent>
-
-      <TabsContent value="emails">
-        <ClientEmailsTab clientId={id} timeZone={timeZone} />
       </TabsContent>
     </Tabs>
   );

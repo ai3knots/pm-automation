@@ -403,6 +403,7 @@ export async function listProposals(
       clientName,
       flow,
       kind: payload.kind,
+      ...(payload.kind === "email_draft" && payload.ai ? { ai: true } : {}),
       title: proposalTitle(payload),
       ...(await compare(db, project.id, project.clientId, payload, proposal.aiNote)),
       // A withdrawn one is only ever listed with its call; it reads as not approved.

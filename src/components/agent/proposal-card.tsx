@@ -160,7 +160,7 @@ export function ProposalCard({ proposal, timeZone }: { proposal: ProposalDto; ti
   const { current, proposed, status } = proposal;
   const [mode, setMode] = useState<"edit" | "reject" | null>(null);
   return (
-    <li className="flex flex-col gap-3 py-4 text-sm first:pt-0 last:pb-0">
+    <article className="flex flex-col gap-3 text-sm">
       <div className="flex flex-col gap-0.5">
         <h3 className="font-semibold wrap-anywhere">{proposal.title}</h3>
         <p className="text-muted-foreground wrap-anywhere">
@@ -175,7 +175,7 @@ export function ProposalCard({ proposal, timeZone }: { proposal: ProposalDto; ti
             ? `Voice agent, ${FLOW_LABELS[proposal.flow].toLowerCase()},`
             : proposal.kind === "scope_flag" || proposal.kind === "task_suggestion"
               ? "AI review of the handoff and briefs,"
-              : proposal.kind === "card_change" || proposal.kind === "card_comment"
+              : proposal.kind === "card_change" || proposal.kind === "card_comment" || proposal.ai
                 ? "AI assistant,"
                 : "Reminder from the CRM,"}{" "}
           {formatDateTime(proposal.createdAt, timeZone)}.
@@ -229,6 +229,6 @@ export function ProposalCard({ proposal, timeZone }: { proposal: ProposalDto; ti
           Waiting for the project’s PM or AM, or an admin.
         </p>
       )}
-    </li>
+    </article>
   );
 }

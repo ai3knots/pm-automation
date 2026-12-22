@@ -32,12 +32,12 @@ describe("the project workspace", () => {
       expect(before.books.map((b) => b.id)).toEqual([project.id, second.id]);
       expect(before.canManage).toBe(true);
       expect(before.unfiled).toMatchObject([{ id: mail.id }]);
-      expect(before.activity).toMatchObject([{ kind: "email" }]);
+      expect(before.recent.items).toMatchObject([{ kind: "email", bookId: null }]);
 
       await changeWorkspace(db, pm, client.id, { action: "file_email", emailId: mail.id, bookId: second.id });
       const after = await getWorkspace(db, pm, client.id);
       expect(after.unfiled).toEqual([]);
-      expect(after.activity[0].bookTitle).toBe("The Salt Orchard");
+      expect(after.recent.items.find((i) => i.id === mail.id)?.bookId).toBe(second.id);
     }));
 
   it("switches the agent for every book, and leaves an admin's off to an admin", () =>

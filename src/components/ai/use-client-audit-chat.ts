@@ -82,7 +82,7 @@ export function citationHref(clientId: string, c: AuditCitation): string {
   const client = `/clients/${clientId}`;
   switch (c.kind) {
     case "email":
-      return `${client}?tab=emails`;
+      return `${client}?tab=history&show=email&item=${c.emailId}`;
     case "card":
     case "comment":
       return `/projects/${c.projectId}/tasks/${c.taskId}`;
@@ -138,10 +138,13 @@ export function useClientAuditChat({
   clientId,
   projectId = null,
   timeZone,
+  startNew = false,
 }: {
   clientId: string;
   projectId?: string | null;
   timeZone?: string;
+  /** Begin with an empty chat instead of the last one. */
+  startNew?: boolean;
 }) {
   const queryClient = useQueryClient();
 
@@ -150,7 +153,7 @@ export function useClientAuditChat({
     [timeZone],
   );
 
-  const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
+  const [selectedThreadId, setSelectedThreadId] = useState<string | null>(startNew ? NEW_THREAD : null);
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
   const [pendingUserMessage, setPendingUserMessage] = useState<string | null>(null);

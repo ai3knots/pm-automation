@@ -1,12 +1,10 @@
 // The project workspace: one client, all their books, and what their agent is doing.
-import { and, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 
 import type { Db } from "../db/client";
 import {
   agentProposals,
-  agentSessions,
-  aiActions,
   aiHandsOff,
   emails,
   projects,
@@ -24,13 +22,12 @@ import { listProposals } from "./agent/proposals";
 import { logAiAction } from "./ai/autopilot";
 import { closeQuestion, openQuestions } from "./ai/client-questions";
 import { getClientState, removeInstruction, setStepDone } from "./ai/client-state";
+import { recentHistory } from "./client-history";
 import { AppError } from "./errors";
 import { getLead } from "./leads";
 import { fileClientEmail } from "./mail";
 import { confirmFact, endFact, listFacts } from "./memory/facts";
 import { parse, parseId } from "./validation";
-
-const ACTIVITY_SHOWN = 25;
 
 const oneCall = (flow: keyof typeof FLOW_CALLS) => FLOW_CALLS[flow].replace(/s$/, "");
 
@@ -67,7 +64,7 @@ export async function getWorkspace(db: Db, actor: Actor | StaffDto, clientId: st
   const titles = new Map(books.map((b) => [b.id, b.bookTitle]));
   const title = (projectId: string | null) => (projectId ? titles.get(projectId) ?? null : null);
 
-  const [state, questions, facts, proposals, held, mail, actions, calls, people] = await Promise.all([
+  const [state, questions, facts, proposals, held, unfiled, recent, people] = await Promise.all([
     getClientState(db, id),
     openQuestions(db, id),
     listFacts(db, id),
@@ -80,59 +77,28 @@ export async function getWorkspace(db: Db, actor: Actor | StaffDto, clientId: st
           .from(scheduledCalls)
           .where(and(inArray(scheduledCalls.projectId, ids), eq(scheduledCalls.state, "held")))
       : [],
-    db.select().from(emails).where(eq(emails.clientId, id)).orderBy(desc(emails.occurredAt)).limit(30),
-    ids.length
-      ? db
-          .select()
-          .from(aiActions)
-          .where(inArray(aiActions.projectId, ids))
-          .orderBy(desc(aiActions.createdAt))
-          .limit(ACTIVITY_SHOWN)
-      : [],
     db
       .select()
-      .from(agentSessions)
-      .where(and(eq(agentSessions.clientId, id), eq(agentSessions.mode, "phone"), isNotNull(agentSessions.endedAt)))
-      .orderBy(desc(agentSessions.endedAt))
-      .limit(10),
+      .from(emails)
+      .where(and(eq(emails.clientId, id), eq(emails.state, "received"), isNull(emails.projectId)))
+      .orderBy(desc(emails.occurredAt))
+      .limit(30),
+    recentHistory(db, { clientId: id, bookIds: ids, staffId: staff.id }),
     db.select({ id: staffUsers.id, name: staffUsers.name }).from(staffUsers),
   ]);
   const names = new Map(people.map((p) => [p.id, p.name]));
   const active = books.filter((b) => b.state === "active");
-
-  const activity: WorkspaceDto["activity"] = [
-    ...actions.map((a) => ({
-      id: a.id,
-      at: a.createdAt.toISOString(),
-      kind: "agent" as const,
-      text: a.decision === "dropped" && a.reason ? `${a.summary}: ${a.reason}` : a.summary,
-      bookTitle: title(a.projectId),
-      action: { id: a.id, undoable: !!a.undo && !a.undoneAt, undone: !!a.undoneAt },
-    })),
-    ...mail.map((m) => ({
-      id: m.id,
-      at: m.occurredAt.toISOString(),
-      kind: "email" as const,
-      text: `${m.state === "received" ? "From the client" : m.state === "sent" ? "Sent" : `Email ${m.state}`}: ${m.subject}`,
-      bookTitle: title(m.projectId),
-    })),
-    ...calls.map((c) => ({
-      id: c.id,
-      at: c.endedAt!.toISOString(),
-      kind: "call" as const,
-      text: oneCall(c.flow),
-      bookTitle: title(c.projectId),
-    })),
-  ]
-    .sort((a, b) => b.at.localeCompare(a.at))
-    .slice(0, ACTIVITY_SHOWN);
 
   return {
     books: books.map((b) => ({ id: b.id, bookTitle: b.bookTitle, active: b.state === "active", handsOff: !!b.offBy })),
     agent: {
       on: active.some((b) => !b.offBy),
       summary: state.summary,
-      bookLines: state.bookLines,
+      // The agent often starts the line with the title, which the screen shows already.
+      bookLines: state.bookLines.map((b) => {
+        const title = titles.get(b.bookId);
+        return title && b.line.startsWith(`${title}:`) ? { ...b, line: b.line.slice(title.length + 1).trim() } : b;
+      }),
       steps: state.steps,
       waitingOn: state.waitingOn,
       questions,
@@ -149,10 +115,8 @@ export async function getWorkspace(db: Db, actor: Actor | StaffDto, clientId: st
       reason: c.reason ?? "",
       earliestAt: c.earliestAt.toISOString(),
     })),
-    unfiled: mail
-      .filter((m) => m.state === "received" && !m.projectId)
-      .map((m) => ({ id: m.id, subject: m.subject, occurredAt: m.occurredAt.toISOString() })),
-    activity,
+    unfiled: unfiled.map((m) => ({ id: m.id, subject: m.subject, occurredAt: m.occurredAt.toISOString() })),
+    recent,
   };
 }
 

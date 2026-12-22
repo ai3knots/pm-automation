@@ -85,7 +85,9 @@ export function CallDetail({ id, timeZone }: { id: string; timeZone: string }) {
           <h3 className="font-semibold">What it suggested</h3>
           <ul className="divide-y">
             {proposals.map((proposal) => (
-              <ProposalCard key={proposal.id} proposal={proposal} timeZone={timeZone} />
+              <li key={proposal.id} className="py-4 first:pt-0 last:pb-0">
+                <ProposalCard proposal={proposal} timeZone={timeZone} />
+              </li>
             ))}
           </ul>
         </section>

@@ -512,6 +512,8 @@ export type ProposalDto = {
   clientName: string;
   flow: AgentFlow | null;
   kind: ProposalKind;
+  /** Set on an email the AI assistant wrote. */
+  ai?: boolean;
   /** What would change. */
   title: string;
   /** What is recorded now. Null: nothing, or not a replacement. */
