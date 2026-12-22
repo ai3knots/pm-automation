@@ -1,19 +1,40 @@
 // What happened on one book since the client's agent last looked.
-import { and, desc, eq, gt, inArray, isNotNull } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull, lte, ne } from "drizzle-orm";
 
 import type { Db } from "../../../db/client";
-import { agentSessions, briefs, formResponses, staffUsers, tasks } from "../../../db/schema";
+import {
+  agentProposals,
+  agentSessions,
+  briefs,
+  comments,
+  formResponses,
+  handoffs,
+  staffUsers,
+  tasks,
+} from "../../../db/schema";
 import { AUTOPILOT_LIMITS } from "../../../lib/ai-autopilot";
+import { plainText } from "../../../lib/comment-doc";
 import { dateIn } from "../../../lib/dates";
+import { redactText } from "../../../lib/screen";
+import { proposalTitle } from "../../agent/proposal-titles";
 import { businessTimeZone } from "../../time-zone";
 import { autonomyFor } from "../autopilot";
 import { callOptions, type CallOption } from "../calls";
 import { candidatesFor, isProduction, loadOf, staffLoads } from "../staffing";
 
-const RECENT_DAYS = 7;
+export const RECENT_DAYS = 7;
+/**
+ * How long comments, decisions and handoff edits wait before they wake the agent by
+ * themselves, so several made one after another cost one run. Anything else that wakes it
+ * takes them along at once.
+ */
+const SETTLE_MS = 10 * 60 * 1000;
+const COMMENT_CHARS = 600;
 
 export type BookTriggers = {
   hasTriggers: boolean;
+  /** False while all there is are comments, decisions or handoff edits only just made. */
+  wakes: boolean;
   /** Changes when, and only when, something here does. */
   fingerprint: string;
   endedCalls: { id: string; flow: string; endedAt: string }[];
@@ -22,6 +43,11 @@ export type BookTriggers = {
   updatedCards: { id: string; title: string; stage: string; updatedAt: string }[];
   updatedBriefs: { type: string; status: string; updatedAt: string }[];
   newForms: { id: string; form: string; submittedAt: string }[];
+  /** Written by people. The AI's own comments never count. */
+  newComments: { id: string; cardId: string; card: string; by: string | null; at: string; text: string }[];
+  /** What people did with suggestions. One the CRM withdrew by itself is no decision. */
+  decisions: { id: string; suggestion: string; outcome: "approved" | "rejected"; by: string | null; at: string }[];
+  handoffChange: { status: string; at: string } | null;
 };
 
 export async function collectBookTriggers(
@@ -121,13 +147,75 @@ export async function collectBookTriggers(
     submittedAt: f.submittedAt.toISOString(),
   }));
 
-  const hasTriggers =
+  const commentRows = await db
+    .select({ comment: comments, card: tasks.title, by: staffUsers.name })
+    .from(comments)
+    .innerJoin(tasks, eq(comments.taskId, tasks.id))
+    .leftJoin(staffUsers, eq(comments.authorId, staffUsers.id))
+    .where(
+      and(
+        eq(tasks.projectId, projectId),
+        ne(tasks.stage, "cancelled"),
+        isNull(comments.deletedAt),
+        eq(comments.authorType, "staff"),
+        gt(comments.createdAt, sinceActivity),
+        lte(comments.createdAt, now),
+      ),
+    )
+    .orderBy(desc(comments.createdAt))
+    .limit(10);
+  const newComments = commentRows.map(({ comment, card, by }) => ({
+    id: comment.id,
+    cardId: comment.taskId,
+    card,
+    by,
+    at: comment.createdAt.toISOString(),
+    text: redactText(plainText(comment.body)).text.slice(0, COMMENT_CHARS),
+  }));
+
+  const decisionRows = await db
+    .select({ proposal: agentProposals, by: staffUsers.name })
+    .from(agentProposals)
+    .leftJoin(staffUsers, eq(agentProposals.decidedById, staffUsers.id))
+    .where(
+      and(
+        eq(agentProposals.projectId, projectId),
+        inArray(agentProposals.status, ["approved", "rejected"]),
+        gt(agentProposals.decidedAt, sinceActivity),
+        lte(agentProposals.decidedAt, now),
+      ),
+    )
+    .orderBy(desc(agentProposals.decidedAt))
+    .limit(10);
+  const decisions = decisionRows.map(({ proposal, by }) => ({
+    id: proposal.id,
+    suggestion: redactText(proposalTitle(proposal.payload)).text,
+    outcome: proposal.status === "approved" ? ("approved" as const) : ("rejected" as const),
+    by,
+    at: proposal.decidedAt!.toISOString(),
+  }));
+
+  const [handoffRow] = await db
+    .select({ status: handoffs.status, updatedAt: handoffs.updatedAt })
+    .from(handoffs)
+    .where(
+      and(eq(handoffs.projectId, projectId), gt(handoffs.updatedAt, sinceActivity), lte(handoffs.updatedAt, now)),
+    );
+  const handoffChange = handoffRow ? { status: handoffRow.status, at: handoffRow.updatedAt.toISOString() } : null;
+
+  // The oldest one counts, so a steady stream of them cannot put the agent off for good.
+  const fromPeople = [...newComments, ...decisions, ...(handoffChange ? [handoffChange] : [])].map((p) => Date.parse(p.at));
+  const settled = fromPeople.length > 0 && Math.min(...fromPeople) <= now.getTime() - SETTLE_MS;
+
+  const wakes =
+    settled ||
     endedCalls.length > 0 ||
     assignableCardIds.length > 0 ||
     dueCallFlows.length > 0 ||
     updatedCards.length > 0 ||
     updatedBriefs.length > 0 ||
     newForms.length > 0;
+  const hasTriggers = wakes || fromPeople.length > 0;
 
   const fingerprint = JSON.stringify([
     endedCalls.map((c) => c.id),
@@ -136,10 +224,14 @@ export async function collectBookTriggers(
     updatedCards.map((c) => `${c.id}:${c.updatedAt}`),
     updatedBriefs.map((b) => `${b.type}:${b.updatedAt}`),
     newForms.map((f) => f.id),
+    newComments.map((c) => c.id),
+    decisions.map((d) => d.id),
+    handoffChange?.at ?? null,
   ]);
 
   return {
     hasTriggers,
+    wakes,
     fingerprint,
     endedCalls,
     assignableCardIds,
@@ -147,5 +239,8 @@ export async function collectBookTriggers(
     updatedCards,
     updatedBriefs,
     newForms,
+    newComments,
+    decisions,
+    handoffChange,
   };
 }

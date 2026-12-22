@@ -555,7 +555,12 @@ export async function getClientAuditDossier(
       .where(eq(aiHarnessRuns.clientId, id))
       .orderBy(desc(aiHarnessRuns.startedAt))
       .limit(25),
-    db.select().from(leadNotes).where(eq(leadNotes.clientId, id)).orderBy(desc(leadNotes.createdAt)).limit(30),
+    db
+      .select()
+      .from(leadNotes)
+      .where(and(eq(leadNotes.clientId, id), isNull(leadNotes.deletedAt)))
+      .orderBy(desc(leadNotes.createdAt))
+      .limit(30),
     db.select().from(leadEvents).where(eq(leadEvents.clientId, id)).orderBy(desc(leadEvents.createdAt)).limit(30),
     ledgerFor(db, { clientId: id, audience: "staff" }).catch(() => ({
       touchpoints: [],

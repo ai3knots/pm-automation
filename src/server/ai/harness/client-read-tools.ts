@@ -17,6 +17,7 @@ import { computeClientAuditFindings, getClientAuditDossier } from "../../analyti
 import { auditCitationRef, verifyAuditCitations } from "../../comment-sources";
 import { askFile, compareFiles } from "../../files/inspect";
 import { ledgerFor } from "../../memory/ledger";
+import { teamNotes } from "../../memory/team-notes";
 import { businessTimeZone } from "../../time-zone";
 import { isOverdue } from "../../urgency";
 import { fitTranscript } from "../after-call";
@@ -576,16 +577,17 @@ export function clientReadTools(options: {
 
   const getLeadHistory = defineTool({
     name: "get_lead_history",
-    description: "Read the team's notes on this client and the history of their record.",
+    description: "Read the team's notes on this client, the calls, emails and messages staff logged on the books, and the history of the client's record.",
     access: "read",
     schema: z.strictObject({}),
     async execute(ctx) {
-      const [notes, events] = await Promise.all([
+      const books = await scopedProjectRows(ctx.db);
+      const [notes, events, logged] = await Promise.all([
         ctx.db
           .select({ note: leadNotes, authorName: staffUsers.name })
           .from(leadNotes)
           .leftJoin(staffUsers, eq(leadNotes.authorId, staffUsers.id))
-          .where(eq(leadNotes.clientId, clientId))
+          .where(and(eq(leadNotes.clientId, clientId), isNull(leadNotes.deletedAt)))
           .orderBy(desc(leadNotes.createdAt))
           .limit(25),
         ctx.db
@@ -595,6 +597,7 @@ export function clientReadTools(options: {
           .where(eq(leadEvents.clientId, clientId))
           .orderBy(desc(leadEvents.createdAt))
           .limit(25),
+        teamNotes(ctx.db, { clientId: null, bookIds: books.map((b) => b.id), limit: 25 }),
       ]);
       return {
         ok: true,
@@ -606,6 +609,7 @@ export function clientReadTools(options: {
             body: fence("Lead note:", masked(n.body)),
             createdAt: n.createdAt.toISOString(),
           })),
+          loggedOnBooks: logged.map((n) => ({ ...n, text: fence("Logged by staff:", n.text) })),
           leadEvents: events.map(({ event: e, actorName }) => ({
             id: e.id,
             kind: e.kind,

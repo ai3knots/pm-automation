@@ -1,6 +1,6 @@
 // Validates AI-emitted source citations against real records on the project.
 // Cross-project or fabricated IDs are dropped silently; quotes are screened.
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 
 import type { Db } from "../db/client";
@@ -440,7 +440,9 @@ export async function verifyAuditCitations(
           createdAt: leadNotes.createdAt,
         })
         .from(leadNotes)
-        .where(and(eq(leadNotes.id, ref.noteId), eq(leadNotes.clientId, scope.clientId)));
+        .where(
+          and(eq(leadNotes.id, ref.noteId), eq(leadNotes.clientId, scope.clientId), isNull(leadNotes.deletedAt)),
+        );
       if (!note) continue;
       seen.add(key);
       verified.push({

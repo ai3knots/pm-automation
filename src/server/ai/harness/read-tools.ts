@@ -40,6 +40,7 @@ import { fitTranscript } from "../after-call";
 import { callOptions } from "../calls";
 import { candidatesFor, isProduction, loadOf, staffLoads } from "../staffing";
 import { ledgerFor } from "../../memory/ledger";
+import { teamNotes } from "../../memory/team-notes";
 import { isOverdue } from "../../urgency";
 import { defineTool } from "./types";
 
@@ -740,6 +741,20 @@ export function projectReadTools(options: { projectId: string; services?: AgentS
     },
   });
 
+  const getTeamNotes = defineTool({
+    name: "get_team_notes",
+    description:
+      "Read the calls, emails and messages staff logged on this book, and their notes on the client, newest first. June's own calls are in get_call_transcript.",
+    access: "read",
+    schema: z.strictObject({}),
+    async execute(ctx) {
+      const [proj] = await ctx.db.select({ clientId: projects.clientId }).from(projects).where(eq(projects.id, projectId));
+      if (!proj) return { ok: false, error: "Book not found" };
+      const notes = await teamNotes(ctx.db, { clientId: proj.clientId, bookIds: [projectId], now: ctx.now });
+      return { ok: true, output: { notes: notes.map((n) => ({ ...n, text: fence("Team note:", n.text) })) } };
+    },
+  });
+
   return [
     readEmail,
     listFiles,
@@ -757,5 +772,6 @@ export function projectReadTools(options: { projectId: string; services?: AgentS
     listProjectCards,
     getProjectHealthAndConcerns,
     getClientLedger,
+    getTeamNotes,
   ] as const;
 }
