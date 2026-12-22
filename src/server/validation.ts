@@ -60,11 +60,6 @@ const leadFields = {
   notes: optionalTextUpTo(4000),
   ownerId: z.union([z.uuid(), z.literal("").transform(() => null), z.null()]).optional(),
 };
-export const leadCreate = z.strictObject({
-  ...leadFields,
-  /** Someone who has already paid, such as a returning client. */
-  paid: z.boolean().optional(),
-});
 export const leadUpdate = z.strictObject(leadFields).partial();
 
 const projectFields = {
@@ -184,15 +179,6 @@ export const staffCreate = z.strictObject({
   password,
   ...team,
 });
-export const staffUpdate = z
-  .strictObject({
-    name: requiredText("Name"),
-    role: staffRoleField,
-    isActive: z.boolean(),
-    password,
-    ...team,
-  })
-  .partial();
 
 export function parse<S extends z.ZodType>(schema: S, input: unknown): z.output<S> {
   const result = schema.safeParse(input);

@@ -4,7 +4,7 @@
 // (see attachment-store.ts); Drive files are fetched the first time they are read.
 import { createHash } from "node:crypto";
 
-import { and, desc, eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
 import { clientFiles } from "../../db/schema";
@@ -93,16 +93,6 @@ export function oncePerFile<T extends Pick<ClientFileRow, "sha256" | "projectId"
     seen.add(key);
     return true;
   });
-}
-
-export async function filesOfClient(db: Db, clientId: string, { limit = 40 }: { limit?: number } = {}) {
-  const rows = await db
-    .select()
-    .from(clientFiles)
-    .where(eq(clientFiles.clientId, clientId))
-    .orderBy(desc(clientFiles.receivedAt))
-    .limit(limit * 2);
-  return oncePerFile(rows).slice(0, limit);
 }
 
 export async function fileOfClient(db: Db, clientId: string, fileId: string) {

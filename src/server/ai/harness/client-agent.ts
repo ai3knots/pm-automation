@@ -2,7 +2,7 @@
 // (mail, calls, cards, briefs) and once a day, acts through the same policy-gated tools
 // for one book at a time, and writes down its plan for next time.
 import { createHash } from "node:crypto";
-import { and, desc, eq, gt, inArray, isNull, like } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull, like } from "drizzle-orm";
 import { z } from "zod";
 
 import type { Db } from "../../../db/client";
@@ -17,11 +17,11 @@ import { fileClientEmail, type Mailbox } from "../../mail";
 import { businessTimeZone } from "../../time-zone";
 import { autonomyFor } from "../autopilot";
 import { getClientState, savePlan } from "../client-state";
-import { triageEmail, type Triage } from "../outreach";
+import { emailNeedsPerson, handOverUnanswered, triageEmail, type Triage } from "../outreach";
 import type { AiConfig, AiProvider } from "../provider";
 import { runClientCommsSubagent } from "./client-comms";
 import { policyHooks } from "./hooks";
-import { buildCompactSnapshot } from "./pilot";
+import { buildCompactSnapshot } from "./snapshot";
 import { loadPlaybookTool, PLAYBOOK_CATALOG } from "./playbooks";
 import { projectReadTools } from "./read-tools";
 import { runHarness } from "./runner";
@@ -42,6 +42,21 @@ const BUSY_MS = 10 * 60 * 1000;
 const MAIL_CHARS = 1200;
 const FINISHED = ["completed", "stopped_max_steps", "stopped_loop"] as const;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** What the email writer and its gate are told about the email being answered. */
+export const answeringFor = (
+  mail: typeof emails.$inferSelect,
+  classification: NonNullable<Triage["cls"]>,
+) => ({
+  emailId: mail.id,
+  messageId: mail.messageId,
+  address: mail.address,
+  senderVerified: mail.senderVerified,
+  automatic: mail.automatic,
+  thread: mail.inReplyTo ?? mail.messageId,
+  text: redactText(mail.body ?? "").text.slice(0, MAIL_CHARS),
+  classification,
+});
 
 export const CLIENT_AGENT_PROMPT = `You are the project manager agent for one client of a publishing and ghostwriting company. The client has one or more books. You work beside their human PM: you keep track of everything, do the safe next things yourself, and leave the rest to people.
 
@@ -77,7 +92,8 @@ async function booksFor(db: Db, clientId: string) {
 
 /**
  * Email the agent has not dealt with yet: on one of these books or on none. One whose reply
- * only waited for business hours comes back once those hours start.
+ * only waited for business hours comes back once those hours start. One that could not be read
+ * is left alone for a while, then tried again.
  */
 async function pendingMail(db: Db, clientId: string, bookIds: Set<string>, now: Date, env: Env) {
   const rows = await db
@@ -103,10 +119,20 @@ async function pendingMail(db: Db, clientId: string, bookIds: Set<string>, now: 
   for (const row of seen) {
     if (!latest.has(row.key)) latest.set(row.key, row.result?.deferred === true);
   }
+  const unread = await db
+    .select({ key: aiRuns.inputHash, at: aiRuns.createdAt })
+    .from(aiRuns)
+    .where(and(eq(aiRuns.job, "triage"), isNotNull(aiRuns.error), inArray(aiRuns.inputHash, mine.map((m) => m.id))));
+  const justFailed = new Set(unread.filter((r) => now.getTime() - r.at.getTime() < RETRY_AFTER_MS).map((r) => r.key));
   const open = inBusinessHours(now, businessTimeZone(), parseBusinessHours(env.BUSINESS_HOURS || undefined));
   return mine
-    .filter((m) => !latest.has(m.id) || (latest.get(m.id) && open))
-    .map((mail) => ({ mail, waited: latest.get(mail.id) === true }));
+    .filter((m) => !justFailed.has(m.id) && (!latest.has(m.id) || (latest.get(m.id) && open)))
+    .map((mail) => ({
+      mail,
+      waited: latest.get(mail.id) === true,
+      // Part of the fingerprint, so another try does not look like work already done.
+      tries: unread.filter((r) => r.key === mail.id).length,
+    }));
 }
 
 export async function collectClientTriggers(
@@ -149,7 +175,7 @@ export async function collectClientTriggers(
     .update(
       JSON.stringify({
         books: perBook.map((b) => ({ id: b.bookId, what: b.fingerprint })),
-        mail: mail.map((m) => [m.mail.id, m.waited]),
+        mail: mail.map((m) => [m.mail.id, m.waited, m.tries]),
       }),
     )
     .digest("hex")
@@ -240,6 +266,21 @@ export async function runClientAgent(
   if (busy) return { status: "skipped", reason: "busy" };
 
   const triggers = await collectClientTriggers(db, clientId, books, { now, env });
+  const reader = { db, provider, config, env, now };
+  const markSeen = async (mail: Mail[], deferred: Set<string>) => {
+    if (mail.length === 0) return;
+    await db.insert(aiRuns).values(
+      mail.map((m) => ({
+        job: "agent_mail",
+        projectId: m.projectId,
+        inputHash: m.id,
+        model: config.analysisModel,
+        promptVersion: PROMPT_VERSION,
+        result: { deferred: deferred.has(m.id) },
+        createdAt: now,
+      })),
+    );
+  };
   if (!options.force && !triggers.hasTriggers) return { status: "skipped", reason: "nothing_changed" };
   const triggerKey = options.force ? `client:${clientId}:force:${now.toISOString()}` : triggers.triggerKey;
 
@@ -256,7 +297,16 @@ export async function runClientAgent(
     }
     // A run that ran out of tokens would do so again, so it counts as a failure too.
     const failures = before.filter((r) => r.status === "failed" || r.status === "stopped_budget");
-    if (failures.length >= MAX_FAILURES) return { status: "skipped", reason: "gave_up" };
+    if (failures.length >= MAX_FAILURES) {
+      // Nothing more will be tried, so mail still owed an answer goes to a person.
+      const why = "the AI assistant could not deal with it after several tries";
+      for (const { mail } of triggers.mail) {
+        if (mail.projectId) await handOverUnanswered(db, mail, await triageEmail(reader, mail), why, now);
+        else await emailNeedsPerson(db, { ...mail, projectId: books[0].id }, why, now);
+      }
+      await markSeen(triggers.mail.map((m) => m.mail), new Set());
+      return { status: "skipped", reason: "gave_up" };
+    }
     if (failures[0] && now.getTime() - failures[0].startedAt.getTime() < RETRY_AFTER_MS) {
       return { status: "skipped", reason: "retry_later" };
     }
@@ -265,9 +315,16 @@ export async function runClientAgent(
   try {
     // The fixed email rules run first, in code, whatever the agent then decides.
     const triaged = new Map<string, Triage>();
-    const reader = { db, provider, config, env, now };
     for (const { mail } of triggers.mail) {
       if (mail.projectId) triaged.set(mail.id, await triageEmail(reader, mail));
+    }
+    // One that could not be read is kept from the agent and not counted as seen.
+    const unread = (id: string) => triaged.get(id)?.retry === true;
+    const found = triggers.mail.length;
+    triggers.mail = triggers.mail.filter((m) => !unread(m.mail.id));
+    const onlyUnread = found > 0 && triggers.mail.length === 0 && triggers.books.length === 0 && !triggers.daily;
+    if (onlyUnread && !options.force) {
+      return { status: "failed", error: "A new client email could not be read. It will be tried again." };
     }
 
     const snapshots = [];
@@ -410,6 +467,9 @@ export async function runClientAgent(
         entry.mail = placed;
         const triage = await triageEmail({ ...reader, db: ctx.db }, placed);
         triaged.set(placed.id, triage);
+        if (triage.retry) {
+          return { ok: true, verdict: "execute", output: { note: "Filed, but it could not be read yet. It will be tried again." } };
+        }
         return {
           ok: true,
           verdict: "execute",
@@ -446,17 +506,7 @@ export async function runClientAgent(
           if (!entry || entry.mail.projectId !== args.bookId || !triage?.cls || !triage.mayReply) {
             return { ok: false, verdict: "drop", error: "That email may not be answered from here. A person has it." };
           }
-          const mail = entry.mail;
-          answering = {
-            emailId: mail.id,
-            messageId: mail.messageId,
-            address: mail.address,
-            senderVerified: mail.senderVerified,
-            automatic: mail.automatic,
-            thread: mail.inReplyTo ?? mail.messageId,
-            text: redactText(mail.body ?? "").text.slice(0, MAIL_CHARS),
-            classification: triage.cls,
-          };
+          answering = answeringFor(entry.mail, triage.cls);
         }
         const result = await runClientCommsSubagent(ctx.db, provider, config, {
           projectId: args.bookId,
@@ -541,18 +591,15 @@ export async function runClientAgent(
     if (result.status === "failed") return { status: "failed", error: result.error ?? "The run failed" };
 
     // Only a run that got through counts an email as seen. A failed one reads it again.
-    if ((FINISHED as readonly string[]).includes(result.status) && triggers.mail.length > 0) {
-      await db.insert(aiRuns).values(
-        triggers.mail.map((m) => ({
-          job: "agent_mail",
-          projectId: m.mail.projectId,
-          inputHash: m.mail.id,
-          model: config.analysisModel,
-          promptVersion: PROMPT_VERSION,
-          result: { deferred: deferred.has(m.mail.id) },
-          createdAt: now,
-        })),
-      );
+    if ((FINISHED as readonly string[]).includes(result.status)) {
+      const read = triggers.mail.map((m) => m.mail).filter((m) => !unread(m.id));
+      for (const mail of read) {
+        const triage = triaged.get(mail.id);
+        if (triage && !deferred.has(mail.id)) {
+          await handOverUnanswered(db, mail, triage, "the AI assistant did not write a reply that could be sent", now);
+        }
+      }
+      await markSeen(read, deferred);
     }
     return { status: "done", result };
   } catch (err) {

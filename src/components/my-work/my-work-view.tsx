@@ -4,7 +4,6 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 
-import { BriefingList } from "@/components/ai/briefing-view";
 import { DueDate } from "@/components/due-date";
 import { FormError } from "@/components/form-fields";
 import { PageHeader } from "@/components/layout/page-header";
@@ -177,13 +176,7 @@ function InReview({ items }: { items: InReviewItem[] }) {
   );
 }
 
-export function MyWorkView({
-  initialWork,
-  timeZone,
-}: {
-  initialWork: MyWorkPageDto;
-  timeZone?: string;
-}) {
+export function MyWorkView({ initialWork }: { initialWork: MyWorkPageDto }) {
   const [queueFilter, setQueueFilter] = useState<QueueFilter>("all");
   const { data, error } = useQuery({
     queryKey: ["projects", "my-work"],
@@ -213,7 +206,6 @@ export function MyWorkView({
         filter={queueFilter}
         onFilter={setQueueFilter}
       />
-      <BriefingList briefings={data.briefings} timeZone={timeZone} />
       <NeedsYou
         items={visibleQueue}
         filterActive={queueFilter !== "all"}

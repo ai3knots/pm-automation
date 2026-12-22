@@ -173,7 +173,6 @@ export const auditCitationRef = z.discriminatedUnion("kind", [
     quote: z.string().max(200).optional(),
   }),
 ]);
-export type AuditCitationRef = z.infer<typeof auditCitationRef>;
 
 export type AuditCitationScope = {
   clientId: string;

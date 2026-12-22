@@ -10,8 +10,9 @@ import { collectCalls, type Dialer, placeDueCalls } from "../src/server/agent/di
 import { setFlowSwitch } from "../src/server/agent/settings";
 import { undoAiAction } from "../src/server/ai/actions";
 import { changeScheduledCall, setHandsOff, setMaster, setMode } from "../src/server/ai/autopilot";
-import { planCall } from "../src/server/ai/calls";
-import type { AiProvider, AiRequest } from "../src/server/ai/provider";
+import type { AnyHarnessTool } from "../src/server/ai/harness/types";
+import { projectWriteTools } from "../src/server/ai/harness/write-tools";
+
 import { setDoNotCall } from "../src/server/do-not-call";
 import { addManagedProject, addStaff, setupTestDb } from "./helpers";
 
@@ -27,7 +28,6 @@ const ENV = {
   AGENT_PLATFORM_SECRET: "s".repeat(40),
   CALL_ALLOWLIST: NUMBER,
 };
-const CONFIG = { enabled: true, analysisModel: "test-pro", fastModel: "test-fast" };
 
 let zone: string | undefined;
 beforeEach(() => {
@@ -50,23 +50,18 @@ async function setUp(db: Db) {
   return { ...made, admin };
 }
 
-const pick = (flow: string | null) => {
-  const asked: AiRequest[] = [];
-  const provider: AiProvider = {
-    async generate(request) {
-      asked.push(request);
-      const action = flow
-        ? { type: "queue_call", flow, rationale: "The client has not heard from us in a while.", evidence: ["last call"] }
-        : { type: "none", rationale: "Nothing to add.", evidence: [] };
-      return { text: JSON.stringify({ actions: [action] }), inputTokens: 10, outputTokens: 5 };
-    },
-  };
-  return { provider, asked };
-};
-
 type Env = Record<string, string | undefined>;
-const plan = (db: Db, provider: AiProvider, projectId: string, env: Env = ENV, now = NOW) =>
-  planCall(db, provider, CONFIG, projectId, { now, env });
+const queueTool = (projectId: string) =>
+  projectWriteTools({ projectId, pmId: null, amId: null }).find((t) => t.name === "queue_call") as AnyHarnessTool;
+
+/** The project agent asking for a call. */
+const plan = (db: Db, projectId: string, flow = "status_update", now = NOW) => {
+  const tool = queueTool(projectId);
+  return tool.execute(
+    { db, runId: "00000000-0000-4000-8000-000000000000", agent: "client_agent", projectId, stepIndex: 0, now, env: ENV },
+    tool.schema.parse({ flow, rationale: "The client has not heard from us in a while.", evidence: ["last call"] }),
+  );
+};
 
 const queue = async (db: Db, projectId: string, extra: Partial<typeof scheduledCalls.$inferInsert> = {}) =>
   (
@@ -121,55 +116,39 @@ describe("the call window", () => {
 });
 
 describe("queueing a call", () => {
-  it("queues the kind chosen from what is due, with a window made by code, and can be undone", () =>
+  it("queues the kind that is due, with a window made by code, and can be undone", () =>
     rolledBack(async (db) => {
       const { project, pm } = await setUp(db);
-      const { provider, asked } = pick("status_update");
 
-      expect(await plan(db, provider, project.id)).toMatchObject({ status: "done", notes: ["queued a call"] });
+      expect(await plan(db, project.id)).toMatchObject({ ok: true, verdict: "execute" });
       const [call] = await callsOf(db, project.id);
       expect(call).toMatchObject({ flow: "status_update", state: "queued", attempt: 1 });
       expect(call.earliestAt.toISOString()).toBe("2026-11-02T15:00:00.000Z");
-
-      // The AI saw what is due, and no number.
-      expect(asked[0].input).toContain("status_update");
-      expect(asked[0].input).not.toContain(NUMBER);
 
       const [action] = await db.select().from(aiActions).where(eq(aiActions.projectId, project.id));
       expect(action).toMatchObject({ kind: "call_queue", decision: "executed" });
       await undoAiAction(db, pm, action.id);
       expect((await read(db, call.id)).state).toBe("cancelled");
-
-      // The same day is not read again.
-      expect(await plan(db, provider, project.id)).toMatchObject({ status: "skipped" });
     }));
 
-  it("refuses a kind that was not on the list, such as a welcome call before the handoff", () =>
-    rolledBack(async (db) => {
-      const { project } = await setUp(db);
-      await plan(db, pick("welcome_call").provider, project.id);
-      expect(await callsOf(db, project.id)).toHaveLength(0);
-      const [action] = await db.select().from(aiActions).where(eq(aiActions.projectId, project.id));
-      expect(action).toMatchObject({ kind: "call_queue", decision: "dropped" });
-    }));
+  it("has no way to ask for a welcome call", () => {
+    expect(queueTool("x").schema.safeParse({ flow: "welcome_call", rationale: "r", evidence: [] }).success).toBe(false);
+  });
 
-  it("queues nothing for none, hands off, a switch that is off, or a call that is not due", () =>
+  it("queues nothing for hands off, a switch that is off, or a call that is not due", () =>
     rolledBack(async (db) => {
       const { project, admin } = await setUp(db);
-      await plan(db, pick(null).provider, project.id);
-      expect(await callsOf(db, project.id)).toHaveLength(0);
 
-      const next = new Date(NOW.getTime() + 86_400_000);
       await setHandsOff(db, admin, project.id, { handsOff: true });
-      expect(await plan(db, pick("status_update").provider, project.id, ENV, next)).toMatchObject({ status: "skipped", reason: "hands off" });
+      expect(await plan(db, project.id)).toMatchObject({ ok: false, verdict: "drop" });
       await setHandsOff(db, admin, project.id, { handsOff: false });
 
       await setMode(db, admin, "call_queue", { mode: "off" });
-      expect(await plan(db, pick("status_update").provider, project.id, ENV, next)).toMatchObject({ status: "skipped", reason: "switched off" });
+      expect(await plan(db, project.id)).toMatchObject({ ok: false, verdict: "drop" });
       await setMode(db, admin, "call_queue", { mode: "auto" });
 
       await setFlowSwitch(db, admin, "status_update", { enabled: false });
-      expect(await plan(db, pick("status_update").provider, project.id, ENV, next)).toMatchObject({ status: "skipped", reason: "no call is due" });
+      expect(await plan(db, project.id)).toMatchObject({ error: "That kind of call is not currently due" });
       expect(await callsOf(db, project.id)).toHaveLength(0);
     }));
 
@@ -177,7 +156,7 @@ describe("queueing a call", () => {
     rolledBack(async (db) => {
       const { project, admin } = await setUp(db);
       await setMode(db, admin, "call_queue", { mode: "suggest" });
-      expect(await plan(db, pick("status_update").provider, project.id)).toMatchObject({ notes: ["suggested a call"] });
+      expect(await plan(db, project.id)).toMatchObject({ verdict: "queue" });
       expect((await callsOf(db, project.id))[0].state).toBe("held");
     }));
 });

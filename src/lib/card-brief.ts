@@ -2,14 +2,7 @@
 // how they read in a description, and how a card's description keeps them up to date without
 // touching what the PM wrote. Pure, so the card page and the server share it.
 import { BRIEF_FIELDS, type BriefField } from "./brief-fields";
-import {
-  type BlockNode,
-  type CommentDoc,
-  type DescriptionDoc,
-  type InlineNode,
-  type ListNode,
-  type ParagraphNode,
-} from "./comment-doc";
+import { type BlockNode, type DescriptionDoc, type InlineNode, type ListNode, type ParagraphNode } from "./comment-doc";
 import type { BriefType } from "./intake";
 import { screenText } from "./screen";
 
@@ -253,8 +246,6 @@ export function withBriefBlock(doc: DescriptionDoc | null | undefined, block: Bl
   if (end === -1) end = content.length - 1;
   return { type: "doc", content: [...content.slice(0, start), ...block, ...content.slice(end + 1)] };
 }
-
-export const hasBriefBlock = (doc: CommentDoc | null | undefined) => !!doc?.content.some(isMarker);
 
 /**
  * The description of a "Promised at sale" card: what was promised, and what else sales said

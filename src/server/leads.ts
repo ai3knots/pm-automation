@@ -1,7 +1,7 @@
 // Leads and clients: one record, found in the clients table.
-// Enforces 4-tier RBAC via `ensureActor` + `visibleLeadsWhere`, multi-stage funnel,
-// attribution, lead notes, structured event diffs, and atomic Open Pool claim/release.
-import { and, asc, desc, eq, ilike, inArray, isNull, or, type SQL, sql } from "drizzle-orm";
+// Who may see and change one is decided by `ensureActor` and `visibleLeadsWhere`. Every change is
+// written to its history.
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import type { Db } from "../db/client";
@@ -11,23 +11,17 @@ import {
   leadEvents,
   type LeadFieldChange,
   leadNotes,
-  leadSources,
   staffUsers,
 } from "../db/schema";
-import type { LeadDto, LeadEventDto, StaffDto } from "../lib/domain";
-import { canEditLead, type LeadEventKind, type LeadStage } from "../lib/leads";
+import type { LeadDto, StaffDto } from "../lib/domain";
+import { canEditLead, type LeadEventKind } from "../lib/leads";
 import { type Actor, can, scopeOf } from "../lib/rbac";
 import { isFrontSales, managesAccounts, STAFF_ROLES, worksLeads } from "../lib/roles";
 import { ensureActor, visibleLeadsWhere } from "./access";
 import { AppError } from "./errors";
 import { getTeamIds } from "./org-chart";
 import { parse, parseId } from "./validation";
-import {
-  leadCreateCommercial,
-  leadNoteCreate,
-  leadNoteUpdate,
-  leadUpdateCommercial,
-} from "./validation-commercial";
+import { leadCreateCommercial, leadNoteCreate, leadUpdateCommercial } from "./validation-commercial";
 
 const owners = alias(staffUsers, "lead_owners");
 const closers = alias(staffUsers, "lead_closers");
@@ -39,35 +33,20 @@ const select = (db: Db) =>
       ownerName: owners.name,
       closedByName: closers.name,
       brandName: brands.name,
-      sourceName: leadSources.name,
     })
     .from(clients)
     .leftJoin(owners, eq(clients.ownerId, owners.id))
     .leftJoin(closers, eq(clients.closedById, closers.id))
-    .leftJoin(brands, eq(clients.brandId, brands.id))
-    .leftJoin(leadSources, eq(clients.sourceId, leadSources.id));
+    .leftJoin(brands, eq(clients.brandId, brands.id));
 
 type Found = Awaited<ReturnType<typeof select>>[number];
 
 export type CommercialLeadDto = LeadDto & {
-  leadStage: LeadStage;
   brandId: string | null;
   brandName: string | null;
-  sourceId: string | null;
-  sourceName: string | null;
-  gclid: string | null;
-  keyword: string | null;
-  campaign: string | null;
-  utmSource: string | null;
-  utmMedium: string | null;
-  landingPage: string | null;
-  nextFollowUpAt: string | null;
-  lastContactedAt: string | null;
-  lostReason: string | null;
-  poolEnteredAt: string | null;
 };
 
-function toDto({ lead, ownerName, closedByName, brandName, sourceName }: Found): CommercialLeadDto {
+function toDto({ lead, ownerName, closedByName, brandName }: Found): CommercialLeadDto {
   const { id, name, email, phone, preferredChannel, timeZone, notes, ownerId, status } = lead;
   return {
     id,
@@ -84,21 +63,8 @@ function toDto({ lead, ownerName, closedByName, brandName, sourceName }: Found):
     closedAt: lead.closedAt?.toISOString() ?? null,
     closedByName,
     updatedAt: lead.updatedAt.toISOString(),
-    leadStage: lead.leadStage,
     brandId: lead.brandId,
     brandName,
-    sourceId: lead.sourceId,
-    sourceName,
-    gclid: lead.gclid,
-    keyword: lead.keyword,
-    campaign: lead.campaign,
-    utmSource: lead.utmSource,
-    utmMedium: lead.utmMedium,
-    landingPage: lead.landingPage,
-    nextFollowUpAt: lead.nextFollowUpAt?.toISOString() ?? null,
-    lastContactedAt: lead.lastContactedAt?.toISOString() ?? null,
-    lostReason: lead.lostReason,
-    poolEnteredAt: lead.poolEnteredAt?.toISOString() ?? null,
   };
 }
 
@@ -114,16 +80,6 @@ function requireLeadWrite(actor: Actor) {
   }
 }
 
-export type ListLeadsFilter = {
-  status?: "open" | "closed";
-  leadStage?: LeadStage;
-  brandId?: string;
-  sourceId?: string;
-  ownerId?: string;
-  openPool?: boolean;
-  search?: string;
-};
-
 /** Any record, for services that have already decided the caller may have it. */
 export async function getClient(db: Db, id: string): Promise<CommercialLeadDto> {
   const [found] = await select(db).where(eq(clients.id, parseId(id)));
@@ -134,31 +90,13 @@ export async function getClient(db: Db, id: string): Promise<CommercialLeadDto> 
 export async function listLeads(
   db: Db,
   actorOrDto: Actor | StaffDto,
-  filters: ListLeadsFilter = {},
 ): Promise<CommercialLeadDto[]> {
   const actor = await ensureActor(db, actorOrDto);
   requireLeadRead(actor);
   const vis = await visibleLeadsWhere(db, actor, "leads.read");
 
-  const clauses: SQL[] = [];
-  if (vis) clauses.push(vis);
-  if (filters.status) clauses.push(eq(clients.status, filters.status));
-  if (filters.leadStage) clauses.push(eq(clients.leadStage, filters.leadStage));
-  if (filters.brandId) clauses.push(eq(clients.brandId, parseId(filters.brandId)));
-  if (filters.sourceId) clauses.push(eq(clients.sourceId, parseId(filters.sourceId)));
-  if (filters.ownerId) clauses.push(eq(clients.ownerId, parseId(filters.ownerId)));
-  if (filters.openPool) {
-    clauses.push(
-      sql`(${clients.status} = 'open' and ${clients.ownerId} is null and ${clients.leadStage} not in ('lost', 'unqualified'))`,
-    );
-  }
-  if (filters.search?.trim()) {
-    const q = `%${filters.search.trim()}%`;
-    clauses.push(or(ilike(clients.name, q), ilike(clients.email, q), ilike(clients.phone, q))!);
-  }
-
   const rows = await select(db)
-    .where(clauses.length > 0 ? and(...clauses) : undefined)
+    .where(vis)
     .orderBy(asc(clients.name));
   return rows.map(toDto);
 }
@@ -175,28 +113,6 @@ export async function getLead(
   const [found] = await select(db).where(and(eq(clients.id, parseId(id)), vis));
   if (!found) throw new AppError(404, "Lead not found");
   return toDto(found);
-}
-
-export async function listLeadHistory(
-  db: Db,
-  actorOrDto: Actor | StaffDto,
-  id: string,
-): Promise<(LeadEventDto & { kind: LeadEventKind; changes: LeadFieldChange[] | null })[]> {
-  const lead = await getLead(db, actorOrDto, id);
-  const rows = await db
-    .select({ event: leadEvents, who: staffUsers.name })
-    .from(leadEvents)
-    .innerJoin(staffUsers, eq(leadEvents.actorId, staffUsers.id))
-    .where(eq(leadEvents.clientId, lead.id))
-    .orderBy(desc(leadEvents.sequence));
-  return rows.map(({ event, who }) => ({
-    id: event.id,
-    who,
-    summary: event.summary,
-    at: event.createdAt.toISOString(),
-    kind: event.kind,
-    changes: event.changes,
-  }));
 }
 
 /** Whom this person may make the owner of a lead. */
@@ -285,7 +201,7 @@ export async function createLead(db: Db, actorOrDto: Actor | StaffDto, input: un
   const actor = await ensureActor(db, actorOrDto);
   requireLeadWrite(actor);
   const { paid, ownerId, ...values } = parse(leadCreateCommercial, input);
-  if ((paid || values.leadStage === "won") && !can(actor, "client_comms.write")) {
+  if (paid && !can(actor, "client_comms.write")) {
     throw new AppError(403, "Only account management can add someone as already paid");
   }
 
@@ -299,19 +215,14 @@ export async function createLead(db: Db, actorOrDto: Actor | StaffDto, input: un
     await checkOwner(tx, actor, owner);
     await checkEmail(tx, values.email);
 
-    const isPaid = Boolean(paid) || values.leadStage === "won";
-    const stage: LeadStage = isPaid ? "won" : (values.leadStage ?? "new");
-    const lostReason = stage === "lost" ? (values.lostReason ?? null) : null;
+    const isPaid = Boolean(paid);
 
     const [row] = await tx
       .insert(clients)
       .values({
         ...values,
         ownerId: owner,
-        poolEnteredAt: !isPaid && owner === null ? new Date() : null,
         status: isPaid ? "closed" : "open",
-        leadStage: stage,
-        lostReason,
         ...(isPaid ? { closedAt: new Date(), closedById: actor.id } : {}),
       })
       .returning();
@@ -334,17 +245,7 @@ const DIFFABLE_FIELDS: Record<string, string> = {
   preferredChannel: "preferred channel",
   timeZone: "time zone",
   notes: "notes",
-  leadStage: "stage",
   brandId: "brand",
-  sourceId: "source",
-  gclid: "gclid",
-  keyword: "keyword",
-  campaign: "campaign",
-  utmSource: "utm source",
-  utmMedium: "utm medium",
-  landingPage: "landing page",
-  nextFollowUpAt: "next follow-up",
-  lostReason: "lost reason",
 };
 
 /** Reads a record the actor may see and holds it until the transaction ends. */
@@ -375,21 +276,7 @@ export async function updateLead(
       throw new AppError(403, "A closed lead is looked after by account management");
     }
 
-    // Enforce status/stage & lostReason invariants
     const nextPatch: Record<string, unknown> = { ...values };
-    if (values.leadStage !== undefined) {
-      if (values.leadStage === "won" && before.status !== "closed") {
-        nextPatch.status = "closed";
-        nextPatch.closedAt = new Date();
-        nextPatch.closedById = actor.id;
-      } else if (values.leadStage !== "won" && before.status === "closed") {
-        throw new AppError(409, "Use reopen to move a closed lead back to an open stage");
-      }
-      if (values.leadStage !== "lost") {
-        nextPatch.lostReason = null;
-      }
-    }
-
     const changes: LeadFieldChange[] = [];
     const changedLabels: string[] = [];
     for (const [key, label] of Object.entries(DIFFABLE_FIELDS)) {
@@ -406,22 +293,18 @@ export async function updateLead(
     if (changes.length === 0 && !moved) return getClient(tx, before.id);
 
     const ownerName = moved ? await checkOwner(tx, actor, values.ownerId ?? null) : null;
-    if (moved) {
-      nextPatch.poolEnteredAt = values.ownerId === null ? new Date() : null;
-    }
     if (values.email !== undefined && values.email !== before.email) {
       await checkEmail(tx, values.email, before.id);
     }
 
     await tx.update(clients).set(nextPatch).where(eq(clients.id, before.id));
 
-    const stageChanged = changes.some((c) => c.field === "leadStage");
     if (changes.length > 0) {
       await record(
         tx,
         actor,
         before.id,
-        stageChanged ? "stage_changed" : "updated",
+        "updated",
         `Changed ${changedLabels.join(", ")}`,
         changes,
       );
@@ -450,15 +333,12 @@ export async function closeLead(db: Db, actorOrDto: Actor | StaffDto, id: string
       .update(clients)
       .set({
         status: "closed",
-        leadStage: "won",
-        lostReason: null,
         closedAt: new Date(),
         closedById: actor.id,
       })
       .where(eq(clients.id, before.id));
     await record(tx, actor, before.id, "closed", "Marked closed (paid)", [
       { field: "status", from: before.status, to: "closed" },
-      { field: "leadStage", from: before.leadStage, to: "won" },
     ]);
     return getClient(tx, before.id);
   });
@@ -476,23 +356,17 @@ export async function reopenLead(db: Db, actorOrDto: Actor | StaffDto, id: strin
       .update(clients)
       .set({
         status: "open",
-        leadStage: "follow_up",
         closedAt: null,
         closedById: null,
       })
       .where(eq(clients.id, before.id));
     await record(tx, actor, before.id, "reopened", "Reopened", [
       { field: "status", from: before.status, to: "open" },
-      { field: "leadStage", from: before.leadStage, to: "follow_up" },
     ]);
     return getClient(tx, before.id);
   });
 }
 
-/**
- * Atomically claims an unowned lead from the Open Pool.
- * Uses `WHERE owner_id IS NULL RETURNING *` and throws 409 on race.
- */
 export async function listLeadNotes(db: Db, actorOrDto: Actor | StaffDto, clientId: string) {
   const lead = await getLead(db, actorOrDto, clientId);
   const rows = await db
@@ -512,7 +386,6 @@ export async function listLeadNotes(db: Db, actorOrDto: Actor | StaffDto, client
     authorName,
     body: note.body,
     channel: note.channel,
-    nextFollowUpAt: note.nextFollowUpAt?.toISOString() ?? null,
     createdAt: note.createdAt.toISOString(),
     editedAt: note.editedAt?.toISOString() ?? null,
   }));
@@ -537,20 +410,8 @@ export async function createLeadNote(
         authorId: actor.id,
         body: values.body,
         channel: values.channel,
-        nextFollowUpAt: values.nextFollowUpAt ?? null,
       })
       .returning();
-
-    const leadPatch: Record<string, unknown> = {};
-    if (values.channel !== "note") {
-      leadPatch.lastContactedAt = new Date();
-    }
-    if (values.nextFollowUpAt !== undefined) {
-      leadPatch.nextFollowUpAt = values.nextFollowUpAt;
-    }
-    if (Object.keys(leadPatch).length > 0) {
-      await tx.update(clients).set(leadPatch).where(eq(clients.id, lead.id));
-    }
 
     return {
       id: row.id,
@@ -559,52 +420,10 @@ export async function createLeadNote(
       authorName: actor.name,
       body: row.body,
       channel: row.channel,
-      nextFollowUpAt: row.nextFollowUpAt?.toISOString() ?? null,
       createdAt: row.createdAt.toISOString(),
       editedAt: null,
     };
   });
-}
-
-export async function updateLeadNote(
-  db: Db,
-  actorOrDto: Actor | StaffDto,
-  clientId: string,
-  noteId: string,
-  input: unknown,
-) {
-  const actor = await ensureActor(db, actorOrDto);
-  requireLeadWrite(actor);
-  const lead = await getLead(db, actor, clientId);
-  const values = parse(leadNoteUpdate, input);
-  const nid = parseId(noteId);
-
-  const [existing] = await db
-    .select()
-    .from(leadNotes)
-    .where(and(eq(leadNotes.id, nid), eq(leadNotes.clientId, lead.id), isNull(leadNotes.deletedAt)));
-  if (!existing) throw new AppError(404, "Note not found");
-  if (existing.authorId !== actor.id && !actor.traits.isSystemAdmin) {
-    throw new AppError(403, "You can only edit your own notes");
-  }
-
-  const [row] = await db
-    .update(leadNotes)
-    .set({ ...values, editedAt: new Date() })
-    .where(eq(leadNotes.id, nid))
-    .returning();
-
-  return {
-    id: row.id,
-    clientId: row.clientId,
-    authorId: row.authorId,
-    authorName: actor.name,
-    body: row.body,
-    channel: row.channel,
-    nextFollowUpAt: row.nextFollowUpAt?.toISOString() ?? null,
-    createdAt: row.createdAt.toISOString(),
-    editedAt: row.editedAt?.toISOString() ?? null,
-  };
 }
 
 export async function deleteLeadNote(

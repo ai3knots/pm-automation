@@ -93,37 +93,6 @@ export async function sinceLastCall(db: Db, session: SessionRow, now = new Date(
   };
 }
 
-/** What the last few calls came to, newest first. */
-export async function lastCalls(db: Db, session: SessionRow, limit = 3) {
-  const rows = await db
-    .select({ at: agentSessions.endedAt, digest: agentSessions.digest })
-    .from(agentSessions)
-    .where(
-      and(
-        eq(agentSessions.clientId, session.clientId),
-        ne(agentSessions.id, session.id),
-        eq(agentSessions.mode, session.mode),
-        isNotNull(agentSessions.digest),
-      ),
-    )
-    .orderBy(desc(agentSessions.endedAt))
-    .limit(limit);
-  return rows.flatMap(({ at, digest }) =>
-    digest && at
-      ? [
-          {
-            on: day(at),
-            summary: digest.summary,
-            confirmed: digest.confirmed,
-            weSaidWeWould: digest.weSaidWeWould,
-            openQuestions: digest.openQuestions,
-            mood: digest.mood,
-          },
-        ]
-      : [],
-  );
-}
-
 export type AgendaItem = {
   id: string;
   kind:

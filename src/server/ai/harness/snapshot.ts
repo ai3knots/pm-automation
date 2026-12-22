@@ -1,0 +1,86 @@
+// A compact index of one book, so the agent pulls full records only when it needs them.
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+
+import type { Db } from "../../../db/client";
+import { clients, projects, staffUsers, taskChecklists, tasks } from "../../../db/schema";
+import { dateIn } from "../../../lib/dates";
+import { businessTimeZone } from "../../time-zone";
+
+/** Lightweight initial snapshot (~compact index) so the agent pulls deep records on demand. */
+export async function buildCompactSnapshot(db: Db, projectId: string, now = new Date()) {
+  const [project] = await db
+    .select({
+      id: projects.id,
+      bookTitle: projects.bookTitle,
+      stage: projects.stage,
+      state: projects.state,
+      pmId: projects.pmId,
+      amId: projects.amId,
+      clientName: clients.name,
+    })
+    .from(projects)
+    .innerJoin(clients, eq(projects.clientId, clients.id))
+    .where(and(eq(projects.id, projectId), isNull(projects.archivedAt)));
+  if (!project) return null;
+
+  const staffRows = await db
+    .select({ id: staffUsers.id, name: staffUsers.name })
+    .from(staffUsers)
+    .where(eq(staffUsers.isActive, true));
+  const staffById = new Map(staffRows.map((s) => [s.id, s.name]));
+
+  const openCards = await db
+    .select({
+      id: tasks.id,
+      title: tasks.title,
+      stage: tasks.stage,
+      clientType: tasks.clientType,
+      dueDate: tasks.dueDate,
+      assigneeId: tasks.assigneeId,
+    })
+    .from(tasks)
+    .where(
+      and(
+        eq(tasks.projectId, projectId),
+        isNull(tasks.archivedAt),
+        inArray(tasks.stage, ["onboarded", "todo", "in_progress", "review", "revisions", "waiting", "ready", "on_hold"]),
+      ),
+    );
+
+  const cardIds = openCards.map((c) => c.id);
+  const checklistRows = cardIds.length
+    ? await db
+        .select({
+          taskId: taskChecklists.taskId,
+          total: sql<number>`count(*)::int`,
+          done: sql<number>`count(*) filter (where ${taskChecklists.completedAt} is not null)::int`,
+        })
+        .from(taskChecklists)
+        .where(inArray(taskChecklists.taskId, cardIds))
+        .groupBy(taskChecklists.taskId)
+    : [];
+  const checklistMap = new Map(checklistRows.map((r) => [r.taskId, { done: r.done, total: r.total }]));
+
+  const snapshot = {
+    today: dateIn(businessTimeZone(), now),
+    project: {
+      id: project.id,
+      bookTitle: project.bookTitle,
+      stage: project.stage,
+      clientName: project.clientName,
+      pm: project.pmId ? staffById.get(project.pmId) ?? null : null,
+      am: project.amId ? staffById.get(project.amId) ?? null : null,
+    },
+    openCards: openCards.map((c) => ({
+      id: c.id,
+      title: c.title,
+      stage: c.stage,
+      clientType: c.clientType,
+      dueDate: c.dueDate,
+      owner: staffById.get(c.assigneeId) ?? null,
+      checklist: checklistMap.get(c.id) ?? { done: 0, total: 0 },
+    })),
+  };
+
+  return { project, snapshot };
+}

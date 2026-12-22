@@ -29,11 +29,10 @@ import {
   raiseEscalation,
   updateAiCard,
 } from "../actions";
-import { suggestionKey } from "../analyse";
 import { autonomyFor, logAiAction } from "../autopilot";
 import { callOptions } from "../calls";
 import { gateAssignment, gateCard, gateEscalation } from "../policy";
-import { activeOwner, resolveMentionTargets } from "../progress";
+import { activeOwner, resolveMentionTargets, suggestionKey } from "./write-helpers";
 import { defineTool } from "./types";
 
 const date = z.iso.date();

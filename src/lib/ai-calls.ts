@@ -1,15 +1,10 @@
-// Calls the AI may queue for June. Pure: the screen, the planner and the gate share it. The AI
-// only chooses which kind of call suits a book right now; code decides if it may be placed, to
-// whom, and when. Nothing here can name a phone number.
-import { z } from "zod";
+
 
 import { AGENT_FLOWS } from "./agent";
 import { dateIn } from "./dates";
 import { mayCallOn } from "./contact-window";
 import type { Weekday } from "./handoff";
 import type { BusinessHours } from "./reminders";
-
-export const CALL_PROMPT_VERSION = "calls-1";
 
 export const CALL_STATES = ["queued", "held", "placed", "done", "failed", "cancelled"] as const;
 export type CallState = (typeof CALL_STATES)[number];
@@ -36,28 +31,6 @@ export const CALL_LIMITS = {
 } as const;
 
 export const DEFAULT_CALL_HOURS = "09:00-18:00";
-
-const reasoning = {
-  rationale: z.string().min(1).max(300),
-  evidence: z.array(z.string().max(200)).max(5),
-};
-
-/** The planner's answer: at most one call, of a kind it was offered. Or none. */
-export const callPlan = z.strictObject({
-  actions: z
-    .array(
-      z.discriminatedUnion("type", [
-        z.strictObject({
-          type: z.literal("queue_call"),
-          flow: z.enum(AGENT_FLOWS),
-          ...reasoning,
-        }),
-        z.strictObject({ type: z.literal("none"), ...reasoning }),
-      ]),
-    )
-    .max(1),
-});
-export type CallPlan = z.infer<typeof callPlan>;
 
 export type ScheduledCallDto = {
   id: string;

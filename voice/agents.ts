@@ -3,8 +3,6 @@
 import { type AgentFlow, type AgentToolName, VOICEMAIL_RETRY } from "../src/lib/agent";
 import { SESSION_TOKEN_VARIABLE } from "../src/lib/june";
 
-export const COMPANY = "Marketing & Publishing House LLC";
-
 /** June's voice. Set when an agent is made, then left to ElevenLabs. */
 export const VOICE_ID = "eXpIbVcVbLo8ZJQDlDnl";
 

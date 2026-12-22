@@ -1,6 +1,6 @@
 # PM CRM
 
-Leads, clients and book projects for a publishing house: a task board per project, client work that flows from the card's stage, and a guarded layer for voice agents.
+Clients and book projects for a publishing house: a task board per project, client work that flows from the card's stage, one AI project manager per client, and a guarded layer for voice agents.
 
 The `docs/` and `draft/` folders hold confidential source material and scope notes. They are kept locally and **never committed**.
 
@@ -31,7 +31,6 @@ On Windows, `createdb` is in `C:\Program Files\PostgreSQL\16\bin`. pgAdmin can c
 | `npm run lint` | Lint |
 | `npm run typecheck` | Type check |
 | `npm run test:db` | Test database guarantees, business rules and sign-in (uses the test database) |
-| `npm run test:e2e` | Walk through the app in a browser, then check every screen and open form (see below) |
 | `npm run db:seed:demo` | Fill your local database with rich demo data (see below) |
 | `npm run staff:create` | Create a staff account, or reset an existing one's password |
 | `npm run db:generate` | Create a migration after editing `src/db/schema.ts` |
@@ -39,6 +38,10 @@ On Windows, `createdb` is in `C:\Program Files\PostgreSQL\16\bin`. pgAdmin can c
 | `npm run db:studio` | Browse the database |
 | `npm run worker` | The background worker: takes in Google Forms and mail, and raises reminders. `-- --once` runs one round |
 | `npm run voice -- push` | Create or update the ElevenLabs agents, June's workflow and her knowledge base; also `pull`, `books`, `test`, `eval` (June's scenario suite), `knowledge seed` and `webhook` ([voice/README.md](voice/README.md)) |
+
+## The project agent
+
+With `AI_ENABLED=true` and the admin's switches on, one agent looks after each client, across all their books. It runs on a new email, call, form or card change, and once a day, keeps a plan, and may file emails, comment on, move and assign cards, and queue calls within the rules in `src/server/ai/policy.ts`. Routine replies are sent; complaints, money, scope and unverified senders wait for the PM. The PM sees it all and talks to it on the client's page. `npm run ai -- coordinate --book "Title" --force` runs it by hand, and `npm run ai -- eval` runs made-up hostile cases against the real model.
 
 ## Background worker and reminders
 
@@ -73,12 +76,6 @@ The ElevenLabs tools reach the app through the tunnel in `voice/README.md`; on a
 `npm run db:seed:demo` adds invented leads, clients, projects and history covering the states the screens can show. Run it after creating your admin account; with several admins, name yourself with `-- --owner you@example.com`. It also creates demo sign-ins covering every role and prints their password once (or uses `DEMO_PASSWORD`).
 
 It only runs against a database on this machine, only adds, saves all or nothing, and does nothing the second time, except that older demo data is given the examples added since: health ratings, concerns, cleared promises, the department staff with a few tasks, project tags, dates, budgets and extra account managers, task boards on the books with the departments' cards, voice agent calls with suggestions waiting, approved and turned down, comments and made-up files on cards, open and paid leads (one handed on and given a book, one reopened), and descriptions and cards that give every role something to open. `-- --dry-run` shows the counts without saving. The timeline cannot be deleted, so removing demo data means restoring or recreating the database. Due dates are set around the day you run it. The data is in `scripts/demo-data.ts`.
-
-## Browser checks
-
-`npm run test:e2e` needs `E2E_DATABASE_URL`, pointing at a database whose name contains `e2e`. **Everything in it is deleted on each run.** It uses the installed Microsoft Edge; set `E2E_BROWSER_CHANNEL` for another browser.
-
-It builds the app, runs the walk-through in `tests/e2e/walkthrough.mjs`, then photographs each screen and main form at desktop and phone widths and checks them for sideways scrolling and serious accessibility faults. Screenshots go to `tests/e2e/output/`. Add `-- --strict` to fail on screen problems, and `-- --skip-build` to reuse the last build.
 
 ## Backing up
 
@@ -147,7 +144,6 @@ Four ElevenLabs agents: the all-in-one June call (`all_in_one`, the main one) an
 - What either agent says about how we work comes only from approved knowledge entries (Agent inbox, `src/server/knowledge.ts`); `push` puts the approved client-safe ones in June’s ElevenLabs knowledge base. The rules neither agent bends are one list (`src/lib/hard-rules.ts`).
 - An agent may read the safe view, raise a concern, create follow-up tasks and write internal notes. Brief answers, corrections, health ratings and anything safe to tell the client are suggestions that the project's PM or one of its AMs, or an admin, approves. It cannot record client decisions, change stages or plans, or price anything.
 - Every attempt is kept in `agent_events`, which cannot be edited; agent timeline entries name the kind of call. Text that reads like a password, ID or payment detail, date of birth or address is refused. Transcripts are redacted, can be deleted, and are removed after 30 days. Audio is not stored.
-- An admin can start a simulated session with `POST /api/agent-sessions` (`{ "projectId", "flow" }`), which returns the token once.
 - A new tool goes in `src/server/agent/tools.ts`, and takes strict input. Ask whether it should be a suggestion instead.
 
 ## Sensitive data

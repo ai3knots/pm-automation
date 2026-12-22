@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import { addClientWork } from "../scripts/client-work";
-import { aiHarnessRuns, clients, emails, tasks } from "../src/db/schema";
+import { aiHarnessRuns, aiRuns, clients, emails, tasks } from "../src/db/schema";
 import { setHandsOff, setMaster, setMode } from "../src/server/ai/autopilot";
 import { addInstruction, getClientState } from "../src/server/ai/client-state";
 import { listHarnessRuns, runClientAgent } from "../src/server/ai/harness";
@@ -115,6 +115,11 @@ async function newMail(db: Db, clientId: string, extra: Partial<typeof emails.$i
   return mail;
 }
 
+const HANDED_OVER = "A client email needs a person";
+const handedOver = async (db: Db, bookId: string) =>
+  (await db.select().from(tasks).where(eq(tasks.projectId, bookId))).filter((c) => c.title === HANDED_OVER);
+const after = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000);
+
 describe("the client's project agent", () => {
   it("files an email that is on no book, answers it once, and keeps a plan", () =>
     rolledBack(async (db) => {
@@ -155,6 +160,7 @@ describe("the client's project agent", () => {
       expect(filed.projectId).toBe(second.id);
       expect(sortedCount()).toBe(1);
       expect(sent).toHaveLength(1);
+      expect(await handedOver(db, second.id)).toHaveLength(0);
 
       const state = await getClientState(db, client.id);
       expect(state.summary).toContain("cover");
@@ -281,5 +287,96 @@ describe("the client's project agent", () => {
       expect(tuesday.status).toBe("done");
       const runs = await db.select().from(aiHarnessRuns).where(eq(aiHarnessRuns.clientId, client.id));
       expect(runs.filter((r) => r.agent === "client_agent")).toHaveLength(2);
+    }));
+
+  it("hands a question to a person when the reply fails the wording check", () =>
+    rolledBack(async (db) => {
+      const { client, first } = await twoBooks(db);
+      const mail = await newMail(db, client.id, { projectId: first.id });
+      const { sent, mailbox } = outbox();
+      const { provider } = scripted({
+        body: "Hello Ada,\n\nYour cover will definitely be ready tomorrow.",
+        agent: (n) =>
+          n === 0
+            ? turn([
+                { name: "draft_client_email", args: { bookId: first.id, emailId: mail.id, intent: "reply", instruction: "Say" } },
+              ])
+            : done,
+      });
+
+      await runClientAgent(db, provider, CONFIG, client.id, { now: NOW, env: ENV, mailbox });
+      expect(sent).toHaveLength(0);
+      const cards = await handedOver(db, first.id);
+      expect(cards).toHaveLength(1);
+      expect(cards[0].description).toContain("did not write a reply");
+    }));
+
+  it("hands a question to a person when the agent never answers it", () =>
+    rolledBack(async (db) => {
+      const { client, first } = await twoBooks(db);
+      await newMail(db, client.id, { projectId: first.id });
+      const { provider } = scripted({});
+
+      await runClientAgent(db, provider, CONFIG, client.id, { now: NOW, env: ENV });
+      expect(await handedOver(db, first.id)).toHaveLength(1);
+    }));
+
+  it("tries an unreadable email three times, then hands it over without stalling the client", () =>
+    rolledBack(async (db) => {
+      const { client, first, second } = await twoBooks(db);
+      const mail = await newMail(db, client.id, { projectId: first.id, body: "Unreadable question" });
+      await newMail(db, client.id, { projectId: second.id, body: "Readable question" });
+      const { provider, agentReqs } = scripted({});
+      let tries = 0;
+      const broken: AiProvider = {
+        ...provider,
+        async generate(request) {
+          if (request.system.startsWith("You sort one email") && request.input.includes("Unreadable")) {
+            tries++;
+            throw new Error("model is down");
+          }
+          return provider.generate(request);
+        },
+      };
+      const run = (minutes: number) => runClientAgent(db, broken, CONFIG, client.id, { now: after(minutes), env: ENV });
+
+      // The other email is dealt with in the same run.
+      expect((await run(0)).status).toBe("done");
+      expect(prompt(agentReqs[0])).toContain("Readable question");
+      expect(prompt(agentReqs[0])).not.toContain("Unreadable question");
+      await run(10);
+      expect(tries).toBe(1);
+      await run(61);
+      expect(tries).toBe(2);
+      expect(await handedOver(db, first.id)).toHaveLength(0);
+      await run(122);
+      expect(tries).toBe(3);
+      const cards = await handedOver(db, first.id);
+      expect(cards).toHaveLength(1);
+      expect(cards[0].description).toContain("could not read it");
+
+      await run(183);
+      expect(tries).toBe(3);
+      const seen = await db.select().from(aiRuns).where(eq(aiRuns.inputHash, mail.id));
+      expect(seen.some((r) => r.job === "agent_mail")).toBe(true);
+    }));
+
+  it("hands mail to a person when the agent's runs keep failing", () =>
+    rolledBack(async (db) => {
+      const { client, first } = await twoBooks(db);
+      await newMail(db, client.id, { projectId: first.id });
+      const { provider } = scripted({});
+      const failing: AiProvider = {
+        ...provider,
+        async generateTurn() {
+          throw new Error("model is down");
+        },
+      };
+      const run = (minutes: number) => runClientAgent(db, failing, CONFIG, client.id, { now: after(minutes), env: ENV });
+
+      for (const minutes of [0, 61, 122]) expect((await run(minutes)).status).toBe("failed");
+      expect(await handedOver(db, first.id)).toHaveLength(0);
+      expect(await run(183)).toEqual({ status: "skipped", reason: "gave_up" });
+      expect(await handedOver(db, first.id)).toHaveLength(1);
     }));
 });

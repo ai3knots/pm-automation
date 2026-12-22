@@ -95,7 +95,6 @@ export type OutreachAction = z.infer<typeof outreachAction>;
 export const outreachResult = z.strictObject({
   actions: z.array(outreachAction).max(3),
 });
-export type OutreachResult = z.infer<typeof outreachResult>;
 
 export const rubricResult = z.strictObject({
   safe_to_send: z.boolean(),

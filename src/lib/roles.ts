@@ -93,8 +93,6 @@ export const canBeAm = (role: StaffRole) => AM_ROLES.includes(role);
 
 export const isFrontSales = (role: StaffRole) => SALES_ROLES.includes(role);
 export const worksLeads = (role: StaffRole) => managesAccounts(role) || isFrontSales(role);
-/** Sees every front-sales lead, and may say whose each one is. */
-export const headsFrontSales = (role: StaffRole) => role === "front_sale_head";
 
 export const departmentsLedBy = (role: StaffRole): readonly Department[] => LED_BY[role] ?? [];
 
@@ -102,22 +100,5 @@ export const departmentsLedBy = (role: StaffRole): readonly Department[] => LED_
 export const needsDepartment = (role: StaffRole) =>
   role === "employee" || role === "production_member";
 
-/** The roles someone in this role and department may report to. None: they report to nobody here. */
-export function headRolesFor(role: StaffRole, department: Department | null): StaffRole[] {
-  if (role === "upseller") return ["upsale_head"];
-  if (role === "front_seller") return ["front_sale_head"];
-  if (!needsDepartment(role) || !department) return [];
-  return STAFF_ROLES.filter((head) => departmentsLedBy(head).includes(department));
-}
-
 /** What a page or an API route asks of the person using it. */
 export type Access = "anyone" | "leads" | "accounts" | "admin";
-
-const ADMITS: Record<Access, (role: StaffRole) => boolean> = {
-  anyone: () => true,
-  leads: worksLeads,
-  accounts: managesAccounts,
-  admin: isAdmin,
-};
-
-export const hasAccess = (role: StaffRole, access: Access) => ADMITS[access](role);

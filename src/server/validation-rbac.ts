@@ -1,7 +1,6 @@
 import { z } from "zod";
 
 import { MIN_PASSWORD_LENGTH, STAFF_ROLES } from "../lib/domain";
-import { ACCESS_SCOPES, CAPABILITIES, CAPABILITY_META } from "../lib/rbac";
 import { DEPARTMENTS } from "../lib/roles";
 import { AppError } from "./errors";
 
@@ -20,37 +19,6 @@ export const passwordField = z
   .max(128, "Password is too long");
 
 const optionalUuid = z.uuid().nullable().optional();
-
-const permissionsRecordSchema = z
-  .record(z.string(), z.enum(ACCESS_SCOPES).nullable())
-  .superRefine((obj, ctx) => {
-    for (const [key, scope] of Object.entries(obj)) {
-      if (!(CAPABILITIES as readonly string[]).includes(key)) {
-        ctx.addIssue({
-          code: "custom",
-          message: `Unknown capability: ${key}`,
-        });
-        continue;
-      }
-      if (scope !== null) {
-        const meta = CAPABILITY_META[key as (typeof CAPABILITIES)[number]];
-        if (!meta.allowedScopes.includes(scope)) {
-          ctx.addIssue({
-            code: "custom",
-            message: `Scope '${scope}' is not allowed for capability '${key}'`,
-          });
-        }
-      }
-    }
-  });
-
-export const roleTraitsSchema = z.strictObject({
-  isSystemAdmin: z.boolean().default(false),
-  canBePm: z.boolean().default(false),
-  canBeAm: z.boolean().default(false),
-  inProductionPool: z.boolean().default(false),
-  bypassIpAllowlist: z.boolean().default(false),
-});
 
 export const staffCreateRbac = z.strictObject({
   name: requiredText("Name"),
@@ -85,46 +53,6 @@ export const staffUpdateRbac = z
 export const staffPasswordResetSchema = z.strictObject({
   password: passwordField,
 });
-
-export const orgChartUpdateSchema = z.strictObject({
-  staffId: z.uuid("Invalid staff ID"),
-  reportsToId: z.uuid("Invalid manager ID").nullable(),
-  secondaryManagerIds: z.array(z.uuid("Invalid secondary manager ID")).optional(),
-});
-
-export const roleCreateSchema = z.strictObject({
-  name: requiredText("Role name", 100),
-  slug: z
-    .string()
-    .trim()
-    .toLowerCase()
-    .regex(/^[a-z0-9][a-z0-9_-]{1,58}$/, "Slug must be 2-60 lowercase letters, numbers, _ or -")
-    .optional(),
-  description: z
-    .string()
-    .trim()
-    .max(300, "Description is too long")
-    .nullable()
-    .transform((v) => v || null)
-    .optional(),
-  traits: roleTraitsSchema.partial().optional(),
-  permissions: permissionsRecordSchema.optional(),
-  duplicateFromRoleId: z.uuid().optional(),
-});
-
-export const roleUpdateSchema = z
-  .strictObject({
-    name: requiredText("Role name", 100),
-    description: z
-      .string()
-      .trim()
-      .max(300, "Description is too long")
-      .nullable()
-      .transform((v) => v || null),
-    traits: roleTraitsSchema.partial(),
-    permissions: permissionsRecordSchema,
-  })
-  .partial();
 
 export function parseRbac<S extends z.ZodType>(schema: S, input: unknown): z.output<S> {
   const result = schema.safeParse(input);

@@ -20,7 +20,7 @@ import { startSimulatedSession } from "../src/server/agent/sessions";
 import { setFlowSwitch } from "../src/server/agent/settings";
 import { saveBrief } from "../src/server/briefs";
 import { raiseConcern } from "../src/server/health";
-import { COMPANY, PLACEHOLDERS, TOKEN_VARIABLE, VOICE_AGENTS } from "../voice/agents";
+import { PLACEHOLDERS, TOKEN_VARIABLE, VOICE_AGENTS } from "../voice/agents";
 import { agentConfig, flatJunePrompt, JUNE_BASE_TOOLS, JUNE_STAGES, localAgent, readOpening, readPrompt } from "../voice/config";
 import { createGate } from "../voice/gate";
 import { toolConfig, VOICE_TOOLS } from "../voice/tools";

@@ -177,20 +177,6 @@ export const kindFor = (intent: SendIntent): AutopilotKind =>
 /** Every kind of email the AI sends, for the daily limit. */
 const EMAIL_KINDS: AutopilotKind[] = ["email_nudge", "email_reply", "call_follow_up"];
 
-/** The first email in a conversation, found by following who answered what. */
-export async function threadRoot(db: Db, messageId: string) {
-  let current = messageId;
-  for (let hops = 0; hops < 12; hops += 1) {
-    const [found] = await db
-      .select({ inReplyTo: emails.inReplyTo })
-      .from(emails)
-      .where(eq(emails.messageId, current));
-    if (!found?.inReplyTo) break;
-    current = found.inReplyTo;
-  }
-  return current;
-}
-
 /**
  * What makes it only the wrong moment for an email: outside the client's business hours, too
  * soon after an earlier automatic email or other contact, or the day's limit reached. Each of

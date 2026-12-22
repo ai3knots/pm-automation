@@ -36,12 +36,6 @@ export async function listBrands(db: Db, { includeInactive = false }: { includeI
     .orderBy(asc(brands.name));
 }
 
-export async function getBrand(db: Db, id: string) {
-  const [row] = await db.select().from(brands).where(eq(brands.id, parseId(id)));
-  if (!row) throw new AppError(404, "Brand not found");
-  return row;
-}
-
 export async function createBrand(db: Db, actor: Actor | StaffDto, input: unknown) {
   await requireCatalogAdmin(db, actor);
   const values = parse(brandCreate, input);

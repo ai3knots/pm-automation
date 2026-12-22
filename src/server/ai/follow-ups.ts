@@ -290,7 +290,6 @@ export async function sendCallFollowUps(db: Db, services: AgentServices, now = n
           standard,
           mustWait: row.kind === "plan_summary" ? PLAN_SUMMARY_WAITS : undefined,
           requested: requestedLine(row),
-          escalated: true,
           key: `followup:${row.id}`,
           // Asked for after hours, or too soon after other contact: it stays waiting and goes by
           // itself at the next allowed moment, rather than waiting for a person.

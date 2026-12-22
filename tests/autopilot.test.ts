@@ -11,8 +11,8 @@ import {
   setMaster,
   setMode,
 } from "../src/server/ai/autopilot";
-import { analyseProject } from "../src/server/ai/analyse";
-import { saveHandoff } from "../src/server/handoff";
+
+
 import { addManagedProject, addStaff, setupTestDb } from "./helpers";
 
 const rolledBack = setupTestDb();
@@ -109,26 +109,5 @@ describe("what the AI may do on its own", () => {
         bookTitle: "Test Book",
         undoable: false,
       });
-    }));
-
-  it("does not read a book marked hands off", () =>
-    rolledBack(async (db) => {
-      const { project, pm } = await addManagedProject(db);
-      const admin = await addStaff(db, "admin");
-      await saveHandoff(db, pm, project.id, { manuscriptNotes: "Half written" });
-      await setHandsOff(db, admin, project.id, { handsOff: true });
-      let asked = 0;
-      const provider = {
-        async generate() {
-          asked += 1;
-          return { text: "{}", inputTokens: 1, outputTokens: 1 };
-        },
-      };
-      const config = { enabled: true, analysisModel: "m", fastModel: "f" };
-      expect(await analyseProject(db, provider, config, project.id)).toEqual({
-        status: "skipped",
-        reason: "hands_off",
-      });
-      expect(asked).toBe(0);
     }));
 });

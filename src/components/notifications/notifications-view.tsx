@@ -110,7 +110,7 @@ export function NotificationsView({ initialData }: { initialData: NotificationsP
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Notifications"
-        description="Mentions, task assignments, payment approvals, handoffs, and system alerts across your desk."
+        description="Mentions, task assignments, approvals, handoffs, and system alerts across your desk."
         badges={
           unreadCount > 0 ? (
             <Badge variant="secondary" className="tabular-nums">

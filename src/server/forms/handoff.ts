@@ -54,31 +54,6 @@ export type HandoffResult =
 const REMOVED = "[Removed: it reads like a password or ID number]";
 const bare = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, "");
 
-/** A local date and time, such as "2026-12-15 14:30", as the moment it is there. */
-export function momentIn(local: string, timeZone: string) {
-  const parts = local.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})/);
-  if (!parts) return null;
-  const [year, month, day, hour, minute] = parts.slice(1).map(Number);
-  const wanted = Date.UTC(year, month - 1, day, hour, minute);
-  const clock = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    hourCycle: "h23",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-  const shownAt = (time: number) => {
-    const p = Object.fromEntries(clock.formatToParts(time).map((x) => [x.type, Number(x.value)]));
-    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute);
-  };
-  let time = wanted - (shownAt(wanted) - wanted);
-  // Once more, in case the first guess fell across a clock change.
-  time -= shownAt(time) - wanted;
-  return new Date(time);
-}
-
 /** "America/Chicago (Central)" to "America/Chicago". Null if it is not a time zone. */
 function zoneFrom(text: string | undefined) {
   const name = text?.replace(/\s*\(.*\)\s*$/, "").trim();
@@ -90,18 +65,6 @@ function zoneFrom(text: string | undefined) {
     return null;
   }
 }
-
-/** Every question the form asks, by the words its title begins with. A test holds the script to this. */
-export const HANDOFF_TITLES = [
-  "Client Name", "Client Email", "Client Phone", "Book Title", "Genre", "Package Purchased",
-  "Manuscript Status", "Manuscript Word Count",
-  "Cover Form", "Editing and Proofreading Form", "Formatting and Publishing Form", "Illustration Form",
-  "Target Date", "How Firm Is the Date",
-  "Deliverables Promised", "Revision Terms", "Add-ons Discussed",
-  "Payment Status", "Work May Start Before Final Payment",
-  "Risk Flags", "Needs PM Sign-off", "Sign-off Note",
-  "Client Time Zone",
-] as const;
 
 /** The key whose label begins what was answered, or undefined. */
 function labelled<K extends string>(labels: Record<K, string>, text: string | undefined) {

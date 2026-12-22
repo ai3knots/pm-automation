@@ -34,7 +34,7 @@ export const AUTOPILOT_DESCRIPTIONS: Record<AutopilotKind, string> = {
     "Sent only to the client’s verified address, on EMAIL_ALLOWLIST, in business hours, after a safety check of the wording.",
   email_reply:
     "Only status, process and scheduling questions that the safe client view fully answers. Anything else waits for a person.",
-  escalation: "Internal only: cards and briefings for the people on the book.",
+  escalation: "Internal only: cards for the people on the book.",
   card_changes:
     "New cards, owners, dates, and moves between To do and In progress. Never a client’s decision, and never a date the client was already given moved later.",
   assignment:

@@ -2,24 +2,13 @@
 // someone limited to task work is ever given.
 import { describe, expect, it } from "vitest";
 
-import {
-  canBeAm,
-  canBePm,
-  DEPARTMENTS,
-  departmentsLedBy,
-  hasAccess,
-  isAdmin,
-  managesAccounts,
-  STAFF_ROLES,
-  type StaffRole,
-  worksLeads,
-} from "../src/lib/roles";
+import { canBeAm, canBePm, DEPARTMENTS, departmentsLedBy, isAdmin, managesAccounts, STAFF_ROLES, type StaffRole, worksLeads } from "../src/lib/roles";
 import { addClientWork } from "../scripts/client-work";
 import { canReview } from "../src/lib/client-task";
 import { raiseConcern } from "../src/server/health";
 import { getMyWork } from "../src/server/my-work";
 import { updateProject } from "../src/server/projects";
-import { listStaff, updateStaff } from "../src/server/staff";
+import { updateStaff } from "../src/server/staff";
 import { createTask } from "../src/server/tasks";
 import { addManagedProject, addStaff, setupTestDb } from "./helpers";
 
@@ -50,15 +39,6 @@ describe("what each role may do", () => {
   it.each(STAFF_ROLES)("%s", (role) => {
     const can = [isAdmin, managesAccounts, canBePm, canBeAm, worksLeads];
     expect(can.map((test, i) => (test(role) ? "ASPML"[i] : "-")).join(" ")).toBe(TABLE[role]);
-  });
-
-  it("closes accounts and admin pages to everyone else", () => {
-    for (const role of STAFF_ROLES) {
-      expect(hasAccess(role, "anyone")).toBe(true);
-      expect(hasAccess(role, "accounts")).toBe(managesAccounts(role));
-      expect(hasAccess(role, "admin")).toBe(isAdmin(role));
-      expect(hasAccess(role, "leads")).toBe(worksLeads(role));
-    }
   });
 
   it("gives every department exactly one head", () => {

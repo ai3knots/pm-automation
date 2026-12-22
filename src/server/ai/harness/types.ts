@@ -8,17 +8,6 @@ import type { AiTurnMessage, AiTurnResponse } from "../provider";
 
 export type HarnessEnv = Record<string, string | undefined>;
 
-export const HARNESS_AGENTS = [
-  "inbound_coordinator",
-  "progress_coordinator",
-  "project_coordinator",
-  "client_agent",
-  "client_comms",
-  "client_audit",
-] as const;
-
-export type HarnessAgent = (typeof HARNESS_AGENTS)[number];
-
 export type HarnessToolContext = {
   db: Db;
   runId: string;

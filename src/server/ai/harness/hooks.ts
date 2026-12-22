@@ -91,18 +91,3 @@ export function policyHooks(
     },
   };
 }
-
-/** Deterministic read-only guard that blocks any write tool before execution. */
-export function readOnlyHooks(reason = "This agent mode is strictly read-only"): HarnessHooks {
-  return {
-    async beforeTool(_ctx, tool) {
-      if (tool.access !== "read") {
-        return {
-          ok: false,
-          verdict: "blocked",
-          error: reason,
-        };
-      }
-    },
-  };
-}

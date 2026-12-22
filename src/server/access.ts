@@ -210,7 +210,7 @@ export async function visibleLeadsWhere(
     return canAssign
       ? or(
           base,
-          sql`(${clients.status} = 'open' and ${clients.ownerId} is null and ${clients.leadStage} not in ('lost', 'unqualified'))`,
+          sql`(${clients.status} = 'open' and ${clients.ownerId} is null)`,
         )!
       : base;
   }
@@ -225,7 +225,7 @@ export async function visibleLeadsWhere(
   // "own": owned by actor OR in the claimable open pool.
   return or(
     eq(clients.ownerId, actor.id),
-    sql`(${clients.status} = 'open' and ${clients.ownerId} is null and ${clients.leadStage} not in ('lost', 'unqualified'))`,
+    sql`(${clients.status} = 'open' and ${clients.ownerId} is null)`,
   )!;
 }
 

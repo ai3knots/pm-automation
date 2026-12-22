@@ -49,7 +49,6 @@ export const afterCallPlan = z.strictObject({
     })
     .optional(),
 });
-export type AfterCallPlan = z.infer<typeof afterCallPlan>;
 
 export const helpDrafts = z.strictObject({
   explanations: z

@@ -48,25 +48,6 @@ export const TASK_PRIORITY_LABELS: Record<TaskPriority, string> = {
 export const CLOSED_STAGES: readonly TaskStage[] = ["completed", "cancelled", "published"];
 export const isClosedStage = (stage: TaskStage) => CLOSED_STAGES.includes(stage);
 
-/**
- * Nobody has started it. A card the CRM made when the project was onboarded waits in Project
- * Onboarded until the PM triages it into To Do. The AI treats both as not started.
- */
-export const UNSTARTED_STAGES: readonly TaskStage[] = ["onboarded", "todo"];
-export const isUnstartedStage = (stage: TaskStage) => UNSTARTED_STAGES.includes(stage);
-
-/** Stages where the card is still open work or waiting on someone, as opposed to closed or paused. */
-export const OPEN_STAGES: readonly TaskStage[] = [
-  "onboarded",
-  "todo",
-  "in_progress",
-  "review",
-  "revisions",
-  "waiting",
-  "ready",
-  "on_hold",
-];
-
 type Viewer = Actor | { id: string; role: StaffRole };
 type People = { ownerId: string; members: { id: string }[] };
 

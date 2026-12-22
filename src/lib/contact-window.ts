@@ -1,6 +1,6 @@
 // When a client asked to be rung. Sales types it in the handoff as free text ("after 5", "mornings"),
 // so this reads the common ways of saying it and gives a window of the day, in the client's own
-// zone. Pure: the call planner, the gate and June's call-back offers all share it.
+// zone. Pure: the call tool, the gate and June's call-back offers all share it.
 import { dateIn } from "./dates";
 import { WEEKDAYS, type Weekday } from "./handoff";
 import type { BusinessHours } from "./reminders";
@@ -80,7 +80,7 @@ export function partOfDay(hours: BusinessHours): "morning" | "afternoon" | "even
   return middle < 12 * 60 ? "morning" : middle < 17 * 60 ? "afternoon" : "evening";
 }
 
-/** What the planner and the gate use for one client: the client's window if they gave one. */
+/** What the call tool and the gate use for one client: the client's window if they gave one. */
 export function callHoursFor(company: BusinessHours, contactHours: string | null | undefined): BusinessHours {
   return parseContactHours(contactHours) ?? company;
 }
@@ -111,7 +111,7 @@ export function inCallWindow(now: Date, timeZone: string, hours: BusinessHours, 
 const clockText = (minutes: number) =>
   `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 
-/** One line for the planner: what the client asked for, in plain words. */
+/** One line for the agent: what the client asked for, in plain words. */
 export function describeCallWindow(hours: BusinessHours, days: readonly Weekday[] | null | undefined, timeZone: string) {
   const when = `${clockText(hours.start)} to ${clockText(hours.end)}`;
   const on = days && days.length > 0 ? ` on ${days.join(", ")}` : " on weekdays";

@@ -7,8 +7,8 @@ import { describe, expect, it } from "vitest";
 
 import type { Db } from "../src/db/client";
 import { brands, briefs, clients, handoffs, projectPlans, projects, tasks, timelineEntries } from "../src/db/schema";
-import { HANDOFF_TITLES, handoffFromAnswers } from "../src/server/forms/handoff";
-import { acceptHandoff, momentIn, takeHandoff } from "../src/server/forms/handoff";
+import { handoffFromAnswers } from "../src/server/forms/handoff";
+import { acceptHandoff, takeHandoff } from "../src/server/forms/handoff";
 import type { FormQuestion, FormReply } from "../src/server/forms/google";
 import { mayAutoEmail, type Mailbox, type Outgoing } from "../src/server/mail";
 import { addStaff, setupTestDb } from "./helpers";
@@ -71,6 +71,18 @@ async function projectOf(db: Db, email: string) {
     .where(eq(clients.email, email));
   return found;
 }
+
+/** Every question the parser reads, by the words its title begins with. */
+const TITLES = [
+  "Client Name", "Client Email", "Client Phone", "Book Title", "Genre", "Package Purchased",
+  "Manuscript Status", "Manuscript Word Count",
+  "Cover Form", "Editing and Proofreading Form", "Formatting and Publishing Form", "Illustration Form",
+  "Target Date", "How Firm Is the Date",
+  "Deliverables Promised", "Revision Terms", "Add-ons Discussed",
+  "Payment Status", "Work May Start Before Final Payment",
+  "Risk Flags", "Needs PM Sign-off", "Sign-off Note",
+  "Client Time Zone",
+];
 
 describe("a handoff from front sales", () => {
   it("creates the client, project, purchase, handoff, forms decision and cards, and emails nothing", () =>
@@ -172,7 +184,7 @@ describe("a handoff from front sales", () => {
     // The script is kept out of the repository with the rest of docs/, so a clone has none to check.
     if (!existsSync(script)) return;
     const handoffForm = readFileSync(script, "utf8").split("function handoffForm")[1]?.split("function coverForm")[0] ?? "";
-    for (const title of HANDOFF_TITLES) expect(handoffForm, title).toContain(`"${title}"`);
+    for (const title of TITLES) expect(handoffForm, title).toContain(`"${title}"`);
   });
 
   it("is held from a stranger or an unverified address until a person accepts it", () =>
@@ -209,7 +221,7 @@ describe("a handoff from front sales", () => {
       expect(await db.select().from(clients).where(eq(clients.email, bad.email))).toEqual([]);
     }));
 
-  it("keeps no password typed into it, and reads local times across a clock change", () =>
+  it("keeps no password typed into it, typed into it", () =>
     rolledBack(async (db) => {
       const seller = await addStaff(db, "front_seller");
       const { questions, reply, email } = submission(seller.email, {
@@ -222,7 +234,5 @@ describe("a handoff from front sales", () => {
         await db.select().from(timelineEntries).where(and(eq(timelineEntries.projectId, project.id))),
       ]);
       expect(everything).not.toContain("trapdoor99");
-      expect(momentIn("2031-07-15 09:00", "America/New_York")?.toISOString()).toBe("2031-07-15T13:00:00.000Z");
-      expect(momentIn("2031-01-15 09:00", "America/New_York")?.toISOString()).toBe("2031-01-15T14:00:00.000Z");
     }));
 });

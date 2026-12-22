@@ -16,7 +16,6 @@ import {
   concerns,
   emails,
   formResponses,
-  projectBriefings,
   projects,
   scheduledCalls,
   tasks,
@@ -85,7 +84,7 @@ export type Ledger = {
   openRequests: OpenRequest[];
   preferences: { preferredChannel: string | null; doNotCall: boolean; notes: string[] };
   /** Staff only. */
-  risks?: { priority: string | null; summary: string | null; risks: string[]; openConcerns: number; majorConcerns: number };
+  risks?: { openConcerns: number; majorConcerns: number };
   /** Staff only: what people did with what the AI and June suggested lately. */
   decisions?: { on: string; kind: string; outcome: "approved" | "rejected" }[];
 };
@@ -329,9 +328,6 @@ export async function ledgerFor(db: Db, scope: Scope): Promise<Ledger> {
   };
   if (scope.audience === "client_safe") return ledger;
 
-  const briefing = scope.projectId
-    ? (await db.select().from(projectBriefings).where(eq(projectBriefings.projectId, scope.projectId)))[0]
-    : undefined;
   const open = bookIds.length
     ? await db
         .select({ severity: concerns.severity })
@@ -357,9 +353,6 @@ export async function ledgerFor(db: Db, scope: Scope): Promise<Ledger> {
   return {
     ...ledger,
     risks: {
-      priority: briefing?.priority ?? null,
-      summary: briefing ? masked(briefing.summary) : null,
-      risks: (briefing?.risks ?? []).slice(0, 4).map((r) => masked(`${r.title}: ${r.detail}`)),
       openConcerns: open.length,
       majorConcerns: open.filter((c) => c.severity === "major").length,
     },

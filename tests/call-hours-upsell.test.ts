@@ -1,7 +1,7 @@
 // The days and hours a client asked to be rung, and the calls still waiting after one ends.
 import { randomUUID } from "node:crypto";
 
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { agentSessions, clients, handoffs, scheduledCalls } from "../src/db/schema";

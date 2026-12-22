@@ -67,7 +67,7 @@ import { setAddress } from "@/lib/address";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-export type GridName = "leads" | "deals" | "payments" | "projects";
+export type GridName = "projects";
 
 export type GridFilterOption = {
   value: string;
@@ -145,30 +145,6 @@ const DATE_PRESET_LABELS: Record<GridDatePreset, string> = {
   "30d": "Last 30 days",
   this_month: "This month",
 };
-
-export function matchesDatePreset(isoDate: string | null | undefined, preset: GridDatePreset): boolean {
-  if (preset === "all") return true;
-  if (!isoDate) return false;
-  const d = new Date(isoDate);
-  if (Number.isNaN(d.getTime())) return false;
-  const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  if (preset === "today") return d >= startOfToday;
-  if (preset === "7d") {
-    const cutoff = new Date(startOfToday);
-    cutoff.setDate(cutoff.getDate() - 6);
-    return d >= cutoff;
-  }
-  if (preset === "30d") {
-    const cutoff = new Date(startOfToday);
-    cutoff.setDate(cutoff.getDate() - 29);
-    return d >= cutoff;
-  }
-  if (preset === "this_month") {
-    return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
-  }
-  return true;
-}
 
 export function CommercialGrid<TData extends RowData & { id: string }>({
   gridName,

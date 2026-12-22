@@ -13,13 +13,6 @@ export const SCOPE_RANK: Record<AccessScope, number> = {
   all: 4,
 };
 
-export const SCOPE_LABELS: Record<AccessScope, string> = {
-  own: "Own",
-  assigned: "Assigned",
-  downline: "Downline",
-  all: "All",
-};
-
 export const CAPABILITIES = [
   // Leads (4)
   "leads.read",
@@ -54,41 +47,6 @@ export const CAPABILITIES = [
 ] as const;
 
 export type Capability = (typeof CAPABILITIES)[number];
-
-export const CAPABILITY_META: Record<
-  Capability,
-  { group: string; label: string; allowedScopes: readonly AccessScope[] }
-> = {
-  "leads.read": { group: "Leads", label: "View leads & clients", allowedScopes: ["own", "assigned", "downline", "all"] },
-  "leads.write": { group: "Leads", label: "Create, edit & close leads", allowedScopes: ["own", "assigned", "downline", "all"] },
-  "leads.assign": { group: "Leads", label: "Claim & reassign lead owners", allowedScopes: ["downline", "all"] },
-  "leads.reopen": { group: "Leads", label: "Reopen closed leads", allowedScopes: ["all"] },
-
-  "projects.read": { group: "Projects", label: "View projects", allowedScopes: ["own", "assigned", "downline", "all"] },
-  "projects.write": { group: "Projects", label: "Create & edit projects", allowedScopes: ["assigned", "downline", "all"] },
-  "projects.financials.read": { group: "Projects", label: "View & manage financials, deals & payments", allowedScopes: ["assigned", "downline", "all"] },
-  "projects.team.assign": { group: "Projects", label: "Assign PM & account managers", allowedScopes: ["assigned", "downline", "all"] },
-  "projects.review": { group: "Projects", label: "Approve QA review & client-work stages", allowedScopes: ["assigned", "downline", "all"] },
-
-  "tasks.read": { group: "Tasks", label: "Read task cards & comments", allowedScopes: ["own", "assigned", "downline", "all"] },
-  "tasks.create": { group: "Tasks", label: "Create task cards", allowedScopes: ["assigned", "downline", "all"] },
-  "tasks.manage": { group: "Tasks", label: "Edit, reassign & bulk-manage cards", allowedScopes: ["assigned", "downline", "all"] },
-  "tasks.work": { group: "Tasks", label: "Work & move assigned cards, comment & upload", allowedScopes: ["own", "assigned", "downline", "all"] },
-
-  "client_comms.read": { group: "Client Comms", label: "View client PII, briefs, emails, calls & concerns", allowedScopes: ["assigned", "downline", "all"] },
-  "client_comms.write": { group: "Client Comms", label: "Email clients, confirm handoffs, log calls & concerns", allowedScopes: ["assigned", "downline", "all"] },
-  "client_secrets.read": { group: "Client Comms", label: "Decrypt client vault credentials", allowedScopes: ["assigned", "all"] },
-
-  "agent.inbox.read": { group: "AI & Voice", label: "View Agent Inbox, proposals & call logs", allowedScopes: ["assigned", "downline", "all"] },
-  "agent.proposals.decide": { group: "AI & Voice", label: "Approve/reject AI proposals & undo AI actions", allowedScopes: ["assigned", "downline", "all"] },
-  "agent.admin": { group: "AI & Voice", label: "Configure AI autopilot, KB & settings", allowedScopes: ["all"] },
-
-  "staff.read": { group: "Staff & Security", label: "View staff directory & org chart", allowedScopes: ["downline", "all"] },
-  "staff.manage": { group: "Staff & Security", label: "Manage staff, org reporting & passwords", allowedScopes: ["downline", "all"] },
-  "roles.manage": { group: "Staff & Security", label: "Create & edit custom roles", allowedScopes: ["all"] },
-  "audit.read": { group: "Staff & Security", label: "View login & security audit logs", allowedScopes: ["all"] },
-  "security.manage": { group: "Staff & Security", label: "Manage IP allowlist & revoke sessions", allowedScopes: ["all"] },
-};
 
 export type RoleTraits = {
   isSystemAdmin: boolean;

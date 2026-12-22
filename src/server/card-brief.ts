@@ -98,10 +98,6 @@ export async function syncNewCardBrief(db: Db, cardId: string, now = new Date())
     .where(and(eq(briefs.projectId, card.projectId), eq(briefs.type, slice.brief)));
   return row?.answers ? syncCardBrief(db, card, row.answers, now) : false;
 }
-
-/** The answers the card draws on now, as a record of what each question reads. */
-export const currentRows = (card: Card, answers: Record<string, unknown> | null) =>
-  briefRows(card.clientType, answers);
 export { rowsRecord };
 
 /** The "Refresh from brief" button: writes the brief's answers into this card again, whoever last changed the description. */

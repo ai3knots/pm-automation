@@ -13,15 +13,6 @@ export function parseComms<T extends z.ZodType>(schema: T, input: unknown): z.in
   return result.data;
 }
 
-export const revenueAnalyticsQuery = z.strictObject({
-  from: z.iso.date("Enter a valid start date").optional(),
-  to: z.iso.date("Enter a valid end date").optional(),
-  brandId: uuid.optional(),
-  paymentModeId: uuid.optional(),
-  kind: z.enum(["front_sale", "upsell"]).optional(),
-  granularity: z.enum(["day", "week", "month"]).default("day"),
-});
-
 export const AUDIT_MODES = [
   "qa",
   "full_audit",
@@ -92,21 +83,6 @@ export const mailAccountUpdate = z
   })
   .partial();
 
-export const emailTemplateCreate = z.strictObject({
-  slug: z
-    .string()
-    .trim()
-    .toLowerCase()
-    .regex(/^[a-z0-9][a-z0-9_-]{1,63}$/, "Slug must be lowercase letters, numbers, hyphens or underscores"),
-  name: z.string().trim().min(1, "Name is required").max(120),
-  category: z.string().trim().min(1).max(60).default("general"),
-  brandId: uuid.nullable().optional(),
-  subject: z.string().trim().min(1, "Subject is required").max(200),
-  body: z.string().trim().min(1, "Body is required").max(10000),
-  isActive: z.boolean().default(true),
-});
-
-export const emailTemplateUpdate = emailTemplateCreate.partial();
 
 export const notificationsQuery = z.strictObject({
   unreadOnly: z.coerce.boolean().optional(),

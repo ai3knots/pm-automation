@@ -249,7 +249,7 @@ export function BrandsTab() {
           <DialogHeader>
             <DialogTitle>{editing ? `Edit ${editing.name}` : "New brand"}</DialogTitle>
             <DialogDescription>
-              Brands group email templates and default outbound mailboxes.
+              Brands group clients and their default outbound mailbox.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleSubmit} className="flex flex-col gap-5">

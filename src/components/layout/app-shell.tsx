@@ -42,7 +42,6 @@ export type AppCapabilities = {
   canClientWork: boolean;
   canClientChat: boolean;
   canSales: boolean;
-  canAnalytics: boolean;
   canAgentInbox: boolean;
   canStaff: boolean;
   canSettings: boolean;

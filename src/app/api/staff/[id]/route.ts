@@ -1,11 +1,6 @@
 import { extractClientIp } from "@/server/client-ip";
 import { route } from "@/server/route";
-import { getStaffMember, updateStaff } from "@/server/staff";
-
-export const GET = route(
-  ({ db, staff, params }) => getStaffMember(db, staff, params.id),
-  { require: "staff.read" },
-);
+import { updateStaff } from "@/server/staff";
 
 export const PATCH = route(
   async ({ db, staff, params, body, request }) =>

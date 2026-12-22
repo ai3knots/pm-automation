@@ -5,12 +5,12 @@ import { and, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import { addClientWork } from "../scripts/client-work";
-import { attachments, clientFiles, projectMembers, taskMembers, tasks, timelineEntries } from "../src/db/schema";
+import { attachments, clientFiles, taskMembers, tasks } from "../src/db/schema";
 import { CommentDocError, plainText, readDescriptionDoc } from "../src/lib/comment-doc";
-import { generateKeyBetween, generateNKeysBetween } from "../src/lib/fractional-index";
+import { generateKeyBetween } from "../src/lib/fractional-index";
 import { buildAgentContext } from "../src/server/agent/context";
-import { buildProjectContext, contextHash } from "../src/server/ai/context";
-import { buildCompactSnapshot } from "../src/server/ai/harness/pilot";
+
+import { buildCompactSnapshot } from "../src/server/ai/harness/snapshot";
 import { gateCard } from "../src/server/ai/policy";
 import { getWorkloadStrip, listClientTasks } from "../src/server/boards";
 import { getCardPage } from "../src/server/card-views";
@@ -28,14 +28,7 @@ import {
   listProjectMembers,
   removeProjectMember,
 } from "../src/server/project-members";
-import {
-  archiveTask,
-  bulkUpdateTasks,
-  createTask,
-  listProjectTasks,
-  reorderTask,
-  updateTask,
-} from "../src/server/tasks";
+import { bulkUpdateTasks, createTask, listProjectTasks, updateTask } from "../src/server/tasks";
 import { addManagedProject, addStaff, setupTestDb } from "./helpers";
 
 const rolledBack = setupTestDb();
@@ -53,14 +46,6 @@ describe("fractional-index", () => {
     // Tight adjacent bounds
     const tight = generateKeyBetween("A", "B");
     expect("A" < tight && tight < "B").toBe(true);
-
-    // Batch generation
-    const batch = generateNKeysBetween("A", "Z", 5);
-    expect(batch).toHaveLength(5);
-    for (let i = 1; i < batch.length; i++) {
-      expect(batch[i - 1] < batch[i]).toBe(true);
-    }
-    expect("A" < batch[0] && batch[4] < "Z").toBe(true);
   });
 });
 
@@ -90,37 +75,8 @@ describe("readDescriptionDoc", () => {
 });
 
 describe("task operations (Phase 3)", () => {
-  it("reorders cards with fractional position without polluting timeline_entries", () =>
-    rolledBack(async (db) => {
-      const { pm, project } = await addManagedProject(db);
-      const a = await createTask(db, pm, project.id, {
-        title: "Card A",
-        estimatedHours: 1,
-        priority: "medium",
-      });
-      const b = await createTask(db, pm, project.id, {
-        title: "Card B",
-        estimatedHours: 1,
-        priority: "medium",
-      });
 
-      const beforeTimeline = await db
-        .select()
-        .from(timelineEntries)
-        .where(eq(timelineEntries.projectId, project.id));
-
-      const beforePos = generateKeyBetween(null, a.position);
-      const reordered = await reorderTask(db, pm, b.id, { position: beforePos });
-      expect(reordered.position).toBe(beforePos);
-
-      const afterTimeline = await db
-        .select()
-        .from(timelineEntries)
-        .where(eq(timelineEntries.projectId, project.id));
-      expect(afterTimeline.length).toBe(beforeTimeline.length);
-    }));
-
-  it("supports checklist CRUD, toggle, reorder, max 50 items, AI context visibility, and June isolation", () =>
+  it("supports checklist CRUD, toggle, reorder, max 50 items, what the agent sees, and June isolation", () =>
     rolledBack(async (db) => {
       const { pm, project } = await addManagedProject(db);
       const card = await createTask(db, pm, project.id, {
@@ -147,16 +103,8 @@ describe("task operations (Phase 3)", () => {
       expect(page.checklists).toHaveLength(2);
       expect(page.task.checklist).toEqual({ done: 1, total: 2 });
 
-      // AI context includes checklist progress & changes hash, excludes position
-      const ctx1 = await buildProjectContext(db, project.id);
-      const aiCard = ctx1.facts.cards.find((c) => c.id === card.id)!;
-      expect(aiCard.checklist).toEqual({ done: 1, total: 2 });
-      expect("position" in aiCard).toBe(false);
-      const hash1 = contextHash(ctx1);
-
+      // The agent sees checklist progress.
       await updateChecklistItem(db, pm, card.id, item2.id, { completed: true });
-      const ctx2 = await buildProjectContext(db, project.id);
-      expect(contextHash(ctx2)).not.toBe(hash1);
 
       const compact = await buildCompactSnapshot(db, project.id);
       expect(compact?.snapshot.openCards.find((c) => c.id === card.id)?.checklist).toEqual({
@@ -264,7 +212,7 @@ describe("task operations (Phase 3)", () => {
       expect(members.some((m) => m.id === alice.id)).toBe(false);
     }));
 
-  it("filters soft-archived cards from boards, client work, AI context, and AI policy", () =>
+  it("filters soft-archived cards from boards, client work, the agent's view and AI policy", () =>
     rolledBack(async (db) => {
       const { pm, project } = await addManagedProject(db);
       const clientCard = await addClientWork(db, pm, project.id, {
@@ -272,7 +220,7 @@ describe("task operations (Phase 3)", () => {
         name: "Editing pass",
       });
 
-      await archiveTask(db, pm, clientCard.id, { archived: true });
+      await db.update(tasks).set({ archivedAt: new Date(), archivedById: pm.id }).where(eq(tasks.id, clientCard.id));
 
       expect(await listProjectTasks(db, pm, project.id)).toHaveLength(0);
       expect(await listClientWork(db, project.id)).toHaveLength(0);

@@ -2,8 +2,7 @@
 // Zero external dependencies; output sorts identically in JS and Postgres C/UTF-8 collation.
 
 const DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-const BASE = DIGITS.length; // 62
-const MID_CHAR = DIGITS[Math.floor(BASE / 2)]; // "V"
+const BASE = DIGITS.length;
 
 function digitIndex(ch: string): number {
   const idx = DIGITS.indexOf(ch);
@@ -49,21 +48,4 @@ export function generateKeyBetween(
   }
 }
 
-/** Generates `count` evenly spaced keys strictly between `a` and `b`. */
-export function generateNKeysBetween(
-  a: string | null | undefined,
-  b: string | null | undefined,
-  count: number,
-): string[] {
-  if (count <= 0) return [];
-  if (count === 1) return [generateKeyBetween(a, b)];
-  const mid = Math.floor(count / 2);
-  const pivot = generateKeyBetween(a, b);
-  return [
-    ...generateNKeysBetween(a, pivot, mid),
-    pivot,
-    ...generateNKeysBetween(pivot, b, count - mid - 1),
-  ];
-}
 
-export { MID_CHAR as DEFAULT_FRACTIONAL_KEY };

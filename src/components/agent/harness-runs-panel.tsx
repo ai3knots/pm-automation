@@ -198,7 +198,7 @@ export function HarnessRunsPanel({ timeZone }: { timeZone: string }) {
       </div>
 
       <div className="flex flex-col gap-2">
-        <span className="font-semibold">Recent coordinator &amp; pilot runs</span>
+        <span className="font-semibold">Recent agent runs</span>
         {runs.length === 0 ? (
           <p className="text-muted-foreground">No harness runs recorded yet.</p>
         ) : (

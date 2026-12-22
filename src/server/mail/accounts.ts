@@ -213,16 +213,6 @@ export async function updateMailAccount(
   });
 }
 
-export async function deleteMailAccount(db: Db, accountId: string): Promise<{ id: string }> {
-  const id = parseId(accountId);
-  const [deleted] = await db
-    .delete(mailAccounts)
-    .where(eq(mailAccounts.id, id))
-    .returning({ id: mailAccounts.id });
-  if (!deleted) throw new AppError(404, "Mail account not found");
-  return deleted;
-}
-
 export async function testMailAccountConnection(
   db: Db,
   accountId: string,

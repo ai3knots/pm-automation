@@ -1,9 +1,8 @@
 import { eq, sql } from "drizzle-orm";
 
 import type { Db } from "@/db/client";
-import { rolePermissions, roles, staffUserRoles, staffUsers } from "@/db/schema";
+import { rolePermissions, roles } from "@/db/schema";
 import { CAPABILITIES, SEEDED_ROLES } from "@/lib/rbac";
-import type { Department } from "@/lib/roles";
 
 let seededPromise: Promise<void> | null = null;
 
@@ -78,50 +77,4 @@ async function seedNow(db: Db): Promise<void> {
     )
     ON CONFLICT DO NOTHING
   `);
-}
-
-/** Syncs a staff member's primary role row in `staff_user_roles` from a role slug. */
-export async function syncStaffPrimaryRole(tx: Db, staffId: string, roleSlug: string): Promise<void> {
-  await seedRolesInTx(tx);
-  const [role] = await tx
-    .select({ id: roles.id })
-    .from(roles)
-    .where(eq(sql`lower(${roles.slug})`, roleSlug.toLowerCase()));
-  if (!role) return;
-
-  await tx
-    .update(staffUserRoles)
-    .set({ isPrimary: false })
-    .where(eq(staffUserRoles.staffId, staffId));
-
-  await tx
-    .insert(staffUserRoles)
-    .values({ staffId, roleId: role.id, isPrimary: true })
-    .onConflictDoUpdate({
-      target: [staffUserRoles.staffId, staffUserRoles.roleId],
-      set: { isPrimary: true },
-    });
-
-  // Backfill managed_departments for legacy head roles if empty.
-  const [staff] = await tx
-    .select({ managedDepartments: staffUsers.managedDepartments })
-    .from(staffUsers)
-    .where(eq(staffUsers.id, staffId));
-  if (staff && staff.managedDepartments.length === 0) {
-    const legacyMap: Record<string, string[]> = {
-      writing_head: ["writing", "editing"],
-      design_head: ["cover_design"],
-      development_head: ["websites"],
-      publishing_smm_head: ["publishing"],
-      marketing_head: ["marketing"],
-      animation_head: ["animation"],
-    };
-    const depts = legacyMap[roleSlug];
-    if (depts) {
-      await tx
-        .update(staffUsers)
-        .set({ managedDepartments: depts as Department[] })
-        .where(eq(staffUsers.id, staffId));
-    }
-  }
 }

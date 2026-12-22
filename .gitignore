@@ -49,7 +49,6 @@ yarn-error.log*
 /voice/.connection.json
 
 # browser walk-through output
-/tests/e2e/output/
 
 # vercel
 .vercel

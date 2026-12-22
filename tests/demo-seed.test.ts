@@ -1,5 +1,6 @@
 // The demo data has to keep working as the rules change, and keep covering the
 // states it is there to show.
+import { desc, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -18,7 +19,7 @@ import {
   seedDemoTeam,
 } from "../scripts/demo-data";
 import type { Db } from "../src/db/client";
-import { agentProposals, agentSessions, briefs } from "../src/db/schema";
+import { agentProposals, agentSessions, briefs, leadEvents } from "../src/db/schema";
 import { CLIENT_STATUSES, PROJECT_STAGES, PROJECT_STATES } from "../src/lib/domain";
 import { BRIEF_STATUSES } from "../src/lib/intake";
 import { needsYou } from "../src/lib/queue";
@@ -31,7 +32,7 @@ import { listBoardProjects } from "../src/server/boards";
 import { listClientWork } from "../src/server/client-tasks";
 import { getHandoff } from "../src/server/handoff";
 import { getProjectHealth } from "../src/server/health";
-import { listLeadHistory, listLeads } from "../src/server/leads";
+import { listLeads } from "../src/server/leads";
 import { getMyWork } from "../src/server/my-work";
 import { listProjects } from "../src/server/projects";
 import { listStaff } from "../src/server/staff";
@@ -41,6 +42,12 @@ import { listTimeline } from "../src/server/timeline";
 import { addStaff, password, setupTestDb } from "./helpers";
 
 const rolledBack = setupTestDb();
+
+/** A lead's history, newest first. */
+const history = async (db: Parameters<Parameters<typeof rolledBack>[0]>[0], clientId: string) =>
+  (await db.select().from(leadEvents).where(eq(leadEvents.clientId, clientId)).orderBy(desc(leadEvents.sequence))).map(
+    (e) => e.summary,
+  );
 const slow = 60_000;
 
 async function seeded(db: Db) {
@@ -313,17 +320,17 @@ describe("demo data", () => {
         ]);
 
         const leads = await listLeads(db, owner);
-        const history = async (email: string) => {
+        const historyOf = async (email: string) => {
           const { id } = leads.find((l) => l.email === email)!;
-          return (await listLeadHistory(db, owner, id)).map((e) => e.summary).reverse();
+          return (await history(db, id)).reverse();
         };
-        expect(await history("samuel@example.com")).toEqual([
+        expect(await historyOf("samuel@example.com")).toEqual([
           "Lead added",
           "Given to Bianca Rossi",
           "Changed notes",
           "Marked closed (paid)",
         ]);
-        expect(await history("greta@example.com")).toContain("Reopened");
+        expect(await historyOf("greta@example.com")).toContain("Reopened");
         expect(projects.map((p) => p.bookTitle)).toContain("Thirty Years in the Galley");
         expect(leads.some((l) => l.status === "open" && l.ownerId === null)).toBe(true);
       }),

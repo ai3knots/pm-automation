@@ -120,11 +120,3 @@ export function subscribeNotifications(
 ) {
   return bus.subscribe(recipientId, listener);
 }
-
-export function publishLocalNotification(event: NotificationBusEvent) {
-  bus.publishLocal(event);
-}
-
-export function closeNotificationBus() {
-  return bus.close();
-}

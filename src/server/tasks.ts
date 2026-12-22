@@ -5,17 +5,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { z } from "zod";
 
 import type { Db } from "../db/client";
-import {
-  briefs,
-  projectAccountManagers,
-  projectMembers,
-  projects,
-  type RecordChange,
-  staffUsers,
-  taskChecklists,
-  taskMembers,
-  tasks,
-} from "../db/schema";
+import { briefs, projectAccountManagers, projects, type RecordChange, staffUsers, taskChecklists, taskMembers, tasks } from "../db/schema";
 import { clientMoveRefusal, whoseMove } from "../lib/client-task";
 import { CARD_BRIEF } from "../lib/card-brief";
 import { BRIEF_TYPE_LABELS } from "../lib/intake";
@@ -72,13 +62,7 @@ import { businessTimeZone } from "./time-zone";
 import { diff, recordChange } from "./timeline";
 import { compareUrgency, isOverdue } from "./urgency";
 import { parse, parseId, taskCreate, taskUpdate } from "./validation";
-import {
-  bulkTaskAction,
-  descriptionDocInput,
-  fractionalPosition,
-  taskArchiveUpdate,
-  taskPositionUpdate,
-} from "./validation-tasks";
+import { bulkTaskAction, descriptionDocInput, fractionalPosition } from "./validation-tasks";
 
 export type TaskWithMetaDto = TaskDto & {
   position: string | null;
@@ -874,26 +858,6 @@ export async function updateTask(
     });
     return dto;
   });
-}
-
-export async function reorderTask(
-  db: Db,
-  actorOrDto: Actor | StaffDto,
-  id: string,
-  input: unknown,
-) {
-  const data = parse(taskPositionUpdate, input);
-  return updateTask(db, actorOrDto, id, data);
-}
-
-export async function archiveTask(
-  db: Db,
-  actorOrDto: Actor | StaffDto,
-  id: string,
-  input: unknown,
-) {
-  const data = parse(taskArchiveUpdate, input);
-  return updateTask(db, actorOrDto, id, data);
 }
 
 /**

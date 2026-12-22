@@ -36,7 +36,7 @@ import type { BookLine, PlanStep, PmInstruction } from "../lib/client-agent";
 import { CALL_STATES } from "../lib/ai-calls";
 import type { CallReport } from "../lib/call-review";
 import { PLAN_CATEGORIES, PLAN_CODES, PURCHASE_STATUSES } from "../lib/catalog";
-import { LEAD_CHANNELS, LEAD_EVENT_KINDS, LEAD_STAGES, LEAD_STATUSES } from "../lib/leads";
+import { LEAD_EVENT_KINDS, LEAD_STATUSES } from "../lib/leads";
 import { ACCESS_SCOPES, type AccessScope, type Capability } from "../lib/rbac";
 import { REMINDER_KINDS } from "../lib/reminders";
 import type { CommentDoc, DescriptionDoc } from "../lib/comment-doc";
@@ -348,8 +348,6 @@ export const securityAuditLogs = pgTable(
   ],
 );
 
-export const leadChannel = pgEnum("lead_channel", LEAD_CHANNELS);
-export const leadStage = pgEnum("lead_stage", LEAD_STAGES);
 
 export const brands = pgTable(
   "brands",
@@ -366,19 +364,6 @@ export const brands = pgTable(
     ...timestamps,
   },
   (t) => [uniqueIndex("brands_slug_unique").on(sql`lower(${t.slug})`)],
-);
-
-export const leadSources = pgTable(
-  "lead_sources",
-  {
-    id: id(),
-    slug: text("slug").notNull(),
-    name: text("name").notNull(),
-    channel: leadChannel("channel").notNull(),
-    isActive: boolean("is_active").notNull().default(true),
-    ...timestamps,
-  },
-  (t) => [uniqueIndex("lead_sources_slug_unique").on(sql`lower(${t.slug})`)],
 );
 
 export const leadStatus = pgEnum("lead_status", LEAD_STATUSES);
@@ -399,19 +384,7 @@ export const clients = pgTable(
     notes: text("notes"),
     ownerId: uuid("owner_id").references(() => staffUsers.id, { onDelete: "restrict" }),
     status: leadStatus("status").notNull().default("open"),
-    leadStage: leadStage("lead_stage").notNull().default("new"),
     brandId: uuid("brand_id").references(() => brands.id, { onDelete: "restrict" }),
-    sourceId: uuid("source_id").references(() => leadSources.id, { onDelete: "restrict" }),
-    gclid: text("gclid"),
-    keyword: text("keyword"),
-    campaign: text("campaign"),
-    utmSource: text("utm_source"),
-    utmMedium: text("utm_medium"),
-    landingPage: text("landing_page"),
-    nextFollowUpAt: timestamp("next_follow_up_at", { withTimezone: true }),
-    lastContactedAt: timestamp("last_contacted_at", { withTimezone: true }),
-    lostReason: text("lost_reason"),
-    poolEnteredAt: timestamp("pool_entered_at", { withTimezone: true }),
     // Both empty on records that were already clients when leads were added.
     closedAt: timestamp("closed_at", { withTimezone: true }),
     closedById: uuid("closed_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
@@ -427,21 +400,10 @@ export const clients = pgTable(
   (t) => [
     uniqueIndex("clients_email_unique").on(sql`lower(${t.email})`),
     index("clients_owner_idx").on(t.ownerId),
-    index("clients_open_pool_idx")
-      .on(t.poolEnteredAt, t.brandId)
-      .where(sql`${t.status} = 'open' and ${t.ownerId} is null and ${t.leadStage} not in ('lost', 'unqualified')`),
-    index("clients_followup_idx")
-      .on(t.ownerId, t.nextFollowUpAt)
-      .where(sql`${t.status} = 'open' and ${t.nextFollowUpAt} is not null`),
     check(
       "clients_open_not_closed",
       sql`${t.status} = 'closed' or (${t.closedAt} is null and ${t.closedById} is null)`,
     ),
-    check(
-      "clients_status_stage_match",
-      sql`(${t.status} = 'closed' and ${t.leadStage} = 'won') or (${t.status} = 'open' and ${t.leadStage} <> 'won')`,
-    ),
-    check("clients_lost_reason_stage", sql`${t.leadStage} = 'lost' or ${t.lostReason} is null`),
     check(
       "clients_do_not_call_source",
       sql`case when ${t.doNotCallAt} is null then ${t.doNotCallById} is null and ${t.doNotCallSessionId} is null else (${t.doNotCallById} is null) <> (${t.doNotCallSessionId} is null) end`,
@@ -461,7 +423,6 @@ export const leadNotes = pgTable(
       .references(() => staffUsers.id, { onDelete: "restrict" }),
     body: text("body").notNull(),
     channel: text("channel").$type<"call" | "email" | "sms" | "whatsapp" | "note">().notNull().default("note"),
-    nextFollowUpAt: timestamp("next_follow_up_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     editedAt: timestamp("edited_at", { withTimezone: true }),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
@@ -1446,20 +1407,6 @@ export const aiHarnessSteps = pgTable(
 );
 
 // What the AI thinks needs attention on a book, refreshed as things change. One per book.
-export const projectBriefings = pgTable("project_briefings", {
-  projectId: projectRef().primaryKey(),
-  summary: text("summary").notNull(),
-  // on_track, watch or act_now.
-  priority: text("priority").notNull(),
-  risks: jsonb("risks").$type<{ kind: string; title: string; detail: string }[]>().notNull(),
-  nextSteps: jsonb("next_steps")
-    .$type<{ title: string; detail: string; who: string; urgency: string }[]>()
-    .notNull(),
-  inputHash: text("input_hash").notNull(),
-  model: text("model").notNull(),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
-
 export const scheduledCallState = pgEnum("scheduled_call_state", CALL_STATES);
 
 /**
@@ -1706,7 +1653,7 @@ export const savedGridViews = pgTable(
   "saved_grid_views",
   {
     id: id(),
-    grid: text("grid").$type<"leads" | "deals" | "payments" | "projects">().notNull(),
+    grid: text("grid").$type<"projects">().notNull(),
     name: text("name").notNull(),
     ownerId: uuid("owner_id")
       .notNull()
@@ -1720,7 +1667,7 @@ export const savedGridViews = pgTable(
 );
 
 // ============================================================================
-// Phase 4: Multi-Mailbox, Real-Time Notifications, Email Templates & QA Chat
+// Phase 4: Multi-Mailbox, Real-Time Notifications & QA Chat
 // ============================================================================
 
 export const mailAccounts = pgTable(
@@ -1804,22 +1751,6 @@ export const notifications = pgTable(
       .on(t.recipientId, t.dedupeKey)
       .where(sql`${t.dedupeKey} is not null`),
   ],
-);
-
-export const emailTemplates = pgTable(
-  "email_templates",
-  {
-    id: id(),
-    slug: text("slug").notNull(),
-    name: text("name").notNull(),
-    category: text("category").notNull().default("general"),
-    brandId: uuid("brand_id").references(() => brands.id, { onDelete: "restrict" }),
-    subject: text("subject").notNull(),
-    body: text("body").notNull(),
-    isActive: boolean("is_active").notNull().default(true),
-    ...timestamps,
-  },
-  (t) => [uniqueIndex("email_templates_slug_brand_unique").on(sql`lower(${t.slug})`, t.brandId)],
 );
 
 export const aiHarnessThreads = pgTable(

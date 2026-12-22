@@ -17,9 +17,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { BriefingSection } from "@/components/ai/briefing-view";
 import { AgentPreviewSection } from "@/components/health/agent-preview";
-import type { BriefingDto } from "@/lib/ai-briefing";
 import { HealthSection } from "@/components/health/health-section";
 import { useHealth } from "@/components/health/pitch-banner";
 import { Section } from "@/components/layout/section";
@@ -122,7 +120,6 @@ export function ProjectDetail(props: {
   cardOptions: CardOptionsDto;
   initialTimeline: TimelineEntryDto[];
   initialHealth: HealthDto;
-  briefing: BriefingDto | null;
   handoffConfirmed: boolean;
 }) {
   const { id } = props.initialProject;
@@ -257,7 +254,6 @@ export function ProjectDetail(props: {
           />
         </div>
         <div className="flex min-w-0 flex-col gap-6 lg:col-start-2 lg:row-span-3 lg:row-start-1">
-          <BriefingSection briefing={props.briefing} timeZone={timeZone} />
           <HealthSection projectId={id} health={health.data!} timeZone={timeZone} />
           <ProjectRecord project={project} />
           <PackageSummary project={status.data.project} plans={plans} />

@@ -1,6 +1,6 @@
 "use client";
 
-import { Bot, Building2, FileText, Mail, ShieldCheck } from "lucide-react";
+import { Bot, Building2, Mail, ShieldCheck } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { PageHeader } from "@/components/layout/page-header";
@@ -8,13 +8,11 @@ import { AiTracesTab } from "@/components/settings/ai-traces-tab";
 import { AuditTab } from "@/components/settings/audit-tab";
 import { BrandsTab } from "@/components/settings/brands-tab";
 import { MailboxesTab } from "@/components/settings/mailboxes-tab";
-import { TemplatesTab } from "@/components/settings/templates-tab";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 export const SETTINGS_TABS = [
   { id: "brands", label: "Brands", icon: Building2 },
   { id: "mailboxes", label: "Mailboxes", icon: Mail },
-  { id: "templates", label: "Email Templates", icon: FileText },
   { id: "ai", label: "AI Governance", icon: Bot },
   { id: "security", label: "Login Audit", icon: ShieldCheck },
 ] as const;
@@ -44,7 +42,7 @@ export function SettingsConsole({
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Settings"
-        description="Manage publishing brands, mailboxes, email templates, AI harness traces, and audit logs."
+        description="Manage publishing brands, mailboxes, AI harness traces, and audit logs."
       />
 
       <Tabs value={activeTab} onValueChange={handleTabChange} className="flex flex-col gap-6">
@@ -65,9 +63,6 @@ export function SettingsConsole({
         </TabsContent>
         <TabsContent value="mailboxes">
           <MailboxesTab timeZone={timeZone} />
-        </TabsContent>
-        <TabsContent value="templates">
-          <TemplatesTab />
         </TabsContent>
         <TabsContent value="ai">
           <AiTracesTab timeZone={timeZone} />

@@ -12,15 +12,6 @@ export const fractionalPosition = z
 
 export const descriptionDocInput = z.unknown().nullable().optional();
 
-export const taskPositionUpdate = z.strictObject({
-  position: fractionalPosition,
-  stage: z.enum(TASK_STAGES).optional(),
-});
-
-export const taskArchiveUpdate = z.strictObject({
-  archived: z.boolean(),
-});
-
 export const bulkTaskAction = z
   .strictObject({
     taskIds: z.array(z.uuid("Choose valid tasks")).min(1, "Select at least one card").max(100, "Too many cards at once"),

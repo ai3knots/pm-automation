@@ -1,7 +1,6 @@
 // Allowed values shared by the database schema, validation and screens.
 // Keep this file free of server imports so the browser can use it.
 import type { ProposalAlert } from "./agent";
-import type { BriefingDto } from "./ai-briefing";
 import type { CommentDoc } from "./comment-doc";
 import type { CommentSource } from "./comment-sources";
 import type { ConcernAlert } from "./health";
@@ -219,8 +218,6 @@ export type LeadDto = {
   closedByName: string | null;
   updatedAt: string;
 };
-
-export type LeadEventDto = { id: string; who: string; summary: string; at: string };
 
 export type ProjectDto = {
   /** When the client hopes to have the book, and why. Not our end date. */
@@ -534,8 +531,6 @@ export type MyWorkDto = {
   concerns: ConcernAlert[];
   /** My books with voice agent suggestions to check. */
   proposals: ProposalAlert[];
-  /** My books the AI thinks need a look, most urgent first. */
-  briefings: BriefingDto[];
   /** Overdue and due today, oldest first. */
   attention: AttentionItem[];
   /** Most urgent first. */

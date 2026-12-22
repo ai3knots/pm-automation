@@ -38,7 +38,6 @@ export const fileSummary = z.object({
     .max(8)
     .describe("Practical things worth raising: missing or repeated chapters, placeholder text, blank pages, text cut off, a very low-resolution image, a different title or name than elsewhere. Empty if none."),
 });
-export type FileSummary = z.infer<typeof fileSummary>;
 
 const fileAnswer = z.object({
   found: z.boolean().describe("Whether the file answers the question."),

@@ -236,7 +236,7 @@ export function AgentInbox({
         <TabsContent value="traces" className="flex flex-col gap-6">
           <Section
             title="AI agent runs & traces"
-            description="Multi-turn coordinator runs, tool call traces, prefix cache hit ratio, and autonomy readiness."
+            description="Agent runs, tool call traces, prefix cache hit ratio, and autonomy readiness."
           >
             <HarnessRunsPanel timeZone={timeZone} />
           </Section>

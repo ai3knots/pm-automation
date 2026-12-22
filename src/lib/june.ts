@@ -51,7 +51,6 @@ export type JobKind = (typeof JOB_KINDS)[number];
 export type JobState = (typeof JOB_STATES)[number];
 export type FileSource = (typeof FILE_SOURCES)[number];
 export type FollowUpKind = (typeof FOLLOW_UP_KINDS)[number];
-export type FollowUpState = (typeof FOLLOW_UP_STATES)[number];
 
 export const JOB_RULES = {
   /** How long a tool waits for its job before handing back a job ID instead. */
@@ -92,13 +91,6 @@ export type CallDigest = {
   openQuestions: string[];
   mood: "positive" | "neutral" | "worried" | "upset";
 };
-
-/** Hides all but the first letter of an address, so it can be said aloud to confirm. */
-export function maskEmail(address: string) {
-  const [name, domain] = address.split("@");
-  if (!name || !domain) return "your email on file";
-  return `${name[0]}•••@${domain}`;
-}
 
 /** The call variable that carries the session token. Its prefix keeps it out of the model's sight. */
 export const SESSION_TOKEN_VARIABLE = "secret__session_token";

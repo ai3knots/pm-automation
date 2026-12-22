@@ -24,7 +24,6 @@ import {
   leadEvents,
   leadNotes,
   mailAccounts,
-  projectBriefings,
   projects,
   staffUsers,
   tasks,
@@ -102,11 +101,6 @@ export type ClientAuditDossierDto = {
     phone: string | null;
     preferredChannel: string | null;
     status: string;
-    leadStage: string;
-    nextFollowUpAt: string | null;
-    source: string | null;
-    utmSource: string | null;
-    utmCampaign: string | null;
     brand: { id: string; name: string; slug: string; color: string | null } | null;
     owner: { id: string; name: string } | null;
     doNotCallAt: string | null;
@@ -139,13 +133,6 @@ export type ClientAuditDossierDto = {
       ownerName: string | null;
       createdAt: string;
     }[];
-    briefing: {
-      summary: string;
-      priority: string;
-      risks: string[];
-      nextSteps: string[];
-      createdAt: string;
-    } | null;
     briefs: { type: string; status: string; submittedOn: string | null }[];
     unreadFormAnswers: number;
     heldHandoffResponses: number;
@@ -520,7 +507,6 @@ export async function getClientAuditDossier(
   const [
     healthRows,
     concernRows,
-    briefingRows,
     briefRows,
     handoffRows,
     formRespRows,
@@ -535,7 +521,6 @@ export async function getClientAuditDossier(
       ? await Promise.all([
           db.select().from(healthEvents).where(inArray(healthEvents.projectId, projectIds)).orderBy(desc(healthEvents.sequence)),
           db.select().from(concerns).where(inArray(concerns.projectId, projectIds)).orderBy(desc(concerns.createdAt)),
-          db.select().from(projectBriefings).where(inArray(projectBriefings.projectId, projectIds)),
           db.select().from(briefs).where(inArray(briefs.projectId, projectIds)),
           db.select().from(handoffs).where(inArray(handoffs.projectId, projectIds)),
           db.select({ projectId: formResponses.projectId, unread: formResponses.unread }).from(formResponses).where(inArray(formResponses.projectId, projectIds)),
@@ -626,11 +611,6 @@ export async function getClientAuditDossier(
       phone: clientRow.client.phone,
       preferredChannel: clientRow.client.preferredChannel,
       status: clientRow.client.status,
-      leadStage: clientRow.client.leadStage,
-      nextFollowUpAt: clientRow.client.nextFollowUpAt?.toISOString() ?? null,
-      source: clientRow.client.campaign ?? null,
-      utmSource: clientRow.client.utmSource,
-      utmCampaign: clientRow.client.campaign ?? null,
       brand: clientRow.brandId
         ? {
             id: clientRow.brandId,
@@ -656,7 +636,6 @@ export async function getClientAuditDossier(
         (latestHealth?.rating as HealthRating | undefined) ?? null,
         openConcernSeverities,
       );
-      const projBriefing = briefingRows.find((b) => b.projectId === p.id) ?? null;
       const projBriefs = briefRows.filter((b) => b.projectId === p.id);
       const projHandoff = handoffRows.find((h) => h.projectId === p.id) ?? null;
       const unreadFormAnswers = formRespRows
@@ -691,15 +670,6 @@ export async function getClientAuditDossier(
           ownerName: c.ownerId ? staffMap.get(c.ownerId) ?? null : null,
           createdAt: c.createdAt.toISOString(),
         })),
-        briefing: projBriefing
-          ? {
-              summary: projBriefing.summary,
-              priority: projBriefing.priority,
-              risks: (projBriefing.risks ?? []).map((r) => `[${r.kind}] ${r.title}: ${r.detail}`),
-              nextSteps: (projBriefing.nextSteps ?? []).map((n) => `${n.title}: ${n.detail}`),
-              createdAt: projBriefing.createdAt.toISOString(),
-            }
-          : null,
         briefs: projBriefs.map((b) => ({
           type: b.type,
           status: b.status,

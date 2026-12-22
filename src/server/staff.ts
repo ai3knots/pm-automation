@@ -328,26 +328,6 @@ export async function listAssignableStaff(db: Db): Promise<AssignableStaffDto[]>
   });
 }
 
-export async function getStaffMember(
-  db: Db,
-  actorOrDto: Actor | StaffDto,
-  id: string,
-): Promise<StaffDirectoryDto> {
-  const actor = await ensureActor(db, actorOrDto);
-  if (!can(actor, "staff.read")) {
-    throw new AppError(403, "Your role does not have access to the staff directory");
-  }
-  const staffId = parseId(id);
-  const vis = await visibleStaffWhere(db, actor, "staff.read");
-  const [row] = await db
-    .select(baseColumns)
-    .from(staffUsers)
-    .where(vis ? and(eq(staffUsers.id, staffId), vis) : eq(staffUsers.id, staffId));
-  if (!row) throw new AppError(404, "Staff member not found");
-  const [hydrated] = await hydrateDirectoryRows(db, [row]);
-  return hydrated;
-}
-
 export async function findStaffByEmail(db: Db, email: string) {
   const [staff] = await db
     .select(baseColumns)

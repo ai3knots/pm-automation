@@ -8,7 +8,6 @@ const book = { projectId: "p", bookTitle: "Book" };
 const empty: MyWorkDto = {
   concerns: [],
   proposals: [],
-  briefings: [],
   attention: [],
   projects: [],
   tasks: [],

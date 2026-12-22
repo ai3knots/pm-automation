@@ -50,7 +50,6 @@ export type ClientNoteDto = {
   authorName: string;
   body: string;
   channel: "call" | "email" | "sms" | "whatsapp" | "note";
-  nextFollowUpAt: string | null;
   createdAt: string;
   editedAt: string | null;
 };
@@ -134,7 +133,7 @@ export function ClientDetail({
   });
 
   const deleteNote = useMutation({
-    mutationFn: (noteId: string) => api(`/leads/${id}/notes/${noteId}`, { method: "DELETE" }),
+    mutationFn: (noteId: string) => api(`/leads/${id}/notes?noteId=${noteId}`, { method: "DELETE" }),
     onSuccess: () => {
       toast.success("Note deleted");
       refreshNotes();

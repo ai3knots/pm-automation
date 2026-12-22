@@ -4,37 +4,7 @@
 import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 
-import {
-  agentProposals,
-  agentSessions,
-  aiActions,
-  aiHandsOff,
-  aiHarnessRuns,
-  bookDetails,
-  briefs,
-  callFollowUps,
-  clientFiles,
-  clientMemories,
-  clients,
-  comments,
-  concerns,
-  discoveryNotes,
-  emails,
-  formResponses,
-  handoffResponses,
-  handoffs,
-  healthEvents,
-  knowledgeEntries,
-  leadEvents,
-  leadNotes,
-  mailAccounts,
-  projectBriefings,
-  projects,
-  scheduledCalls,
-  staffUsers,
-  taskChecklists,
-  tasks,
-} from "../../../db/schema";
+import { agentProposals, agentSessions, aiActions, aiHandsOff, aiHarnessRuns, bookDetails, briefs, callFollowUps, clientFiles, clientMemories, comments, concerns, discoveryNotes, emails, formResponses, handoffResponses, handoffs, healthEvents, knowledgeEntries, leadEvents, leadNotes, mailAccounts, projects, scheduledCalls, staffUsers, taskChecklists, tasks } from "../../../db/schema";
 import { fence } from "../../../lib/ai-fence";
 import { plainText } from "../../../lib/comment-doc";
 import type { AuditCitation } from "../../../lib/comment-sources";
@@ -517,14 +487,14 @@ export function clientReadTools(options: {
 
   const getConcernsAndHealth = defineTool({
     name: "get_concerns_and_health",
-    description: "Read relationship health events, open/resolved concerns, and AI project briefings across this client's books.",
+    description: "Read relationship health events, open/resolved concerns across this client's books.",
     access: "read",
     schema: z.strictObject({ projectId: z.string().regex(UUID).optional() }),
     async execute(ctx, args) {
       const scoped = await scopedProjectRows(ctx.db, args.projectId);
-      if (scoped.length === 0) return { ok: true, output: { healthEvents: [], concerns: [], briefings: [] } };
+      if (scoped.length === 0) return { ok: true, output: { healthEvents: [], concerns: [] } };
       const pIds = scoped.map((p) => p.id);
-      const [hRows, cRows, bRows] = await Promise.all([
+      const [hRows, cRows] = await Promise.all([
         ctx.db.select().from(healthEvents).where(inArray(healthEvents.projectId, pIds)).orderBy(desc(healthEvents.sequence)).limit(20),
         ctx.db
           .select({ concern: concerns, ownerName: staffUsers.name })
@@ -533,7 +503,6 @@ export function clientReadTools(options: {
           .where(inArray(concerns.projectId, pIds))
           .orderBy(desc(concerns.createdAt))
           .limit(30),
-        ctx.db.select().from(projectBriefings).where(inArray(projectBriefings.projectId, pIds)),
       ]);
       return {
         ok: true,
@@ -554,13 +523,6 @@ export function clientReadTools(options: {
             summary: masked(c.summary),
             ownerName: ownerName ?? null,
             createdAt: c.createdAt.toISOString(),
-          })),
-          briefings: bRows.map((b) => ({
-            projectId: b.projectId,
-            priority: b.priority,
-            summary: masked(b.summary),
-            risks: (b.risks ?? []).map((r) => ({ kind: r.kind, title: masked(r.title), detail: masked(r.detail) })),
-            nextSteps: (b.nextSteps ?? []).map((n) => ({ title: masked(n.title), detail: masked(n.detail), who: n.who, urgency: n.urgency })),
           })),
         },
       };
@@ -614,12 +576,11 @@ export function clientReadTools(options: {
 
   const getLeadHistory = defineTool({
     name: "get_lead_history",
-    description: "Read client attribution (source/UTM), lead notes, and lead stage events.",
+    description: "Read the team's notes on this client and the history of their record.",
     access: "read",
     schema: z.strictObject({}),
     async execute(ctx) {
-      const [[client], notes, events] = await Promise.all([
-        ctx.db.select().from(clients).where(eq(clients.id, clientId)),
+      const [notes, events] = await Promise.all([
         ctx.db
           .select({ note: leadNotes, authorName: staffUsers.name })
           .from(leadNotes)
@@ -638,15 +599,6 @@ export function clientReadTools(options: {
       return {
         ok: true,
         output: {
-          attribution: client
-            ? {
-                sourceId: client.sourceId,
-                utmSource: client.utmSource,
-                utmMedium: client.utmMedium,
-                campaign: client.campaign,
-                nextFollowUpAt: client.nextFollowUpAt?.toISOString() ?? null,
-              }
-            : null,
           leadNotes: notes.map(({ note: n, authorName }) => ({
             noteId: n.id,
             channel: n.channel,

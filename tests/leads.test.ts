@@ -1,12 +1,13 @@
 // A lead and a client are one record: who may see it, and what closing it does.
+import { desc, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import type { Db } from "../src/db/client";
+import { leadEvents } from "../src/db/schema";
 import {
   closeLead,
   createLead,
   getLead,
-  listLeadHistory,
   listLeadOwners,
   listLeads,
   reopenLead,
@@ -16,6 +17,12 @@ import { createProject } from "../src/server/projects";
 import { addStaff, setupTestDb } from "./helpers";
 
 const rolledBack = setupTestDb();
+
+/** A lead's history, newest first. */
+const history = async (db: Parameters<Parameters<typeof rolledBack>[0]>[0], clientId: string) =>
+  (await db.select().from(leadEvents).where(eq(leadEvents.clientId, clientId)).orderBy(desc(leadEvents.sequence))).map(
+    (e) => e.summary,
+  );
 
 async function sales(db: Db) {
   const admin = await addStaff(db, "admin");
@@ -73,7 +80,7 @@ describe("leads", () => {
         status: "open",
         closedAt: null,
       });
-      expect((await listLeadHistory(db, admin, lead.id)).map((e) => e.summary)).toEqual([
+      expect(await history(db, lead.id)).toEqual([
         "Reopened",
         "Marked closed (paid)",
         "Lead added",
@@ -94,7 +101,7 @@ describe("leads", () => {
       });
       const lead = await createLead(db, head, { name: "Y", email: "y@example.com" });
       await updateLead(db, head, lead.id, { ownerId: seller.id, notes: "Likes mornings" });
-      expect((await listLeadHistory(db, head, lead.id)).map((e) => e.summary)).toEqual([
+      expect(await history(db, lead.id)).toEqual([
         "Given to Sol Seller",
         "Changed notes",
         "Lead added",

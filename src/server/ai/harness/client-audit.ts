@@ -23,7 +23,6 @@ import { clientReadTools } from "./client-read-tools";
 import { composeHooks, policyHooks } from "./hooks";
 import { CLIENT_AUDIT_PLAYBOOK_CATALOG } from "./playbooks";
 import { runHarness } from "./runner";
-import { getHarnessRunDetail } from "./traces";
 import type { HarnessEnv, HarnessEvent, HarnessHooks } from "./types";
 
 export const CLIENT_AUDIT_PROMPT_VERSION = "project-chat-v1";
@@ -235,27 +234,6 @@ export async function getAuditThreadMessages(
   };
 }
 
-export async function getAuditThreadRunDetail(
-  db: Db,
-  actorOrDto: Actor | StaffDto,
-  threadId: string,
-  runId: string,
-) {
-  const tId = parseId(threadId);
-  const rId = parseId(runId);
-  const [thread] = await db.select().from(aiHarnessThreads).where(eq(aiHarnessThreads.id, tId));
-  if (!thread) throw new AppError(404, "Client Audit thread not found");
-  await assertClientAuditAccess(db, actorOrDto, thread.clientId);
-
-  const [msg] = await db
-    .select({ id: aiHarnessMessages.id })
-    .from(aiHarnessMessages)
-    .where(and(eq(aiHarnessMessages.threadId, tId), eq(aiHarnessMessages.harnessRunId, rId)));
-  if (!msg) throw new AppError(404, "Harness run not found for this thread");
-
-  return getHarnessRunDetail(db, rId);
-}
-
 export async function askAuditThread(
   db: Db,
   provider: AiProvider,
@@ -320,7 +298,7 @@ export async function askAuditThread(
   const today = dateIn(businessTimeZone(), now);
   const contextLines = [
     `AUDIT SCOPE CONTEXT (Today: ${today} | Mode: ${mode})`,
-    `Client: ${dossier.client.name} (ID: ${dossier.client.id}) | Status: ${dossier.client.status} (${dossier.client.leadStage}) | Overall Audit: ${summary.overallStatus.toUpperCase()} (riskScore: ${summary.riskScore})`,
+    `Client: ${dossier.client.name} (ID: ${dossier.client.id}) | Status: ${dossier.client.status} | Overall Audit: ${summary.overallStatus.toUpperCase()} (riskScore: ${summary.riskScore})`,
     `SLA Snapshot: unansweredEmailHours=${summary.slaMetrics.unansweredEmailHours ?? "none"}, overdueClientTasks=${summary.slaMetrics.overdueClientTasks}, openMajorConcerns=${summary.slaMetrics.openMajorConcerns}, pendingProposals=${summary.slaMetrics.pendingProposals}, unconfirmedPromises=${summary.slaMetrics.unconfirmedPromises}`,
     `Books (${dossier.projects.length}): ${dossier.projects.map((p) => `${p.bookTitle} [${p.id}] stage=${p.stage} health=${p.health.rating ?? "unrated"}`).join("; ") || "none"}`,
   ];

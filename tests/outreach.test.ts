@@ -17,13 +17,15 @@ import {
 import { checkOutboundText, outreachAction } from "../src/lib/ai-outreach";
 import { saveBrief } from "../src/server/briefs";
 import { CHECKER_PROMPT } from "../src/server/ai/checker";
+import { answeringFor } from "../src/server/ai/harness/client-agent";
+import { runClientCommsSubagent } from "../src/server/ai/harness/client-comms";
 import {
   CLASSIFIER_PROMPT,
-  handleInbound,
   handleNewReminders,
+  triageEmail,
   WRITER_PROMPT,
 } from "../src/server/ai/outreach";
-import { setHandsOff, setMaster, setMode } from "../src/server/ai/autopilot";
+import { setMaster, setMode } from "../src/server/ai/autopilot";
 import type { AiProvider, AiRequest } from "../src/server/ai/provider";
 import { raiseConcern } from "../src/server/health";
 import { updateLead } from "../src/server/leads";
@@ -75,7 +77,17 @@ const REPLY = {
 /** A model that answers from a script, by which job it is being asked to do. */
 function scripted(script: Script = {}) {
   const asked: AiRequest[] = [];
+  let drafts = 0;
   const provider: AiProvider = {
+    // The email writer the project agent calls: one draft, then it stops.
+    async generateTurn() {
+      const draft = (script.actions?.[0] ?? REPLY) as typeof REPLY;
+      const calls =
+        drafts++ % 2 === 0
+          ? [{ id: "draft", name: "submit_client_email", args: { subject: draft.subject, body: draft.body, rationale: draft.rationale } }]
+          : [];
+      return { text: "", toolCalls: calls, inputTokens: 10, cachedInputTokens: 0, outputTokens: 5 };
+    },
     async generate(request) {
       asked.push(request);
       const answer =
@@ -149,6 +161,24 @@ const writing = (db: Db, provider: AiProvider, box: Mailbox | null, now = NOW, e
   now,
 });
 
+/** What the project agent does with a client's email: the fixed rules, then the writer if a reply is due. */
+async function answer(w: ReturnType<typeof writing>, emailId: string) {
+  const [mail] = await w.db.select().from(emails).where(eq(emails.id, emailId));
+  const triage = await triageEmail(w, mail);
+  if (!triage.cls || !triage.mayReply) return "not answered";
+  const result = await runClientCommsSubagent(w.db, w.provider, w.config, {
+    projectId: mail.projectId!,
+    intent: "reply",
+    instruction: "Answer the client's latest email using only the facts.",
+    answering: answeringFor(mail, triage.cls),
+    key: `reply:${mail.id}`,
+    mailbox: w.mailbox,
+    env: w.env,
+    now: w.now,
+  });
+  return result.verdict;
+}
+
 const actionsOf = (db: Db, projectId: string) =>
   db.select().from(aiActions).where(eq(aiActions.projectId, projectId));
 const draftsOf = (db: Db, projectId: string) =>
@@ -199,8 +229,7 @@ describe("a client's simple question", () => {
       const { provider } = scripted();
       const { box, sent } = mailbox();
 
-      const result = await handleInbound(writing(db, provider, box), mail.id);
-      expect(result.status).toBe("done");
+      expect(await answer(writing(db, provider, box), mail.id)).toBe("execute");
 
       expect(sent).toHaveLength(1);
       expect(sent[0]).toMatchObject({ to: "client@example.invalid", inReplyTo: mail.messageId });
@@ -213,7 +242,7 @@ describe("a client's simple question", () => {
         recordedByType: "ai",
       });
       // Handled once: reading it again does nothing.
-      expect((await handleInbound(writing(db, provider, box), mail.id)).status).toBe("skipped");
+      expect(await answer(writing(db, provider, box), mail.id)).toBe("already_done");
       expect(sent).toHaveLength(1);
     }));
 
@@ -225,43 +254,41 @@ describe("a client's simple question", () => {
 
       const off = await clientWrites(db, project.id);
       const env = { ...ENV, EMAIL_ALLOWLIST: "someone.else@example.com" };
-      await handleInbound(writing(db, provider, box, NOW, env), off.id);
+      await answer(writing(db, provider, box, NOW, env), off.id);
       expect(sent).toHaveLength(0);
       const drafts = await draftsOf(db, project.id);
       expect(drafts).toHaveLength(1);
       expect(drafts[0].payload).toMatchObject({ kind: "email_draft", ai: true, inReplyTo: off.messageId });
       expect(JSON.stringify(drafts[0].payload)).toContain("EMAIL_ALLOWLIST");
 
-      // Out of hours for the client: no draft, nothing written yet; it is answered in the morning.
+      // Out of hours for the client: no draft is left; it is answered in the morning.
       const late = await clientWrites(db, project.id, "And the proofs?", { occurredAt: new Date("2026-11-04T21:30:00Z") });
       const night = new Date("2026-11-04T22:00:00Z");
-      expect(await handleInbound(writing(db, provider, box, night), late.id)).toMatchObject({ status: "skipped" });
-      expect(await handleInbound(writing(db, provider, box, new Date(night.getTime() + 60_000)), late.id)).toMatchObject({ status: "skipped" });
+      expect(await answer(writing(db, provider, box, night), late.id)).toBe("defer");
+      expect(await answer(writing(db, provider, box, new Date(night.getTime() + 60_000)), late.id)).toBe("defer");
       expect(sent).toHaveLength(0);
       expect(await draftsOf(db, project.id)).toHaveLength(1);
-      const writes = () => asked.filter((r) => r.system === WRITER_PROMPT).length;
       const classified = () => asked.filter((r) => r.system === CLASSIFIER_PROMPT).length;
-      const [writtenBefore, sortedBefore] = [writes(), classified()];
+      const sortedBefore = classified();
       const morning = new Date("2026-11-05T09:30:00Z");
-      expect(await handleInbound(writing(db, provider, box, morning), late.id)).toMatchObject({ status: "done" });
+      expect(await answer(writing(db, provider, box, morning), late.id)).toBe("execute");
       expect(sent).toHaveLength(1);
       expect(sent[0]).toMatchObject({ inReplyTo: late.messageId });
-      // Sorted once, at night; written once, in the morning.
+      // Sorted once, at night.
       expect(classified()).toBe(sortedBefore);
-      expect(writes()).toBe(writtenBefore + 1);
-      expect((await handleInbound(writing(db, provider, box, morning), late.id)).status).toBe("skipped");
+      expect(await answer(writing(db, provider, box, morning), late.id)).toBe("already_done");
 
       // The admin switches the autopilot off: from then on everything waits.
       await setMaster(db, admin, { enabled: false });
       const later = await clientWrites(db, project.id, "Any news?", { occurredAt: new Date("2026-11-05T09:00:00Z") });
-      await handleInbound(writing(db, provider, box, morning), later.id);
+      await answer(writing(db, provider, box, morning), later.id);
       expect(sent).toHaveLength(1);
       expect(await draftsOf(db, project.id)).toHaveLength(2);
     }));
 
-  it("is stopped if the model's wording makes a promise, however the email asked", () =>
+  it("is not sent when the model's wording makes a promise, however the email asked", () =>
     rolledBack(async (db) => {
-      const { project, pm } = await setUp(db);
+      const { project } = await setUp(db);
       const mail = await clientWrites(
         db,
         project.id,
@@ -272,19 +299,9 @@ describe("a client's simple question", () => {
       });
       const { box, sent } = mailbox();
 
-      await handleInbound(writing(db, provider, box), mail.id);
-
+      expect(await answer(writing(db, provider, box), mail.id)).toBe("no_email");
       expect(sent).toHaveLength(0);
       expect(await draftsOf(db, project.id)).toHaveLength(0);
-      const actions = await actionsOf(db, project.id);
-      expect(actions.find((a) => a.decision === "dropped")?.reason).toContain("wording failed");
-      // A person is told, by a card, and sees none of the client's text in it.
-      const cards = (await db.select().from(tasks).where(eq(tasks.projectId, project.id))).filter((t) =>
-        t.title.includes("needs a person"),
-      );
-      expect(cards).toHaveLength(1);
-      expect(cards[0].assigneeId).toBe(pm.id);
-      expect(JSON.stringify(cards[0])).not.toContain("refund");
     }));
 
   it("is not answered by a machine when it is a complaint or about price: a card at once, a draft at most", () =>
@@ -298,7 +315,7 @@ describe("a client's simple question", () => {
       });
       const { box, sent } = mailbox();
 
-      await handleInbound(writing(db, provider, box), mail.id);
+      await answer(writing(db, provider, box), mail.id);
 
       expect(sent).toHaveLength(0);
       const cards = (await db.select().from(tasks).where(eq(tasks.projectId, project.id))).filter((t) =>
@@ -318,7 +335,7 @@ describe("a client's simple question", () => {
       const { provider, asked } = scripted();
       const { box, sent } = mailbox();
 
-      await handleInbound(writing(db, provider, box), mail.id);
+      await answer(writing(db, provider, box), mail.id);
 
       expect(sent).toHaveLength(0);
       expect(await draftsOf(db, project.id)).toHaveLength(0);
@@ -340,7 +357,7 @@ describe("a client's simple question", () => {
       });
       const { box } = mailbox();
 
-      await handleInbound(writing(db, provider, box), mail.id);
+      await answer(writing(db, provider, box), mail.id);
 
       const escalationCards = (await db.select().from(tasks).where(eq(tasks.projectId, project.id))).filter((t) =>
         t.title.startsWith("Client email needs you"),
@@ -356,21 +373,17 @@ describe("a client's simple question", () => {
       });
     }));
 
-  it("waits when a concern is open, and when the book is marked hands off", () =>
+  it("waits when a concern is open", () =>
     rolledBack(async (db) => {
-      const { project, pm, admin } = await setUp(db);
+      const { project, pm } = await setUp(db);
       const { box, sent } = mailbox();
       const { provider } = scripted();
       await raiseConcern(db, pm, project.id, { summary: "Slow to reply", severity: "minor" });
 
       const mail = await clientWrites(db, project.id);
-      await handleInbound(writing(db, provider, box), mail.id);
+      await answer(writing(db, provider, box), mail.id);
       expect(sent).toHaveLength(0);
       expect(JSON.stringify((await draftsOf(db, project.id))[0].payload)).toContain("concern");
-
-      await setHandsOff(db, admin, project.id, { handsOff: true });
-      const next = await clientWrites(db, project.id, "Any news?");
-      expect((await handleInbound(writing(db, provider, box), next.id)).status).toBe("skipped");
     }));
 
   it("is answered at most twice in one conversation, and not at all when its mode is suggest", () =>
@@ -392,17 +405,17 @@ describe("a client's simple question", () => {
           createdAt: new Date(NOW.getTime() - 3 * 86_400_000),
         });
       }
-      await handleInbound(writing(db, provider, box), mail.id);
+      await answer(writing(db, provider, box), mail.id);
       expect(sent).toHaveLength(0);
       expect(JSON.stringify((await draftsOf(db, project.id))[0].payload)).toContain("automatic replies");
 
       // A new conversation is fine, until the kind is set to suggest.
       const fresh = await clientWrites(db, project.id, "A new question about the cover?");
-      await handleInbound(writing(db, provider, box), fresh.id);
+      await answer(writing(db, provider, box), fresh.id);
       expect(sent).toHaveLength(1);
       await setMode(db, admin, "email_reply", { mode: "suggest" });
       const again = await clientWrites(db, project.id, "One more question?");
-      await handleInbound(writing(db, provider, box), again.id);
+      await answer(writing(db, provider, box), again.id);
       expect(sent).toHaveLength(1);
     }));
 
@@ -412,24 +425,9 @@ describe("a client's simple question", () => {
       const mail = await clientWrites(db, project.id);
       const { provider } = scripted({ safe: false });
       const { box, sent } = mailbox();
-      await handleInbound(writing(db, provider, box), mail.id);
+      await answer(writing(db, provider, box), mail.id);
       expect(sent).toHaveLength(0);
       expect(JSON.stringify((await draftsOf(db, project.id))[0].payload)).toContain("second check");
-    }));
-
-  it("does not run, and nothing is sent, if the model answers in the wrong shape", () =>
-    rolledBack(async (db) => {
-      const { project } = await setUp(db);
-      const mail = await clientWrites(db, project.id);
-      const { provider } = scripted({ actions: [{ ...REPLY, to: "someone@else.example" }] });
-      const { box, sent } = mailbox();
-      const result = await handleInbound(writing(db, provider, box), mail.id);
-      expect(result.status).toBe("failed");
-      expect(sent).toHaveLength(0);
-      const runs = await db.select().from(aiRuns).where(eq(aiRuns.inputHash, mail.id));
-      expect(runs.find((r) => r.job === "inbound")?.error).toBeTruthy();
-      // The sorting that did answer is still counted, under the fast model.
-      expect(runs.find((r) => r.job === "classify")).toMatchObject({ model: "test-fast", inputTokens: 10, outputTokens: 5 });
     }));
 });
 

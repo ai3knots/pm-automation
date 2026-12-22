@@ -1,7 +1,6 @@
 "use client";
 
-// The questions front sales answers about a sale. Shared by the handoff page and the
-// close-deal dialog, so both ask and save exactly the same things.
+// The questions front sales answers about a sale, as the handoff page asks and saves them.
 import { CheckboxGroup, CheckField, SelectField, TextAreaField, TextField, ToggleField } from "@/components/form-fields";
 import { optionsFrom } from "@/lib/brief-fields";
 import {
@@ -278,17 +277,4 @@ export function HandoffFields({
       </details>
     </div>
   );
-}
-
-/** What the handoff still lacks before the PM can accept it, in the checklist's words. */
-export function missingFrom(v: HandoffValues): string[] {
-  const body = toBody(v);
-  const missing: string[] = [];
-  if (!body.manuscriptStatus) missing.push("Manuscript status");
-  if (SALES_FORM_TYPES.some((type) => !v.forms[type])) missing.push("Brief forms sent");
-  if (!body.dateFlexibility || (body.dateFlexibility !== "none" && !body.targetDate)) missing.push("Deadline");
-  if (!body.deliverablesPromised) missing.push("Promised deliverables");
-  if (!body.paymentStatus) missing.push("Payment status");
-  if (!body.riskFlags) missing.push("Risk flags");
-  return missing;
 }

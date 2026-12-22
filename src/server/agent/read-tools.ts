@@ -150,5 +150,3 @@ async function bookOf(db: Call["db"], session: Call["session"], title?: string) 
 function settled(job: JobView) {
   return job.state === "done" && job.result ? job.result : job;
 }
-
-export type ReadToolName = keyof typeof READ_TOOLS;

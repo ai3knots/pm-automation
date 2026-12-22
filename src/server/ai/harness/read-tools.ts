@@ -18,7 +18,6 @@ import {
   handoffs,
   healthEvents,
   knowledgeEntries,
-  projectBriefings,
   projects,
   staffUsers,
   taskChecklists,
@@ -672,11 +671,11 @@ export function projectReadTools(options: { projectId: string; services?: AgentS
 
   const getProjectHealthAndConcerns = defineTool({
     name: "get_project_health_and_concerns",
-    description: "Read relationship health events, open/resolved concerns, and latest AI briefing for this book.",
+    description: "Read relationship health events and open/resolved concerns for this book.",
     access: "read",
     schema: z.strictObject({}),
     async execute(ctx) {
-      const [healthRows, concernRows, [briefing]] = await Promise.all([
+      const [healthRows, concernRows] = await Promise.all([
         ctx.db.select().from(healthEvents).where(eq(healthEvents.projectId, projectId)).orderBy(desc(healthEvents.sequence)).limit(10),
         ctx.db
           .select({ concern: concerns, ownerName: staffUsers.name })
@@ -685,7 +684,6 @@ export function projectReadTools(options: { projectId: string; services?: AgentS
           .where(eq(concerns.projectId, projectId))
           .orderBy(desc(concerns.createdAt))
           .limit(20),
-        ctx.db.select().from(projectBriefings).where(eq(projectBriefings.projectId, projectId)),
       ]);
       return {
         ok: true,
@@ -705,23 +703,6 @@ export function projectReadTools(options: { projectId: string; services?: AgentS
             ownerName: ownerName ?? null,
             createdAt: c.createdAt.toISOString(),
           })),
-          briefing: briefing
-            ? {
-                priority: briefing.priority,
-                summary: masked(briefing.summary),
-                risks: (briefing.risks ?? []).map((r) => ({
-                  kind: r.kind,
-                  title: masked(r.title),
-                  detail: masked(r.detail),
-                })),
-                nextSteps: (briefing.nextSteps ?? []).map((n) => ({
-                  title: masked(n.title),
-                  detail: masked(n.detail),
-                  who: n.who,
-                  urgency: n.urgency,
-                })),
-              }
-            : null,
         },
       };
     },

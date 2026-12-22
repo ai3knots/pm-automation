@@ -32,7 +32,7 @@ import {
 } from "../src/server/analytics/client-audit";
 import { verifyAuditCitations } from "../src/server/comment-sources";
 import { unseal } from "../src/server/crypto/vault";
-import { createEmailTemplate, renderEmailTemplate } from "../src/server/email-templates";
+
 import { createMailAccount, mailAccountAad, unsealMailAccountCredentials } from "../src/server/mail/accounts";
 import { parseMail, verdict } from "../src/server/mail/parse";
 import {
@@ -69,7 +69,7 @@ function fakeStreamProvider(turns: AiTurnResponse[]): AiProvider {
   };
 }
 
-describe("Client chat, Multi-Mailbox, Notifications & Templates", () => {
+describe("Client chat, Multi-Mailbox & Notifications", () => {
   it("computes deterministic Client Audit findings, verifies expanded citations, streams, meters client-level ai_runs, and has zero vault imports", () =>
     rolledBack(async (db) => {
       const auditSource = readFileSync(
@@ -309,38 +309,5 @@ describe("Client chat, Multi-Mailbox, Notifications & Templates", () => {
 
       await markAllNotificationsRead(db, staff.id);
       expect(await getUnreadNotificationCount(db, staff.id)).toBe(0);
-    }));
-
-  it("validates allowlisted email template variables and rejects sensitive content", () =>
-    rolledBack(async (db) => {
-      const tpl = await createEmailTemplate(db, {
-        slug: `welcome-${randomUUID().slice(0, 6)}`,
-        name: "Welcome Email",
-        subject: "Welcome {{client_name}} to {{brand_name}}",
-        body: "Hi {{client_name}}, your book {{book_title}} is now in {{project_stage}}.",
-      });
-
-      const rendered = renderEmailTemplate(tpl, {
-        client_name: "Jane",
-        brand_name: "Apex",
-        book_title: "My Memoir",
-        project_stage: "onboarding",
-      });
-      expect(rendered.subject).toBe("Welcome Jane to Apex");
-      expect(rendered.body).toContain("My Memoir");
-
-      expect(() =>
-        renderEmailTemplate(
-          { subject: "Hi {{unknown_var}}", body: "Body" },
-          {},
-        ),
-      ).toThrow();
-
-      expect(() =>
-        renderEmailTemplate(
-          { subject: "Hi {{client_name}}", body: "Your password is {{sender_name}}" },
-          { client_name: "Jane", sender_name: "secret123" },
-        ),
-      ).toThrow();
     }));
 });
