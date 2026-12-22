@@ -6,23 +6,15 @@ import { tasks } from "../src/db/schema";
 import { can } from "../src/lib/rbac";
 import { loadActorById, visibleLeadsWhere, visibleTasksWhere } from "../src/server/access";
 import { answersForClient } from "../src/server/account-team";
-import {
-  createIpAllowlistEntry,
-  isIpAllowed,
-  toggleIpAllowlist,
-} from "../src/server/ip-allowlist";
 import { createLead } from "../src/server/leads";
-import { getMyWork } from "../src/server/my-work";
 import { getDownlineIds } from "../src/server/org-chart";
 import { requireProjectView } from "../src/server/project-access";
 import { createProject, getProject, listProjects, updateProject } from "../src/server/projects";
-import { createRole, deleteRole, listRoles, updateRole } from "../src/server/roles-admin";
+import { listRoles } from "../src/server/roles";
 import {
   createStaff,
-  listAssignableStaff,
   listStaff,
   resetStaffPassword,
-  updateOrgChartReporting,
   updateStaff,
 } from "../src/server/staff";
 import { createTask } from "../src/server/tasks";
@@ -30,7 +22,7 @@ import { addStaff, password, setupTestDb } from "./helpers";
 
 const rolledBack = setupTestDb();
 
-describe("Phase 1 RBAC, Org-Chart & Security", () => {
+describe("Roles, reporting lines and access", () => {
   it("scopes upseller and project_manager_sales strictly to assigned projects", () =>
     rolledBack(async (db) => {
       const pmA = await addStaff(db, "project_manager_sales");
@@ -155,7 +147,7 @@ describe("Phase 1 RBAC, Org-Chart & Security", () => {
       expect(visibleTasks.map((t) => t.id)).toContain(task.id);
     }));
 
-  it("rejects circular org-chart reporting lines", () =>
+  it("rejects circular reporting lines", () =>
     rolledBack(async (db) => {
       const admin = await addStaff(db, "ceo");
       const mgrA = await addStaff(db, "writing_head", { reportsToId: admin.id });
@@ -170,86 +162,12 @@ describe("Phase 1 RBAC, Org-Chart & Security", () => {
 
       // Direct self-cycle
       await expect(
-        updateOrgChartReporting(db, admin, { staffId: mgrA.id, reportsToId: mgrA.id }),
+        updateStaff(db, admin, mgrA.id, { reportsToId: mgrA.id }),
       ).rejects.toMatchObject({ status: 400 });
 
       // Indirect cycle: mgrA -> repC -> mgrB -> mgrA
       await expect(
-        updateOrgChartReporting(db, admin, { staffId: mgrA.id, reportsToId: repC.id }),
+        updateStaff(db, admin, mgrA.id, { reportsToId: repC.id }),
       ).rejects.toMatchObject({ status: 400 });
-    }));
-
-  it("supports custom role duplication, matrix updates, and protects system/in-use roles", () =>
-    rolledBack(async (db) => {
-      const admin = await addStaff(db, "it");
-      const allRoles = await listRoles(db);
-      const empRole = allRoles.find((r) => r.slug === "employee")!;
-
-      // System role cannot be edited or deleted
-      await expect(
-        updateRole(db, admin, empRole.id, { name: "Renamed" }),
-      ).rejects.toMatchObject({ status: 403 });
-      await expect(deleteRole(db, admin, empRole.id)).rejects.toMatchObject({ status: 403 });
-
-      // Duplicate into custom role
-      const custom = await createRole(db, admin, {
-        name: "QA Specialist",
-        duplicateFromRoleId: empRole.id,
-      });
-      const updated = await updateRole(db, admin, custom.id, {
-        permissions: { "projects.review": "assigned" },
-      });
-      expect(updated.permissions["projects.review"]).toBe("assigned");
-
-      // Assign to a user -> cannot delete while in use
-      const user = await createStaff(db, admin, {
-        name: "QA User",
-        email: "qa-user@example.com",
-        password,
-        roleIds: [custom.id],
-      });
-      await expect(deleteRole(db, admin, custom.id)).rejects.toMatchObject({ status: 409 });
-
-      // Reassign user, then delete succeeds
-      await updateStaff(db, admin, user.id, { roleIds: [empRole.id] });
-      await expect(deleteRole(db, admin, custom.id)).resolves.toEqual({ deleted: true });
-
-      const assignable = await listAssignableStaff(db);
-      expect(assignable.some((s) => s.id === user.id)).toBe(true);
-    }));
-
-  it("enforces IP allowlist CIDR matching and self-lockout guard", () =>
-    rolledBack(async (db) => {
-      const itAdmin = await addStaff(db, "it");
-      const allRoles = await listRoles(db);
-      const secRole = await createRole(db, itAdmin, {
-        name: "Security Officer",
-        permissions: { "security.manage": "all", "audit.read": "all" },
-        traits: { bypassIpAllowlist: false },
-      });
-      const secOfficer = await createStaff(db, itAdmin, {
-        name: "Sec Officer",
-        email: "sec-officer@example.com",
-        password,
-        roleIds: [secRole.id],
-        bypassIpAllowlist: false,
-      });
-
-      // Cannot enable IP allowlist if current IP is not in allowlist and user lacks bypass
-      await expect(
-        toggleIpAllowlist(db, secOfficer, { enabled: true }, { ipAddress: "198.51.100.42" }),
-      ).rejects.toMatchObject({ status: 400 });
-
-      // Add office CIDR and enable
-      await createIpAllowlistEntry(db, secOfficer, {
-        label: "HQ Office",
-        cidr: "198.51.100.0/24",
-      });
-      await expect(
-        toggleIpAllowlist(db, secOfficer, { enabled: true }, { ipAddress: "198.51.100.42" }),
-      ).resolves.toEqual({ enabled: true });
-
-      expect(await isIpAllowed(db, "198.51.100.42")).toEqual({ allowed: true, enabled: true });
-      expect(await isIpAllowed(db, "203.0.113.9")).toEqual({ allowed: false, enabled: true });
     }));
 });

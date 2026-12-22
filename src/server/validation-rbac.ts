@@ -126,24 +126,6 @@ export const roleUpdateSchema = z
   })
   .partial();
 
-export const ipAllowlistToggleSchema = z.strictObject({
-  enabled: z.boolean(),
-});
-
-export const ipAllowlistCreateSchema = z.strictObject({
-  label: requiredText("Label", 100),
-  cidr: z.string().trim().min(3, "CIDR / IP address is required").max(64, "CIDR is too long"),
-  isActive: z.boolean().optional(),
-});
-
-export const ipAllowlistUpdateSchema = z
-  .strictObject({
-    label: requiredText("Label", 100),
-    cidr: z.string().trim().min(3, "CIDR / IP address is required").max(64, "CIDR is too long"),
-    isActive: z.boolean(),
-  })
-  .partial();
-
 export function parseRbac<S extends z.ZodType>(schema: S, input: unknown): z.output<S> {
   const result = schema.safeParse(input);
   if (!result.success) throw new AppError(400, result.error.issues[0].message);

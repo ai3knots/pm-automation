@@ -1,6 +1,6 @@
 "use client";
 
-import { Eye, EyeOff, KeyRound, LogOut, Pencil, Plus, RefreshCw, Search, ShieldAlert, UserCheck, UserX } from "lucide-react";
+import { Eye, EyeOff, KeyRound, LogOut, Pencil, Plus, RefreshCw, Search, UserCheck, UserX } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 
@@ -28,7 +28,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
 import {
   Table,
   TableBody,
@@ -39,7 +38,7 @@ import {
 } from "@/components/ui/table";
 import { formatDateTime } from "@/lib/dates";
 import { DEPARTMENT_LABELS, DEPARTMENTS, type Department } from "@/lib/roles";
-import type { RoleAdminDto } from "@/server/roles-admin";
+import type { RoleDto } from "@/server/roles";
 import type { StaffDirectoryDto } from "@/server/staff";
 
 function generateStrongPassword(length = 16): string {
@@ -54,7 +53,7 @@ type Props = {
   timeZone: string;
   canManageStaff: boolean;
   staff: StaffDirectoryDto[];
-  roles: RoleAdminDto[];
+  roles: RoleDto[];
   onRefresh: () => Promise<void>;
 };
 
@@ -80,7 +79,6 @@ export function StaffDirectoryTab({ selfId, timeZone, canManageStaff, staff, rol
   const [managedDepts, setManagedDepts] = useState<Department[]>([]);
   const [reportsToId, setReportsToId] = useState<string>("none");
   const [secondaryMgrIds, setSecondaryMgrIds] = useState<string[]>([]);
-  const [bypassIp, setBypassIp] = useState(false);
 
   const [newPassword, setNewPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -113,7 +111,6 @@ export function StaffDirectoryTab({ selfId, timeZone, canManageStaff, staff, rol
     setManagedDepts([]);
     setReportsToId("none");
     setSecondaryMgrIds([]);
-    setBypassIp(false);
     setCreateOpen(true);
   }
 
@@ -127,7 +124,6 @@ export function StaffDirectoryTab({ selfId, timeZone, canManageStaff, staff, rol
     setManagedDepts(member.managedDepartments ?? []);
     setReportsToId(member.reportsToId ?? "none");
     setSecondaryMgrIds(member.secondaryManagerIds ?? []);
-    setBypassIp(member.bypassIpAllowlist);
     setEditTarget(member);
   }
 
@@ -175,7 +171,6 @@ export function StaffDirectoryTab({ selfId, timeZone, canManageStaff, staff, rol
           managedDepartments: managedDepts,
           reportsToId: reportsToId === "none" ? null : reportsToId,
           secondaryManagerIds: secondaryMgrIds,
-          bypassIpAllowlist: bypassIp,
         }),
       });
       const data = await res.json();
@@ -209,7 +204,6 @@ export function StaffDirectoryTab({ selfId, timeZone, canManageStaff, staff, rol
           managedDepartments: managedDepts,
           reportsToId: reportsToId === "none" ? null : reportsToId,
           secondaryManagerIds: secondaryMgrIds,
-          bypassIpAllowlist: bypassIp,
         }),
       });
       const data = await res.json();
@@ -420,11 +414,6 @@ export function StaffDirectoryTab({ selfId, timeZone, canManageStaff, staff, rol
                             <Badge variant={member.isActive ? "outline" : "destructive"}>
                               {member.isActive ? "Active" : "Inactive"}
                             </Badge>
-                            {member.bypassIpAllowlist && (
-                              <span title="Bypasses IP Allowlist" className="inline-flex">
-                                <ShieldAlert className="text-theirs h-3.5 w-3.5" aria-hidden="true" />
-                              </span>
-                            )}
                           </div>
                         </TableCell>
                         {canManageStaff && (
@@ -659,19 +648,6 @@ export function StaffDirectoryTab({ selfId, timeZone, canManageStaff, staff, rol
                     ))}
                 </div>
               </Field>
-              <div className="flex items-center justify-between rounded-md border p-3">
-                <div className="flex flex-col">
-                  <span className="text-sm font-medium">Bypass Office IP Allowlist</span>
-                  <span className="text-muted-foreground text-xs">
-                    Allow sign-in from any IP even when the allowlist is enabled.
-                  </span>
-                </div>
-                <Switch
-                  checked={bypassIp}
-                  onCheckedChange={setBypassIp}
-                  aria-label="Bypass Office IP Allowlist"
-                />
-              </div>
             </FieldGroup>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
@@ -806,19 +782,6 @@ export function StaffDirectoryTab({ selfId, timeZone, canManageStaff, staff, rol
                     ))}
                 </div>
               </Field>
-              <div className="flex items-center justify-between rounded-md border p-3">
-                <div className="flex flex-col">
-                  <span className="text-sm font-medium">Bypass Office IP Allowlist</span>
-                  <span className="text-muted-foreground text-xs">
-                    Allow sign-in from any IP even when the allowlist is enabled.
-                  </span>
-                </div>
-                <Switch
-                  checked={bypassIp}
-                  onCheckedChange={setBypassIp}
-                  aria-label="Bypass Office IP Allowlist"
-                />
-              </div>
             </FieldGroup>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setEditTarget(null)}>

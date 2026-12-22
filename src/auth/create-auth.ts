@@ -7,7 +7,7 @@ import type { Db } from "../db/client";
 import { accounts, sessions, staffUsers, verifications } from "../db/schema";
 import { MIN_PASSWORD_LENGTH, STAFF_ROLES } from "../lib/domain";
 import { loadActorById } from "../server/access";
-import { extractClientIp, isIpAllowed } from "../server/ip-allowlist";
+import { extractClientIp } from "../server/client-ip";
 import { logSecurityAudit } from "../server/security-audit";
 
 export function createAuth(db: Db) {
@@ -45,22 +45,6 @@ export function createAuth(db: Db) {
             const hdrs = context?.headers;
             const ipAddress =
               (hdrs ? extractClientIp(hdrs) : null) ?? session.ipAddress ?? null;
-            const userAgent =
-              session.userAgent ?? (hdrs ? hdrs.get("user-agent") : null) ?? null;
-
-            const ipCheck = await isIpAllowed(db, ipAddress);
-            if (ipCheck.enabled && !ipCheck.allowed && !actor.bypassIpAllowlist) {
-              await logSecurityAudit(db, {
-                event: "auth.ip_blocked",
-                actorId: actor.id,
-                targetType: "staff",
-                targetId: actor.id,
-                ipAddress,
-                userAgent,
-                summary: `Blocked sign-in for ${actor.email} from non-allowlisted IP (${ipAddress ?? "unknown"})`,
-              });
-              return false;
-            }
 
             if (ipAddress && ipAddress !== session.ipAddress) {
               return { data: { ...session, ipAddress } };

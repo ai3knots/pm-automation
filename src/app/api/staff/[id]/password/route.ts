@@ -1,4 +1,4 @@
-import { extractClientIp } from "@/server/ip-allowlist";
+import { extractClientIp } from "@/server/client-ip";
 import { route } from "@/server/route";
 import { resetStaffPassword } from "@/server/staff";
 

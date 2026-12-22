@@ -31,7 +31,6 @@ import { seedRolesInTx } from "./rbac-seed";
 import { logSecurityAudit } from "./security-audit";
 import { parse, parseId } from "./validation";
 import {
-  orgChartUpdateSchema,
   parseRbac,
   staffCreateRbac,
   staffPasswordResetSchema,
@@ -845,66 +844,5 @@ export async function revokeStaffSessions(
     });
 
     return { revokedCount: deleted.length };
-  });
-}
-
-export async function updateOrgChartReporting(
-  db: Db,
-  actorOrDto: Actor | StaffDto,
-  input: unknown,
-  meta?: RequestMeta,
-): Promise<StaffDirectoryDto> {
-  const actor = await ensureActor(db, actorOrDto);
-  if (!can(actor, "staff.manage")) {
-    throw new AppError(403, "Your role does not have permission to update the org chart");
-  }
-  const { staffId, reportsToId, secondaryManagerIds } = parseRbac(orgChartUpdateSchema, input);
-
-  if (scopeOf(actor, "staff.manage") === "downline") {
-    const teamIds = await getTeamIds(db, actor.id);
-    if (!teamIds.includes(staffId)) {
-      throw new AppError(404, "Staff member not found");
-    }
-    if (reportsToId && !teamIds.includes(reportsToId)) {
-      throw new AppError(403, "Cannot assign a manager outside your own downline");
-    }
-  }
-
-  const targetActor = await loadActorById(db, staffId);
-  assertCanManageTarget(actor, targetActor, "modify reporting for");
-
-  return db.transaction(async (tx) => {
-    const [current] = await tx
-      .select(baseColumns)
-      .from(staffUsers)
-      .where(eq(staffUsers.id, staffId))
-      .for("update");
-    if (!current) throw new AppError(404, "Staff member not found");
-
-    await assertNoOrgCycle(tx, staffId, reportsToId);
-
-    const [updated] = await tx
-      .update(staffUsers)
-      .set({ reportsToId, updatedAt: new Date() })
-      .where(eq(staffUsers.id, staffId))
-      .returning(baseColumns);
-
-    if (secondaryManagerIds !== undefined) {
-      await syncSecondaryManagers(tx, staffId, secondaryManagerIds);
-    }
-
-    await logSecurityAudit(tx, {
-      event: "org.reporting_updated",
-      actorId: actor.id,
-      targetType: "staff",
-      targetId: staffId,
-      ipAddress: meta?.ipAddress,
-      userAgent: meta?.userAgent,
-      summary: `Updated reporting line for ${updated.name}`,
-      metadata: { reportsToId, secondaryManagerIds },
-    });
-
-    const [hydrated] = await hydrateDirectoryRows(tx, [updated]);
-    return hydrated;
   });
 }

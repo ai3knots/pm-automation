@@ -1,5 +1,5 @@
 import { DEPARTMENTS, type Department } from "@/lib/roles";
-import { extractClientIp } from "@/server/ip-allowlist";
+import { extractClientIp } from "@/server/client-ip";
 import { route } from "@/server/route";
 import { createStaff, listStaff } from "@/server/staff";
 
