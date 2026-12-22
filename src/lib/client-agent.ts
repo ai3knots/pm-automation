@@ -18,7 +18,15 @@ export type PlanStep = {
   who: StepOwner;
   due: string | null;
   done: boolean;
+  why?: string | null;
+  /** The person who added it. The agent may mark it done, but not drop or reword it. */
+  byId?: string | null;
+  /** When a person last ticked it off or opened it again. */
+  tickedAt?: string | null;
 };
+
+export const PLAN_CHANGES = ["added", "changed", "done", "reopened", "dropped"] as const;
+export type PlanChange = (typeof PLAN_CHANGES)[number];
 
 export type BookLine = { bookId: string; line: string };
 
@@ -28,7 +36,10 @@ export const PLAN_LIMITS = {
   summary: 800,
   line: 240,
   books: 12,
+  /** Open steps at once. */
   steps: 25,
+  /** Finished steps still shown. Every change is kept in client_plan_changes. */
+  finished: 10,
   step: 240,
   waiting: 10,
   questions: 6,

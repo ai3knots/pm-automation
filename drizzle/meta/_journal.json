@@ -421,6 +421,13 @@
       "when": 1798311200000,
       "tag": "0059_drop_unused",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1798397600000,
+      "tag": "0060_client_facts",
+      "breakpoints": true
     }
   ]
 }

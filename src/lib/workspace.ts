@@ -2,6 +2,7 @@
 import type { ProposalDto } from "./agent";
 import type { AiActionDto } from "./ai-autopilot";
 import type { PlanStep } from "./client-agent";
+import type { FactDto } from "./client-facts";
 
 export type WorkspaceDto = {
   books: { id: string; bookTitle: string; active: boolean; handsOff: boolean }[];
@@ -16,6 +17,8 @@ export type WorkspaceDto = {
     instructions: { id: string; text: string; by: string; at: string }[];
     plannedAt: string | null;
   };
+  /** What the agent knows, newest first. */
+  facts: FactDto[];
   /** Whether this person answers for the client, so may steer its agent. */
   canManage: boolean;
   proposals: ProposalDto[];

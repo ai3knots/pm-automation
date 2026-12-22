@@ -19,6 +19,7 @@ import { type Actor, can, scopeOf } from "../lib/rbac";
 import { isFrontSales, managesAccounts, STAFF_ROLES, worksLeads } from "../lib/roles";
 import { ensureActor, visibleLeadsWhere } from "./access";
 import { AppError } from "./errors";
+import { endFactsFrom } from "./memory/facts";
 import { getTeamIds } from "./org-chart";
 import { parse, parseId } from "./validation";
 import { leadCreateCommercial, leadNoteCreate, leadUpdateCommercial } from "./validation-commercial";
@@ -446,6 +447,9 @@ export async function deleteLeadNote(
     throw new AppError(403, "You can only delete your own notes");
   }
 
-  await db.update(leadNotes).set({ deletedAt: new Date() }).where(eq(leadNotes.id, nid));
+  await db.transaction(async (tx) => {
+    await tx.update(leadNotes).set({ deletedAt: new Date() }).where(eq(leadNotes.id, nid));
+    await endFactsFrom(tx, nid, "The note it came from was deleted");
+  });
   return { ok: true };
 }

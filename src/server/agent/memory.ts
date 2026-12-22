@@ -4,10 +4,11 @@ import { and, asc, count, desc, eq, gt, isNull } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
 import { clientMemories, projects, staffUsers } from "../../db/schema";
-import { type ClientMemoryDto, MEMORY_LIMITS } from "../../lib/ai-memory";
+import { alike, type ClientMemoryDto, MEMORY_LIMITS, noteProblem } from "../../lib/ai-memory";
 import { isOnAccountTeam, type StaffDto } from "../../lib/domain";
 import { isAdmin } from "../../lib/roles";
 import { AppError } from "../errors";
+import { confirmedPreferences } from "../memory/facts";
 import { getProject } from "../projects";
 import { recordChange } from "../timeline";
 import { parseId } from "../validation";
@@ -16,15 +17,22 @@ import { parseId } from "../validation";
 const liveFor = (clientId: string, now: Date) =>
   and(eq(clientMemories.clientId, clientId), isNull(clientMemories.removedAt), gt(clientMemories.expiresAt, now));
 
-/** What June is given: the words of each note, and nothing about who approved it. */
+const TOLD = 8;
+
+/** What June is given: the words of each note or confirmed preference, and nothing about who approved it. */
 export async function memoriesForJune(db: Db, clientId: string, now = new Date()) {
   const rows = await db
     .select({ note: clientMemories.note })
     .from(clientMemories)
     .where(liveFor(clientId, now))
     .orderBy(desc(clientMemories.approvedAt))
-    .limit(8);
-  return rows.map((r) => r.note);
+    .limit(TOLD);
+  const told = rows.map((r) => r.note);
+  for (const text of await confirmedPreferences(db, clientId)) {
+    if (told.length >= TOLD) break;
+    if (!noteProblem(text) && !told.some((t) => alike(t, text))) told.push(text);
+  }
+  return told;
 }
 
 export async function countLiveMemories(db: Db, clientId: string, now = new Date()) {

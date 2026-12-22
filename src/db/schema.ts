@@ -32,7 +32,8 @@ import {
   type TranscriptLine,
 } from "../lib/agent";
 import { AI_DECISIONS, AUTOPILOT_MODES, type AutopilotMode } from "../lib/ai-autopilot";
-import type { BookLine, PlanStep, PmInstruction } from "../lib/client-agent";
+import type { BookLine, PlanChange, PlanStep, PmInstruction } from "../lib/client-agent";
+import type { FactKind, FactSource } from "../lib/client-facts";
 import { CALL_STATES } from "../lib/ai-calls";
 import type { CallReport } from "../lib/call-review";
 import { PLAN_CATEGORIES, PLAN_CODES, PURCHASE_STATUSES } from "../lib/catalog";
@@ -1297,6 +1298,61 @@ export const clientAgentState = pgTable("client_agent_state", {
   plannedAt: timestamp("planned_at", { withTimezone: true }),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/**
+ * What the project agent knows about a client, each fact with the record it came from. One that
+ * changed is ended and points to what took its place, so nothing is overwritten.
+ */
+export const clientFacts = pgTable(
+  "client_facts",
+  {
+    id: id(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "restrict" }),
+    // Null: about the client, not one book.
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "restrict" }),
+    kind: text("kind").$type<FactKind>().notNull(),
+    text: text("text").notNull(),
+    sources: jsonb("sources").$type<FactSource[]>().notNull(),
+    happenedOn: date("happened_on", { mode: "string" }),
+    // Null: the agent.
+    recordedById: uuid("recorded_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    confirmedById: uuid("confirmed_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+    replacedById: uuid("replaced_by_id").references((): AnyPgColumn => clientFacts.id, { onDelete: "restrict" }),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+    // Null on an ended fact: the agent, or the CRM when its source went.
+    endedById: uuid("ended_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    endedReason: text("ended_reason"),
+    ...timestamps,
+  },
+  (t) => [
+    index("client_facts_client_idx").on(t.clientId, t.endedAt),
+    check("client_facts_text_present", sql`length(trim(${t.text})) > 0`),
+    check("client_facts_has_source", sql`jsonb_array_length(${t.sources}) > 0`),
+    check("client_facts_confirmed_complete", sql`(${t.confirmedById} is null) = (${t.confirmedAt} is null)`),
+    check("client_facts_replaced_is_ended", sql`${t.replacedById} is null or ${t.endedAt} is not null`),
+  ],
+);
+
+/** Every change to a client's plan, by the agent (by null) or a person. */
+export const clientPlanChanges = pgTable(
+  "client_plan_changes",
+  {
+    id: id(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "restrict" }),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "restrict" }),
+    change: text("change").$type<PlanChange>().notNull(),
+    what: text("what").notNull(),
+    why: text("why"),
+    byId: uuid("by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("client_plan_changes_client_idx").on(t.clientId, t.createdAt)],
+);
 
 /**
  * Everything the AI did on its own or was stopped from doing, and every change to its

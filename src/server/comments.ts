@@ -21,6 +21,7 @@ import { managesAccounts } from "../lib/roles";
 import { removeStoredFile } from "./attachment-store";
 import { releaseCommentFiles } from "./attachments";
 import { AppError } from "./errors";
+import { endFactsFrom } from "./memory/facts";
 import { readableBy, readersOf, requireCard } from "./tasks";
 import { businessTimeZone } from "./time-zone";
 import { commentCreate, commentUpdate, parse, parseId } from "./validation";
@@ -207,6 +208,7 @@ export async function deleteComment(db: Db, actor: StaffDto, commentId: string) 
         .set({ undoneAt: new Date(), undoneById: actor.id })
         .where(and(isNull(aiActions.undoneAt), sql`${aiActions.undo}->>'commentId' = ${comment.id}`));
     }
+    await endFactsFrom(tx, comment.id, "The comment it came from was deleted");
     const [hasReply] = await tx
       .select({ id: comments.id })
       .from(comments)

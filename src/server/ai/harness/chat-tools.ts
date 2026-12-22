@@ -7,8 +7,11 @@ import { z } from "zod";
 import type { Db } from "../../../db/client";
 import { clients, emails, projects, scheduledCalls, staffUsers, tasks } from "../../../db/schema";
 import { FLOW_CALLS } from "../../../lib/agent";
+import { fence } from "../../../lib/ai-fence";
 import { PLAN_LIMITS, STEP_OWNERS } from "../../../lib/client-agent";
+import { FACT_LIMITS, type FactSource } from "../../../lib/client-facts";
 import { textComment } from "../../../lib/comment-doc";
+import { dateIn, formatDate } from "../../../lib/dates";
 import type { StaffDto } from "../../../lib/domain";
 import { sensitiveIn } from "../../../lib/screen";
 import { TASK_PRIORITIES, TASK_STAGE_LABELS, TASK_STAGES, type TaskStage } from "../../../lib/task-board";
@@ -16,12 +19,15 @@ import { answersForClient } from "../../account-team";
 import { addSystemProposal } from "../../agent/proposals";
 import { addComment } from "../../comments";
 import { AppError } from "../../errors";
+import { createLeadNote } from "../../leads";
 import { fileClientEmail } from "../../mail";
+import { confirmFact, endFact, factInput, pastFacts, rememberFacts, resolveSource } from "../../memory/facts";
 import { nextBusinessDayWindow } from "../../scheduled-calls";
 import { createTask, updateTask } from "../../tasks";
 import { businessTimeZone } from "../../time-zone";
+import { logInteraction } from "../../timeline";
 import { queueEmail } from "../actions";
-import { addInstruction, addStep, setStepDone } from "../client-state";
+import { addInstruction, addStep, planChanges, setStepDone } from "../client-state";
 import { defineTool, type HarnessToolContext, type ToolExecutionResult } from "./types";
 
 /** Stages a person confirms before they are set from the chat. */
@@ -53,8 +59,13 @@ const waits = (done: string, extra: Record<string, unknown>): ToolExecutionResul
   output: { done, note: "Waiting for the person to confirm. It has not happened yet.", ...extra },
 });
 
-export function chatActionTools(options: { staff: StaffDto; clientId: string; env?: Record<string, string | undefined> }) {
-  const { staff, clientId } = options;
+export function chatActionTools(options: {
+  staff: StaffDto;
+  clientId: string;
+  threadId: string;
+  env?: Record<string, string | undefined>;
+}) {
+  const { staff, clientId, threadId } = options;
 
   async function book(db: Db, bookId: string) {
     const [found] = await db
@@ -233,7 +244,7 @@ export function chatActionTools(options: { staff: StaffDto; clientId: string; en
     async (ctx, args) => {
       await anyOfMine(ctx.db);
       if (args.bookId) await book(ctx.db, args.bookId);
-      const added = await addStep(ctx.db, clientId, args, ctx.now);
+      const added = await addStep(ctx.db, clientId, staff.id, args, ctx.now);
       return added.ok ? did(`Added a next step: ${added.step.what}`) : { ok: false, error: added.error };
     },
   );
@@ -244,10 +255,109 @@ export function chatActionTools(options: { staff: StaffDto; clientId: string; en
     z.strictObject({ stepId: z.string().min(1).max(20), done: z.boolean() }),
     async (ctx, args) => {
       await anyOfMine(ctx.db);
-      const marked = await setStepDone(ctx.db, clientId, args.stepId, args.done, ctx.now);
+      const marked = await setStepDone(ctx.db, clientId, staff.id, args.stepId, args.done, ctx.now);
       return marked.ok ? did(args.done ? "Marked a step done" : "Opened a step again") : { ok: false, error: marked.error };
     },
   );
+
+  const log = write(
+    "log_interaction",
+    "Log a call, meeting, email or message the person had with the client, in their name. Use their own words, tidied. Returns the noteId.",
+    z.strictObject({
+      bookId: id.nullable(),
+      kind: z.enum(["call", "email", "message", "note"]),
+      summary: z.string().min(1).max(2000),
+      happenedOn: date.nullable().optional(),
+    }),
+    async (ctx, args) => {
+      if (sensitiveIn(args.summary).length > 0) return { ok: false, error: "Leave private details out of the log" };
+      if (!args.bookId) {
+        await anyOfMine(ctx.db);
+        const channel = args.kind === "message" ? "note" : args.kind;
+        const note = await createLeadNote(ctx.db, staff, clientId, { body: args.summary, channel });
+        return did("Logged it on the client", { noteId: note.id });
+      }
+      const found = await mine(ctx.db, args.bookId);
+      const today = dateIn(businessTimeZone(), ctx.now);
+      const earlier = args.happenedOn && args.happenedOn < today ? `${args.happenedOn}T12:00:00Z` : undefined;
+      const entry = await logInteraction(ctx.db, staff, found.id, {
+        kind: args.kind,
+        summary: args.summary,
+        ...(earlier ? { occurredAt: earlier } : {}),
+      });
+      return did(`Logged the ${args.kind} on ${found.title}`, { noteId: entry.id });
+    },
+  );
+
+  const rememberFactsTool = write(
+    "remember_facts",
+    "Keep facts about this client. With the noteId of something they logged, the facts wait for them to confirm. Without one, the person said it to you outright, so it counts as confirmed.",
+    z.strictObject({ noteId: id.nullable(), facts: z.array(factInput).min(1).max(FACT_LIMITS.atOnce) }),
+    async (ctx, args) => {
+      await anyOfMine(ctx.db);
+      let source: FactSource = {
+        kind: "chat",
+        id: threadId,
+        label: `${staff.name} in the chat, ${formatDate(dateIn(businessTimeZone(), ctx.now))}`,
+      };
+      if (args.noteId) {
+        const found = await resolveSource(ctx.db, clientId, { kind: "team_note", id: args.noteId });
+        if (!found.ok) return found;
+        source = found.source;
+      }
+      const kept = await rememberFacts(
+        ctx.db,
+        clientId,
+        args.facts.map((fact) => ({ fact, source })),
+        { staffId: staff.id, confirmed: !args.noteId },
+        ctx.now,
+      );
+      const saved = kept.filter((k) => k.ok);
+      const problems = kept.flatMap((k) => (k.ok ? [] : [`${k.text}: ${k.error}`]));
+      if (saved.length === 0) return { ok: false, error: problems.join("; ") };
+      return did(`${args.noteId ? "Noted, for you to check" : "Will remember"}: ${saved.map((s) => s.text).join(" ")}`, {
+        factIds: saved.map((s) => s.id),
+        notKept: problems,
+      });
+    },
+  );
+
+  const confirmFacts = write(
+    "confirm_facts",
+    "Confirm facts the agent noted, once the person has said they are right.",
+    z.strictObject({ factIds: z.array(id).min(1).max(20) }),
+    async (ctx, args) => {
+      await anyOfMine(ctx.db);
+      const done = [];
+      for (const factId of args.factIds) {
+        const one = await confirmFact(ctx.db, clientId, factId, staff.id, ctx.now);
+        if (one.ok) done.push(one.text);
+      }
+      return done.length > 0 ? did(`Confirmed: ${done.join(" ")}`) : { ok: false, error: "Those facts were not found" };
+    },
+  );
+
+  const endFactTool = write(
+    "end_fact",
+    "End a fact that is wrong or no longer holds. To put another in its place, use remember_facts with replaces.",
+    z.strictObject({ factId: id, reason: z.string().min(1).max(200) }),
+    async (ctx, args) => {
+      await anyOfMine(ctx.db);
+      const ended = await endFact(ctx.db, clientId, args.factId, { staffId: staff.id, reason: args.reason }, ctx.now);
+      return ended.ok ? did(`No longer holds: ${ended.text}`) : { ok: false, error: ended.error };
+    },
+  );
+
+  const memoryHistory = defineTool({
+    name: "get_memory_history",
+    description: "What the agent used to know and what took its place, and how its plan has changed, newest first.",
+    access: "read",
+    schema: z.strictObject({}),
+    async execute(ctx) {
+      const [past, changes] = await Promise.all([pastFacts(ctx.db, clientId), planChanges(ctx.db, clientId)]);
+      return { ok: true, output: { history: fence("The agent's memory and plan:", { pastFacts: past, planChanges: changes }) } };
+    },
+  });
 
   const email = write(
     "propose_email",
@@ -304,5 +414,21 @@ export function chatActionTools(options: { staff: StaffDto; clientId: string; en
     },
   );
 
-  return [listPeople, comment, create, update, file, remember, newStep, markStep, email, call];
+  return [
+    listPeople,
+    comment,
+    create,
+    update,
+    file,
+    log,
+    rememberFactsTool,
+    confirmFacts,
+    endFactTool,
+    memoryHistory,
+    remember,
+    newStep,
+    markStep,
+    email,
+    call,
+  ];
 }

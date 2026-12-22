@@ -25,6 +25,7 @@ import { getClientState, removeInstruction, setStepDone } from "./ai/client-stat
 import { AppError } from "./errors";
 import { getLead } from "./leads";
 import { fileClientEmail } from "./mail";
+import { confirmFact, endFact, listFacts } from "./memory/facts";
 import { parse, parseId } from "./validation";
 
 const ACTIVITY_SHOWN = 25;
@@ -64,8 +65,9 @@ export async function getWorkspace(db: Db, actor: Actor | StaffDto, clientId: st
   const titles = new Map(books.map((b) => [b.id, b.bookTitle]));
   const title = (projectId: string | null) => (projectId ? titles.get(projectId) ?? null : null);
 
-  const [state, proposals, held, mail, actions, calls, people] = await Promise.all([
+  const [state, facts, proposals, held, mail, actions, calls, people] = await Promise.all([
     getClientState(db, id),
+    listFacts(db, id),
     ids.length
       ? listProposals(db, staff, and(inArray(agentProposals.projectId, ids), eq(agentProposals.status, "pending")))
       : [],
@@ -134,6 +136,7 @@ export async function getWorkspace(db: Db, actor: Actor | StaffDto, clientId: st
       instructions: state.instructions.map((i) => ({ id: i.id, text: i.text, at: i.at, by: names.get(i.byId) ?? "Staff" })),
       plannedAt: state.plannedAt?.toISOString() ?? null,
     },
+    facts,
     canManage,
     proposals,
     heldCalls: held.map((c) => ({
@@ -154,6 +157,8 @@ const workspaceChange = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("agent"), on: z.boolean() }),
   z.strictObject({ action: z.literal("step"), stepId: z.string().max(20), done: z.boolean() }),
   z.strictObject({ action: z.literal("forget"), instructionId: z.string().max(20) }),
+  z.strictObject({ action: z.literal("confirm_fact"), factId: z.uuid() }),
+  z.strictObject({ action: z.literal("remove_fact"), factId: z.uuid() }),
   z.strictObject({ action: z.literal("file_email"), emailId: z.uuid(), bookId: z.uuid() }),
 ]);
 
@@ -168,8 +173,16 @@ export async function changeWorkspace(db: Db, actor: Actor | StaffDto, clientId:
   if (change.action === "step" || change.action === "forget") {
     const done =
       change.action === "step"
-        ? await setStepDone(db, id, change.stepId, change.done, now)
+        ? await setStepDone(db, id, staff.id, change.stepId, change.done, now)
         : await removeInstruction(db, id, change.instructionId, now);
+    if (!done.ok) throw new AppError(404, done.error);
+    return;
+  }
+  if (change.action === "confirm_fact" || change.action === "remove_fact") {
+    const done =
+      change.action === "confirm_fact"
+        ? await confirmFact(db, id, change.factId, staff.id, now)
+        : await endFact(db, id, change.factId, { staffId: staff.id, reason: "Removed by a person" }, now);
     if (!done.ok) throw new AppError(404, done.error);
     return;
   }

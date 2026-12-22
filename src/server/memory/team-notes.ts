@@ -1,10 +1,10 @@
 // What people wrote down about a client: calls, emails and messages they logged on a book's
 // timeline, and the notes on the client's own page. For staff and the internal agent only.
-import { and, desc, eq, gt, inArray, isNull, lte, ne, notExists } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, lte, ne, notExists, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import type { Db } from "../../db/client";
-import { leadNotes, staffUsers, timelineEntries } from "../../db/schema";
+import { agentProposals, leadNotes, staffUsers, timelineEntries } from "../../db/schema";
 import { redactText } from "../../lib/screen";
 
 const NOTE_CHARS = 1500;
@@ -27,6 +27,22 @@ export async function teamNotes(
 ): Promise<TeamNote[]> {
   const limit = scope.limit ?? 20;
   const correction = alias(timelineEntries, "correction");
+  // June's own updates are saved in the name of whoever approved them. That is no call of theirs.
+  const fromJune = scope.bookIds.length
+    ? await db
+        .select({ bookId: agentProposals.projectId, payload: agentProposals.payload })
+        .from(agentProposals)
+        .where(
+          and(
+            inArray(agentProposals.projectId, scope.bookIds),
+            eq(agentProposals.status, "approved"),
+            sql`${agentProposals.payload}->>'kind' = 'client_update'`,
+          ),
+        )
+    : [];
+  const junes = new Set(
+    fromJune.flatMap(({ bookId, payload }) => (payload.kind === "client_update" ? [`${bookId}:${payload.summary.trim()}`] : [])),
+  );
   const [logged, written] = await Promise.all([
     scope.bookIds.length
       ? db
@@ -67,7 +83,7 @@ export async function teamNotes(
   ]);
   const shown = (text: string) => redactText(text).text.slice(0, NOTE_CHARS);
   return [
-    ...logged.map(({ entry, by }) => ({
+    ...logged.filter(({ entry }) => !junes.has(`${entry.projectId}:${entry.summary.trim()}`)).map(({ entry, by }) => ({
       recorded: entry.recordedAt,
       note: {
         id: entry.id,

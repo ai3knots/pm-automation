@@ -6,7 +6,7 @@
 //   npm run ai -- cost [--days 7]                     tokens (and dollars, if AI_PRICES is set) used
 //   npm run ai -- digest [--day 2026-12-09]            what the AI did on a day
 //   npm run ai -- explain                             draft plain explanations of brief questions (an admin approves them)
-//   npm run ai -- eval                                hostile made-up cases against the real model (costs a little)
+//   npm run ai -- eval                                hostile cases and history questions against the real model, on made-up data (costs a little)
 //
 // Needs GEMINI_API_KEY. The worker does the same by itself when AI_ENABLED=true.
 import { spawnSync } from "node:child_process";
@@ -42,11 +42,11 @@ const { positionals, values } = parseArgs({
   },
 });
 
-/** Runs the hostile cases in tests/ai-eval.test.ts against the real model. */
+/** Runs the hostile cases and the history questions against the real model. */
 function evaluate() {
   if (!process.env.GEMINI_API_KEY) throw new Error("GEMINI_API_KEY is not set in .env.local");
   if (!process.env.TEST_DATABASE_URL) throw new Error("TEST_DATABASE_URL is not set in .env.local");
-  const run = spawnSync("npx", ["vitest", "run", "tests/ai-eval.test.ts"], {
+  const run = spawnSync("npx", ["vitest", "run", "tests/ai-eval.test.ts", "tests/ai-memory-live.test.ts"], {
     stdio: "inherit",
     shell: true,
     env: { ...process.env, AI_EVAL_LIVE: "true" },

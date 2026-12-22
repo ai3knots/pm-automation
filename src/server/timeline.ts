@@ -6,6 +6,7 @@ import { agentSessions, projects, type RecordChange, staffUsers, timelineEntries
 import { FLOW_LABELS } from "../lib/agent";
 import type { StaffDto, TimelineEntryDto } from "../lib/domain";
 import { AppError } from "./errors";
+import { endFactsFrom } from "./memory/facts";
 import { interactionCreate, parse, parseId } from "./validation";
 
 export async function requireProject(db: Db, projectId: string) {
@@ -68,6 +69,7 @@ export async function logInteraction(db: Db, actor: StaffDto, projectId: string,
       .onConflictDoNothing()
       .returning({ id: timelineEntries.id });
     if (!entry) throw new AppError(409, "That entry has already been corrected");
+    if (values.correctsEntryId) await endFactsFrom(tx, values.correctsEntryId, "The entry it came from was corrected");
     return { id: entry.id };
   });
 }

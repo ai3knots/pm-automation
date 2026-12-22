@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
 import { STEP_OWNER_LABELS } from "@/lib/client-agent";
+import { FACT_KIND_LABELS, factSourceHref } from "@/lib/client-facts";
 import { formatDate, formatDateTime } from "@/lib/dates";
 import type { WorkspaceDto } from "@/lib/workspace";
 
@@ -32,7 +33,7 @@ export function WorkspacePanel({
   const change = useWorkspaceChange(clientId);
   const act = useAgentAction(clientId);
   const switchId = useId();
-  const { agent, canManage, proposals, heldCalls, unfiled, activity, books } = data;
+  const { agent, facts, canManage, proposals, heldCalls, unfiled, activity, books } = data;
   const titles = new Map(books.map((b) => [b.id, b.bookTitle]));
   const waiting = proposals.length + heldCalls.length + unfiled.length + agent.questions.length;
   // Open steps first, soonest first; the finished ones after them.
@@ -131,6 +132,7 @@ export function WorkspacePanel({
                   {step.bookId && titles.has(step.bookId) ? `, ${titles.get(step.bookId)}` : ""}
                   {step.due ? `, by ${formatDate(step.due)}` : ""}
                 </span>
+                {step.why && !step.done && <span className="text-xs text-muted-foreground wrap-anywhere">{step.why}</span>}
               </div>
             </li>
           ))}
@@ -141,6 +143,56 @@ export function WorkspacePanel({
             {agent.waitingOn.join("; ")}
           </p>
         )}
+      </Section>
+
+      <Section title={facts.length > 0 ? `What it knows (${facts.length})` : "What it knows"}>
+        {facts.length === 0 && <p className={quiet}>Nothing yet. It writes down what matters as things happen.</p>}
+        <ul className="flex flex-col divide-y text-sm">
+          {facts.map((fact) => (
+            <li key={fact.id} className="flex flex-col gap-1 py-2 first:pt-0 last:pb-0">
+              <p className="wrap-anywhere">{fact.text}</p>
+              <p className="text-xs text-muted-foreground wrap-anywhere">
+                {FACT_KIND_LABELS[fact.kind]}
+                {fact.bookId && titles.has(fact.bookId) ? `, ${titles.get(fact.bookId)}` : ""}. From{" "}
+                {fact.sources.map((source, i) => (
+                  <span key={`${source.kind}-${source.id}`}>
+                    {i > 0 && ", "}
+                    <Link href={factSourceHref(clientId, source)} title={source.quote} className="underline underline-offset-4">
+                      {source.label}
+                    </Link>
+                  </span>
+                ))}
+                . {fact.confirmedBy ? `Confirmed by ${fact.confirmedBy}.` : "Not confirmed yet."}
+              </p>
+              {canManage && (
+                <div className="flex gap-1">
+                  {!fact.confirmedBy && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      aria-label={`Confirm: ${fact.text}`}
+                      disabled={change.isPending}
+                      onClick={() => change.mutate({ action: "confirm_fact", factId: fact.id })}
+                    >
+                      Confirm
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`Remove: ${fact.text}`}
+                    disabled={change.isPending}
+                    onClick={() => change.mutate({ action: "remove_fact", factId: fact.id })}
+                  >
+                    Remove
+                  </Button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
       </Section>
 
       {agent.instructions.length > 0 && (
