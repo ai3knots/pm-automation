@@ -22,6 +22,7 @@ import type { TodayDto } from "@/lib/today";
 
 import { ClientNeeds } from "./client-needs";
 import { DueNow } from "./due-now";
+import { HeldHandoffs } from "./held-handoffs";
 
 /** Client work back from the team: check it, then send it to the client from its card. */
 function InReview({ items }: { items: InReviewItem[] }) {
@@ -140,6 +141,7 @@ export function TodayView({
         opening={
           <div className="flex flex-col gap-6">
             <FormError error={today.error ?? work.error} />
+            <HeldHandoffs timeZone={timeZone} />
             <ClientNeeds data={today.data} />
             <DueNow items={due} />
             <InReview items={data.inReview} />

@@ -29,6 +29,17 @@ export type ClientEmailInfo = {
   allowed: boolean;
 };
 
+/** A sales handoff form that did not become a project, and why. */
+export type HeldHandoffDto = {
+  id: string;
+  clientName: string;
+  bookTitle: string;
+  /** Null: Google could not vouch for who sent it. */
+  submittedBy: string | null;
+  submittedAt: string;
+  reason: string;
+};
+
 /** Mail that came in and could not be matched to a client. */
 export type UnmatchedEmailDto = {
   id: string;

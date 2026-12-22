@@ -131,7 +131,7 @@ describe("submitting, accepting and sending back", () => {
       const { pm, project } = await readyProject(db);
       await db.insert(tasks).values({
         projectId: project.id,
-        title: "Review and confirm handoff: Salt Road Home",
+        title: "Review and confirm the sales handoff: Salt Road Home",
         assigneeId: pm.id,
         priority: "high",
         estimatedHours: 0.5,
@@ -158,7 +158,7 @@ describe("submitting, accepting and sending back", () => {
       const titles = (await db.select().from(tasks).where(eq(tasks.projectId, project.id))).map((t) => [t.title, t.stage]);
       expect(titles).toEqual(
         expect.arrayContaining([
-          ["Review and confirm handoff: Salt Road Home", "completed"],
+          ["Review and confirm the sales handoff: Salt Road Home", "completed"],
           ["Promised at sale: A trailer video", "todo"],
           ["PM sign-off before the client hears it: Salt Road Home", "todo"],
         ]),

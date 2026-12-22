@@ -21,6 +21,12 @@ export const HANDOFF_FIELDS = [
   { key: "riskFlags", label: "Risk Flags", storedIn: "handoffs.risk_flags" },
 ] as const;
 
+/** The PM's card for a handoff that needs a decision. Accepting the handoff completes it. */
+export const handoffReviewTitle = (bookTitle: string) => `Review and confirm the sales handoff: ${bookTitle}`;
+
+/** The PM's card for dating the client work. Approving a roadmap that dates all of it completes it. */
+export const setDatesTitle = (bookTitle: string) => `Set dates for the client work: ${bookTitle}`;
+
 export type HandoffFieldKey = (typeof HANDOFF_FIELDS)[number]["key"];
 
 /** The four brief forms, in the order front sales sees them. */

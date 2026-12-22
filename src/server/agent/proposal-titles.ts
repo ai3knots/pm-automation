@@ -31,5 +31,7 @@ export function proposalTitle(payload: ProposalPayload) {
       return `Comment on: ${payload.work}`;
     case "memory_note":
       return "Something for June to remember about the client";
+    case "roadmap":
+      return `Roadmap: dates for ${payload.items.map((i) => i.work).join(", ")}`;
   }
 }

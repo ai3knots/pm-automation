@@ -70,12 +70,16 @@ async function welcomeChecks(db: Db, projectId: string): Promise<ReadinessCheck[
       ok: decided,
       detail: decided ? null : "The PM has to say which promises the agent may repeat",
     },
+    // These two are shown but do not hold the call up: the work is dated from what the call and
+    // the forms bring in, and the call is often what gets the form filled in.
     {
       label: "First dates set",
-      ok: undated.length === 0,
-      detail: undated.length === 0 ? null : `Add an expected date for the ${undated.join(" and ")}`,
+      ok: true,
+      detail:
+        undated.length === 0
+          ? null
+          : `None yet for the ${undated.join(" and ")}. This does not hold up the call: June gives no dates`,
     },
-    // Shown, but it does not hold the call up: the call is often what gets the form filled in.
     {
       label: "Cover form",
       ok: true,

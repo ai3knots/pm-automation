@@ -3,7 +3,7 @@
 //
 // The form is public, so it counts only when Google vouches for who sent it and
 // that person is staff who work leads. Anything else waits for a person.
-import { and, asc, count, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
 import {
@@ -18,12 +18,15 @@ import {
 import { PLAN_CATALOG, PLAN_CODES } from "../../lib/catalog";
 import {
   DATE_FLEXIBILITY_LABELS,
+  handoffReviewTitle,
+  setDatesTitle,
   type InterestLevel,
   PAYMENT_STATUS_LABELS,
   REVISION_TERMS_LABELS,
   RISK_FLAG_LABELS,
   type SalesFormState,
 } from "../../lib/handoff";
+import type { HeldHandoffDto } from "../../lib/account-work";
 import { dateIn } from "../../lib/dates";
 import type { StaffDto } from "../../lib/domain";
 import { MANUSCRIPT_STATUS_LABELS, MANUSCRIPT_STATUSES } from "../../lib/intake";
@@ -284,9 +287,8 @@ async function create(db: Db, sender: StaffDto, answers: Answered[], env: Env, n
   await saveHandoff(db, acting, project.id, handoffFromAnswers(answers));
   await markFromGoogle(db, project.id);
   // A complete handoff goes to the PM at once, and the PM is told.
-  if ((await getHandoff(db, project.id)).missing.length === 0) {
-    await submitHandoff(db, sender, project.id);
-  }
+  const { missing } = await getHandoff(db, project.id);
+  const accepted = missing.length === 0 && (await submitHandoff(db, sender, project.id)).status === "confirmed";
 
   // Cards go to the PM; until there is one, to an admin.
   const [admin] = await db
@@ -314,18 +316,26 @@ async function create(db: Db, sender: StaffDto, answers: Answered[], env: Env, n
     .where(and(eq(tasks.projectId, project.id), isNotNull(tasks.clientType)));
   if (work > 0) {
     await card(
-      `Set dates for the client work: ${bookTitle}`,
-      "Each piece of client work from the plan starts with no date.",
+      setDatesTitle(bookTitle),
+      "Once the client's forms are in, the project agent drafts a roadmap with dates for you to change and approve. Set any it leaves out by hand.",
       0.25,
-      1,
+      5,
     );
   }
-  await card(
-    `Review and confirm the sales handoff: ${bookTitle}`,
-    ["Check what sales sent, then accept it or send it back on the project's handoff page.", ...notes].join("\n"),
-    0.5,
-    1,
-  );
+  if (!accepted) {
+    await card(
+      handoffReviewTitle(bookTitle),
+      [
+        "Check what sales sent, then accept it or send it back on the project's handoff page.",
+        ...(missing.length > 0 ? [`Still missing: ${missing.join(", ")}`] : []),
+        ...notes,
+      ].join("\n"),
+      0.5,
+      1,
+    );
+  } else if (notes.length > 0) {
+    await card(`Read the notes on the sales handoff: ${bookTitle}`, notes.join("\n"), 0.25, 1);
+  }
 
   await db.insert(timelineEntries).values({
     projectId: project.id,
@@ -468,6 +478,24 @@ export async function checkHandoffs(db: Db, source: FormSource, options: Options
     if (result) taken.push(result);
   }
   return taken;
+}
+
+/** Submissions that did not become a project, newest first. */
+export async function listHeldHandoffs(db: Db): Promise<HeldHandoffDto[]> {
+  const rows = await db
+    .select()
+    .from(handoffResponses)
+    .where(and(isNull(handoffResponses.projectId), isNotNull(handoffResponses.held)))
+    .orderBy(desc(handoffResponses.submittedAt));
+  const said = (answers: Answered[], title: string) => answerTo(answers, title).join(", ").trim() || "Not given";
+  return rows.map((row) => ({
+    id: row.id,
+    clientName: said(row.answers, "Client Name"),
+    bookTitle: said(row.answers, "Book Title"),
+    submittedBy: row.submittedBy,
+    submittedAt: row.submittedAt.toISOString(),
+    reason: row.held ?? "",
+  }));
 }
 
 export const recentHandoffs = (db: Db, limit = 10) =>

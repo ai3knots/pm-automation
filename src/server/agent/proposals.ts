@@ -1,7 +1,7 @@
 // Changes an agent suggests. Nothing moves until a person approves, and an
 // approval goes through the same service as the person's own edit, with its
 // rules and its history.
-import { and, asc, count, desc, eq, gt, inArray, type SQL, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, notInArray, type SQL, sql } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
 import {
@@ -21,9 +21,12 @@ import {
   type ProposalPayload,
 } from "../../lib/agent";
 import { BRIEF_FIELDS } from "../../lib/brief-fields";
+import { dateIn } from "../../lib/dates";
 import { isOnAccountTeam, type StaffDto } from "../../lib/domain";
 import { MEMORY_LIMITS } from "../../lib/ai-memory";
+import { setDatesTitle } from "../../lib/handoff";
 import { HEALTH_LABELS } from "../../lib/health";
+import { roadmapText } from "../../lib/roadmap";
 import { isAdmin, managesAccounts } from "../../lib/roles";
 import { SCREEN_REASON_LABELS, screenText, sensitiveIn } from "../../lib/screen";
 import { saveBrief } from "../briefs";
@@ -38,6 +41,7 @@ import { healthSummaries, recordHealth } from "../health";
 import { getProject, onAccountTeam, updateProject } from "../projects";
 import { TASK_STAGE_LABELS } from "../../lib/task-board";
 import { createTask, updateTask } from "../tasks";
+import { businessTimeZone } from "../time-zone";
 import { logInteraction, recordChange } from "../timeline";
 import { parse, parseId, proposalDecision } from "../validation";
 import { editableParts, editProposal } from "./proposal-edits";
@@ -119,13 +123,33 @@ export async function pendingProposal(db: Db, projectId: string, key: string) {
 export const CARD_SUGGESTION_DAYS = 7;
 
 /** Suggestions about a card: they only make sense while the card is as it was. */
-const ABOUT_A_CARD = ["card_comment", "card_change"] as const;
+const ABOUT_A_CARD = ["card_comment", "card_change", "roadmap"] as const;
+const FINISHED = ["completed", "published", "cancelled"] as const;
+
+/** The cards of a roadmap that still have no end date and are open. */
+const undatedOf = (db: Db, projectId: string, ids?: string[]) =>
+  db
+    .select({ id: tasks.id })
+    .from(tasks)
+    .where(
+      and(
+        eq(tasks.projectId, projectId),
+        ids ? inArray(tasks.id, ids) : isNotNull(tasks.clientType),
+        isNull(tasks.dueDate),
+        isNull(tasks.archivedAt),
+        notInArray(tasks.stage, [...FINISHED]),
+      ),
+    );
 
 /**
  * Why a suggestion about a card no longer fits it, or null: the card was finished, cancelled or
  * removed, or its stage or owner changed after the suggestion was made.
  */
-async function cardMovedOn(db: Db, payload: ProposalPayload, since: Date) {
+async function cardMovedOn(db: Db, projectId: string, payload: ProposalPayload, since: Date) {
+  if (payload.kind === "roadmap") {
+    const open = await undatedOf(db, projectId, payload.items.map((i) => i.taskId));
+    return open.length === 0 ? "The cards already have dates" : null;
+  }
   if (payload.kind !== "card_comment" && payload.kind !== "card_change") return null;
   const [card] = await db.select({ stage: tasks.stage, ownerId: tasks.assigneeId }).from(tasks).where(eq(tasks.id, payload.taskId));
   if (!card || card.stage === "completed" || card.stage === "cancelled") return "The card is finished or gone";
@@ -161,7 +185,7 @@ async function expire(db: Db, proposalId: string, now: Date) {
  */
 export async function expireStaleProposals(db: Db, now = new Date()) {
   const waiting = await db
-    .select({ id: agentProposals.id, payload: agentProposals.payload, createdAt: agentProposals.createdAt })
+    .select({ id: agentProposals.id, projectId: agentProposals.projectId, payload: agentProposals.payload, createdAt: agentProposals.createdAt })
     .from(agentProposals)
     .where(
       and(
@@ -173,7 +197,7 @@ export async function expireStaleProposals(db: Db, now = new Date()) {
   const old = new Date(now.getTime() - CARD_SUGGESTION_DAYS * 86_400_000);
   let expired = 0;
   for (const p of waiting) {
-    if (p.createdAt < old || (await cardMovedOn(db, p.payload as ProposalPayload, p.createdAt))) {
+    if (p.createdAt < old || (await cardMovedOn(db, p.projectId, p.payload as ProposalPayload, p.createdAt))) {
       await expire(db, p.id, now);
       expired += 1;
     }
@@ -336,6 +360,20 @@ ${payload.text}`,
         proposed: payload.note,
         caution: `Noticed on the call: ${payload.evidence}. If you approve, June is told this on later calls with this client, for ${MEMORY_LIMITS.monthsKept} months.`,
       };
+    case "roadmap": {
+      const past = payload.items.some((i) => i.startDate <= dateIn(businessTimeZone(), new Date()));
+      return {
+        current: null,
+        proposed: roadmapText(payload),
+        caution: [
+          payload.late && "It ends after the date the client hopes for.",
+          past && "Some work starts today or earlier.",
+          `Based on: ${payload.evidence.join("; ")}. Approving sets all these dates on the cards.`,
+        ]
+          .filter(Boolean)
+          .join(" "),
+      };
+    }
     case "revision_feedback": {
       const [work] = await db
         .select({ stage: tasks.stage })
@@ -510,6 +548,31 @@ Noticed from: ${payload.evidence.join("; ")}`.slice(0, 4000),
       await addMemory(db, actor, { clientId, projectId, sessionId: sessionId ?? null, note: payload.note });
       return;
     }
+    case "roadmap": {
+      // One dated by hand, or finished, since the draft keeps what it has.
+      const open = new Set((await undatedOf(db, projectId, payload.items.map((i) => i.taskId))).map((t) => t.id));
+      const kept: string[] = [];
+      for (const { taskId, work, startDate, dueDate } of payload.items) {
+        if (open.has(taskId)) await updateTask(db, actor, taskId, { startDate, dueDate });
+        else kept.push(work);
+      }
+      if ((await undatedOf(db, projectId)).length === 0) {
+        const { bookTitle } = await getProject(db, projectId);
+        const [card] = await db
+          .select({ id: tasks.id })
+          .from(tasks)
+          .where(
+            and(
+              eq(tasks.projectId, projectId),
+              eq(tasks.title, setDatesTitle(bookTitle)),
+              isNull(tasks.archivedAt),
+              notInArray(tasks.stage, [...FINISHED]),
+            ),
+          );
+        if (card) await updateTask(db, actor, card.id, { stage: "completed" });
+      }
+      return kept.length > 0 ? { note: `Left as they were: ${kept.join(", ")}` } : undefined;
+    }
     case "revision_feedback": {
       const { pmId } = await getProject(db, projectId);
       const [card] = await db
@@ -556,7 +619,7 @@ export async function decideProposal(db: Db, actor: StaffDto, proposalId: string
     throw new AppError(409, "That address is not allowed for email yet; ask an admin to add it");
   }
   // A suggestion about a card that has moved on is withdrawn rather than carried out.
-  if (approved && (await cardMovedOn(db, found.payload, found.createdAt))) {
+  if (approved && (await cardMovedOn(db, found.projectId, found.payload, found.createdAt))) {
     await expire(db, found.id, new Date());
     throw new AppError(409, "This card has changed since; the suggestion was withdrawn");
   }

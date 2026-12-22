@@ -21,6 +21,8 @@ import { proposalTitle } from "../../agent/proposal-titles";
 import { businessTimeZone } from "../../time-zone";
 import { autonomyFor } from "../autopilot";
 import { callOptions, type CallOption } from "../calls";
+import { handoffOpen } from "../policy";
+import { roadmapReady } from "../roadmap";
 import { candidatesFor, isProduction, loadOf, staffLoads } from "../staffing";
 
 export const RECENT_DAYS = 7;
@@ -41,6 +43,8 @@ export type BookTriggers = {
   endedCalls: { id: string; flow: string; endedAt: string }[];
   assignableCardIds: { cardId: string; title: string; currentOwnerId: string }[];
   dueCallFlows: CallOption[];
+  /** Client work that can now be dated and is in no roadmap yet. */
+  roadmap: Awaited<ReturnType<typeof roadmapReady>>;
   updatedCards: { id: string; title: string; stage: string; updatedAt: string }[];
   updatedBriefs: { type: string; status: string; updatedAt: string }[];
   newForms: { id: string; form: string; submittedAt: string }[];
@@ -87,6 +91,22 @@ export async function rejectedBefore(db: Db, bookIds: string[], now: Date) {
   }));
 }
 
+/** Suggestions no person has decided on yet: none of this has happened. */
+export async function awaitingDecision(db: Db, bookIds: string[]) {
+  if (bookIds.length === 0) return [];
+  const rows = await db
+    .select()
+    .from(agentProposals)
+    .where(and(inArray(agentProposals.projectId, bookIds), eq(agentProposals.status, "pending")))
+    .orderBy(desc(agentProposals.createdAt))
+    .limit(20);
+  return rows.map((p) => ({
+    bookId: p.projectId,
+    suggestion: redactText(proposalTitle(p.payload)).text,
+    ...(p.payload.kind === "card_change" && p.payload.changes.ownerName ? { wouldGoTo: p.payload.changes.ownerName } : {}),
+  }));
+}
+
 export async function collectBookTriggers(
   db: Db,
   projectId: string,
@@ -124,7 +144,7 @@ export async function collectBookTriggers(
   }));
 
   const assignableCardIds: { cardId: string; title: string; currentOwnerId: string }[] = [];
-  if ((await autonomyFor(db, "assignment", projectId, env)).mode !== "off") {
+  if ((await autonomyFor(db, "assignment", projectId, env)).mode !== "off" && !(await handoffOpen(db, projectId))) {
     const loads = await staffLoads(db, today);
     const waiting = await db
       .select({ card: tasks, role: staffUsers.role })
@@ -146,6 +166,8 @@ export async function collectBookTriggers(
     (await autonomyFor(db, "call_queue", projectId, env)).mode !== "off"
       ? await callOptions(db, projectId, now, env)
       : [];
+
+  const roadmap = await roadmapReady(db, projectId, now, env);
 
   const sinceActivity = since ?? new Date(now.getTime() - 24 * 3_600_000);
 
@@ -259,6 +281,7 @@ export async function collectBookTriggers(
     endedCalls.length > 0 ||
     assignableCardIds.length > 0 ||
     dueCallFlows.length > 0 ||
+    roadmap !== null ||
     updatedCards.length > 0 ||
     updatedBriefs.length > 0 ||
     newForms.length > 0;
@@ -274,6 +297,7 @@ export async function collectBookTriggers(
     newComments.map((c) => c.id),
     decisions.map((d) => d.id),
     handoffChange?.at ?? null,
+    ...(roadmap ? [roadmap.key] : []),
   ]);
 
   return {
@@ -283,6 +307,7 @@ export async function collectBookTriggers(
     endedCalls,
     assignableCardIds,
     dueCallFlows,
+    roadmap,
     updatedCards,
     updatedBriefs,
     newForms,

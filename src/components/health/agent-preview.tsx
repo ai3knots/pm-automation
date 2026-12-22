@@ -25,7 +25,6 @@ function fixFor(label: string, projectId: string, clientId: string) {
     "Do not call is off": [`/clients/${clientId}`, "Open the client"],
     "Handoff confirmed": [`${book}/handoff`, "Open the handoff"],
     "Every sales promise decided": [`${book}/handoff`, "Decide the promises"],
-    "First dates set": [`${book}/tasks?show=client`, "Open the client work"],
     "Cover form received": [`${book}/briefs/cover_design`, "Open the cover brief"],
     "A brief form has been sent": [`${book}/briefs`, "Open the briefs"],
     "Something is left to ask": [`${book}/briefs`, "Open the briefs"],

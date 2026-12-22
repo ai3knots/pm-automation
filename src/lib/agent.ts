@@ -8,6 +8,7 @@ import type { HealthRating } from "./health";
 import type { BriefType } from "./intake";
 import type { CallReport, Readiness } from "./call-review";
 import type { CallStage } from "./june";
+import type { RoadmapItem } from "./roadmap";
 import type { TaskStage } from "./task-board";
 import type { ScreenReason } from "./screen";
 
@@ -30,6 +31,7 @@ export const PROPOSAL_KINDS = [
   "card_change",
   "card_comment",
   "memory_note",
+  "roadmap",
 ] as const;
 export const PROPOSAL_STATUSES = ["pending", "approved", "rejected", "expired"] as const;
 /** Where a suggestion came from: a call, or the CRM itself. */
@@ -497,7 +499,18 @@ export type ProposalPayload =
     }
   // Something worth remembering about the client between calls. Once approved, June is given
   // the note on later calls. `evidence` says where in the call it came from.
-  | { kind: "memory_note"; note: string; evidence: string };
+  | { kind: "memory_note"; note: string; evidence: string }
+  // Dates for the client work, worked out from the usual times once its forms are in.
+  // Approving sets them all together.
+  | {
+      kind: "roadmap";
+      key: string;
+      items: RoadmapItem[];
+      waiting: { work: string; why: string }[];
+      fit: string;
+      late: boolean;
+      evidence: string[];
+    };
 
 /** A part of a suggestion a person may change before approving it. */
 export type ProposalEdit = { key: string; label: string; value: string; type: "line" | "text" | "date"; max: number };

@@ -27,6 +27,7 @@ const SUGGESTION_LABELS: Record<string, string> = {
   email_draft: "Emails to approve",
   task_suggestion: "Suggested cards",
   card_change: "Suggested card changes",
+  roadmap: "Roadmaps to approve",
   scope_flag: "Points to look at",
 };
 

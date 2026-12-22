@@ -23,6 +23,7 @@ import type { StaffDto } from "../lib/domain";
 import {
   DATE_FLEXIBILITY_LABELS,
   HANDOFF_FIELDS,
+  handoffReviewTitle,
   type HandoffFieldKey,
   INTEREST_LABELS,
   PAYMENT_STATUS_LABELS,
@@ -571,7 +572,7 @@ async function acceptHandoff(
         and(
           eq(tasks.projectId, id),
           inArray(tasks.stage, ["onboarded", "todo", "in_progress", "review", "revisions"]),
-          eq(tasks.title, `Review and confirm handoff: ${team.title}`),
+          eq(tasks.title, handoffReviewTitle(team.title)),
         ),
       );
     const owner = team.pmId ?? team.amId ?? actor.id;

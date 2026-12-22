@@ -18,6 +18,7 @@ import {
   comments,
   concerns,
   emails,
+  handoffs,
   projects,
   scheduledCalls,
   staffUsers,
@@ -570,6 +571,9 @@ export async function gateCard(db: Db, request: CardRequest): Promise<CardVerdic
     ...(stage !== undefined && stage !== card.stage && { stage }),
   };
   if (Object.keys(changes).length === 0) return refuse(["There is nothing to change"]);
+  if (card.clientType && !card.dueDate && (changes.startDate || changes.dueDate)) {
+    return refuse(["First dates for client work go in a roadmap the PM approves"]);
+  }
   if (changes.stage) {
     if (card.stage !== "onboarded" && card.stage !== "todo" && card.stage !== "in_progress") {
       return refuse(["The AI only moves cards between Project Onboarded, To Do and In Progress"]);
@@ -604,6 +608,12 @@ export type AssignmentRequest = {
   env?: Env;
 };
 
+/** Until the PM accepts the sales handoff it may still go back, so no work is given out. A book without one is not held up. */
+export async function handoffOpen(db: Db, projectId: string) {
+  const [row] = await db.select({ status: handoffs.status }).from(handoffs).where(eq(handoffs.projectId, projectId));
+  return row !== undefined && row.status !== "confirmed";
+}
+
 export type AssignmentVerdict = Verdict & {
   card: typeof tasks.$inferSelect | null;
   person: Candidate | null;
@@ -627,6 +637,7 @@ export async function gateAssignment(db: Db, request: AssignmentRequest): Promis
   if (project.state !== "active") return refuse(["The book is not active"]);
   const autonomy = await autonomyFor(db, "assignment", projectId, env);
   if (autonomy.mode === "off") return refuse([autonomy.why ?? "This kind of action is switched off"]);
+  if (await handoffOpen(db, projectId)) return refuse(["The PM has not accepted the sales handoff yet"]);
 
   const [card] = await db
     .select()

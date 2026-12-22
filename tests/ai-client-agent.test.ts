@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import { addClientWork } from "../scripts/client-work";
-import { aiHarnessRuns, aiRuns, clients, emails, tasks } from "../src/db/schema";
+import { aiHarnessRuns, aiRuns, clients, emails, handoffs, tasks } from "../src/db/schema";
 import { setHandsOff, setMaster, setMode } from "../src/server/ai/autopilot";
 import { addInstruction, getClientState } from "../src/server/ai/client-state";
 import { listHarnessRuns, runClientAgent } from "../src/server/ai/harness";
@@ -247,6 +247,73 @@ describe("the client's project agent", () => {
       const [kept] = await db.select().from(emails).where(eq(emails.id, mail.id));
       expect(kept.projectId).toBeNull();
       expect(results.at(-1)).toContain("not one of this client");
+    }));
+
+  it("gives out no work until the PM accepts the sales handoff", () =>
+    rolledBack(async (db) => {
+      const { admin, pm, client, first } = await twoBooks(db);
+      await setMode(db, admin, "assignment", { mode: "auto" });
+      const designer = await addStaff(db, "production_member", { department: "cover_design" });
+      const cover = await addClientWork(db, pm, first.id, { type: "cover", dueDate: "2026-11-20" });
+      const submitted = { projectId: first.id, status: "submitted" as const };
+      await db.insert(handoffs).values(submitted).onConflictDoUpdate({ target: handoffs.projectId, set: submitted });
+      const owner = async () => (await db.select().from(tasks).where(eq(tasks.id, cover.id)))[0].assigneeId;
+      const assign = () =>
+        scripted({
+          agent: (n) =>
+            n === 0
+              ? turn([
+                  {
+                    name: "assign_card",
+                    args: { bookId: first.id, cardId: cover.id, staffId: designer.id, rationale: "Has room", evidence: [] },
+                  },
+                ])
+              : done,
+        });
+
+      const early = assign();
+      await runClientAgent(db, early.provider, CONFIG, client.id, { now: NOW, env: ENV });
+      expect(prompt(early.agentReqs[0])).not.toContain(`cardId\\": \\"${cover.id}`);
+      expect(prompt(early.agentReqs[1])).toContain("has not accepted the sales handoff");
+      expect(await owner()).toBe(pm.id);
+
+      await db
+        .update(handoffs)
+        .set({ status: "confirmed", confirmedById: pm.id, confirmedAt: after(1), updatedAt: after(1) })
+        .where(eq(handoffs.projectId, first.id));
+      const later = assign();
+      const run = await runClientAgent(db, later.provider, CONFIG, client.id, { now: after(2), env: ENV });
+      expect(run.status).toBe("done");
+      expect(prompt(later.agentReqs[0])).toContain(`cardId\\": \\"${cover.id}`);
+      expect(await owner()).toBe(designer.id);
+    }));
+
+  it("is told that a suggestion waiting for a person has not happened", () =>
+    rolledBack(async (db) => {
+      const { admin, pm, client, first } = await twoBooks(db);
+      await setMode(db, admin, "assignment", { mode: "suggest" });
+      const designer = await addStaff(db, "production_member", { department: "cover_design" });
+      const cover = await addClientWork(db, pm, first.id, { type: "cover", dueDate: "2026-11-20" });
+      const { provider, agentReqs } = scripted({
+        agent: (n) =>
+          n === 0
+            ? turn([
+                {
+                  name: "assign_card",
+                  args: { bookId: first.id, cardId: cover.id, staffId: designer.id, rationale: "Has room", evidence: [] },
+                },
+              ])
+            : done,
+      });
+
+      await runClientAgent(db, provider, CONFIG, client.id, { now: NOW, env: ENV });
+      expect(prompt(agentReqs[1])).toContain("Not done. This is a suggestion");
+      expect((await db.select().from(tasks).where(eq(tasks.id, cover.id)))[0].assigneeId).toBe(pm.id);
+
+      const turns = agentReqs.length;
+      await runClientAgent(db, provider, CONFIG, client.id, { now: after(5), env: ENV, force: true });
+      const next = prompt(agentReqs[turns]);
+      expect(next.split("WAITING FOR A PERSON (suggested, not done)")[1]).toContain(designer.name);
     }));
 
   it("leaves a client alone when every book is hands off", () =>

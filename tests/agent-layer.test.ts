@@ -276,15 +276,16 @@ describe("who may be called", () => {
           .filter((c) => !c.ok)
           .map((c) => c.label);
 
-      // No editorial review or cover card yet: there is no date to wait for.
       expect(await missing()).toEqual(["Handoff confirmed"]);
       await expect(begin(db, admin, project.id, "welcome_call")).rejects.toThrow(
         "Confirm the handoff first",
       );
       await expect(begin(db, admin, project.id)).resolves.toHaveProperty("token");
-      // A card of that kind with no date does wait for one.
+      // A card with no date is shown, but the work is dated after the call.
       await addClientWork(db, pm, project.id, { type: "editorial_review" });
-      expect(await missing()).toEqual(["Handoff confirmed", "First dates set"]);
+      expect(await missing()).toEqual(["Handoff confirmed"]);
+      const dates = (await callReadiness(db, project.id, "welcome_call")).checks.find((c) => c.label === "First dates set");
+      expect(dates).toMatchObject({ ok: true, detail: expect.stringContaining("None yet for the") as unknown });
 
       await readyForWelcome(db, pm, project.id);
       expect(await missing()).toEqual([]);

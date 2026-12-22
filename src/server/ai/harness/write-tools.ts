@@ -33,6 +33,8 @@ import { autonomyFor, logAiAction } from "../autopilot";
 import { callOptions } from "../calls";
 import { gateAssignment, gateCard, gateEscalation } from "../policy";
 import { activeOwner, resolveMentionTargets, suggestionKey } from "./write-helpers";
+import { MAX_EXTRA_DAYS } from "../../../lib/roadmap";
+import { draftRoadmap } from "../roadmap";
 import { defineTool } from "./types";
 
 const date = z.iso.date();
@@ -640,12 +642,41 @@ export function projectWriteTools(options: {
     },
   });
 
+  const draftRoadmapTool = defineTool({
+    name: "draft_roadmap",
+    description:
+      "Draft dates for all the client work that can be dated now, for the PM to approve. The order, the usual times and the check against the client's date are worked out for you. Pass `extra` only for work that a form, the handoff or a call shows needs longer than usual.",
+    access: "write",
+    autopilotKind: "card_changes",
+    schema: z.strictObject({
+      extra: z
+        .array(
+          z.strictObject({
+            cardId: z.string().regex(UUID, "Must be a valid card UUID"),
+            days: z.number().int().min(1).max(MAX_EXTRA_DAYS),
+            reason: z.string().min(1).max(200),
+          }),
+        )
+        .max(10),
+    }),
+    async execute(ctx, args) {
+      const extra = new Map(
+        args.extra.map((e) => [e.cardId, { days: e.days, reason: sensitiveIn(e.reason).length > 0 ? "(withheld)" : clean(e.reason) }]),
+      );
+      const made = await draftRoadmap(ctx.db, { projectId, extra, now: ctx.now, env: ctx.env });
+      return made.ok
+        ? { ok: true, verdict: "queue", output: made.output }
+        : { ok: false, verdict: "drop", error: made.reasons.join("; ") };
+    },
+  });
+
   return [
     commentCard,
     updateCard,
     createCard,
     escalateToTeam,
     assignCard,
+    draftRoadmapTool,
     queueCall,
     flagScopeIssue,
     proposeMemoryNote,

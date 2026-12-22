@@ -44,6 +44,11 @@ export function editableParts(payload: ProposalPayload): ProposalEdit[] {
         ...(dueDate ? [date("dueDate", "End date", dueDate)] : []),
       ];
     }
+    case "roadmap":
+      return payload.items.flatMap((i): ProposalEdit[] => [
+        { key: `s:${i.taskId}`, label: `${i.work}: start`, value: i.startDate, type: "date", max: 10 },
+        { key: `e:${i.taskId}`, label: `${i.work}: end`, value: i.dueDate, type: "date", max: 10 },
+      ]);
   }
 }
 
@@ -74,6 +79,16 @@ export function editProposal(payload: ProposalPayload, edits: Record<string, str
     if (found.length > 0) {
       throw new AppError(400, `That reads like ${found.map((r) => SCREEN_REASON_LABELS[r]).join(" and ")}. Take it out first.`);
     }
+  }
+  if (payload.kind === "roadmap") {
+    const items = payload.items.map((i) => ({
+      ...i,
+      startDate: changed[`s:${i.taskId}`] ?? i.startDate,
+      dueDate: changed[`e:${i.taskId}`] ?? i.dueDate,
+    }));
+    const wrong = items.find((i) => i.dueDate < i.startDate);
+    if (wrong) throw new AppError(400, `${wrong.work} would end before it starts`);
+    return { ...payload, items };
   }
   return (
     payload.kind === "card_change"

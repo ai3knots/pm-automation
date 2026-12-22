@@ -8,7 +8,8 @@ import { describe, expect, it } from "vitest";
 import type { Db } from "../src/db/client";
 import { brands, briefs, clients, handoffs, projectPlans, projects, tasks, timelineEntries } from "../src/db/schema";
 import { handoffFromAnswers } from "../src/server/forms/handoff";
-import { acceptHandoff, takeHandoff } from "../src/server/forms/handoff";
+import { acceptHandoff, listHeldHandoffs, takeHandoff } from "../src/server/forms/handoff";
+import { confirmHandoff } from "../src/server/handoff";
 import type { FormQuestion, FormReply } from "../src/server/forms/google";
 import { mayAutoEmail, type Mailbox, type Outgoing } from "../src/server/mail";
 import { addStaff, setupTestDb } from "./helpers";
@@ -128,7 +129,6 @@ describe("a handoff from front sales", () => {
         "Formatting",
         "Proofreading",
         "Publishing",
-        "Review and confirm the sales handoff",
         "Set dates for the client work",
       ]);
       // The plan's client work is the PM's to date, and starts with no date.
@@ -138,6 +138,40 @@ describe("a handoff from front sales", () => {
 
       expect(await takeHandoff(db, questions, reply, { senderVerified: true, mailbox, env })).toBeNull();
       expect(sent).toEqual([]);
+    }));
+
+  it("leaves a review card only when a person must decide, and closes it when they accept", () =>
+    rolledBack(async (db) => {
+      const seller = await addStaff(db, "front_seller");
+      const pm = await addStaff(db, "pm");
+      const send = async (changes: Record<string, string>) => {
+        const { questions, reply, email } = submission(seller.email, changes);
+        await takeHandoff(db, questions, reply, { senderVerified: true, env: { HANDOFF_PM: pm.email } });
+        return (await projectOf(db, email)).project;
+      };
+      const review = async (projectId: string) =>
+        (await db.select().from(tasks).where(eq(tasks.projectId, projectId))).filter((t) => t.title.startsWith("Review and confirm"));
+
+      const promised = await send({ "Deliverables Promised": "A trailer video" });
+      expect(await review(promised.id)).toMatchObject([{ stage: "todo", assigneeId: pm.id }]);
+      await confirmHandoff(db, pm, promised.id);
+      expect(await review(promised.id)).toMatchObject([{ stage: "completed" }]);
+
+      const unfinished = await send({ "Payment Status": "" });
+      expect((await review(unfinished.id))[0].description).toContain("Still missing: Payment Status");
+    }));
+
+  it("shows a held one with its reason until someone accepts it", () =>
+    rolledBack(async (db) => {
+      const pm = await addStaff(db, "pm");
+      const { questions, reply } = submission("stranger@example.com");
+      await takeHandoff(db, questions, reply, { senderVerified: true, env: {} });
+      const mine = async () => (await listHeldHandoffs(db)).filter((h) => h.submittedBy === "stranger@example.com");
+      const [held] = await mine();
+      expect(held).toMatchObject({ clientName: "Nadia Rowe", bookTitle: "Salt Road Home" });
+      expect(held.reason).toContain("not a staff member who works leads");
+      expect(await acceptHandoff(db, held.id, pm.email, { env: {} })).toMatchObject({ state: "created" });
+      expect(await mine()).toEqual([]);
     }));
 
   it("emails nothing automatically unless the address is on the list", () => {
