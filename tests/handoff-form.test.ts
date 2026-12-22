@@ -46,14 +46,11 @@ function submission(senderEmail: string, changes: Record<string, string | string
     "Editing and Proofreading Form": "Sent to the client",
     "Formatting and Publishing Form": "Not sent",
     "Illustration Form": "Already received from the client",
-    "Why a Date Matters": "No deadline",
+    "How Firm Is the Date": "No deadline",
     "Deliverables Promised": "None",
     "Revision Terms": "As in the plan",
-    "Client Expectations": "A calm, steady process.",
-    "Promises Made During Sale": "None",
     "Payment Status": "Paid in full",
     "Risk Flags": ["None"],
-    "Preferred Communication Method": "Phone call",
     "Client Time Zone": "America/Chicago (Central)",
     ...changes,
   };
@@ -94,15 +91,13 @@ describe("a handoff from front sales", () => {
       // Complete, so it went to the PM at once.
       const [handoff] = await db.select().from(handoffs).where(eq(handoffs.projectId, project.id));
       expect(handoff).toMatchObject({
-        status: "submitted",
+        status: "confirmed",
         source: "google_form",
-        promises: [],
         manuscriptStatus: "previously_edited",
-        deadlineReason: "none",
+        dateFlexibility: "none",
         revisionTerms: "plan_default",
         submittedById: seller.id,
       });
-      expect(handoff.welcomeCallAt).toBeNull();
 
       // Only what sales said it sent is tracked. Nothing is emailed again.
       const forms = await db.select().from(briefs).where(eq(briefs.projectId, project.id));
@@ -162,7 +157,6 @@ describe("a handoff from front sales", () => {
       ["Manuscript Status", "Complete, not edited"],
       ["Manuscript Word Count", "62,000"],
       ["Cover Form", "Sent to the client"],
-      ["Why a Date Matters", "A gift"],
       ["Target Date", "2027-03-01"],
       ["How Firm Is the Date", "Fixed"],
       ["Deliverables Promised", "Cover design\nProofreading"],
@@ -172,13 +166,11 @@ describe("a handoff from front sales", () => {
       ["Work May Start Before Final Payment", "No"],
       ["Risk Flags", ["Price sensitive", "Needs reassurance"]],
       ["Needs PM Sign-off", "Yes"],
-      ["Best Contact Days", ["Mon", "Thu"]],
     ].map(([question, values]) => ({ question: question as string, values: [values].flat() as string[] }));
     expect(handoffFromAnswers(answers)).toEqual({
       manuscriptStatus: "complete_unedited",
       manuscriptWordCount: 62000,
       forms: { cover_design: "sent" },
-      deadlineReason: "gift",
       targetDate: "2027-03-01",
       dateFlexibility: "fixed",
       deliverablesPromised: ["Cover design", "Proofreading"],
@@ -191,7 +183,6 @@ describe("a handoff from front sales", () => {
       workMayStartUnpaid: false,
       riskFlags: ["price_sensitive", "needs_reassurance"],
       needsSignoff: true,
-      contactDays: ["mon", "thu"],
     });
   });
 
@@ -241,7 +232,7 @@ describe("a handoff from front sales", () => {
     rolledBack(async (db) => {
       const seller = await addStaff(db, "front_seller");
       const { questions, reply, email } = submission(seller.email, {
-        "Client Expectations": "Her password is trapdoor99",
+        "Deliverables Promised": "Her password is trapdoor99",
       });
       await takeHandoff(db, questions, reply, { senderVerified: true, env: LINKS });
       const { project } = await projectOf(db, email);

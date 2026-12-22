@@ -289,7 +289,7 @@ const editingAnswers = (author: string, email: string, words: number, focus: str
 });
 
 async function build(db: Db, you: StaffDto, password: string) {
-  const { day, past, ahead, add, waitingSince, log, task } = tools(db);
+  const { day, add, waitingSince, log, task } = tools(db);
 
   const staff = {} as Record<keyof typeof DEMO_STAFF, StaffDto>;
   for (const [key, person] of Object.entries(DEMO_STAFF)) {
@@ -351,7 +351,7 @@ async function build(db: Db, you: StaffDto, password: string) {
     );
     await saveHandoff(db, by, id, {
       forms,
-      deadlineReason: "none",
+      dateFlexibility: "none",
       deliverablesPromised: [],
       revisionTerms: "plan_default",
       paymentStatus: "paid_in_full",
@@ -431,14 +431,12 @@ async function build(db: Db, you: StaffDto, password: string) {
     promises: ["Two cover concepts to choose from", "A call every other week"],
     futureRequirements: ["May want an audiobook next year"],
     forms: { illustration: "not_sent" },
-    deadlineReason: "event",
     targetDate: day(120),
     dateFlexibility: "prefer",
     deliverablesPromised: ["Two cover concepts to choose from"],
     revisionTerms: "plan_default",
     paymentStatus: "paid_in_full",
     riskFlags: [],
-    welcomeCallAt: ahead(1, 15),
   });
   await add(you, cedar, {
     type: "editorial_review",
@@ -467,7 +465,6 @@ async function build(db: Db, you: StaffDto, password: string) {
     clientExpectations: "A small hardback that feels like a field notebook.",
     promises: ["A named project manager and account manager"],
     futureRequirements: [],
-    welcomeCallAt: past(1, 16),
   });
   await confirmHandoff(db, priya, almanac.id);
   await log(marcus, almanac, "email", 3, "Sent the cover and formatting briefs.", { clientSafe: true });
@@ -526,7 +523,6 @@ async function build(db: Db, you: StaffDto, password: string) {
     clientExpectations: "A book that can sit in an independent bookshop without looking self-published.",
     promises: ["Publication on 10 platforms", "Dedicated project manager"],
     futureRequirements: [],
-    welcomeCallAt: past(30, 11),
   });
   await confirmHandoff(db, you, banyan.id);
 
@@ -601,7 +597,6 @@ async function build(db: Db, you: StaffDto, password: string) {
     clientExpectations: "Illustrations matter more than speed.",
     promises: ["One fold-out map"],
     futureRequirements: ["Two sequels planned"],
-    welcomeCallAt: past(25, 9),
   });
   await confirmHandoff(db, marcus, harbor.id);
 
@@ -655,7 +650,6 @@ async function build(db: Db, you: StaffDto, password: string) {
     clientExpectations: "Weekly chapter drafts and a say in the ending.",
     promises: ["Outline within two business days"],
     futureRequirements: ["Interested in a marketing bundle after launch"],
-    welcomeCallAt: past(50, 17),
   });
   await confirmHandoff(db, marcus, cartographer.id);
   // Changed after confirmation, so it has to be confirmed again.
@@ -707,7 +701,6 @@ async function build(db: Db, you: StaffDto, password: string) {
     manuscriptWordCount: 28_000,
     clientExpectations: "Calm design, plenty of white space.",
     promises: [],
-    welcomeCallAt: past(40, 13),
   });
   await add(you, mornings, {
     type: "cover",
@@ -827,7 +820,6 @@ async function build(db: Db, you: StaffDto, password: string) {
     clientExpectations: "In shops before the holidays next year.",
     promises: ["Video trailer", "Monthly social media management"],
     futureRequirements: ["Italian edition"],
-    welcomeCallAt: past(110, 10),
   });
   await confirmHandoff(db, you, cookbook.id);
   await add(marcus, cookbook, { type: "cover", stage: "completed" });
@@ -885,7 +877,6 @@ async function build(db: Db, you: StaffDto, password: string) {
     clientExpectations: "A clean, simple launch.",
     promises: [],
     futureRequirements: [],
-    welcomeCallAt: past(205, 12),
   });
   await confirmHandoff(db, marcus, orbit.id);
   await fillFromBrief(db, marcus, orbit.id, "cover_design");

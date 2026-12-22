@@ -232,6 +232,7 @@ describe("what the agents send", () => {
     transfer_to_human: { reason: "asked_for_person", for: "project_manager", preferredTime: "Friday" },
     capture_revision_feedback: { work: "Cover", feedback: "A warmer colour" },
     log_discovery: { kind: "answer", topic: "success", text: "Seeing it in a library" },
+    log_contact_window: { days: "weekdays", hours: "after 5 in the evening", language: "English" },
     flag_do_not_call: {},
     log_voicemail: {},
     end_call: {},

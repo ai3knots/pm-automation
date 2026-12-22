@@ -21,16 +21,11 @@ import {
 import { PLAN_CATALOG, PLAN_CODES } from "../../lib/catalog";
 import {
   DATE_FLEXIBILITY_LABELS,
-  DEADLINE_REASON_LABELS,
-  DECISION_MAKER_LABELS,
-  GOAL_LABELS,
   type InterestLevel,
-  NEXT_MOVE_LABELS,
   PAYMENT_STATUS_LABELS,
   REVISION_TERMS_LABELS,
   RISK_FLAG_LABELS,
   type SalesFormState,
-  WEEKDAYS,
 } from "../../lib/handoff";
 import { dateIn } from "../../lib/dates";
 import type { StaffDto } from "../../lib/domain";
@@ -103,14 +98,13 @@ function zoneFrom(text: string | undefined) {
 /** Every question the form asks, by the words its title begins with. A test holds the script to this. */
 export const HANDOFF_TITLES = [
   "Client Name", "Client Email", "Client Phone", "Book Title", "Genre", "Package Purchased",
-  "Manuscript Status", "Manuscript Word Count", "Manuscript Arrives On", "Who Has the Next Move",
+  "Manuscript Status", "Manuscript Word Count",
   "Cover Form", "Editing and Proofreading Form", "Formatting and Publishing Form", "Illustration Form",
-  "Why a Date Matters", "Target Date", "How Firm Is the Date",
-  "Deliverables Promised", "Revision Terms", "Free Items or Discounts", "Promises Made During Sale", "Add-ons Discussed",
+  "Target Date", "How Firm Is the Date",
+  "Deliverables Promised", "Revision Terms", "Add-ons Discussed",
   "Payment Status", "Work May Start Before Final Payment",
-  "Risk Flags", "Risk Note", "Needs PM Sign-off", "Sign-off Note",
-  "Who Decides", "Best Contact Days", "Best Contact Hours", "Language", "Goal for the Book", "What Success Looks Like",
-  "Comparable Books", "Special Requests", "Client Expectations", "Preferred Communication Method", "Client Time Zone",
+  "Risk Flags", "Needs PM Sign-off", "Sign-off Note",
+  "Client Time Zone",
 ] as const;
 
 /** The key whose label begins what was answered, or undefined. */
@@ -159,9 +153,6 @@ export function handoffFromAnswers(answers: Answered[]) {
         const key = labelled(RISK_FLAG_LABELS, r);
         return key ? [key] : [];
       });
-  const days = answerTo(answers, "Best Contact Days").flatMap((d) =>
-    WEEKDAYS.filter((w) => bare(d).startsWith(w)),
-  );
   const deliverables = items(one("Deliverables Promised"));
   const forms = {
     cover_design: formState(one("Cover Form")),
@@ -172,32 +163,17 @@ export function handoffFromAnswers(answers: Answered[]) {
   const body = {
     manuscriptStatus: MANUSCRIPT_STATUSES.find((st) => MANUSCRIPT_STATUS_LABELS[st] === manuscript),
     manuscriptWordCount: Number.isInteger(words) && words > 0 ? words : undefined,
-    manuscriptArrivesOn: date("Manuscript Arrives On"),
-    manuscriptNextMove: labelled(NEXT_MOVE_LABELS, one("Who Has the Next Move")),
     forms: Object.fromEntries(Object.entries(forms).filter(([, state]) => state)),
-    deadlineReason: labelled(DEADLINE_REASON_LABELS, one("Why a Date Matters")),
     targetDate: date("Target Date"),
     dateFlexibility: labelled(DATE_FLEXIBILITY_LABELS, one("How Firm Is the Date")),
     deliverablesPromised: deliverables,
     revisionTerms: labelled(REVISION_TERMS_LABELS, one("Revision Terms")),
-    extrasGiven: /^(none|n\/a|no)\.?$/i.test(one("Free Items or Discounts") ?? "") ? undefined : one("Free Items or Discounts"),
-    promises: items(one("Promises Made During Sale")),
     addons: addons(one("Add-ons Discussed")),
     paymentStatus: labelled(PAYMENT_STATUS_LABELS, one("Payment Status")),
     workMayStartUnpaid: yesNo(one("Work May Start Before Final Payment")),
     riskFlags: risks.length > 0 ? riskFlags : undefined,
-    riskNote: one("Risk Note"),
     needsSignoff: yesNo(one("Needs PM Sign-off")),
     signoffNote: one("Sign-off Note"),
-    decisionMaker: labelled(DECISION_MAKER_LABELS, one("Who Decides")),
-    contactDays: days.length > 0 ? days : undefined,
-    contactHours: one("Best Contact Hours"),
-    language: one("Language"),
-    goal: labelled(GOAL_LABELS, one("Goal for the Book")),
-    successNote: one("What Success Looks Like"),
-    comparables: one("Comparable Books"),
-    specialRequests: items(one("Special Requests")),
-    clientExpectations: one("Client Expectations"),
   };
   // Left out when unanswered, so a save never clears what staff recorded since.
   return Object.fromEntries(Object.entries(body).filter(([, value]) => value !== undefined));
@@ -334,7 +310,6 @@ async function create(db: Db, sender: StaffDto, answers: Answered[], env: Env, n
   if (zoneText && !timeZone) notes.push(`Time zone not understood: ${zoneText}`);
   const contact = {
     phone: one("Client Phone"),
-    preferredChannel: one("Preferred Communication"),
     timeZone: timeZone ?? undefined,
   };
 

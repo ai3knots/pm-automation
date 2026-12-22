@@ -294,7 +294,7 @@ describe("the package", () => {
 });
 
 describe("sales handoff", () => {
-  it("asks the SOP's items, extended: forms sent, deadline, deliverables, revisions, payment and risk", () => {
+  it("asks the SOP's items, trimmed: forms sent, deadline, deliverables, payment and risk", () => {
     expect(HANDOFF_FIELDS.map((f) => f.label)).toEqual([
       "Client Name",
       "Book Title",
@@ -304,18 +304,15 @@ describe("sales handoff", () => {
       "Brief Forms Sent",
       "Deadline",
       "Promised Deliverables",
-      "Revision Terms",
-      "Promises Made During Sale",
       "Payment Status",
       "Risk Flags",
-      "Preferred Communication Method",
     ]);
   });
 
   it("can be accepted only when everything is answered, and reopens on change", () =>
     rolledBack(async (db) => {
       const { pm, client, project } = await addProject(db);
-      expect((await getHandoff(db, project.id)).missing).toHaveLength(11);
+      expect((await getHandoff(db, project.id)).missing).toHaveLength(8);
       await expect(confirmHandoff(db, pm, project.id)).rejects.toThrow(/Missing: Genre/);
 
       await updateProject(db, pm, project.id, { genre: "Fantasy" });
@@ -324,15 +321,12 @@ describe("sales handoff", () => {
       await saveHandoff(db, pm, project.id, {
         manuscriptStatus: "complete_unedited",
         manuscriptWordCount: 48000,
-        clientExpectations: "Out before March",
-        promises: [],
         forms: {
           cover_design: "sent",
           editing_proofreading: "sent",
           formatting_publishing: "not_sent",
           illustration: "not_sent",
         },
-        deadlineReason: "gift",
         targetDate: "2027-03-01",
         dateFlexibility: "fixed",
         deliverablesPromised: [],
@@ -348,10 +342,10 @@ describe("sales handoff", () => {
         missing: [],
       });
 
-      const changed = await saveHandoff(db, pm, project.id, { promises: ["Concept in 7 days"] });
+      const changed = await saveHandoff(db, pm, project.id, { manuscriptNotes: "Concept in 7 days" });
       expect(changed).toMatchObject({ status: "draft", confirmedBy: null });
       expect(await history(db, project.id)).toContain(
-        "Handoff: Promises made changed from None to Concept in 7 days. It needs accepting again",
+        "Handoff: Manuscript notes changed from none to Concept in 7 days. It needs accepting again",
       );
     }));
 

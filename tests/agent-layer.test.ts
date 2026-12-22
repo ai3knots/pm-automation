@@ -10,6 +10,7 @@ import {
   agentSessions,
   concerns,
   discoveryNotes,
+  handoffs,
   taskMembers,
   tasks,
   timelineEntries,
@@ -477,6 +478,22 @@ describe("who a follow-up is for", () => {
 });
 
 describe("what a call learns", () => {
+  it("saves the days, hours and language a client gives, straight to the handoff", () =>
+    rolledBack(async (db) => {
+      const { project, call } = await setUp(db);
+      await call("log_contact_window", { days: "Mon, Wed and weekends", hours: "after 5 in the evening" });
+      await call("log_contact_window", { language: "Spanish" });
+      const [row] = await db.select().from(handoffs).where(eq(handoffs.projectId, project.id));
+      expect(row).toMatchObject({
+        contactDays: ["mon", "wed", "sat", "sun"],
+        contactHours: "after 5 in the evening",
+        language: "Spanish",
+      });
+      await expect(call("log_contact_window", { days: "someday" })).rejects.toMatchObject({ status: 400 });
+      await expect(call("log_contact_window", {})).rejects.toMatchObject({ status: 400 });
+      await expect(call("log_contact_window", { hours: "my password is trapdoor99" })).rejects.toMatchObject({ status: 400 });
+    }));
+
   it("is given back on the next one, except interest in a service", () =>
     rolledBack(async (db) => {
       const { project, call } = await setUp(db);

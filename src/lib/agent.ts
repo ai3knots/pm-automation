@@ -58,6 +58,7 @@ export const AGENT_TOOLS = [
   "propose_client_update",
   "capture_revision_feedback",
   "log_discovery",
+  "log_contact_window",
   "flag_do_not_call",
   "log_voicemail",
   "check_job",
@@ -139,6 +140,7 @@ export const FLOW_TOOLS: Record<AgentFlow, readonly AgentToolName[]> = {
     "propose_checkpoint",
     "send_email",
     "send_form_links",
+    "log_contact_window",
   ],
   // The note and the close are one tool here, so they cannot arrive out of order.
   all_in_one: [
@@ -150,6 +152,7 @@ export const FLOW_TOOLS: Record<AgentFlow, readonly AgentToolName[]> = {
     "get_missing_questions",
     "propose_answer",
     "propose_checkpoint",
+    "log_contact_window",
     "check_job",
     "update_call_state",
     "list_emails",
@@ -262,6 +265,7 @@ const TOOL_LABELS: Record<AgentToolName, string> = {
   propose_client_update: "Suggested a client update",
   capture_revision_feedback: "Took revision feedback",
   log_discovery: "Noted something about their goals",
+  log_contact_window: "Noted the best days, times and language to reach them",
   flag_do_not_call: "Switched on Do not call",
   log_voicemail: "Left a voicemail",
   check_job: "Checked on background work",

@@ -22,13 +22,10 @@ import { dateIn, formatDate } from "../lib/dates";
 import type { StaffDto } from "../lib/domain";
 import {
   DATE_FLEXIBILITY_LABELS,
-  DEADLINE_REASON_LABELS,
-  GOAL_LABELS,
   HANDOFF_FIELDS,
   type HandoffFieldKey,
   INTEREST_LABELS,
   PAYMENT_STATUS_LABELS,
-  REVISION_TERMS_LABELS,
   RISK_FLAG_LABELS,
   SALES_FORM_STATE_LABELS,
   SALES_FORM_TYPES,
@@ -76,31 +73,20 @@ function toDetails(row: typeof handoffs.$inferSelect): NonNullable<HandoffDto["d
     clientExpectations: row.clientExpectations,
     promises: row.promises,
     futureRequirements: row.futureRequirements,
-    welcomeCallAt: row.welcomeCallAt?.toISOString() ?? null,
     targetDate: row.targetDate,
-    deadlineReason: row.deadlineReason as NonNullable<HandoffDto["details"]>["deadlineReason"],
     dateFlexibility: row.dateFlexibility as NonNullable<HandoffDto["details"]>["dateFlexibility"],
-    manuscriptArrivesOn: row.manuscriptArrivesOn,
-    manuscriptNextMove: row.manuscriptNextMove as NonNullable<HandoffDto["details"]>["manuscriptNextMove"],
-    goal: row.goal as NonNullable<HandoffDto["details"]>["goal"],
-    successNote: row.successNote,
     revisionTerms: row.revisionTerms as NonNullable<HandoffDto["details"]>["revisionTerms"],
     deliverablesPromised: row.deliverablesPromised,
     extrasGiven: row.extrasGiven,
     addons: row.addons,
     paymentStatus: row.paymentStatus as NonNullable<HandoffDto["details"]>["paymentStatus"],
     workMayStartUnpaid: row.workMayStartUnpaid,
-    decisionMaker: row.decisionMaker as NonNullable<HandoffDto["details"]>["decisionMaker"],
-    decisionMakerNote: row.decisionMakerNote,
     contactDays: row.contactDays as NonNullable<HandoffDto["details"]>["contactDays"],
     contactHours: row.contactHours,
     language: row.language,
     riskFlags: row.riskFlags as NonNullable<HandoffDto["details"]>["riskFlags"],
-    riskNote: row.riskNote,
     needsSignoff: row.needsSignoff,
     signoffNote: row.signoffNote,
-    comparables: row.comparables,
-    specialRequests: row.specialRequests,
     updatedAt: row.updatedAt.toISOString(),
   };
 }
@@ -156,7 +142,7 @@ export async function getHandoff(db: Db, projectId: string): Promise<HandoffDto>
     .limit(1);
 
   const words = handoff?.manuscriptWordCount;
-  const reason = handoff?.deadlineReason as keyof typeof DEADLINE_REASON_LABELS | null | undefined;
+  const flexibility = handoff?.dateFlexibility as keyof typeof DATE_FLEXIBILITY_LABELS | null | undefined;
   const risk = handoff?.riskFlags as (keyof typeof RISK_FLAG_LABELS)[] | null | undefined;
   const values: Record<HandoffFieldKey, string | null> = {
     clientName: client.name,
@@ -172,23 +158,18 @@ export async function getHandoff(db: Db, projectId: string): Promise<HandoffDto>
           (type) => `${BRIEF_TYPE_LABELS[type]}: ${SALES_FORM_STATE_LABELS[forms[type]!]}`,
         ).join("; ")
       : null,
-    deadline: !reason
-      ? null
-      : reason === "none"
-        ? DEADLINE_REASON_LABELS.none
+    // No deadline is an answer. Otherwise a date is needed, and how firm it is rides along.
+    deadline:
+      flexibility === "none"
+        ? DATE_FLEXIBILITY_LABELS.none
         : handoff?.targetDate
-          ? `${DEADLINE_REASON_LABELS[reason]}, ${handoff.targetDate}`
+          ? `${handoff.targetDate}${flexibility ? ` (${DATE_FLEXIBILITY_LABELS[flexibility].toLowerCase()})` : ""}`
           : null,
     deliverables: listValue(handoff?.deliverablesPromised),
-    revisionTerms: handoff?.revisionTerms
-      ? REVISION_TERMS_LABELS[handoff.revisionTerms as keyof typeof REVISION_TERMS_LABELS]
-      : null,
-    promisesMade: listValue(handoff?.promises),
     paymentStatus: handoff?.paymentStatus
       ? PAYMENT_STATUS_LABELS[handoff.paymentStatus as keyof typeof PAYMENT_STATUS_LABELS]
       : null,
     riskFlags: risk ? risk.map((f) => RISK_FLAG_LABELS[f]).join("; ") || "None" : null,
-    preferredCommunication: client.preferredChannel,
   };
   const fields = HANDOFF_FIELDS.map(({ key, label }) => ({ key, label, value: values[key] }));
   const details = handoff && toDetails(handoff);
@@ -234,36 +215,25 @@ const FIELD_LABELS = {
   clientExpectations: "Client expectations",
   promises: "Promises made",
   futureRequirements: "Future requirements",
-  welcomeCallAt: "Welcome call time",
   targetDate: "Target date",
-  deadlineReason: "Deadline reason",
   dateFlexibility: "Date flexibility",
-  manuscriptArrivesOn: "Manuscript arrival date",
-  manuscriptNextMove: "Who has the next move",
-  goal: "Goal",
-  successNote: "What success looks like",
   revisionTerms: "Revision terms",
   deliverablesPromised: "Promised deliverables",
   extrasGiven: "Free items or discounts",
   addons: "Add-ons discussed",
   paymentStatus: "Payment status",
   workMayStartUnpaid: "Work may start before the final payment",
-  decisionMaker: "Decision maker",
-  decisionMakerNote: "Decision maker note",
   contactDays: "Best contact days",
   contactHours: "Best contact hours",
   language: "Language",
   riskFlags: "Risk flags",
-  riskNote: "Risk note",
   needsSignoff: "Needs PM sign-off",
   signoffNote: "Sign-off note",
-  comparables: "Comparable books",
-  specialRequests: "Special requests",
 } as const;
 type ColumnField = keyof typeof FIELD_LABELS;
 
 /** Never written into the timeline, which other tools read. */
-const INTERNAL_FIELDS = new Set<ColumnField>(["riskFlags", "riskNote", "needsSignoff", "signoffNote"]);
+const INTERNAL_FIELDS = new Set<ColumnField>(["riskFlags", "needsSignoff", "signoffNote"]);
 
 function plain(value: unknown): RecordChange["from"] {
   if (value === null || value === undefined) return null;
@@ -339,10 +309,7 @@ export async function syncForms(
 }
 
 /** The free text sales types in, which must never carry a password or an ID number. */
-const SCREENED = [
-  "successNote", "extrasGiven", "riskNote", "signoffNote", "comparables",
-  "decisionMakerNote", "contactHours", "language", "specialRequests", "deliverablesPromised",
-] as const;
+const SCREENED = ["extrasGiven", "signoffNote", "contactHours", "language", "deliverablesPromised"] as const;
 
 function refuseSecrets(values: Partial<Record<(typeof SCREENED)[number], unknown>> & { addons?: { name: string }[] | null }) {
   const lines = [
@@ -442,6 +409,14 @@ export async function submitHandoff(db: Db, actor: StaffDto, projectId: string) 
         set: { status: "submitted", submittedById: actor.id, submittedAt: now, returnedReason: null, updatedAt: now },
       });
     await recordChange(tx, actor, handoff.projectId, "Handoff submitted for the PM");
+    // A clean handoff needs no decision: nothing beyond the plan, no risk, no sign-off asked for.
+    const d = handoff.details;
+    const clean =
+      handoff.checks.length === 0 &&
+      !d?.needsSignoff &&
+      Array.isArray(d?.riskFlags) &&
+      d.riskFlags.length === 0;
+    if (clean) return acceptHandoff(tx, actor, handoff.projectId, { openItems: [], auto: true });
     const team = await teamOf(tx, handoff.projectId);
     for (const recipientId of new Set([team.pmId, team.amId].filter((v): v is string => !!v))) {
       if (recipientId === actor.id) continue;
@@ -517,24 +492,41 @@ export async function offerPromisesForClearing(tx: Db, projectId: string, lines:
     .onConflictDoUpdate({ target: handoffs.projectId, set: { promises: [...have, ...add], updatedAt: new Date() } });
 }
 
-/** Accepting writes the facts to where the board, the call prep and June read them. */
+/** The PM or AM accepts a handoff. */
 export async function confirmHandoff(db: Db, actor: StaffDto, projectId: string, input: unknown = {}) {
   const { openItems = [] } = parse(handoffAccept, input ?? {});
   return db.transaction(async (tx) => {
     const id = await requireProject(tx, projectId);
-    const team = await requireAcceptor(tx, actor, id, "accept a handoff");
+    await requireAcceptor(tx, actor, id, "accept a handoff");
+    return acceptHandoff(tx, actor, id, { openItems, auto: false });
+  });
+}
+
+/**
+ * Accepting writes the facts to where the board, the call prep and June read them. A clean handoff
+ * is accepted by the system when it is submitted ("auto"), and the PM is told rather than asked.
+ */
+async function acceptHandoff(
+  tx: Db,
+  actor: StaffDto,
+  id: string,
+  { openItems, auto }: { openItems: string[]; auto: boolean },
+) {
+  {
+    const team = await teamOf(tx, id);
     const handoff = await getHandoff(tx, id);
     if (handoff.missing.length > 0) {
       throw new AppError(400, `Cannot confirm yet. Missing: ${handoff.missing.join(", ")}`);
     }
     if (handoff.status === "confirmed") return handoff;
     const now = new Date();
+    const confirmedById = auto ? null : actor.id;
     await tx
       .insert(handoffs)
       .values({
         projectId: id,
         status: "confirmed",
-        confirmedById: actor.id,
+        confirmedById,
         confirmedAt: now,
         openItems: openItems.length > 0 ? openItems : null,
       })
@@ -542,7 +534,7 @@ export async function confirmHandoff(db: Db, actor: StaffDto, projectId: string,
         target: handoffs.projectId,
         set: {
           status: "confirmed",
-          confirmedById: actor.id,
+          confirmedById,
           confirmedAt: now,
           returnedReason: null,
           openItems: openItems.length > 0 ? openItems : null,
@@ -552,11 +544,12 @@ export async function confirmHandoff(db: Db, actor: StaffDto, projectId: string,
 
     const d = handoff.details;
     // 1. The target date the whole project works to.
-    if (d?.targetDate && d.deadlineReason && d.deadlineReason !== "none") {
-      const flex = d.dateFlexibility ? ` (${d.dateFlexibility === "fixed" ? "fixed" : d.dateFlexibility === "prefer" ? "preferred" : "flexible"})` : "";
+    if (d?.targetDate && d.dateFlexibility !== "none") {
+      const reason =
+        d.dateFlexibility === "fixed" ? "Fixed date" : d.dateFlexibility === "prefer" ? "Preferred date" : "Flexible date";
       await tx
         .update(projects)
-        .set({ clientTargetDate: d.targetDate, clientTargetReason: `${DEADLINE_REASON_LABELS[d.deadlineReason]}${flex}`, updatedAt: now })
+        .set({ clientTargetDate: d.targetDate, clientTargetReason: d.dateFlexibility ? reason : "Target date", updatedAt: now })
         .where(eq(projects.id, id));
     }
     // 2. What sales learned, so no call asks it again.
@@ -564,11 +557,6 @@ export async function confirmHandoff(db: Db, actor: StaffDto, projectId: string,
       (await tx.select({ text: discoveryNotes.text }).from(discoveryNotes).where(eq(discoveryNotes.projectId, id))).map((n) => n.text),
     );
     const notes: { kind: "answer" | "interest"; topic: "success" | "other"; text: string }[] = [];
-    if (d?.goal) notes.push({ kind: "answer", topic: "success", text: `Goal for the book: ${GOAL_LABELS[d.goal]}` });
-    if (d?.successNote) notes.push({ kind: "answer", topic: "success", text: `Success, in their words: ${d.successNote}` });
-    for (const request of d?.specialRequests ?? []) {
-      notes.push({ kind: "answer", topic: "other", text: `Asked for at the sale: ${request}` });
-    }
     for (const addon of d?.addons ?? []) {
       notes.push({ kind: "interest", topic: "other", text: `${INTEREST_LABELS[addon.interest]} interest in ${addon.name}` });
     }
@@ -608,7 +596,6 @@ export async function confirmHandoff(db: Db, actor: StaffDto, projectId: string,
           targetDate: d?.targetDate ? formatDate(d.targetDate) : null,
           flexibility: d?.dateFlexibility ? DATE_FLEXIBILITY_LABELS[d.dateFlexibility].toLowerCase() : null,
           extrasGiven: d?.extrasGiven,
-          requests: d?.specialRequests,
         }),
         priority: "medium", estimatedHours: 0.5, createdById: actor.id,
       });
@@ -624,9 +611,25 @@ export async function confirmHandoff(db: Db, actor: StaffDto, projectId: string,
     }
     await recordChange(
       tx, actor, id,
-      openItems.length > 0 ? `Handoff accepted, with open items: ${openItems.join("; ")}` : "Handoff accepted",
+      auto
+        ? "Handoff accepted automatically: nothing in it needed a decision"
+        : openItems.length > 0
+          ? `Handoff accepted, with open items: ${openItems.join("; ")}`
+          : "Handoff accepted",
     );
-    if (handoff.submittedAt) {
+    if (auto) {
+      // Nobody was asked, so the PM and AM are told what was accepted.
+      for (const recipientId of new Set([team.pmId, team.amId].filter((v): v is string => !!v))) {
+        if (recipientId === actor.id) continue;
+        await notify(tx, {
+          recipientId, actorId: actor.id, kind: "pm_handoff",
+          title: `New handoff accepted automatically: ${team.title}`,
+          body: `${actor.name} submitted it and nothing needed a decision.`,
+          href: `/projects/${id}/handoff`, entityType: "project", entityId: id,
+          dedupeKey: `handoff-auto-${id}-${now.getTime()}`,
+        });
+      }
+    } else if (handoff.submittedAt) {
       const [row] = await tx.select({ by: handoffs.submittedById }).from(handoffs).where(eq(handoffs.projectId, id));
       if (row?.by && row.by !== actor.id) {
         await notify(tx, {
@@ -637,7 +640,7 @@ export async function confirmHandoff(db: Db, actor: StaffDto, projectId: string,
       }
     }
     return getHandoff(tx, id);
-  });
+  }
 }
 
 /** Which sale promises a voice agent may repeat. Only the project's PM or an admin decides. */

@@ -612,7 +612,6 @@ export function projectReadTools(options: { projectId: string; services?: AgentS
                 goalDate: h.targetDate,
                 dateFlexibility: h.dateFlexibility,
                 extrasGiven: h.extrasGiven ? fence("Free items or discounts:", masked(h.extrasGiven)) : null,
-                specialRequests: (h.specialRequests ?? []).map(masked),
                 openItems: (h.openItems ?? []).map(masked),
               }
             : null,

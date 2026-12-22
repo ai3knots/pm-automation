@@ -133,7 +133,7 @@ describe("the handoff", () => {
       await saveHandoff(db, pm, project.id, { promises: ["Two cover concepts"] });
       await approveSpokenPromises(db, pm, project.id, { promises: ["Two cover concepts"] });
 
-      await saveHandoff(db, pm, project.id, { targetDate: "2031-03-01", deadlineReason: "gift", clientExpectations: "Fast" });
+      await saveHandoff(db, pm, project.id, { targetDate: "2031-03-01", dateFlexibility: "fixed", clientExpectations: "Fast" });
       let handoff = await getHandoff(db, project.id);
       expect(handoff).toMatchObject({ promisesDecided: true, spokenPromises: ["Two cover concepts"] });
 

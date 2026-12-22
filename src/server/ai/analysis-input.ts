@@ -53,7 +53,6 @@ export type AnalysisInput = {
     extrasGiven: string | null;
     goalDate: string | null;
     dateIsFixed: boolean;
-    specialRequests: string[];
     /** When and how the client asked to be reached. Calls are already placed inside these. */
     contactDays: string[];
     contactHours: string | null;
@@ -203,7 +202,6 @@ export async function buildAnalysisInput(db: Db, projectId: string, now = new Da
           extrasGiven: clean("Free items or discounts", handoff.extrasGiven),
           goalDate: handoff.targetDate,
           dateIsFixed: handoff.dateFlexibility === "fixed",
-          specialRequests: cleanList("A special request", handoff.specialRequests),
           contactDays: handoff.contactDays ?? [],
           contactHours: clean("Best contact hours", handoff.contactHours),
           language: clean("Language", handoff.language),

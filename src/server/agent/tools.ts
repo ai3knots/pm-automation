@@ -5,7 +5,7 @@ import { and, count, eq, gte, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 
 import type { Db } from "../../db/client";
-import { agentProposals, agentSessions, briefs, clients, concerns, discoveryNotes, emails, projects } from "../../db/schema";
+import { agentProposals, agentSessions, briefs, clients, concerns, discoveryNotes, emails, handoffs, projects } from "../../db/schema";
 import {
   type AgentToolName,
   CALL_VERSIONS,
@@ -21,7 +21,9 @@ import {
 import { BRIEF_FIELDS } from "../../lib/brief-fields";
 import { workTitle, spokenTitle } from "../../lib/domain";
 import { CONCERN_SEVERITIES, HEALTH_RATINGS, SEVERITY_LABELS } from "../../lib/health";
+import { WEEKDAYS } from "../../lib/handoff";
 import { BRIEF_TYPES } from "../../lib/intake";
+import { holdsSecret } from "../../lib/screen";
 import { EMPTY_CALL_STATE, FOLLOW_UP_KINDS } from "../../lib/june";
 import { requestFollowUp } from "../ai/follow-ups";
 import { BRIEF_ANSWERS } from "../brief-schemas";
@@ -533,6 +535,59 @@ const CORE_TOOLS: Record<Exclude<AgentToolName, ReadToolName>, ToolRun> = {
         createdAt: call.now,
       });
       return { logged: true };
+    },
+  ),
+
+  log_contact_window: tool(
+    z.strictObject({
+      days: words(60).optional(),
+      hours: words(200).optional(),
+      language: words(100).optional(),
+    }),
+    async (call, values) => {
+      await requireCalm(call);
+      if (!values.days && !values.hours && !values.language) {
+        throw new AppError(400, "Say at least one of days, hours or language");
+      }
+      for (const text of [values.hours, values.language]) {
+        if (text && holdsSecret(text)) throw new AppError(400, "That reads like a password or ID number, so it was not saved");
+      }
+      // "weekdays" and "weekends" stand for their days. Anything else must name a day.
+      const days = values.days
+        ? [
+            ...new Set(
+              values.days
+                .toLowerCase()
+                .split(/[\s,;/&]+|\band\b/)
+                .filter(Boolean)
+                .flatMap((word) => {
+                  if (word.startsWith("weekday")) return ["mon", "tue", "wed", "thu", "fri"] as const;
+                  if (word.startsWith("weekend")) return ["sat", "sun"] as const;
+                  if (word === "daily" || word === "everyday" || word === "any") return WEEKDAYS;
+                  const day = WEEKDAYS.find((d) => word.startsWith(d));
+                  if (!day) throw new AppError(400, `"${word}" is not a day. Use mon, tue, wed, thu, fri, sat or sun`);
+                  return [day];
+                }),
+            ),
+          ]
+        : [];
+      const set = {
+        ...(days.length > 0 && { contactDays: days }),
+        ...(values.hours && { contactHours: values.hours }),
+        ...(values.language && { language: values.language }),
+        updatedAt: call.now,
+      };
+      await call.db
+        .insert(handoffs)
+        .values({ projectId: call.session.projectId, ...set })
+        .onConflictDoUpdate({ target: handoffs.projectId, set });
+      const said = [
+        days.length > 0 ? `days ${days.join(", ")}` : null,
+        values.hours ? `hours "${values.hours}"` : null,
+        values.language ? `language ${values.language}` : null,
+      ].filter(Boolean);
+      await agentEntry(call.db, call.session, `Best way to reach the client, from the call: ${said.join("; ")}`, call.now);
+      return { saved: true };
     },
   ),
 

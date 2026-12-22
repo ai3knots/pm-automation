@@ -116,6 +116,7 @@ export const JUNE_STAGES: Record<CallStage, { label: string; tools: AgentToolNam
       "propose_checkpoint",
       "capture_revision_feedback",
       "log_discovery",
+      "log_contact_window",
       "send_follow_up",
       "close_call",
     ],

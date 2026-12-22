@@ -33,15 +33,16 @@ const COMPLETE = {
     formatting_publishing: "not_sent",
     illustration: "not_sent",
   },
-  deadlineReason: "gift",
   targetDate: "2031-06-01",
   dateFlexibility: "fixed",
   deliverablesPromised: [],
   revisionTerms: "plan_default",
-  promises: [],
   paymentStatus: "paid_in_full",
   riskFlags: [],
 } as const;
+
+/** Complete, but with a risk flag, so a person has to decide. A clean one is accepted by itself. */
+const NEEDS_A_PERSON = { ...COMPLETE, riskFlags: ["price_sensitive"] } as const;
 
 async function readyProject(db: Parameters<Parameters<typeof rolledBack>[0]>[0]) {
   const made = await addManagedProject(db, "Salt Road Home");
@@ -105,7 +106,7 @@ describe("submitting, accepting and sending back", () => {
       const outsider = await addStaff(db, "employee");
       await expect(confirmHandoff(db, outsider, project.id)).rejects.toMatchObject({ status: 403 });
       await expect(submitHandoff(db, pm, project.id)).rejects.toMatchObject({ status: 400 });
-      await saveHandoff(db, pm, project.id, COMPLETE);
+      await saveHandoff(db, pm, project.id, NEEDS_A_PERSON);
       await expect(returnHandoff(db, outsider, project.id, { reason: "Needs more" })).rejects.toMatchObject({ status: 403 });
       expect(await submitHandoff(db, pm, project.id)).toMatchObject({ status: "submitted", submittedBy: pm.name });
     }));
@@ -116,7 +117,7 @@ describe("submitting, accepting and sending back", () => {
       const seller = await addStaff(db, "front_seller");
       const am = await addStaff(db, "am");
       await db.update(projects).set({ amId: am.id }).where(eq(projects.id, project.id));
-      await saveHandoff(db, pm, project.id, COMPLETE);
+      await saveHandoff(db, pm, project.id, NEEDS_A_PERSON);
       await submitHandoff(db, seller, project.id);
       const told = (await db.select().from(notifications)).filter((n) => n.entityId === project.id).map((n) => n.recipientId);
       expect(told.sort()).toEqual([pm.id, am.id].sort());
@@ -144,8 +145,6 @@ describe("submitting, accepting and sending back", () => {
       await saveHandoff(db, pm, project.id, {
         ...COMPLETE,
         deliverablesPromised: ["A trailer video"],
-        goal: "legacy",
-        specialRequests: ["Publish under a pen name"],
         addons: [{ name: "Audiobook", interest: "hot" }],
         needsSignoff: true,
         signoffNote: "Offered a trailer video",
@@ -154,12 +153,10 @@ describe("submitting, accepting and sending back", () => {
       expect(accepted).toMatchObject({ status: "confirmed", confirmedBy: pm.name, openItems: ["Confirm the pen name"] });
 
       const [row] = await db.select().from(projects).where(eq(projects.id, project.id));
-      expect(row).toMatchObject({ clientTargetDate: "2031-06-01", clientTargetReason: "A gift (fixed)" });
+      expect(row).toMatchObject({ clientTargetDate: "2031-06-01", clientTargetReason: "Fixed date" });
       const notes = (await db.select().from(discoveryNotes).where(eq(discoveryNotes.projectId, project.id))).map((n) => n.text);
       expect(notes).toEqual(
         expect.arrayContaining([
-          "Goal for the book: A personal legacy",
-          "Asked for at the sale: Publish under a pen name",
           "Hot interest in Audiobook",
         ]),
       );
@@ -180,13 +177,59 @@ describe("submitting, accepting and sending back", () => {
     }));
 });
 
+describe("a clean handoff", () => {
+  it("is accepted when it is submitted, and the PM and AM are told rather than asked", () =>
+    rolledBack(async (db) => {
+      const { pm, project } = await readyProject(db);
+      const seller = await addStaff(db, "front_seller");
+      const am = await addStaff(db, "am");
+      await db.update(projects).set({ amId: am.id }).where(eq(projects.id, project.id));
+      await saveHandoff(db, seller, project.id, COMPLETE);
+      const done = await submitHandoff(db, seller, project.id);
+      expect(done).toMatchObject({ status: "confirmed", confirmedBy: null, missing: [] });
+      expect(done.confirmedAt).not.toBeNull();
+      // The date is written, as when a person accepts.
+      const [row] = await db.select().from(projects).where(eq(projects.id, project.id));
+      expect(row).toMatchObject({ clientTargetDate: "2031-06-01", clientTargetReason: "Fixed date" });
+      const told = (await db.select().from(notifications)).filter((n) => n.entityId === project.id);
+      expect(told.map((n) => n.recipientId).sort()).toEqual([pm.id, am.id].sort());
+      expect(told.every((n) => /accepted automatically/i.test(n.title))).toBe(true);
+      const timeline = await db.select().from(timelineEntries).where(eq(timelineEntries.projectId, project.id));
+      expect(timeline.map((t) => t.summary).join(" | ")).toContain("Handoff accepted automatically");
+    }));
+
+  it("is not accepted by itself when anything needs a decision", () =>
+    rolledBack(async (db) => {
+      const seller = await addStaff(db, "front_seller");
+      for (const [name, extra] of [
+        ["a risk flag", { riskFlags: ["refund_talk"] }],
+        ["a sign-off request", { needsSignoff: true, signoffNote: "Offered a free trailer" }],
+        ["a promise beyond the plan", { deliverablesPromised: ["A trailer video"] }],
+      ] as const) {
+        const { project } = await readyProject(db);
+        await saveHandoff(db, seller, project.id, { ...COMPLETE, ...extra });
+        expect(await submitHandoff(db, seller, project.id), name).toMatchObject({ status: "submitted" });
+      }
+    }));
+
+  it("counts no deadline as an answer, and sets no target date", () =>
+    rolledBack(async (db) => {
+      const seller = await addStaff(db, "front_seller");
+      const { project } = await readyProject(db);
+      await saveHandoff(db, seller, project.id, { ...COMPLETE, dateFlexibility: "none", targetDate: null });
+      expect((await getHandoff(db, project.id)).missing).toEqual([]);
+      expect(await submitHandoff(db, seller, project.id)).toMatchObject({ status: "confirmed" });
+      const [row] = await db.select().from(projects).where(eq(projects.id, project.id));
+      expect(row.clientTargetDate).toBeNull();
+    }));
+});
+
 describe("what stays private", () => {
   it("keeps risk answers out of the timeline", () =>
     rolledBack(async (db) => {
       const { pm, project } = await readyProject(db);
       await saveHandoff(db, pm, project.id, {
         riskFlags: ["refund_talk"],
-        riskNote: "PRIVATE-RISK-NOTE",
         needsSignoff: true,
         signoffNote: "PRIVATE-SIGNOFF",
       });
@@ -198,9 +241,9 @@ describe("what stays private", () => {
   it("refuses a password or an ID number in the free text", () =>
     rolledBack(async (db) => {
       const { pm, project } = await readyProject(db);
-      await expect(saveHandoff(db, pm, project.id, { successNote: "Her password is trapdoor99" })).rejects.toMatchObject({ status: 400 });
-      await expect(saveHandoff(db, pm, project.id, { specialRequests: ["Use SSN 123-45-6789"] })).rejects.toMatchObject({ status: 400 });
-      expect((await db.select().from(handoffs).where(eq(handoffs.projectId, project.id)))[0]?.successNote ?? null).toBeNull();
+      await expect(saveHandoff(db, pm, project.id, { extrasGiven: "Her password is trapdoor99" })).rejects.toMatchObject({ status: 400 });
+      await expect(saveHandoff(db, pm, project.id, { deliverablesPromised: ["Use SSN 123-45-6789"] })).rejects.toMatchObject({ status: 400 });
+      expect((await db.select().from(handoffs).where(eq(handoffs.projectId, project.id)))[0]?.extrasGiven ?? null).toBeNull();
     }));
 });
 
@@ -235,7 +278,7 @@ describe("warnings for the PM", () => {
 });
 
 describe("a handoff filled in when the deal is closed", () => {
-  it("is saved with the project, and goes to the PM when it is complete", () =>
+  it("is saved with the project, and is accepted at once when it is complete and clean", () =>
     rolledBack(async (db) => {
       const admin = await addStaff(db, "admin");
       const pm = await addStaff(db, "pm");
@@ -251,7 +294,7 @@ describe("a handoff filled in when the deal is closed", () => {
       });
       const provisioned = await provisionProjectFromDeal(db, admin, deal.id, { pmId: pm.id });
       const handoff = await getHandoff(db, provisioned.projectId);
-      expect(handoff).toMatchObject({ status: "submitted", missing: [] });
+      expect(handoff).toMatchObject({ status: "confirmed", confirmedBy: null, missing: [] });
       expect(handoff.forms.cover_design).toBe("sent");
       // Forms are tracked only when sales said so: none are assumed from the plan.
       expect((await db.select().from(briefs).where(eq(briefs.projectId, provisioned.projectId))).map((b) => b.type).sort()).toEqual([

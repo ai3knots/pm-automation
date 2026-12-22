@@ -126,7 +126,6 @@ export async function provisionProjectFromDeal(
         clientExpectations: draft?.clientExpectations ?? null,
         promises: draft?.promises ?? null,
         futureRequirements: draft?.futureRequirements ?? null,
-        welcomeCallAt: draft?.welcomeCallAt ? new Date(draft.welcomeCallAt) : null,
         status: "draft",
       })
       .onConflictDoNothing();
@@ -221,7 +220,10 @@ export async function provisionProjectFromDeal(
   // What sales recorded in the close-deal dialog, including which forms they sent. Saved once the
   // plans exist, so the checklist sees them. A complete one goes to the PM straight away.
   if (createdNewProject && draft?.handoff) {
-    await saveHandoff(tx, actor, projectId, draft.handoff);
+    // A discount on the deal is a free item the PM should know about, so sales does not retype it.
+    const discount =
+      deal.discountCents > 0 ? `Discount given${deal.discountReason ? `: ${deal.discountReason}` : ""}` : null;
+    await saveHandoff(tx, actor, projectId, { extrasGiven: discount, ...draft.handoff });
     if ((await getHandoff(tx, projectId)).missing.length === 0) {
       await submitHandoff(tx, actor, projectId);
     }

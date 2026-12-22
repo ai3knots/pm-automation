@@ -7,15 +7,7 @@ import { optionsFrom } from "@/lib/brief-fields";
 import {
   DATE_FLEXIBILITIES,
   DATE_FLEXIBILITY_LABELS,
-  DEADLINE_REASON_LABELS,
-  DEADLINE_REASONS,
-  DECISION_MAKER_LABELS,
-  DECISION_MAKERS,
-  GOAL_LABELS,
-  GOALS,
   type InterestLevel,
-  NEXT_MOVE_LABELS,
-  NEXT_MOVES,
   PAYMENT_STATUS_LABELS,
   PAYMENT_STATUSES,
   REVISION_TERMS,
@@ -25,8 +17,6 @@ import {
   SALES_FORM_STATE_LABELS,
   SALES_FORM_STATES,
   SALES_FORM_TYPES,
-  SPECIAL_REQUEST_SUGGESTIONS,
-  WEEKDAYS,
 } from "@/lib/handoff";
 import { BRIEF_TYPE_LABELS, type BriefType, MANUSCRIPT_STATUS_LABELS, MANUSCRIPT_STATUSES } from "@/lib/intake";
 import type { HandoffDto } from "@/lib/intake-types";
@@ -35,42 +25,24 @@ export type HandoffValues = {
   manuscriptStatus: string;
   manuscriptWordCount: string;
   manuscriptNotes: string;
-  manuscriptArrivesOn: string;
-  manuscriptNextMove: string;
   forms: Record<BriefType, string>;
-  deadlineReason: string;
-  targetDate: string;
+  /** How firm the date is, or "none" when there is no deadline. */
   dateFlexibility: string;
+  targetDate: string;
   /** Plan lines ticked, then anything else sales promised, one per line. */
   deliverablesTicked: string[];
   deliverablesOther: string;
   noDeliverables: boolean;
   revisionTerms: string;
-  extrasGiven: string;
   hotAddons: string;
   warmAddons: string;
-  promises: string;
-  noPromises: boolean;
   paymentStatus: string;
   workMayStartUnpaid: string;
   riskFlags: string[];
   noRisk: boolean;
-  riskNote: string;
   needsSignoff: boolean;
   signoffNote: string;
-  decisionMaker: string;
-  decisionMakerNote: string;
-  contactDays: string[];
-  contactHours: string;
-  language: string;
-  goal: string;
-  successNote: string;
-  comparables: string;
-  specialRequests: string;
-  clientExpectations: string;
 };
-
-export const WEEKDAY_LABELS = { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun" };
 
 const lines = (text: string) =>
   text
@@ -91,23 +63,17 @@ export function toValues(
     manuscriptStatus: details?.manuscriptStatus ?? "",
     manuscriptWordCount: String(details?.manuscriptWordCount ?? ""),
     manuscriptNotes: details?.manuscriptNotes ?? "",
-    manuscriptArrivesOn: details?.manuscriptArrivesOn ?? "",
-    manuscriptNextMove: details?.manuscriptNextMove ?? "",
     forms: Object.fromEntries(
       SALES_FORM_TYPES.map((type) => [type, forms?.[type] ?? ""]),
     ) as HandoffValues["forms"],
-    deadlineReason: details?.deadlineReason ?? "",
-    targetDate: details?.targetDate ?? "",
     dateFlexibility: details?.dateFlexibility ?? "",
+    targetDate: details?.targetDate ?? "",
     deliverablesTicked: promised?.filter((p) => bought.has(p)) ?? [],
     deliverablesOther: promised?.filter((p) => !bought.has(p)).join("\n") ?? "",
     noDeliverables: promised?.length === 0,
-    revisionTerms: details?.revisionTerms ?? "",
-    extrasGiven: details?.extrasGiven ?? "",
+    revisionTerms: details?.revisionTerms ?? "plan_default",
     hotAddons: addonLines(details, "hot"),
     warmAddons: addonLines(details, "warm"),
-    promises: details?.promises?.join("\n") ?? "",
-    noPromises: details?.promises?.length === 0,
     paymentStatus: details?.paymentStatus ?? "",
     workMayStartUnpaid:
       details?.workMayStartUnpaid === null || details?.workMayStartUnpaid === undefined
@@ -117,23 +83,15 @@ export function toValues(
           : "no",
     riskFlags: details?.riskFlags ?? [],
     noRisk: details?.riskFlags?.length === 0,
-    riskNote: details?.riskNote ?? "",
     needsSignoff: details?.needsSignoff ?? false,
     signoffNote: details?.signoffNote ?? "",
-    decisionMaker: details?.decisionMaker ?? "",
-    decisionMakerNote: details?.decisionMakerNote ?? "",
-    contactDays: details?.contactDays ?? [],
-    contactHours: details?.contactHours ?? "",
-    language: details?.language ?? "",
-    goal: details?.goal ?? "",
-    successNote: details?.successNote ?? "",
-    comparables: details?.comparables ?? "",
-    specialRequests: details?.specialRequests?.join("\n") ?? "",
-    clientExpectations: details?.clientExpectations ?? "",
   };
 }
 
-/** The form as the API expects it. For the lists, empty means "none" and null "not asked". */
+/**
+ * The form as the API expects it. For the lists, empty means "none" and null "not asked". What this
+ * form no longer asks (contact window, expectations, promises) is left out, so a save never clears it.
+ */
 export function toBody(v: HandoffValues) {
   const text = (value: string) => value.trim() || null;
   const list = (items: string[], none: boolean) => (none ? [] : items.length > 0 ? items : null);
@@ -141,37 +99,22 @@ export function toBody(v: HandoffValues) {
     ...lines(v.hotAddons).map((name) => ({ name, interest: "hot" as const })),
     ...lines(v.warmAddons).map((name) => ({ name, interest: "warm" as const })),
   ];
+  const noDeadline = v.dateFlexibility === "none";
   return {
     manuscriptStatus: text(v.manuscriptStatus),
     manuscriptWordCount: text(v.manuscriptWordCount) && Number(v.manuscriptWordCount),
     manuscriptNotes: text(v.manuscriptNotes),
-    manuscriptArrivesOn: text(v.manuscriptArrivesOn),
-    manuscriptNextMove: text(v.manuscriptNextMove),
     forms: Object.fromEntries(Object.entries(v.forms).filter(([, state]) => state)),
-    deadlineReason: text(v.deadlineReason),
-    targetDate: v.deadlineReason === "none" ? null : text(v.targetDate),
-    dateFlexibility: v.deadlineReason === "none" ? null : text(v.dateFlexibility),
+    targetDate: noDeadline ? null : text(v.targetDate),
+    dateFlexibility: text(v.dateFlexibility),
     deliverablesPromised: list([...v.deliverablesTicked, ...lines(v.deliverablesOther)], v.noDeliverables),
     revisionTerms: text(v.revisionTerms),
-    extrasGiven: text(v.extrasGiven),
     addons: addons.length > 0 ? addons : null,
-    promises: list(lines(v.promises), v.noPromises),
     paymentStatus: text(v.paymentStatus),
     workMayStartUnpaid: v.workMayStartUnpaid ? v.workMayStartUnpaid === "yes" : null,
     riskFlags: list(v.riskFlags, v.noRisk),
-    riskNote: text(v.riskNote),
     needsSignoff: v.needsSignoff,
     signoffNote: v.needsSignoff ? text(v.signoffNote) : null,
-    decisionMaker: text(v.decisionMaker),
-    decisionMakerNote: text(v.decisionMakerNote),
-    contactDays: v.contactDays.length > 0 ? v.contactDays : null,
-    contactHours: text(v.contactHours),
-    language: text(v.language),
-    goal: text(v.goal),
-    successNote: text(v.successNote),
-    comparables: text(v.comparables),
-    specialRequests: list(lines(v.specialRequests), false),
-    clientExpectations: text(v.clientExpectations),
   };
 }
 
@@ -199,15 +142,15 @@ export function HandoffFields({
   sectionId?: (key: string) => string;
 }) {
   const id = (key: string) => sectionId?.(key);
-  const text = (key: "manuscriptStatus" | "manuscriptWordCount" | "manuscriptNotes" | "manuscriptArrivesOn" | "targetDate" | "extrasGiven" | "hotAddons" | "warmAddons" | "promises" | "riskNote" | "signoffNote" | "decisionMakerNote" | "contactHours" | "language" | "successNote" | "comparables" | "specialRequests" | "clientExpectations" | "deliverablesOther") => ({
+  const text = (key: "manuscriptWordCount" | "manuscriptNotes" | "targetDate" | "hotAddons" | "warmAddons" | "signoffNote" | "deliverablesOther") => ({
     value: values[key],
     onChange: (value: string) => set(key, value),
   });
-  const choice = (key: "manuscriptNextMove" | "deadlineReason" | "dateFlexibility" | "revisionTerms" | "paymentStatus" | "workMayStartUnpaid" | "decisionMaker" | "goal") => ({
+  const choice = (key: "dateFlexibility" | "revisionTerms" | "paymentStatus" | "workMayStartUnpaid") => ({
     value: values[key],
     onChange: (value: string) => set(key, value),
   });
-  const hasDate = values.deadlineReason !== "" && values.deadlineReason !== "none";
+  const hasDate = values.dateFlexibility !== "" && values.dateFlexibility !== "none";
 
   return (
     <div className="flex max-w-2xl flex-col gap-6">
@@ -239,33 +182,18 @@ export function HandoffFields({
             onChange={(value) => set("manuscriptStatus", value)}
           />
           <TextField label="Word count" type="number" min={0} {...text("manuscriptWordCount")} />
-          <TextField label="Manuscript arrives on" type="date" {...text("manuscriptArrivesOn")} />
-          <SelectField
-            label="Who has the next move"
-            noneLabel="Not said"
-            options={optionsFrom(NEXT_MOVES, NEXT_MOVE_LABELS)}
-            {...choice("manuscriptNextMove")}
-          />
         </div>
-        <TextAreaField label="Manuscript notes" {...text("manuscriptNotes")} />
       </Group>
 
       <Group id={id("deadline")} title="Deadline">
-        <div className="grid items-start gap-4 sm:grid-cols-3">
+        <div className="grid items-start gap-4 sm:grid-cols-2">
           <SelectField
-            label="Why a date matters"
+            label="How firm is the date"
             noneLabel="Not asked"
-            options={optionsFrom(DEADLINE_REASONS, DEADLINE_REASON_LABELS)}
-            {...choice("deadlineReason")}
-          />
-          <TextField label="Target date" type="date" disabled={!hasDate} {...text("targetDate")} />
-          <SelectField
-            label="How firm"
-            noneLabel="Not asked"
-            disabled={!hasDate}
             options={optionsFrom(DATE_FLEXIBILITIES, DATE_FLEXIBILITY_LABELS)}
             {...choice("dateFlexibility")}
           />
+          <TextField label="Target date" type="date" disabled={!hasDate} {...text("targetDate")} />
         </div>
       </Group>
 
@@ -279,7 +207,7 @@ export function HandoffFields({
           />
         )}
         <TextAreaField
-          label="Anything else promised (one per line)"
+          label="Anything else promised, including free items or discounts (one per line)"
           disabled={values.noDeliverables}
           {...text("deliverablesOther")}
         />
@@ -288,27 +216,6 @@ export function HandoffFields({
           checked={values.noDeliverables}
           onChange={(checked) => set("noDeliverables", checked)}
         />
-        <div id={id("revisionTerms")} className="scroll-mt-6">
-          <SelectField
-            label="Revision terms"
-            noneLabel="Not said"
-            options={optionsFrom(REVISION_TERMS, REVISION_TERMS_LABELS)}
-            {...choice("revisionTerms")}
-          />
-        </div>
-        <TextAreaField label="Free items, discounts or bonuses given" {...text("extrasGiven")} />
-        <div id={id("promisesMade")} className="flex scroll-mt-6 flex-col gap-2">
-          <TextAreaField
-            label="Other promises made during the sale (one per line)"
-            disabled={values.noPromises}
-            {...text("promises")}
-          />
-          <CheckField
-            label="No other promises were made"
-            checked={values.noPromises}
-            onChange={(checked) => set("noPromises", checked)}
-          />
-        </div>
         <div className="grid items-start gap-4 sm:grid-cols-2">
           <TextAreaField label="Add-ons they are keen on (one per line)" {...text("hotAddons")} />
           <TextAreaField label="Add-ons they might want later (one per line)" {...text("warmAddons")} />
@@ -350,7 +257,6 @@ export function HandoffFields({
           checked={values.noRisk}
           onChange={(checked) => set("noRisk", checked)}
         />
-        <TextAreaField label="Risk note" {...text("riskNote")} />
         <CheckField
           label="The PM should approve before the client hears about this"
           checked={values.needsSignoff}
@@ -359,39 +265,17 @@ export function HandoffFields({
         {values.needsSignoff && <TextAreaField label="What needs approving" {...text("signoffNote")} />}
       </Group>
 
-      <Group title="The client">
-        <div className="grid items-start gap-4 sm:grid-cols-2">
+      <details id={id("revisionTerms")} className="scroll-mt-6 rounded-md border px-4 py-3">
+        <summary className="cursor-pointer text-sm font-medium">More details (optional)</summary>
+        <div className="mt-4 flex flex-col gap-4">
           <SelectField
-            label="Who decides"
-            noneLabel="Not asked"
-            options={optionsFrom(DECISION_MAKERS, DECISION_MAKER_LABELS)}
-            {...choice("decisionMaker")}
+            label="Revision terms"
+            options={optionsFrom(REVISION_TERMS, REVISION_TERMS_LABELS)}
+            {...choice("revisionTerms")}
           />
-          <TextField label="Their name, if someone else" {...text("decisionMakerNote")} />
-          <TextField label="Best contact hours" {...text("contactHours")} />
-          <TextField label="Language" {...text("language")} />
-          <SelectField
-            label="Their goal"
-            noneLabel="Not asked"
-            options={optionsFrom(GOALS, GOAL_LABELS)}
-            {...choice("goal")}
-          />
-          <TextField label="What success looks like" {...text("successNote")} />
+          <TextAreaField label="Manuscript notes" {...text("manuscriptNotes")} />
         </div>
-        <CheckboxGroup
-          label="Best days to reach them"
-          options={WEEKDAYS.map((day) => ({ value: day, label: WEEKDAY_LABELS[day] }))}
-          value={values.contactDays}
-          onChange={(next) => set("contactDays", next)}
-        />
-        <TextAreaField label="Books they compare theirs to" {...text("comparables")} />
-        <TextAreaField
-          label="Special requests (one per line)"
-          hint={`For example: ${SPECIAL_REQUEST_SUGGESTIONS.join("; ")}`}
-          {...text("specialRequests")}
-        />
-        <TextAreaField label="What they expect (optional)" {...text("clientExpectations")} />
-      </Group>
+      </details>
     </div>
   );
 }
@@ -402,10 +286,8 @@ export function missingFrom(v: HandoffValues): string[] {
   const missing: string[] = [];
   if (!body.manuscriptStatus) missing.push("Manuscript status");
   if (SALES_FORM_TYPES.some((type) => !v.forms[type])) missing.push("Brief forms sent");
-  if (!body.deadlineReason || (body.deadlineReason !== "none" && !body.targetDate)) missing.push("Deadline");
+  if (!body.dateFlexibility || (body.dateFlexibility !== "none" && !body.targetDate)) missing.push("Deadline");
   if (!body.deliverablesPromised) missing.push("Promised deliverables");
-  if (!body.revisionTerms) missing.push("Revision terms");
-  if (!body.promises) missing.push("Promises made during sale");
   if (!body.paymentStatus) missing.push("Payment status");
   if (!body.riskFlags) missing.push("Risk flags");
   return missing;

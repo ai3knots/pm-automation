@@ -184,6 +184,16 @@ export const VOICE_TOOLS: Record<AgentToolName, VoiceTool> = {
       text: text("In their meaning, one or two sentences. At most 500 characters."),
     },
   },
+  log_contact_window: {
+    name: "mph_log_contact_window",
+    description:
+      "Save the days, hours and language that suit the client for a phone call, as they said them. Use it once you have asked, and only for what they told you. It is written straight to the project, not sent for approval.",
+    params: {
+      days: text("The days they can be called, from mon, tue, wed, thu, fri, sat, sun, separated by commas. 'weekdays' or 'weekends' also work. Leave out if they did not say.", { optional: true }),
+      hours: text("The times that suit them, in their words, such as 'after 5 in the evening' or 'mornings'. At most 200 characters. Leave out if they did not say.", { optional: true }),
+      language: text("The language they prefer for calls, if it is not English. At most 100 characters. Leave out if they did not say.", { optional: true }),
+    },
+  },
   flag_do_not_call: {
     name: "mph_flag_do_not_call",
     description:

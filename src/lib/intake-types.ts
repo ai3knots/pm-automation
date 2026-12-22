@@ -3,12 +3,8 @@ import type { PlanCategory, PlanCode, PurchaseStatus } from "./catalog";
 import type {
   Addon,
   DateFlexibility,
-  DeadlineReason,
-  DecisionMaker,
-  Goal,
   HandoffFieldKey,
   HandoffSource,
-  NextMove,
   PaymentStatus,
   RevisionTerms,
   RiskFlag,
@@ -112,32 +108,21 @@ export type HandoffDto = {
     clientExpectations: string | null;
     promises: string[] | null;
     futureRequirements: string[] | null;
-    welcomeCallAt: string | null;
     targetDate: string | null;
-    deadlineReason: DeadlineReason | null;
     dateFlexibility: DateFlexibility | null;
-    manuscriptArrivesOn: string | null;
-    manuscriptNextMove: NextMove | null;
-    goal: Goal | null;
-    successNote: string | null;
     revisionTerms: RevisionTerms | null;
     deliverablesPromised: string[] | null;
     extrasGiven: string | null;
     addons: Addon[] | null;
     paymentStatus: PaymentStatus | null;
     workMayStartUnpaid: boolean | null;
-    decisionMaker: DecisionMaker | null;
-    decisionMakerNote: string | null;
     contactDays: Weekday[] | null;
     contactHours: string | null;
     language: string | null;
     /** Internal only. Never given to a voice agent or written into anything a client reads. */
     riskFlags: RiskFlag[] | null;
-    riskNote: string | null;
     needsSignoff: boolean | null;
     signoffNote: string | null;
-    comparables: string | null;
-    specialRequests: string[] | null;
     updatedAt: string;
   } | null;
   source: HandoffSource;

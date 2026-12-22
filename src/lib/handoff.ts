@@ -15,17 +15,10 @@ export const HANDOFF_FIELDS = [
   },
   { key: "manuscriptStatus", label: "Manuscript Status", storedIn: "handoffs.manuscript_status" },
   { key: "briefForms", label: "Brief Forms Sent", storedIn: "briefs (one row per form)" },
-  { key: "deadline", label: "Deadline", storedIn: "handoffs.deadline_reason, target_date" },
+  { key: "deadline", label: "Deadline", storedIn: "handoffs.date_flexibility, target_date" },
   { key: "deliverables", label: "Promised Deliverables", storedIn: "handoffs.deliverables_promised" },
-  { key: "revisionTerms", label: "Revision Terms", storedIn: "handoffs.revision_terms" },
-  { key: "promisesMade", label: "Promises Made During Sale", storedIn: "handoffs.promises" },
   { key: "paymentStatus", label: "Payment Status", storedIn: "handoffs.payment_status" },
   { key: "riskFlags", label: "Risk Flags", storedIn: "handoffs.risk_flags" },
-  {
-    key: "preferredCommunication",
-    label: "Preferred Communication Method",
-    storedIn: "clients.preferred_channel",
-  },
 ] as const;
 
 export type HandoffFieldKey = (typeof HANDOFF_FIELDS)[number]["key"];
@@ -47,38 +40,13 @@ export const SALES_FORM_STATE_LABELS: Record<SalesFormState, string> = {
   not_sent: "Not sent",
 };
 
-export const DEADLINE_REASONS = ["gift", "event", "launch", "personal", "none"] as const;
-export type DeadlineReason = (typeof DEADLINE_REASONS)[number];
-export const DEADLINE_REASON_LABELS: Record<DeadlineReason, string> = {
-  gift: "A gift",
-  event: "An event or festival",
-  launch: "A launch",
-  personal: "Personal",
-  none: "No deadline",
-};
-
-export const DATE_FLEXIBILITIES = ["fixed", "prefer", "flexible"] as const;
+export const DATE_FLEXIBILITIES = ["fixed", "prefer", "flexible", "none"] as const;
 export type DateFlexibility = (typeof DATE_FLEXIBILITIES)[number];
 export const DATE_FLEXIBILITY_LABELS: Record<DateFlexibility, string> = {
   fixed: "Fixed",
   prefer: "Preferred",
   flexible: "Flexible",
-};
-
-export const NEXT_MOVES = ["client", "team"] as const;
-export type NextMove = (typeof NEXT_MOVES)[number];
-export const NEXT_MOVE_LABELS: Record<NextMove, string> = {
-  client: "The client sends the manuscript",
-  team: "Our team starts",
-};
-
-export const GOALS = ["legacy", "authority", "income", "gift"] as const;
-export type Goal = (typeof GOALS)[number];
-export const GOAL_LABELS: Record<Goal, string> = {
-  legacy: "A personal legacy",
-  authority: "Authority in their field",
-  income: "Income from sales",
-  gift: "A gift for someone",
+  none: "No deadline",
 };
 
 export const REVISION_TERMS = ["plan_default", "limited", "unlimited_verbal", "none_discussed"] as const;
@@ -96,14 +64,6 @@ export const PAYMENT_STATUS_LABELS: Record<PaymentStatus, string> = {
   paid_in_full: "Paid in full",
   deposit_balance_due: "Deposit paid, balance due",
   instalments: "Paying in instalments",
-};
-
-export const DECISION_MAKERS = ["client", "co_author_family", "assistant_publisher"] as const;
-export type DecisionMaker = (typeof DECISION_MAKERS)[number];
-export const DECISION_MAKER_LABELS: Record<DecisionMaker, string> = {
-  client: "The client alone",
-  co_author_family: "With a co-author or family",
-  assistant_publisher: "Through an assistant or publisher",
 };
 
 /** Internal only. Never given to a voice agent or written into anything a client reads. */
@@ -144,14 +104,6 @@ export const WEEKDAY_NAMES: Record<Weekday, string> = {
   sat: "Saturday",
   sun: "Sunday",
 };
-
-/** Suggestions for the special-requests list. Anything else may be typed. */
-export const SPECIAL_REQUEST_SUGGESTIONS = [
-  "Publish under a pen name",
-  "A dedication page",
-  "Specific cover imagery",
-  "A named illustrator or narrator",
-] as const;
 
 /** Which kind of card waits for which form. A card with no entry here depends on no form. */
 export const CARD_FORM: Partial<Record<string, BriefType>> = {

@@ -160,7 +160,6 @@ export const onboardingDraftSchema = z
     clientExpectations: optionalTextUpTo(5000),
     promises: z.array(z.string().trim().min(1).max(1000)).max(50).optional(),
     futureRequirements: z.array(z.string().trim().min(1).max(1000)).max(50).optional(),
-    welcomeCallAt: z.string().trim().max(64).nullable().optional(),
     // Checked in full when the handoff is saved at provisioning.
     handoff: z.record(z.string(), z.unknown()).optional(),
   })

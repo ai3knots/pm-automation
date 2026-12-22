@@ -18,7 +18,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
 import { formatDateTime } from "@/lib/dates";
 import type { LeadDto, ProjectDto } from "@/lib/domain";
-import { type HandoffFieldKey, SALES_FORM_STATE_LABELS, SALES_FORM_TYPES } from "@/lib/handoff";
+import { type HandoffFieldKey, SALES_FORM_STATE_LABELS, SALES_FORM_TYPES, WEEKDAY_NAMES } from "@/lib/handoff";
 import { BRIEF_TYPE_LABELS } from "@/lib/intake";
 import type { HandoffDto, PlanDto } from "@/lib/intake-types";
 
@@ -109,6 +109,13 @@ export function HandoffView(props: {
   ];
   const hasPlans = plans.data.some((p) => p.status !== "cancelled");
   const answered = fields.filter((f) => f.value).length;
+  // June asks for these on the welcome call, so they show here once she has them.
+  const window = handoff.data.details;
+  const reach = [
+    window?.contactDays?.length ? window.contactDays.map((d) => WEEKDAY_NAMES[d]).join(", ") : null,
+    window?.contactHours,
+    window?.language,
+  ].filter(Boolean);
 
   /** Where each field is changed: here below, in a dialog, or on another screen. */
   function change({ key, label, value }: HandoffDto["fields"][number]) {
@@ -125,7 +132,6 @@ export function HandoffView(props: {
     );
     switch (key) {
       case "clientName":
-      case "preferredCommunication":
         return dialog("Edit client", (close) => <LeadForm lead={client.data} onSaved={close} />);
       case "bookTitle":
       case "genre":
@@ -185,7 +191,9 @@ export function HandoffView(props: {
             </p>
             <p className="text-sm text-muted-foreground">
               {confirmed && confirmedAt
-                ? `Accepted by ${confirmedBy} on ${formatDateTime(confirmedAt, props.timeZone)}.`
+                ? confirmedBy
+                  ? `Accepted by ${confirmedBy} on ${formatDateTime(confirmedAt, props.timeZone)}.`
+                  : `Accepted automatically on ${formatDateTime(confirmedAt, props.timeZone)}: nothing in it needed a decision.`
                 : submitted
                   ? `Sent to the PM by ${submittedBy ?? "sales"}.`
                   : missing.length === 0
@@ -256,6 +264,9 @@ export function HandoffView(props: {
         )}
         <FormError error={submit.error} />
         <FormError error={confirm.error} />
+        {reach.length > 0 && (
+          <p className="text-sm text-muted-foreground">Best way to reach them, from the welcome call: {reach.join("; ")}.</p>
+        )}
         <ul aria-label="Handoff fields" className="divide-y">
           {fields.map((field) => (
             <li
@@ -306,9 +317,13 @@ export function HandoffView(props: {
         )}
       </Section>
 
-      <SpokenPromises handoff={handoff.data} canClear={props.canClear} />
-
-      <CallPrep projectId={handoff.data.projectId} handoffDetails={handoff.data.details} />
+      <details className="rounded-lg border bg-background px-4 py-3">
+        <summary className="cursor-pointer text-sm font-semibold">For the PM: preparing voice calls</summary>
+        <div className="mt-4 flex flex-col gap-6">
+          <SpokenPromises handoff={handoff.data} canClear={props.canClear} />
+          <CallPrep projectId={handoff.data.projectId} handoffDetails={handoff.data.details} />
+        </div>
+      </details>
     </div>
   );
 }
