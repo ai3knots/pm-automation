@@ -12,6 +12,7 @@ export const HARNESS_AGENTS = [
   "inbound_coordinator",
   "progress_coordinator",
   "project_coordinator",
+  "client_agent",
   "client_comms",
   "client_audit",
 ] as const;

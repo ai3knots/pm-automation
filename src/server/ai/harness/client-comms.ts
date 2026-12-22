@@ -189,6 +189,10 @@ export async function runClientCommsSubagent(
       rationale: z.string().min(1).max(300),
     }),
     async execute(ctx, args) {
+      // Once an email is sent, held or deferred, a second try must not replace what happened.
+      if (["execute", "queue", "defer"].includes(outcome.verdict)) {
+        return { ok: true, verdict: "already_done", output: { status: "already_done" } };
+      }
       const subjectCheck = checkOutboundText(args.subject, { facts: facts.text, allowedLinks: [] });
       const bodyCheck = checkOutboundText(args.body, { facts: facts.text, allowedLinks: [] });
       const lintReasons = [...subjectCheck.problems, ...bodyCheck.problems];

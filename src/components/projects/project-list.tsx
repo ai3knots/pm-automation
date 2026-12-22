@@ -2,6 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { BookOpen, SearchX } from "lucide-react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
 import { FormError, SelectField, TextField } from "@/components/form-fields";
@@ -18,9 +19,11 @@ const CLEARED = { q: "", stage: "", state: "", tag: "", sort: "" };
 
 export function ProjectList({
   mine,
+  selfId,
   initialProjects,
 }: {
   mine: boolean;
+  selfId: string;
   initialProjects: BoardProjectDto[];
 }) {
   const { data, error } = useQuery({
@@ -57,6 +60,14 @@ export function ProjectList({
     filters.sort === "title"
       ? found.toSorted((a, b) => a.project.bookTitle.localeCompare(b.project.bookTitle))
       : found;
+  // One project per client, with its books inside. Those this person manages come first.
+  const byClient = new Map<string, BoardProjectDto[]>();
+  for (const book of shown) {
+    byClient.set(book.project.clientId, [...(byClient.get(book.project.clientId) ?? []), book]);
+  }
+  const isMine = (books: BoardProjectDto[]) => books.some((b) => b.project.pmId === selfId);
+  const groups = [...byClient].toSorted(([, a], [, b]) => Number(isMine(b)) - Number(isMine(a)));
+  const clientCount = new Set(data.map((b) => b.project.clientId)).size;
 
   if (data.length === 0) {
     return (
@@ -68,7 +79,7 @@ export function ProjectList({
           description={
             mine
               ? "They appear here once you are the PM or AM, or own an open piece of client work."
-              : "Create the first one with New project."
+              : "A project appears when sales sends the handoff form."
           }
         />
       </>
@@ -113,7 +124,8 @@ export function ProjectList({
       </div>
       <FormError error={error} />
       <p aria-live="polite" className="text-sm text-muted-foreground tabular-nums">
-        {shown.length} of {data.length} project{data.length === 1 ? "" : "s"}
+        {groups.length} of {clientCount} project{clientCount === 1 ? "" : "s"}, {shown.length} book
+        {shown.length === 1 ? "" : "s"}
       </p>
       {shown.length === 0 ? (
         <EmptyState icon={SearchX} title="Nothing matches those filters.">
@@ -122,7 +134,21 @@ export function ProjectList({
           </Button>
         </EmptyState>
       ) : (
-        <ProjectRows projects={shown} />
+        groups.map(([clientId, books]) => (
+          <section key={clientId} aria-label={books[0].project.clientName} className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className="font-heading text-lg font-semibold wrap-anywhere">
+                <Link href={`/clients/${clientId}`} className="hover:underline">
+                  {books[0].project.clientName}
+                </Link>
+              </h3>
+              <Link href={`/clients/${clientId}`} className="text-sm text-primary hover:underline">
+                Open chat
+              </Link>
+            </div>
+            <ProjectRows projects={books} hideClient />
+          </section>
+        ))
       )}
     </div>
   );

@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, isNotNull, isNull, lte, max, or, sql } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
-import { brands, clients, emails, mailAccounts, projects, roles, staffUserRoles, staffUsers, timelineEntries } from "../../db/schema";
+import { brands, clientFiles, clients, emails, mailAccounts, projects, roles, staffUserRoles, staffUsers, timelineEntries } from "../../db/schema";
 import type { UnmatchedEmailDto } from "../../lib/account-work";
 import type { ProjectEmailDto, StaffDto } from "../../lib/domain";
 import type { Actor } from "../../lib/rbac";
@@ -425,6 +425,43 @@ export async function placeEmail(db: Db, actor: StaffDto, emailId: string, input
     const doubt = mail.senderVerified === false ? ", the sender could not be verified" : "";
     await note(tx, projectId, mail.occurredAt, `Email received from ${mail.address} (placed on this book by ${actor.name}${doubt})`);
     return { id: placed.id, projectId };
+  });
+}
+
+/**
+ * Puts a known client's email on one of their books, when which book it is about was not
+ * clear as it came in (they have more than one). `by` says who decided, for the timeline.
+ */
+export async function fileClientEmail(
+  db: Db,
+  { emailId, projectId, by, now = new Date() }: { emailId: string; projectId: string; by: string; now?: Date },
+) {
+  return db.transaction(async (tx) => {
+    const [mail] = await tx
+      .select()
+      .from(emails)
+      .where(eq(emails.id, parseId(emailId)))
+      .for("update");
+    if (!mail) throw new AppError(404, "Email not found");
+    if (mail.state !== "received" || mail.projectId) throw new AppError(409, "That email is already on a book");
+    const [book] = await tx
+      .select({ clientId: projects.clientId })
+      .from(projects)
+      .where(eq(projects.id, parseId(projectId)));
+    if (!book || book.clientId !== mail.clientId) throw new AppError(404, "That book is not this client’s");
+    const [placed] = await tx
+      .update(emails)
+      .set({ projectId, updatedAt: now })
+      .where(eq(emails.id, mail.id))
+      .returning();
+    // Its attachments go with it.
+    await tx
+      .update(clientFiles)
+      .set({ projectId })
+      .where(and(eq(clientFiles.source, "email"), eq(clientFiles.sourceRef, mail.id), isNull(clientFiles.projectId)));
+    const doubt = mail.senderVerified === false ? ", the sender could not be verified" : "";
+    await note(tx, projectId, mail.occurredAt, `Email received from the client (put on this book by ${by}${doubt})`);
+    return placed;
   });
 }
 

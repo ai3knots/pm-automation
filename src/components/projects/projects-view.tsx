@@ -12,11 +12,13 @@ import { ProjectList } from "./project-list";
 
 /** The projects as a list, board by stage, or editable PM sheet. */
 export function ProjectsView({
+  selfId,
   viewMode,
   mine,
   initialProjects,
   staffList = [],
 }: {
+  selfId: string;
   viewMode: "list" | "board" | "sheet";
   mine: boolean;
   initialProjects: BoardProjectDto[];
@@ -79,7 +81,7 @@ export function ProjectsView({
           staffList={staffList}
         />
       ) : (
-        <ProjectList mine={mine} initialProjects={initialProjects} />
+        <ProjectList mine={mine} selfId={selfId} initialProjects={initialProjects} />
       )}
     </div>
   );

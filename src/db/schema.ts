@@ -32,6 +32,7 @@ import {
   type TranscriptLine,
 } from "../lib/agent";
 import { AI_DECISIONS, AUTOPILOT_MODES, type AutopilotMode } from "../lib/ai-autopilot";
+import type { BookLine, PlanStep, PmInstruction } from "../lib/client-agent";
 import { CALL_STATES } from "../lib/ai-calls";
 import type { CallReport } from "../lib/call-review";
 import { PLAN_CATEGORIES, PLAN_CODES, PURCHASE_STATUSES } from "../lib/catalog";
@@ -1320,6 +1321,22 @@ export const aiHandsOff = pgTable("ai_hands_off", {
   setAt: timestamp("set_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/** One per client: what its project agent remembers. Facts stay in their own tables. */
+export const clientAgentState = pgTable("client_agent_state", {
+  clientId: uuid("client_id")
+    .primaryKey()
+    .references(() => clients.id, { onDelete: "restrict" }),
+  summary: text("summary").notNull().default(""),
+  bookLines: jsonb("book_lines").$type<BookLine[]>().notNull().default([]),
+  steps: jsonb("steps").$type<PlanStep[]>().notNull().default([]),
+  waitingOn: jsonb("waiting_on").$type<string[]>().notNull().default([]),
+  questions: jsonb("questions").$type<string[]>().notNull().default([]),
+  // Written by people in the chat. The agent reads these and never changes them.
+  instructions: jsonb("instructions").$type<PmInstruction[]>().notNull().default([]),
+  plannedAt: timestamp("planned_at", { withTimezone: true }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 /**
  * Everything the AI did on its own or was stopped from doing, and every change to its
  * switches. What was said is never kept here beyond a short summary. `undo` holds what
@@ -1837,7 +1854,7 @@ export const aiHarnessMessages = pgTable(
     content: text("content").notNull(),
     citations: jsonb("citations").$type<AuditCitation[]>().notNull().default([]),
     toolSummary: jsonb("tool_summary")
-      .$type<{ tool: string; label: string; ok: boolean }[]>()
+      .$type<{ tool: string; label: string; ok: boolean; detail?: string; proposalId?: string; callId?: string }[]>()
       .notNull()
       .default([]),
     harnessRunId: uuid("harness_run_id").references(() => aiHarnessRuns.id, {

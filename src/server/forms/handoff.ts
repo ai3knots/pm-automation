@@ -261,6 +261,8 @@ async function create(db: Db, sender: StaffDto, answers: Answered[], env: Env, n
 
   const [existing] = await db.select().from(clients).where(sql`lower(${clients.email}) = ${email}`);
   let clientId: string;
+  // One client has one PM: a further book goes to whoever has their latest one.
+  let theirPm: string | null = null;
   if (!existing) {
     const lead = await createLead(db, acting, {
       name,
@@ -273,9 +275,11 @@ async function create(db: Db, sender: StaffDto, answers: Answered[], env: Env, n
   } else {
     clientId = existing.id;
     const books = await db
-      .select({ title: projects.bookTitle })
+      .select({ title: projects.bookTitle, pmId: projects.pmId, state: projects.state })
       .from(projects)
-      .where(eq(projects.clientId, clientId));
+      .where(eq(projects.clientId, clientId))
+      .orderBy(desc(projects.createdAt));
+    theirPm = books.find((book) => book.state === "active" && book.pmId)?.pmId ?? null;
     if (books.some((book) => bare(book.title) === bare(bookTitle))) {
       throw new AppError(409, `This client already has a project called "${bookTitle}"`);
     }
@@ -297,7 +301,7 @@ async function create(db: Db, sender: StaffDto, answers: Answered[], env: Env, n
     clientId,
     bookTitle,
     genre: one("Genre"),
-    pmId: pm?.id ?? null,
+    pmId: theirPm ?? pm?.id ?? null,
     amId: am?.id ?? null,
   });
 

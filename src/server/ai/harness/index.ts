@@ -13,13 +13,15 @@ export {
 export { clientReadTools } from "./client-read-tools";
 export { CLIENT_COMMS_PROMPT, draftClientEmailTool, runClientCommsSubagent, type ClientCommsOptions, type ClientCommsOutcome } from "./client-comms";
 export {
-  collectProjectTriggers,
-  coordinateChanged,
-  PROJECT_COORDINATOR_PROMPT,
-  runProjectCoordinator,
-  type CoordinatorOutcome,
-  type CoordinatorTriggers,
-} from "./coordinator";
+  CLIENT_AGENT,
+  CLIENT_AGENT_PROMPT,
+  collectClientTriggers,
+  runChangedClients,
+  runClientAgent,
+  type ClientAgentOptions,
+  type ClientAgentOutcome,
+} from "./client-agent";
+export { collectBookTriggers, type BookTriggers } from "./triggers";
 export {
   assertToolSequence,
   computePassPowerK,

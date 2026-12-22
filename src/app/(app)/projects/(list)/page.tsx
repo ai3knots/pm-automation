@@ -23,6 +23,7 @@ export default async function ProjectsPage({ searchParams }: PageProps<"/project
   return (
     <ProjectsView
       key={`${viewMode}-${mine}`}
+      selfId={staff.id}
       viewMode={viewMode}
       mine={mine}
       initialProjects={projects}

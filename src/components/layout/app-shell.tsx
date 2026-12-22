@@ -9,6 +9,7 @@ import {
   type LucideIcon,
   Settings,
   ShieldCheck,
+  Users,
 } from "lucide-react";
 import { usePathname } from "next/navigation";
 
@@ -39,6 +40,7 @@ export type AppCapabilities = {
   canLeads: boolean;
   canProjects: boolean;
   canClientWork: boolean;
+  canClientChat: boolean;
   canSales: boolean;
   canAnalytics: boolean;
   canAgentInbox: boolean;
@@ -63,6 +65,7 @@ const NAV_GROUPS: NavGroup[] = [
     label: "Work",
     items: [
       { label: "My work", href: "/my-work", icon: Inbox },
+      { label: "Clients", href: "/clients", icon: Users, capability: "canClientChat" },
       { label: "Client work", href: "/client-work", icon: Layers, capability: "canClientWork" },
       { label: "Projects", href: "/projects", icon: BookOpen, capability: "canProjects" },
       { label: "Notifications", href: "/notifications", icon: Bell },
@@ -193,11 +196,11 @@ export function AppShell({
             <NotificationBell />
           </div>
         </header>
-        {/* Boards take the whole width. */}
+        {/* Boards take the whole width. A chat also drops the padding and fills the window. */}
         <div
           id="main"
           tabIndex={-1}
-          className="mx-auto w-full max-w-6xl px-4 py-6 outline-none has-[[data-wide]]:max-w-none sm:px-8 sm:py-8"
+          className="mx-auto w-full max-w-6xl px-4 py-6 outline-none has-[[data-wide]]:max-w-none sm:px-8 sm:py-8 has-[[data-fill]]:p-0"
         >
           {children}
         </div>

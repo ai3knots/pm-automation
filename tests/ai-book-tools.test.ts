@@ -5,9 +5,7 @@ import { addClientWork } from "../scripts/client-work";
 import {
   agentProposals,
   agentSessions,
-  aiHarnessRuns,
   clients,
-  emails,
   handoffs,
   scheduledCalls,
   tasks,
@@ -17,21 +15,15 @@ import { setFlowSwitch } from "../src/server/agent/settings";
 import { setMaster, setMode } from "../src/server/ai/autopilot";
 import {
   type AnyHarnessTool,
-  getAutonomyReadiness,
-  getHarnessRunDetail,
-  listHarnessRuns,
   loadPlaybookTool,
   PLAYBOOK_NAMES,
   projectReadTools,
   projectWriteTools,
-  runProjectCoordinator,
 } from "../src/server/ai/harness";
-import type { AiProvider, AiTurnRequest, AiTurnResponse } from "../src/server/ai/provider";
 import { updateLead } from "../src/server/leads";
 import { addManagedProject, addStaff, setupTestDb } from "./helpers";
 
 const rolledBack = setupTestDb();
-const CONFIG = { enabled: true, analysisModel: "test-pro", fastModel: "test-fast" };
 // Wednesday 2026-11-04 14:00 UTC (inside 09:00-18:00 business hours)
 const NOW = new Date("2026-11-04T14:00:00Z");
 const ENV = {
@@ -44,37 +36,7 @@ const ENV = {
   AGENT_PLATFORM_SECRET: "s".repeat(40),
 };
 
-function makeScriptedProvider(script: {
-  coordinatorTurns: AiTurnResponse[];
-  commsTurns?: AiTurnResponse[];
-}) {
-  const coordinatorReqs: AiTurnRequest[] = [];
-  const commsReqs: AiTurnRequest[] = [];
-  let coordIdx = 0;
-  let commsIdx = 0;
-
-  const provider: AiProvider = {
-    async generate() {
-      return { text: JSON.stringify({ safe: true, reason: "OK" }), inputTokens: 30, outputTokens: 10 };
-    },
-    async generateTurn(request) {
-      if (request.tools?.some((t) => t.name === "submit_client_email")) {
-        commsReqs.push(structuredClone(request));
-        const next = script.commsTurns?.[commsIdx++];
-        if (!next) throw new Error(`Unexpected comms turn ${commsIdx}`);
-        return next;
-      }
-      coordinatorReqs.push(structuredClone(request));
-      const next = script.coordinatorTurns[coordIdx++];
-      if (!next) throw new Error(`Unexpected coordinator turn ${coordIdx}`);
-      return next;
-    },
-  };
-
-  return { provider, coordinatorReqs, commsReqs };
-}
-
-describe("phase 3 playbooks, expanded tools, coordinator, and trace observability", () => {
+describe("playbooks and the per-book tools", () => {
   it("loads every progressive-disclosure playbook markdown SOP on demand", async () => {
     const tool = loadPlaybookTool();
     for (const name of PLAYBOOK_NAMES) {
@@ -224,145 +186,5 @@ describe("phase 3 playbooks, expanded tools, coordinator, and trace observabilit
       const proposals = await db.select().from(agentProposals).where(eq(agentProposals.projectId, project.id));
       expect(proposals.some((p) => p.payload.kind === "scope_flag")).toBe(true);
       expect(proposals.some((p) => p.payload.kind === "memory_note")).toBe(true);
-    }));
-
-  it("coalesces project triggers into one unified coordinator run, skips unchanged state, and populates trace & readiness UI queries", () =>
-    rolledBack(async (db) => {
-      const admin = await addStaff(db, "admin");
-      const { pm, project, client } = await addManagedProject(db);
-      await db.update(clients).set({ email: "author@example.invalid", timeZone: "UTC" }).where(eq(clients.id, client.id));
-      await setMaster(db, admin, { enabled: true });
-      await setMode(db, admin, "card_changes", { mode: "auto" });
-      await setMode(db, admin, "email_reply", { mode: "suggest" });
-
-      const cover = await addClientWork(db, pm, project.id, { type: "cover", dueDate: "2026-11-20" });
-      const coordNow = new Date(Date.now() + 60_000);
-      const [mail] = await db
-        .insert(emails)
-        .values({
-          state: "received",
-          address: "author@example.invalid",
-          subject: "Cover check",
-          body: "Hi team, just checking on the cover concept status.",
-          messageId: "<coord-mail@example.invalid>",
-          senderVerified: true,
-          automatic: false,
-          projectId: project.id,
-          occurredAt: new Date(coordNow.getTime() - 15 * 60_000),
-        })
-        .returning();
-
-      const { provider, coordinatorReqs, commsReqs } = makeScriptedProvider({
-        coordinatorTurns: [
-          {
-            text: "",
-            toolCalls: [
-              { id: "c1", name: "load_playbook", args: { name: "inbound-email-triage" } },
-              { id: "c2", name: "read_email", args: { emailId: mail.id } },
-            ],
-            inputTokens: 1000,
-            cachedInputTokens: 600,
-            outputTokens: 50,
-          },
-          {
-            text: "",
-            toolCalls: [
-              {
-                id: "c3",
-                name: "comment_card",
-                args: {
-                  cardId: cover.id,
-                  message: "Client asked for an update on the cover concept.",
-                  mentions: ["owner"],
-                  sources: [{ kind: "email", emailId: mail.id }],
-                  rationale: "Inbound status question belongs on cover card",
-                  evidence: ["Email Cover check"],
-                },
-              },
-              {
-                id: "c4",
-                name: "draft_client_email",
-                args: {
-                  intent: "reply",
-                  instruction: "Confirm cover work is in progress and team will follow up with an update.",
-                },
-              },
-            ],
-            inputTokens: 1200,
-            cachedInputTokens: 800,
-            outputTokens: 80,
-          },
-          {
-            text: "Loaded triage playbook, commented on Cover design, and queued a client reply.",
-            toolCalls: [],
-            inputTokens: 1300,
-            cachedInputTokens: 900,
-            outputTokens: 40,
-          },
-        ],
-        commsTurns: [
-          {
-            text: "",
-            toolCalls: [
-              {
-                id: "m1",
-                name: "submit_client_email",
-                args: {
-                  subject: "Re: Cover check",
-                  body: "Hello Ada,\n\nYour cover concept is currently with our team, and we will share an update with you shortly.",
-                  rationale: "Polite status reply",
-                },
-              },
-            ],
-            inputTokens: 400,
-            cachedInputTokens: 0,
-            outputTokens: 60,
-          },
-          {
-            text: "Queued reply.",
-            toolCalls: [],
-            inputTokens: 420,
-            cachedInputTokens: 0,
-            outputTokens: 20,
-          },
-        ],
-      });
-
-      const first = await runProjectCoordinator(db, provider, CONFIG, project.id, {
-        now: coordNow,
-        env: ENV,
-      });
-      expect(first.status).toBe("done");
-      expect(coordinatorReqs).toHaveLength(3);
-      expect(commsReqs).toHaveLength(2);
-
-      // Second run with no new changes skips without calling the model again.
-      const second = await runProjectCoordinator(db, provider, CONFIG, project.id, {
-        now: new Date(coordNow.getTime() + 60_000),
-        env: ENV,
-      });
-      expect(second.status).toBe("skipped");
-      expect(coordinatorReqs).toHaveLength(3);
-
-      // Trace & autonomy readiness queries work end-to-end.
-      const runs = await listHarnessRuns(db, { projectId: project.id });
-      const coordRun = runs.find((r) => r.agent === "project_coordinator");
-      expect(coordRun).toBeDefined();
-      expect(coordRun?.status).toBe("completed");
-      expect(coordRun?.toolCallCount).toBe(4);
-      expect(coordRun?.cacheHitPct).toBeGreaterThan(0);
-
-      const detail = await getHarnessRunDetail(db, coordRun!.id);
-      expect(detail.steps.some((s) => s.toolName === "load_playbook")).toBe(true);
-      expect(detail.steps.some((s) => s.toolName === "comment_card")).toBe(true);
-
-      const readiness = await getAutonomyReadiness(db, NOW);
-      expect(readiness.harnessRuns7d).toBeGreaterThanOrEqual(2);
-      expect(readiness.cacheHitPct7d).toBeGreaterThan(0);
-      expect(readiness.kinds.find((k) => k.kind === "card_changes")?.mode).toBe("auto");
-
-      // DB row recorded
-      const [dbRun] = await db.select().from(aiHarnessRuns).where(eq(aiHarnessRuns.id, coordRun!.id));
-      expect(dbRun.stepsUsed).toBe(3);
     }));
 });

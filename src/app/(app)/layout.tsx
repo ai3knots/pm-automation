@@ -22,6 +22,7 @@ export default async function AppLayout({
     canProjects: can(staff, "projects.read"),
     canClientWork:
       can(staff, "client_comms.read") || can(staff, "projects.financials.read") || can(staff, "projects.review"),
+    canClientChat: can(staff, "client_comms.read"),
     canSales: can(staff, "projects.financials.read") || can(staff, "leads.write"),
     canAnalytics: can(staff, "projects.financials.read") || can(staff, "leads.read"),
     canAgentInbox: can(staff, "agent.inbox.read"),

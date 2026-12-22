@@ -98,6 +98,7 @@ export function AiTracesTab({ timeZone }: { timeZone: string }) {
                 <SelectGroup>
                   <SelectItem value="all">All agents</SelectItem>
                   <SelectItem value="client_audit">client_audit</SelectItem>
+                  <SelectItem value="client_agent">client_agent</SelectItem>
                   <SelectItem value="project_coordinator">project_coordinator</SelectItem>
                   <SelectItem value="client_comms">client_comms</SelectItem>
                   <SelectItem value="inbound_coordinator">inbound_coordinator</SelectItem>

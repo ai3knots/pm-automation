@@ -8,6 +8,7 @@ import type { HealthRating } from "./health";
 import type { BriefType } from "./intake";
 import type { CallReport, Readiness } from "./call-review";
 import type { CallStage } from "./june";
+import type { TaskStage } from "./task-board";
 import type { ScreenReason } from "./screen";
 
 /** `all_in_one`: one long call that can do the work of the others, and read more. */
@@ -472,7 +473,7 @@ export type ProposalPayload =
       changes: {
         startDate?: string | null;
         dueDate?: string | null;
-        stage?: "todo" | "in_progress";
+        stage?: TaskStage;
         /** A new owner, chosen from the right department. `ownerName` is only for reading. */
         ownerId?: string;
         ownerName?: string;

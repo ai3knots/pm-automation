@@ -472,6 +472,176 @@ export async function writeAndGate(
 }
 
 /** A client's email: sorted, then answered if simple, otherwise raised with the people on the book. */
+type MailRow = typeof emails.$inferSelect;
+type Reader = Pick<Writing, "db" | "provider" | "config" | "env" | "now">;
+
+/** A card for a person about an email with private details. No model reads it. */
+async function raisePrivate({ db, env, now }: Reader, mail: MailRow) {
+  const projectId = mail.projectId!;
+  const g = await gateEscalation(db, projectId, env);
+  const request = {
+    projectId,
+    to: "both" as const,
+    title: "Client email holds private details",
+    summary:
+      "The client’s email seems to contain private details such as a password or a date of birth. The AI assistant did not read it. Please read it and reply, and do not keep the details anywhere in the CRM.",
+    rationale: "Private details are never shown to the AI.",
+    now,
+  };
+  if (g.verdict === "execute") {
+    await raiseEscalation(db, request);
+    return ["raised a card"];
+  }
+  if (g.verdict === "queue") {
+    await queueEscalation(db, { ...request, reasons: g.reasons, mode: g.mode });
+    return ["suggested a card"];
+  }
+  return [];
+}
+
+/** What one email is about, sorted by the fast model. */
+async function classify({ db, provider, config, now }: Reader, mail: MailRow): Promise<InboundClass> {
+  const classified = await askStructured(provider, {
+    model: config.fastModel,
+    system: CLASSIFIER_PROMPT,
+    input: fence("The email:", { subject: mail.subject.slice(0, 200), text: (mail.body ?? "").slice(0, MAIL_CHARS) }),
+    schema: inboundClass,
+  });
+  // The sorting runs on the fast model, so its tokens are counted under it.
+  await recordUsage(db, {
+    job: "classify",
+    projectId: mail.projectId!,
+    key: mail.id,
+    model: config.fastModel,
+    promptVersion: OUTREACH_PROMPT_VERSION,
+    tokens: { input: classified.inputTokens, output: classified.outputTokens },
+    now,
+  });
+  return classified.data;
+}
+
+/**
+ * Tells the people on the book about an email the AI may not answer by itself: a comment on
+ * the piece of work it decides about, or a card. Returns what was done.
+ */
+async function raiseForPerson({ db, env, now }: Reader, mail: MailRow, cls: InboundClass) {
+  const projectId = mail.projectId!;
+  const unverified = mail.senderVerified !== true;
+  const g = await gateEscalation(db, projectId, env);
+  const matched =
+    !unverified && cls.intent === "decision_or_approval"
+      ? await matchOpenDeliverable(db, projectId, `${mail.subject}\n${mail.body}`)
+      : null;
+  if (matched) {
+    const excerpt = (mail.body ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
+    const safeExcerpt = sensitiveIn(excerpt).length > 0 ? "Client sent a decision or feedback by email." : excerpt;
+    const message = `Client email (${mail.subject || "no subject"}): ${safeExcerpt}`;
+    const { pmId, amId } = await projectPeople(db, projectId);
+    const wantedIds = [...new Set([matched.assigneeId, pmId, amId].filter((v): v is string => !!v))];
+    const active = wantedIds.length
+      ? await db
+          .select({ id: staffUsers.id, name: staffUsers.name })
+          .from(staffUsers)
+          .where(and(inArray(staffUsers.id, wantedIds), eq(staffUsers.isActive, true)))
+      : [];
+    const sources = await verifyCommentSources(db, projectId, [{ kind: "email", emailId: mail.id }]);
+    const comment = {
+      card: matched,
+      parentId: await findRecentAiThread(db, matched.id),
+      message,
+      mentionIds: active.map((s) => s.id),
+      sources,
+      key: `email-comment:${mail.id}`,
+      now,
+    };
+    if (g.verdict === "execute") {
+      await commentAiCard(db, { ...comment, rationale: "Grounded client decision or feedback from email on the matching deliverable." });
+      return ["commented on deliverable"];
+    }
+    if (g.verdict === "queue") {
+      await queueCardComment(db, {
+        ...comment,
+        mentionNames: active.map((s) => s.name),
+        rationale: "The AI assistant does not answer this kind of email by itself.",
+        evidence: [sources[0]?.label ?? "Client email"],
+        reasons: g.reasons,
+        mode: g.mode,
+      });
+      return ["suggested a comment"];
+    }
+    return [];
+  }
+  const request = {
+    projectId,
+    to: "both" as const,
+    title: unverified ? "Email that could not be verified" : `Client email needs you: ${INBOUND_INTENT_LABELS[cls.intent]}`,
+    summary: unverified
+      ? "An email arrived from the client’s address but the mail service could not prove who sent it. Please read it before anyone acts on it."
+      : `The client wrote about ${INBOUND_INTENT_LABELS[cls.intent]}${cls.upset ? " and sounds upset" : ""}. Please read it and reply.`,
+    rationale: "The AI assistant does not answer this kind of email by itself.",
+    now,
+  };
+  if (g.verdict === "execute") {
+    await raiseEscalation(db, request);
+    return ["raised a card"];
+  }
+  if (g.verdict === "queue") {
+    await queueEscalation(db, { ...request, reasons: g.reasons, mode: g.mode });
+    return ["suggested a card"];
+  }
+  return [];
+}
+
+export type Triage = {
+  /** Null when no model read it: automatic, private or too old. */
+  cls: InboundClass | null;
+  /** A reply may be drafted. Whether it goes by itself is still the gate's call. */
+  mayReply: boolean;
+  needsPerson: boolean;
+  /** What was already done about it, in a few words. */
+  done: string[];
+};
+
+/**
+ * The rules every new client email goes through before the project agent sees it: what may
+ * not be read, what is too old to answer, what it is about, and who must be told. Done once
+ * per email, and remembered.
+ */
+export async function triageEmail(w: Reader, mail: MailRow): Promise<Triage> {
+  const { db, config, now } = w;
+  const projectId = mail.projectId!;
+  const rows = await db
+    .select({ result: aiRuns.result })
+    .from(aiRuns)
+    .where(and(eq(aiRuns.job, "triage"), eq(aiRuns.inputHash, mail.id), isNull(aiRuns.error)))
+    .orderBy(desc(aiRuns.createdAt))
+    .limit(1);
+  if (rows[0]?.result?.triage) return rows[0].result.triage as Triage;
+
+  const keep = async (triage: Triage) => {
+    await record(db, "triage", projectId, mail.id, config, now, { result: { triage } });
+    return triage;
+  };
+  if (mail.automatic) return keep({ cls: null, mayReply: false, needsPerson: false, done: ["automatic reply"] });
+  if (mail.heldBack || sensitiveIn(`${mail.subject}\n${mail.body}`).length > 0) {
+    return keep({ cls: null, mayReply: false, needsPerson: true, done: await raisePrivate(w, mail) });
+  }
+  if (now.getTime() - mail.occurredAt.getTime() > FRESH_HOURS * 3_600_000) {
+    const raised = await emailNeedsPerson(db, mail, "it is too old for the AI assistant to answer by itself", now);
+    return keep({ cls: null, mayReply: false, needsPerson: true, done: raised ? ["raised a card"] : [] });
+  }
+  const cls = await classify(w, mail);
+  const verified = mail.senderVerified === true;
+  const answerable = ANSWERABLE_INTENTS.includes(cls.intent) && cls.confidence >= REPLY_CONFIDENCE && !cls.upset;
+  const needsPerson = !verified || (!answerable && cls.intent !== "thanks_or_fyi");
+  return keep({
+    cls,
+    mayReply: verified && cls.intent !== "thanks_or_fyi",
+    needsPerson,
+    done: needsPerson ? await raiseForPerson(w, mail, cls) : [],
+  });
+}
+
 export async function handleInbound(
   w: Omit<Writing, "projectId">,
   emailId: string,
@@ -506,24 +676,7 @@ export async function handleInbound(
   // An email with a password, date of birth or the like is never answered by the model: a person
   // reads it. Its stored text is masked, so `heldBack` is what says there was something in it.
   if (mail.heldBack || sensitiveIn(`${mail.subject}\n${mail.body}`).length > 0) {
-    const g = await gateEscalation(db, projectId, w.env);
-    const request = {
-      projectId,
-      to: "both" as const,
-      title: "Client email holds private details",
-      summary:
-        "The client’s email seems to contain private details such as a password or a date of birth. The AI assistant did not read it. Please read it and reply, and do not keep the details anywhere in the CRM.",
-      rationale: "Private details are never shown to the AI.",
-      now,
-    };
-    const notes: string[] = [];
-    if (g.verdict === "execute") {
-      await raiseEscalation(db, request);
-      notes.push("raised a card");
-    } else if (g.verdict === "queue") {
-      await queueEscalation(db, { ...request, reasons: g.reasons, mode: g.mode });
-      notes.push("suggested a card");
-    }
+    const notes = await raisePrivate(w, mail);
     await record(db, "inbound", projectId, mail.id, config, now, { result: { skipped: "private details", notes } });
     return { status: "done", summary: ["held back, private details", ...notes].join(", ") };
   }
@@ -576,23 +729,7 @@ export async function handleInbound(
   }
 
   try {
-    const classified = await askStructured(provider, {
-      model: config.fastModel,
-      system: CLASSIFIER_PROMPT,
-      input: fence("The email:", { subject: mail.subject.slice(0, 200), text: mail.body.slice(0, MAIL_CHARS) }),
-      schema: inboundClass,
-    });
-    // The sorting runs on the fast model, so its tokens are counted under it.
-    await recordUsage(db, {
-      job: "classify",
-      projectId,
-      key: mail.id,
-      model: config.fastModel,
-      promptVersion: OUTREACH_PROMPT_VERSION,
-      tokens: { input: classified.inputTokens, output: classified.outputTokens },
-      now,
-    });
-    const cls = classified.data;
+    const cls = await classify(w, mail);
     const answerable = ANSWERABLE_INTENTS.includes(cls.intent) && cls.confidence >= REPLY_CONFIDENCE && !cls.upset;
     const unverified = mail.senderVerified !== true;
     let escalated = false;
@@ -600,78 +737,9 @@ export async function handleInbound(
 
     // Anything a machine may not answer gets a person right away, by the rules and not by the model.
     if ((!answerable && cls.intent !== "thanks_or_fyi") || unverified) {
-      const g = await gateEscalation(db, projectId, w.env);
-      const matched =
-        !unverified && cls.intent === "decision_or_approval"
-          ? await matchOpenDeliverable(db, projectId, `${mail.subject}\n${mail.body}`)
-          : null;
-      if (matched) {
-        const excerpt = mail.body.replace(/\s+/g, " ").trim().slice(0, 300);
-        const safeExcerpt = sensitiveIn(excerpt).length > 0 ? "Client sent a decision or feedback by email." : excerpt;
-        const message = `Client email (${mail.subject || "no subject"}): ${safeExcerpt}`;
-        const { pmId, amId } = await projectPeople(db, projectId);
-        const wantedIds = [...new Set([matched.assigneeId, pmId, amId].filter((v): v is string => !!v))];
-        const active = wantedIds.length
-          ? await db
-              .select({ id: staffUsers.id, name: staffUsers.name })
-              .from(staffUsers)
-              .where(and(inArray(staffUsers.id, wantedIds), eq(staffUsers.isActive, true)))
-          : [];
-        const sources = await verifyCommentSources(db, projectId, [{ kind: "email", emailId: mail.id }]);
-        const parentId = await findRecentAiThread(db, matched.id);
-        const key = `email-comment:${mail.id}`;
-        if (g.verdict === "execute") {
-          await commentAiCard(db, {
-            card: matched,
-            parentId,
-            message,
-            mentionIds: active.map((s) => s.id),
-            sources,
-            rationale: "Grounded client decision or feedback from email on the matching deliverable.",
-            key,
-            now,
-          });
-          escalated = true;
-          notes.push("commented on deliverable");
-        } else if (g.verdict === "queue") {
-          await queueCardComment(db, {
-            card: matched,
-            parentId,
-            message,
-            mentionIds: active.map((s) => s.id),
-            mentionNames: active.map((s) => s.name),
-            sources,
-            rationale: "The AI assistant does not answer this kind of email by itself.",
-            evidence: [sources[0]?.label ?? "Client email"],
-            reasons: g.reasons,
-            mode: g.mode,
-            key,
-            now,
-          });
-          escalated = true;
-          notes.push("suggested a comment");
-        }
-      } else {
-        const request = {
-          projectId,
-          to: "both" as const,
-          title: unverified ? "Email that could not be verified" : `Client email needs you: ${INBOUND_INTENT_LABELS[cls.intent]}`,
-          summary: unverified
-            ? "An email arrived from the client’s address but the mail service could not prove who sent it. Please read it before anyone acts on it."
-            : `The client wrote about ${INBOUND_INTENT_LABELS[cls.intent]}${cls.upset ? " and sounds upset" : ""}. Please read it and reply.`,
-          rationale: "The AI assistant does not answer this kind of email by itself.",
-          now,
-        };
-        if (g.verdict === "execute") {
-          await raiseEscalation(db, request);
-          escalated = true;
-          notes.push("raised a card");
-        } else if (g.verdict === "queue") {
-          await queueEscalation(db, { ...request, reasons: g.reasons, mode: g.mode });
-          escalated = true;
-          notes.push("suggested a card");
-        }
-      }
+      const raised = await raiseForPerson(w, mail, cls);
+      escalated = raised.length > 0;
+      notes.push(...raised);
     }
 
     let tokens: { input: number | null; output: number | null } = { input: null, output: null };

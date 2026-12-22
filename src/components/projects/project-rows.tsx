@@ -10,7 +10,14 @@ import { workTitle, STAGE_LABELS } from "@/lib/domain";
 import { ProjectMark } from "./project-mark";
 
 /** Projects one under another: which book, where it is, and what it waits on. */
-export function ProjectRows({ projects }: { projects: BoardProjectDto[] }) {
+export function ProjectRows({
+  projects,
+  hideClient = false,
+}: {
+  projects: BoardProjectDto[];
+  /** Under a client's own heading the name is not repeated on each book. */
+  hideClient?: boolean;
+}) {
   return (
     <ul className="divide-y overflow-hidden rounded-xl border bg-card">
       {projects.map(({ project, bottleneck, waiting, health }) => (
@@ -27,12 +34,14 @@ export function ProjectRows({ projects }: { projects: BoardProjectDto[] }) {
               >
                 {project.bookTitle}
               </Link>
-              <Link
-                href={`/clients/${project.clientId}`}
-                className="wrap-anywhere text-muted-foreground hover:underline"
-              >
-                {project.clientName}
-              </Link>
+              {!hideClient && (
+                <Link
+                  href={`/clients/${project.clientId}`}
+                  className="wrap-anywhere text-muted-foreground hover:underline"
+                >
+                  {project.clientName}
+                </Link>
+              )}
               {project.tags.length > 0 && (
                 <ul aria-label="Tags" className="mt-1 flex flex-wrap gap-1">
                   {project.tags.map((tag) => (

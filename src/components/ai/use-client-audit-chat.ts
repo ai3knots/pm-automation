@@ -3,7 +3,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { HarnessRunDetailDto } from "@/lib/ai-harness";
 import { api } from "@/lib/api";
 import type { AuditCitation } from "@/lib/comment-sources";
 import type {
@@ -12,12 +11,6 @@ import type {
   AuditThreadDto,
 } from "@/server/ai/harness/client-audit";
 
-export type AskAiDrawerRequest = {
-  prompt: string;
-  mode?: AuditMode;
-  nonce: number;
-};
-
 export type ToolCallChip = {
   callId: string;
   tool: string;
@@ -25,35 +18,35 @@ export type ToolCallChip = {
   status: "running" | "done" | "error";
 };
 
-export const AUDIT_MODE_OPTIONS: { value: AuditMode; label: string }[] = [
-  { value: "qa", label: "Q&A" },
-  { value: "full_audit", label: "Full Audit" },
-  { value: "promise_audit", label: "Promises" },
-  { value: "comms_audit", label: "Comms" },
-];
-
-export const DEFAULT_STARTERS = [
+export const STARTERS: { label: string; prompt: string; mode: AuditMode }[] = [
   {
-    label: "Run Full Client Audit",
-    prompt:
-      "Run a comprehensive Client Audit across promises, comms, voice calls, and delivery.",
-    mode: "full_audit" as AuditMode,
+    label: "What needs me today?",
+    prompt: "What needs my attention today on this client, across all books?",
+    mode: "qa",
   },
   {
-    label: "Check sales promises vs delivery",
-    prompt:
-      "Cross-check all written and spoken sales handoff promises against briefs, tasks, and emails.",
-    mode: "promise_audit" as AuditMode,
+    label: "Where does each book stand?",
+    prompt: "Give me where each book stands, what is next, and who it is waiting on.",
+    mode: "qa",
   },
   {
-    label: "Audit comms & voice QA",
-    prompt:
-      "Audit unanswered emails, voice call transcripts/QA checks, client mood, and open concerns.",
-    mode: "comms_audit" as AuditMode,
+    label: "Are we keeping what sales promised?",
+    prompt: "Cross-check all written and spoken sales handoff promises against briefs, tasks, and emails.",
+    mode: "promise_audit",
   },
 ];
 
 export const TOOL_LABELS: Record<string, string> = {
+  list_people: "Looking up staff",
+  comment_card: "Commenting on a card",
+  create_card: "Adding a card",
+  update_card: "Updating a card",
+  file_email: "Filing an email",
+  remember_instruction: "Saving an instruction",
+  add_step: "Adding a next step",
+  mark_step: "Updating a next step",
+  propose_email: "Preparing an email",
+  propose_call: "Preparing a call",
   get_client_audit_signals: "Computing audit signals",
   get_client_memory_ledger: "Reading client memory ledger",
   list_client_projects: "Listing client books",
@@ -132,20 +125,17 @@ export function citationKindLabel(c: AuditCitation): string {
   }
 }
 
+/** Picked by "New chat": nothing is created until the first message is sent. */
+const NEW_THREAD = "new";
+
 export function useClientAuditChat({
   clientId,
   projectId = null,
   timeZone,
-  findings = [],
-  initialRequest = null,
-  enabled = true,
 }: {
   clientId: string;
   projectId?: string | null;
   timeZone?: string;
-  findings?: { title: string; investigatePrompt: string }[];
-  initialRequest?: AskAiDrawerRequest | null;
-  enabled?: boolean;
 }) {
   const queryClient = useQueryClient();
 
@@ -154,10 +144,8 @@ export function useClientAuditChat({
     [timeZone],
   );
 
-  const [scopeProjectId, setScopeProjectId] = useState<string | null>(projectId);
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
   const [input, setInput] = useState("");
-  const [auditMode, setAuditMode] = useState<AuditMode>("qa");
   const [streaming, setStreaming] = useState(false);
   const [pendingUserMessage, setPendingUserMessage] = useState<string | null>(null);
   const [streamText, setStreamText] = useState("");
@@ -174,10 +162,8 @@ export function useClientAuditChat({
     text: string;
     mode: AuditMode;
   } | null>(null);
-  const [traceTarget, setTraceTarget] = useState<{ threadId: string; runId: string } | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
-  const lastNonceRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
@@ -185,20 +171,18 @@ export function useClientAuditChat({
     };
   }, []);
 
-  const effectiveProjectId = scopeProjectId ?? projectId ?? null;
-
   const threadsQuery = useQuery<AuditThreadDto[]>({
-    queryKey: ["ai-threads", clientId, effectiveProjectId ?? "all"],
+    queryKey: ["ai-threads", clientId, projectId ?? "all"],
     queryFn: () => {
       const qs = new URLSearchParams({ clientId });
-      if (effectiveProjectId) qs.set("projectId", effectiveProjectId);
+      if (projectId) qs.set("projectId", projectId);
       return api<AuditThreadDto[]>(`/ai-harness/threads?${qs.toString()}`);
     },
-    enabled,
   });
 
   const threads = useMemo(() => threadsQuery.data ?? [], [threadsQuery.data]);
   const effectiveThreadId = useMemo(() => {
+    if (selectedThreadId === NEW_THREAD) return null;
     if (selectedThreadId && threads.some((t) => t.id === selectedThreadId)) {
       return selectedThreadId;
     }
@@ -208,52 +192,22 @@ export function useClientAuditChat({
   const messagesQuery = useQuery<{ thread: AuditThreadDto; messages: AuditMessageDto[] }>({
     queryKey: ["ai-thread-messages", effectiveThreadId],
     queryFn: () => api(`/ai-harness/threads/${effectiveThreadId}/messages`),
-    enabled: enabled && Boolean(effectiveThreadId),
-  });
-
-  const traceQuery = useQuery<HarnessRunDetailDto>({
-    queryKey: ["ai-thread-run-trace", traceTarget?.threadId, traceTarget?.runId],
-    queryFn: () =>
-      api<HarnessRunDetailDto>(
-        `/ai-harness/threads/${traceTarget!.threadId}/runs/${traceTarget!.runId}`,
-      ),
-    enabled: Boolean(traceTarget),
+    enabled: Boolean(effectiveThreadId),
   });
 
   const messages = messagesQuery.data?.messages ?? [];
 
-  const createNewThread = useCallback(async () => {
+  const changeThread = useCallback((nextThreadId: string) => {
     abortRef.current?.abort();
     setAbortedOutput(null);
-    const created = await api<AuditThreadDto>("/ai-harness/threads", {
-      method: "POST",
-      body: {
-        clientId,
-        projectId: effectiveProjectId,
-      },
-    });
-    setSelectedThreadId(created.id);
-    await queryClient.invalidateQueries({
-      queryKey: ["ai-threads", clientId, effectiveProjectId ?? "all"],
-    });
-    return created.id;
-  }, [clientId, effectiveProjectId, queryClient]);
-
-  const changeScope = useCallback((nextProjectId: string | null) => {
-    abortRef.current?.abort();
-    setAbortedOutput(null);
-    setScopeProjectId(nextProjectId);
-    setSelectedThreadId(null);
-  }, []);
-
-  const changeThread = useCallback((nextThreadId: string | null) => {
-    abortRef.current?.abort();
-    setAbortedOutput(null);
+    setStreamError(null);
     setSelectedThreadId(nextThreadId);
   }, []);
 
+  const newThread = useCallback(() => changeThread(NEW_THREAD), [changeThread]);
+
   const sendMessage = useCallback(
-    async (text: string, mode: AuditMode = auditMode) => {
+    async (text: string, mode: AuditMode = "qa") => {
       const trimmed = text.trim();
       if (!trimmed || streaming) return;
 
@@ -275,7 +229,13 @@ export function useClientAuditChat({
       try {
         let threadId = effectiveThreadId;
         if (!threadId) {
-          threadId = await createNewThread();
+          // Named after its first message, so earlier chats can be told apart.
+          const created = await api<AuditThreadDto>("/ai-harness/threads", {
+            method: "POST",
+            body: { clientId, projectId, title: trimmed.slice(0, 60) },
+          });
+          threadId = created.id;
+          setSelectedThreadId(created.id);
         }
 
         abortRef.current?.abort();
@@ -369,7 +329,7 @@ export function useClientAuditChat({
                   const baseThread: AuditThreadDto = prev?.thread ?? {
                     id: threadId,
                     clientId,
-                    projectId: effectiveProjectId,
+                    projectId,
                     title: trimmed.slice(0, 60),
                     createdById: "",
                     createdAt: ev.userMessage!.createdAt,
@@ -396,8 +356,11 @@ export function useClientAuditChat({
           });
         }
         await queryClient.invalidateQueries({
-          queryKey: ["ai-threads", clientId, effectiveProjectId ?? "all"],
+          queryKey: ["ai-threads", clientId, projectId ?? "all"],
         });
+        // An answer may have changed cards, the plan or what waits to be confirmed.
+        await queryClient.invalidateQueries({ queryKey: ["clients", clientId] });
+        await queryClient.invalidateQueries({ queryKey: ["projects"] });
       } catch (err) {
         if ((err as Error)?.name === "AbortError") {
           if (localText.trim() || localTools.length > 0) {
@@ -420,15 +383,7 @@ export function useClientAuditChat({
         setStreamCitations([]);
       }
     },
-    [
-      auditMode,
-      clientId,
-      createNewThread,
-      effectiveProjectId,
-      effectiveThreadId,
-      queryClient,
-      streaming,
-    ],
+    [clientId, projectId, effectiveThreadId, queryClient, streaming],
   );
 
   const stopStreaming = useCallback(() => {
@@ -440,41 +395,16 @@ export function useClientAuditChat({
     void sendMessage(lastFailedRequest.text, lastFailedRequest.mode);
   }, [lastFailedRequest, sendMessage]);
 
-  useEffect(() => {
-    if (!enabled || !threadsQuery.isFetched || !initialRequest) return;
-    if (lastNonceRef.current === initialRequest.nonce) return;
-    lastNonceRef.current = initialRequest.nonce;
-    const id = setTimeout(() => {
-      if (initialRequest.mode) setAuditMode(initialRequest.mode);
-      void sendMessage(initialRequest.prompt, initialRequest.mode ?? "qa");
-    }, 0);
-    return () => clearTimeout(id);
-  }, [enabled, threadsQuery.isFetched, initialRequest, sendMessage]);
-
-  const starters = useMemo(() => {
-    const dynamic = findings.slice(0, 2).map((f) => ({
-      label: f.title.slice(0, 44),
-      prompt: f.investigatePrompt,
-      mode: "qa" as AuditMode,
-    }));
-    return [...dynamic, ...DEFAULT_STARTERS].slice(0, 4);
-  }, [findings]);
-
   return {
     resolvedTimeZone,
-    effectiveProjectId,
-    changeScope,
     threads,
-    threadsQuery,
     effectiveThreadId,
     changeThread,
-    createNewThread,
+    newThread,
     messages,
     messagesQuery,
     input,
     setInput,
-    auditMode,
-    setAuditMode,
     streaming,
     pendingUserMessage,
     streamText,
@@ -483,12 +413,8 @@ export function useClientAuditChat({
     streamError,
     abortedOutput,
     lastFailedRequest,
-    starters,
     sendMessage,
     stopStreaming,
     retryLast,
-    traceTarget,
-    setTraceTarget,
-    traceQuery,
   };
 }

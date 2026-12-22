@@ -3,7 +3,7 @@
 //   npm run ai -- show --book "Title"                 what the AI would be shown, sent nowhere
 //   npm run ai -- analyse --book "Title"              read one book now (uses the AI, costs a little)
 //   npm run ai -- analyse --book "Title" --force      read it again even if nothing changed
-//   npm run ai -- coordinate --book "Title" [--force] run the unified AI harness coordinator on one book
+//   npm run ai -- coordinate --book "Title" [--force] run the project agent of the client who owns this book
 //   npm run ai -- cards --book "Title" [--read]      fill the book's open cards from its briefs now (--read also has the AI write what matters most)
 //   npm run ai -- runs [--limit 15]                   recent AI harness runs and cache hit ratios
 //   npm run ai -- cost [--days 7]                     tokens (and dollars, if AI_PRICES is set) used
@@ -28,7 +28,7 @@ import { defaultServices } from "../src/server/agent/services";
 import { analyseProject } from "../src/server/ai/analyse";
 import { buildDigest, formatDigest } from "../src/server/ai/digest";
 import { buildAnalysisInput } from "../src/server/ai/analysis-input";
-import { listHarnessRuns, runProjectCoordinator } from "../src/server/ai/harness";
+import { listHarnessRuns, runClientAgent } from "../src/server/ai/harness";
 import { aiConfig, geminiProvider } from "../src/server/ai/provider";
 import { formatUsage, summariseUsage } from "../src/server/ai/usage";
 import { listProjects } from "../src/server/projects";
@@ -130,8 +130,8 @@ async function main() {
       }
     } else if (command === "coordinate") {
       const config = aiConfig();
-      console.log(`Coordinating "${project.bookTitle}" with ${config.analysisModel}...`);
-      const outcome = await runProjectCoordinator(db, geminiProvider(), config, project.id, {
+      console.log(`Running the project agent for the client of "${project.bookTitle}" with ${config.analysisModel}...`);
+      const outcome = await runClientAgent(db, geminiProvider(), config, project.clientId, {
         force: values.force,
         services: defaultServices(process.env),
       });

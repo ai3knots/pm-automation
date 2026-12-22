@@ -37,7 +37,7 @@ import { sendCallFollowUps } from "../src/server/ai/follow-ups";
 import { defaultServices } from "../src/server/agent/services";
 import { elevenLabsDialer } from "../voice/dialer";
 import { assignChanged } from "../src/server/ai/assign";
-import { coordinateChanged, pilotNewMail, pilotProgressChanged } from "../src/server/ai/harness";
+import { pilotNewMail, pilotProgressChanged, runChangedClients } from "../src/server/ai/harness";
 import { progressChanged } from "../src/server/ai/progress";
 import { aiConfig, geminiProvider, guardedProvider } from "../src/server/ai/provider";
 import { tokensUsedOn } from "../src/server/ai/usage";
@@ -183,15 +183,13 @@ function jobs(db: Db): Job[] {
     // After the mail and the reminders, so what they just found is handled in the same round.
     // Each is a job of its own, so one that fails never stops the others.
     ...(unifiedHarness
-      ? aiJob("coordinator", async (ai) => {
-          const coordinated = await coordinateChanged(db, ai, config, {
+      ? aiJob("project agent", async (ai) => {
+          const runs = await runChangedClients(db, ai, config, {
             mailbox: mailbox ? () => mailbox : null,
             services: defaultServices(process.env),
           });
-          const failed = failures(coordinated);
-          return coordinated.length > 0
-            ? `${plural(coordinated.length, "book")} coordinated${failed ? `, ${failed} failed` : ""}`
-            : null;
+          const failed = failures(runs);
+          return runs.length > 0 ? `${plural(runs.length, "client")} looked after${failed ? `, ${failed} failed` : ""}` : null;
         })
       : [
           ...aiJob("client emails", async (ai) => {
