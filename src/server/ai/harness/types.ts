@@ -115,6 +115,8 @@ export type HarnessOptions = {
   tools: readonly AnyHarnessTool[];
   hooks?: HarnessHooks;
   maxSteps?: number;
+  /** Offers no tools on the last step, so a person waiting gets an answer from what was read. */
+  answerOnLastStep?: boolean;
   maxTotalTokens?: number;
   maxDurationMs?: number;
   maxRepeatToolCalls?: number;

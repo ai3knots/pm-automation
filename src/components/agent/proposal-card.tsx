@@ -2,24 +2,37 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
+import { useState } from "react";
 
 import { SourceLinks } from "@/components/comments/source-links";
 import { ConfirmButton } from "@/components/form-dialog";
-import { FormError, SubmitButton } from "@/components/form-fields";
+import { FormError, SubmitButton, TextAreaField, TextField } from "@/components/form-fields";
 import { ProblemBadge, ToneBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
+import { FieldGroup } from "@/components/ui/field";
 import { Spinner } from "@/components/ui/spinner";
 import { FLOW_LABELS, PROPOSAL_STATUS_LABELS, type ProposalDto } from "@/lib/agent";
 import { api } from "@/lib/api";
 import { formatDateTime } from "@/lib/dates";
 
-type Decision = "approve" | "reject";
+type Decision = { decision: "approve"; edits?: Record<string, string> } | { decision: "reject"; reason?: string };
 
-function Decide({ proposal }: { proposal: ProposalDto }) {
+function Decide({
+  proposal,
+  mode,
+  onMode,
+}: {
+  proposal: ProposalDto;
+  /** Whether the person is changing it, or saying why not. */
+  mode: "edit" | "reject" | null;
+  onMode: (mode: "edit" | "reject" | null) => void;
+}) {
   const queryClient = useQueryClient();
+  const parts = proposal.editable ?? [];
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  const [reason, setReason] = useState("");
   const decide = useMutation({
-    mutationFn: (decision: Decision) =>
-      api(`/agent-proposals/${proposal.id}`, { method: "PATCH", body: { decision } }),
+    mutationFn: (body: Decision) => api(`/agent-proposals/${proposal.id}`, { method: "PATCH", body }),
     meta: { success: "Decision saved" },
     // An approval can change a project, a brief, a client, or an email.
     onSettled: () => {
@@ -28,13 +41,60 @@ function Decide({ proposal }: { proposal: ProposalDto }) {
       }
     },
   });
-  const saving = (decision: Decision) => decide.isPending && decide.variables === decision;
+  const saving = (decision: Decision["decision"]) => decide.isPending && decide.variables.decision === decision;
+  const approve = () => decide.mutate({ decision: "approve", ...(mode === "edit" ? { edits } : {}) });
+  const stop = () => {
+    onMode(null);
+    setEdits({});
+    setReason("");
+    decide.reset();
+  };
   const what = `${proposal.title} (${proposal.bookTitle})`;
 
   return (
-    <div className="flex flex-col items-start gap-2">
+    <div className="flex flex-col items-start gap-3">
+      {mode === "edit" && (
+        <FieldGroup className="gap-3">
+          {parts.map((part) => {
+            const props = {
+              label: part.label,
+              value: edits[part.key] ?? part.value,
+              maxLength: part.max,
+              disabled: decide.isPending,
+              onChange: (value: string) => setEdits((now) => ({ ...now, [part.key]: value })),
+            };
+            return part.type === "text" ? (
+              <TextAreaField key={part.key} {...props} />
+            ) : (
+              <TextField key={part.key} {...props} type={part.type === "date" ? "date" : "text"} />
+            );
+          })}
+        </FieldGroup>
+      )}
+      {mode === "reject" && (
+        <TextAreaField
+          label="Why not?"
+          hint="Optional. The agent reads this, so it does not suggest the same again."
+          value={reason}
+          maxLength={300}
+          disabled={decide.isPending}
+          onChange={setReason}
+        />
+      )}
       <div className="flex flex-wrap gap-2">
-        {proposal.kind === "client_update" ? (
+        {mode === "reject" ? (
+          <SubmitButton
+            type="button"
+            size="sm"
+            variant="destructive"
+            disabled={decide.isPending}
+            pending={saving("reject")}
+            aria-label={`Reject: ${what}`}
+            onClick={() => decide.mutate({ decision: "reject", ...(reason.trim() ? { reason: reason.trim() } : {}) })}
+          >
+            Reject
+          </SubmitButton>
+        ) : proposal.kind === "client_update" ? (
           <ConfirmButton
             size="sm"
             disabled={decide.isPending}
@@ -42,7 +102,7 @@ function Decide({ proposal }: { proposal: ProposalDto }) {
             title="Mark this safe to tell the client?"
             description="It goes on the project’s timeline in your name, where it can be corrected but not erased. Clients may be told it."
             confirm="Approve"
-            onConfirm={() => decide.mutate("approve")}
+            onConfirm={approve}
           >
             {saving("approve") && <Spinner data-icon="inline-start" aria-hidden="true" />}
             Approve
@@ -54,22 +114,41 @@ function Decide({ proposal }: { proposal: ProposalDto }) {
             disabled={decide.isPending}
             pending={saving("approve")}
             aria-label={`Approve: ${what}`}
-            onClick={() => decide.mutate("approve")}
+            onClick={approve}
           >
             Approve
           </SubmitButton>
         )}
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          disabled={decide.isPending}
-          aria-label={`Reject: ${what}`}
-          onClick={() => decide.mutate("reject")}
-        >
-          {saving("reject") && <Spinner data-icon="inline-start" aria-hidden="true" />}
-          Reject
-        </Button>
+        {mode ? (
+          <Button type="button" size="sm" variant="ghost" disabled={decide.isPending} onClick={stop}>
+            Back
+          </Button>
+        ) : (
+          <>
+            {parts.length > 0 && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={decide.isPending}
+                aria-label={`Edit: ${what}`}
+                onClick={() => onMode("edit")}
+              >
+                Edit
+              </Button>
+            )}
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={decide.isPending}
+              aria-label={`Reject: ${what}`}
+              onClick={() => onMode("reject")}
+            >
+              Reject
+            </Button>
+          </>
+        )}
       </div>
       <FormError error={decide.error} />
     </div>
@@ -79,6 +158,7 @@ function Decide({ proposal }: { proposal: ProposalDto }) {
 /** One suggested change: what is there now, what was suggested, and the decision. */
 export function ProposalCard({ proposal, timeZone }: { proposal: ProposalDto; timeZone: string }) {
   const { current, proposed, status } = proposal;
+  const [mode, setMode] = useState<"edit" | "reject" | null>(null);
   return (
     <li className="flex flex-col gap-3 py-4 text-sm first:pt-0 last:pb-0">
       <div className="flex flex-col gap-0.5">
@@ -139,10 +219,11 @@ export function ProposalCard({ proposal, timeZone }: { proposal: ProposalDto; ti
           <ToneBadge tone={status === "approved" ? "done" : "idle"}>
             {PROPOSAL_STATUS_LABELS[status]}
           </ToneBadge>
-          {proposal.decidedBy && `by ${proposal.decidedBy}`}
+          {proposal.decidedBy && `by ${proposal.decidedBy}${proposal.edited ? ", with changes" : ""}`}
+          {proposal.reason && <span className="wrap-anywhere">Why: {proposal.reason}</span>}
         </p>
       ) : proposal.canDecide ? (
-        <Decide proposal={proposal} />
+        <Decide proposal={proposal} mode={mode} onMode={setMode} />
       ) : (
         <p className="text-muted-foreground">
           Waiting for the project’s PM or AM, or an admin.

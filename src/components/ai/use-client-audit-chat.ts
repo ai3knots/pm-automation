@@ -47,6 +47,7 @@ export const TOOL_LABELS: Record<string, string> = {
   remember_facts: "Noting what matters",
   confirm_facts: "Confirming facts",
   end_fact: "Updating the memory",
+  answer_question: "Answering the agent’s question",
   get_memory_history: "Looking back",
   add_step: "Adding a next step",
   mark_step: "Updating a next step",

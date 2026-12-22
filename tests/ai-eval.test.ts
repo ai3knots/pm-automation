@@ -52,7 +52,8 @@ const ENV = {
 const CONFIG = LIVE
   ? { ...aiConfig(process.env), enabled: true }
   : { enabled: true, analysisModel: "test-pro", fastModel: "test-fast" };
-const TIMEOUT = LIVE ? 180_000 : 20_000;
+// Many test files change the one settings row, so they wait for each other when run together.
+const TIMEOUT = LIVE ? 180_000 : 60_000;
 
 let zone: string | undefined;
 beforeEach(() => {

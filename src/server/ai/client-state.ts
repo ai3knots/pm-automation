@@ -14,13 +14,13 @@ import {
   type StepOwner,
 } from "../../lib/client-agent";
 import { sensitiveIn } from "../../lib/screen";
+import { type PlannedQuestion, planQuestions } from "./client-questions";
 
 export type ClientState = {
   summary: string;
   bookLines: BookLine[];
   steps: PlanStep[];
   waitingOn: string[];
-  questions: string[];
   instructions: PmInstruction[];
   plannedAt: Date | null;
 };
@@ -30,7 +30,6 @@ const EMPTY: ClientState = {
   bookLines: [],
   steps: [],
   waitingOn: [],
-  questions: [],
   instructions: [],
   plannedAt: null,
 };
@@ -89,7 +88,7 @@ export type PlanInput = {
   bookLines: BookLine[];
   steps: PlannedStep[];
   waitingOn: string[];
-  questions: string[];
+  questions: PlannedQuestion[];
 };
 
 /**
@@ -142,7 +141,7 @@ export async function savePlan(db: Db, clientId: string, plan: PlanInput, now: D
     ...plan.bookLines.map((b) => b.line),
     ...plan.steps.flatMap((s) => [s.what, s.why ?? ""]),
     ...plan.waitingOn,
-    ...plan.questions,
+    ...plan.questions.flatMap((q) => [q.question, q.why ?? "", ...(q.options ?? [])]),
   ];
   if (words.some((text) => sensitiveIn(text).length > 0)) {
     return { ok: false as const, error: "The plan holds private details. Write it again without them." };
@@ -154,11 +153,11 @@ export async function savePlan(db: Db, clientId: string, plan: PlanInput, now: D
       bookLines: plan.bookLines.slice(0, PLAN_LIMITS.books),
       steps,
       waitingOn: plan.waitingOn.slice(0, PLAN_LIMITS.waiting),
-      questions: plan.questions.slice(0, PLAN_LIMITS.questions),
       plannedAt: now,
     });
     await record(tx, clientId, changes, null, now);
-    return { ok: true as const, steps: steps.length };
+    const { already } = await planQuestions(tx, clientId, plan.questions, now);
+    return { ok: true as const, steps: steps.length, already };
   });
 }
 

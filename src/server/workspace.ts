@@ -14,6 +14,7 @@ import {
   staffUsers,
 } from "../db/schema";
 import { FLOW_CALLS } from "../lib/agent";
+import { PLAN_LIMITS } from "../lib/client-agent";
 import type { StaffDto } from "../lib/domain";
 import type { Actor } from "../lib/rbac";
 import { isAdmin } from "../lib/roles";
@@ -21,6 +22,7 @@ import type { WorkspaceDto } from "../lib/workspace";
 import { answersForClient } from "./account-team";
 import { listProposals } from "./agent/proposals";
 import { logAiAction } from "./ai/autopilot";
+import { closeQuestion, openQuestions } from "./ai/client-questions";
 import { getClientState, removeInstruction, setStepDone } from "./ai/client-state";
 import { AppError } from "./errors";
 import { getLead } from "./leads";
@@ -65,8 +67,9 @@ export async function getWorkspace(db: Db, actor: Actor | StaffDto, clientId: st
   const titles = new Map(books.map((b) => [b.id, b.bookTitle]));
   const title = (projectId: string | null) => (projectId ? titles.get(projectId) ?? null : null);
 
-  const [state, facts, proposals, held, mail, actions, calls, people] = await Promise.all([
+  const [state, questions, facts, proposals, held, mail, actions, calls, people] = await Promise.all([
     getClientState(db, id),
+    openQuestions(db, id),
     listFacts(db, id),
     ids.length
       ? listProposals(db, staff, and(inArray(agentProposals.projectId, ids), eq(agentProposals.status, "pending")))
@@ -132,7 +135,7 @@ export async function getWorkspace(db: Db, actor: Actor | StaffDto, clientId: st
       bookLines: state.bookLines,
       steps: state.steps,
       waitingOn: state.waitingOn,
-      questions: state.questions,
+      questions,
       instructions: state.instructions.map((i) => ({ id: i.id, text: i.text, at: i.at, by: names.get(i.byId) ?? "Staff" })),
       plannedAt: state.plannedAt?.toISOString() ?? null,
     },
@@ -159,6 +162,7 @@ const workspaceChange = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("forget"), instructionId: z.string().max(20) }),
   z.strictObject({ action: z.literal("confirm_fact"), factId: z.uuid() }),
   z.strictObject({ action: z.literal("remove_fact"), factId: z.uuid() }),
+  z.strictObject({ action: z.literal("answer"), questionId: z.uuid(), answer: z.string().max(PLAN_LIMITS.answer).nullable() }),
   z.strictObject({ action: z.literal("file_email"), emailId: z.uuid(), bookId: z.uuid() }),
 ]);
 
@@ -176,6 +180,11 @@ export async function changeWorkspace(db: Db, actor: Actor | StaffDto, clientId:
         ? await setStepDone(db, id, staff.id, change.stepId, change.done, now)
         : await removeInstruction(db, id, change.instructionId, now);
     if (!done.ok) throw new AppError(404, done.error);
+    return;
+  }
+  if (change.action === "answer") {
+    const done = await closeQuestion(db, id, change.questionId, { staffId: staff.id, answer: change.answer }, now);
+    if (!done.ok) throw new AppError(400, done.error);
     return;
   }
   if (change.action === "confirm_fact" || change.action === "remove_fact") {

@@ -1,7 +1,7 @@
 // What the project workspace shows about one client, beside the chat.
 import type { ProposalDto } from "./agent";
 import type { AiActionDto } from "./ai-autopilot";
-import type { PlanStep } from "./client-agent";
+import type { PlanStep, QuestionDto } from "./client-agent";
 import type { FactDto } from "./client-facts";
 
 export type WorkspaceDto = {
@@ -13,7 +13,7 @@ export type WorkspaceDto = {
     bookLines: { bookId: string; line: string }[];
     steps: PlanStep[];
     waitingOn: string[];
-    questions: string[];
+    questions: QuestionDto[];
     instructions: { id: string; text: string; by: string; at: string }[];
     plannedAt: string | null;
   };

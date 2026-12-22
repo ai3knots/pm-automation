@@ -221,7 +221,17 @@ export const sessionStart = z.strictObject({
 export const sessionChange = z.strictObject({
   action: z.enum(["stop", "delete_transcript"]),
 });
-export const proposalDecision = z.strictObject({ decision: z.enum(["approve", "reject"]) });
+export const proposalDecision = z.discriminatedUnion("decision", [
+  z.strictObject({
+    decision: z.literal("approve"),
+    /** What the person changed first, by part. Each part checks its own. */
+    edits: z.record(z.string().max(40), z.string().max(10_000)).optional(),
+  }),
+  z.strictObject({
+    decision: z.literal("reject"),
+    reason: z.string().trim().max(300, "Keep the reason under 300 characters").optional(),
+  }),
+]);
 export const doNotCallChange = z.strictObject({ on: z.boolean() });
 
 const lines = z.array(z.string().trim().min(1).max(300)).max(20, "That is too many lines");

@@ -499,6 +499,9 @@ export type ProposalPayload =
   // the note on later calls. `evidence` says where in the call it came from.
   | { kind: "memory_note"; note: string; evidence: string };
 
+/** A part of a suggestion a person may change before approving it. */
+export type ProposalEdit = { key: string; label: string; value: string; type: "line" | "text" | "date"; max: number };
+
 /** A change an agent suggested, as a staff member reads it before deciding. */
 export type ProposalDto = {
   id: string;
@@ -522,6 +525,12 @@ export type ProposalDto = {
   decidedAt: string | null;
   /** Whether this person may approve or reject it. */
   canDecide: boolean;
+  /** What may be changed before approving. Only while it waits. */
+  editable?: ProposalEdit[];
+  /** Why it was rejected. */
+  reason?: string;
+  /** Whether a person changed it before approving. */
+  edited?: boolean;
   /** Grounded source references (call transcript, email, brief, handoff) backing this suggestion. */
   sources?: CommentSource[];
   /** Target card on the project, when the suggestion acts on an existing card. */

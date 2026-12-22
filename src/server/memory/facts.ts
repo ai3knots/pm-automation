@@ -5,9 +5,11 @@ import { z } from "zod";
 
 import type { Db } from "../../db/client";
 import {
+  agentProposals,
   agentSessions,
   briefs,
   clientFacts,
+  clientQuestions,
   comments,
   emails,
   handoffs,
@@ -132,6 +134,28 @@ export async function resolveSource(db: Db, clientId: string, ref: z.infer<typeo
         .innerJoin(projects, eq(handoffs.projectId, projects.id))
         .where(and(eq(handoffs.projectId, ref.id), eq(projects.clientId, clientId)));
       return handoff ? found({ label: "Sales handoff", projectId: ref.id }) : missing;
+    }
+    case "answer": {
+      const [answer] = await db
+        .select({ q: clientQuestions, by: staffUsers.name })
+        .from(clientQuestions)
+        .innerJoin(staffUsers, eq(clientQuestions.closedById, staffUsers.id))
+        .where(and(eq(clientQuestions.id, ref.id), eq(clientQuestions.clientId, clientId), eq(clientQuestions.outcome, "answered")));
+      return answer ? found({ label: `${answer.by}’s answer, ${on(answer.q.closedAt!)}` }) : missing;
+    }
+    case "decision": {
+      const [decision] = await db
+        .select({ proposal: agentProposals, by: staffUsers.name })
+        .from(agentProposals)
+        .innerJoin(projects, eq(agentProposals.projectId, projects.id))
+        .innerJoin(staffUsers, eq(agentProposals.decidedById, staffUsers.id))
+        .where(and(eq(agentProposals.id, ref.id), eq(projects.clientId, clientId)));
+      return decision
+        ? found({
+            label: `${decision.by} ${decision.proposal.status} a suggestion, ${on(decision.proposal.decidedAt!)}`,
+            projectId: decision.proposal.projectId,
+          })
+        : missing;
     }
   }
 }

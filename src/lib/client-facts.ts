@@ -22,7 +22,7 @@ export const FACT_LIMITS = {
   perClient: 100,
 } as const;
 
-export const FACT_SOURCES = ["email", "call", "team_note", "comment", "brief", "handoff"] as const;
+export const FACT_SOURCES = ["email", "call", "team_note", "comment", "brief", "handoff", "answer", "decision"] as const;
 
 /** Where a fact came from. The label is written by the CRM, never by the AI. */
 export type FactSource = {
@@ -63,6 +63,8 @@ export function factSourceHref(clientId: string, source: FactSource): string {
     case "team_note":
       return source.projectId ? `/projects/${source.projectId}` : `/clients/${clientId}?tab=details`;
     case "chat":
+    case "answer":
+    case "decision":
       return `/clients/${clientId}`;
   }
 }

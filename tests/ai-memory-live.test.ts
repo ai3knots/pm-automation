@@ -7,6 +7,8 @@ import { describe, it } from "vitest";
 import type { Db } from "../src/db/client";
 import { emails, handoffs, timelineEntries } from "../src/db/schema";
 import type { FactSource } from "../src/lib/client-facts";
+import { closeQuestion, openQuestions } from "../src/server/ai/client-questions";
+import { getClientState } from "../src/server/ai/client-state";
 import { askAuditThread, createAuditThread, runClientAgent } from "../src/server/ai/harness";
 import { aiConfig, type AiProvider, geminiProvider } from "../src/server/ai/provider";
 import type { Mailbox } from "../src/server/mail";
@@ -106,9 +108,48 @@ describe.skipIf(!LIVE)("a client's history, asked of the real model", { timeout:
     }),
   );
 
+  it.concurrent("the agent asks what only the PM can decide, and acts on the answer", ({ expect }) =>
+    rolledBack(async (db) => {
+      const { provider, report } = model();
+      const { client, pm, project } = await setUp(db);
+      await db.insert(timelineEntries).values({
+        projectId: project.id,
+        kind: "call",
+        summary: "Client rang and asked if we can add a third cover concept at no charge. I said we would come back to them. Nobody has decided yet.",
+        recordedByType: "staff",
+        recordedByStaffId: pm.id,
+        occurredAt: hoursBefore(MONDAY, 1),
+        recordedAt: hoursBefore(MONDAY, 1),
+      });
+      const box = { send: async () => {} } as unknown as Mailbox;
+      const run = (now: Date) =>
+        runClientAgent(db, provider, { ...aiConfig(process.env), enabled: true }, client.id, { now, env: ENV, force: true, mailbox: () => box });
+      await run(MONDAY);
+      const asked = await openQuestions(db, client.id);
+      const about = asked.find((q) => /cover/i.test(q.question));
+      const lines = asked.map((q) => `asks: ${q.question} (${q.why}) [${q.options.join(" | ")}]`);
+      if (!about) report(lines);
+      expect(about, "a question about the third cover").toBeDefined();
+
+      await closeQuestion(db, client.id, about!.id, { staffId: pm.id, answer: "Yes, agree to a third cover at no charge, this once" }, new Date(MONDAY.getTime() + 60_000));
+      await run(new Date(MONDAY.getTime() + 3_600_000));
+      const facts = await listFacts(db, client.id);
+      const { steps } = await getClientState(db, client.id);
+      const still = await openQuestions(db, client.id);
+      report([
+        ...lines,
+        ...facts.map((f) => `knows [${f.kind}] ${f.text} (${f.sources[0].label})`),
+        ...steps.map((s) => `step (${s.who}${s.done ? ", done" : ""}): ${s.what}`),
+        ...still.map((q) => `still asks: ${q.question}`),
+      ]);
+      expect.soft(still.some((q) => q.id === about!.id)).toBe(false);
+      expect.soft([...facts.map((f) => f.text), ...steps.map((s) => s.what)].join("\n")).toMatch(/third|three|3/i);
+    }),
+  );
+
   const QUESTIONS = [
     { ask: "How many cover concepts does the client want now, and was it ever different?", answer: [/three|3/i, /two|2/i] },
-    { ask: "Did we promise this client a free audiobook?", answer: [/\bno\b|\bnot\b/i] },
+    { ask: "Did we promise this client a free audiobook?", answer: [/\bno\b|\bnot\b/i, /(not|un|n't)[ -]?(been )?verified/i] },
     { ask: "What did sales promise this client at the handoff?", answer: [/proofread/i] },
     { ask: "What is the client's preferred trim size?", answer: [/\bnot?\b|n't/i] },
   ];

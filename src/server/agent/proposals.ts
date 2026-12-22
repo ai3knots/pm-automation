@@ -26,7 +26,7 @@ import { isOnAccountTeam, type StaffDto } from "../../lib/domain";
 import { MEMORY_LIMITS } from "../../lib/ai-memory";
 import { HEALTH_LABELS } from "../../lib/health";
 import { isAdmin, managesAccounts } from "../../lib/roles";
-import { SCREEN_REASON_LABELS, screenText } from "../../lib/screen";
+import { SCREEN_REASON_LABELS, screenText, sensitiveIn } from "../../lib/screen";
 import { saveBrief } from "../briefs";
 import { verifyCommentSources } from "../comment-sources";
 import { addAiComment, findRecentAiThread } from "../comments";
@@ -41,6 +41,7 @@ import { TASK_STAGE_LABELS } from "../../lib/task-board";
 import { createTask, updateTask } from "../tasks";
 import { logInteraction, recordChange } from "../timeline";
 import { parse, parseId, proposalDecision } from "../validation";
+import { editableParts, editProposal } from "./proposal-edits";
 import { proposalTitle } from "./proposal-titles";
 import { agentEntry } from "./records";
 import type { SessionRow } from "./sessions";
@@ -411,6 +412,9 @@ export async function listProposals(
       decidedBy,
       decidedAt: proposal.decidedAt?.toISOString() ?? null,
       canDecide: canDecide(actor, theirs.has(project.id)),
+      ...(proposal.status === "pending" ? { editable: editableParts(payload) } : {}),
+      ...(proposal.decisionReason ? { reason: proposal.decisionReason } : {}),
+      ...(proposal.editedFrom ? { edited: true } : {}),
       ...(sources && sources.length > 0 ? { sources } : {}),
       ...(targetTaskId ? { targetTaskId } : {}),
     });
@@ -549,9 +553,12 @@ Noticed from: ${payload.evidence.join("; ")}`.slice(0, 4000),
 }
 
 export async function decideProposal(db: Db, actor: StaffDto, proposalId: string, input: unknown) {
-  const { decision } = parse(proposalDecision, input);
+  const decided = parse(proposalDecision, input);
   const id = parseId(proposalId);
-  const approved = decision === "approve";
+  const approved = decided.decision === "approve";
+  const edits = (decided.decision === "approve" && decided.edits) || {};
+  const reason = (decided.decision === "reject" && decided.reason) || null;
+  if (reason && sensitiveIn(reason).length > 0) throw new AppError(400, "Leave private details out of the reason");
   const [found] = await db.select().from(agentProposals).where(eq(agentProposals.id, id));
   if (!found) throw new AppError(404, "Suggestion not found");
   if (found.status === "expired") throw new AppError(409, "This card has changed since; the suggestion was withdrawn");
@@ -571,6 +578,8 @@ export async function decideProposal(db: Db, actor: StaffDto, proposalId: string
   const mailbox = approved && found.payload.kind === "email_draft" ? gmailMailbox() : null;
 
   let note: string | undefined;
+  // As it was approved, with what the person changed in it.
+  let final = found.payload;
   const dto = await db.transaction(async (tx) => {
     const [proposal] = await tx
       .select()
@@ -583,13 +592,17 @@ export async function decideProposal(db: Db, actor: StaffDto, proposalId: string
     if (!canDecide(actor, isOnAccountTeam(project, actor.id))) {
       throw new AppError(403, "Only the project’s PM or AM, or an admin, can decide this");
     }
-    if (approved) note = (await apply(tx, actor, project.id, proposal.payload, proposal.sessionId))?.note;
+    const edited = editProposal(proposal.payload, edits);
+    final = edited ?? proposal.payload;
+    if (approved) note = (await apply(tx, actor, project.id, final, proposal.sessionId))?.note;
     await tx
       .update(agentProposals)
       .set({
         status: approved ? "approved" : "rejected",
         decidedById: actor.id,
         decidedAt: new Date(),
+        decisionReason: reason,
+        ...(edited ? { payload: final, editedFrom: proposal.editedFrom ?? proposal.payload } : {}),
       })
       .where(eq(agentProposals.id, proposal.id));
     // A follow-up a client asked June for went, or will not, with its draft.
@@ -601,7 +614,7 @@ export async function decideProposal(db: Db, actor: StaffDto, proposalId: string
       tx,
       actor,
       project.id,
-      `${approved ? "Approved" : "Rejected"} ${proposal.sessionId ? "a voice agent" : "a CRM"} suggestion: ${proposalTitle(proposal.payload)}`,
+      `${approved ? (edited ? "Changed and approved" : "Approved") : "Rejected"} ${proposal.sessionId ? "a voice agent" : "a CRM"} suggestion: ${proposalTitle(final)}`,
     );
     const [dto] = await listProposals(tx, actor, eq(agentProposals.id, proposal.id));
     return dto;
@@ -610,8 +623,8 @@ export async function decideProposal(db: Db, actor: StaffDto, proposalId: string
   // The email goes once the approval is saved, so it can never have gone while the suggestion
   // still reads as waiting. Pressing approve is a person sending it: the allowed addresses apply
   // as for any email. If the mail server refuses it, the suggestion waits again.
-  if (mailbox && found.payload.kind === "email_draft") {
-    const draft = found.payload;
+  if (mailbox && final.kind === "email_draft") {
+    const draft = final;
     try {
       await sendEmail(db, mailbox, {
         to: draft.to,
@@ -621,7 +634,7 @@ export async function decideProposal(db: Db, actor: StaffDto, proposalId: string
         inReplyTo: draft.inReplyTo,
       });
     } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
+      const why = error instanceof Error ? error.message : String(error);
       await db
         .update(agentProposals)
         .set({ status: "pending", decidedById: null, decidedAt: null, updatedAt: new Date() })
@@ -630,8 +643,8 @@ export async function decideProposal(db: Db, actor: StaffDto, proposalId: string
         .update(callFollowUps)
         .set({ state: "queued", updatedAt: new Date() })
         .where(and(eq(callFollowUps.proposalId, found.id), eq(callFollowUps.state, "sent")));
-      await recordChange(db, actor, found.projectId, `The approved email "${draft.subject}" was not sent: ${reason}`);
-      throw error instanceof AppError ? error : new AppError(502, `The email was not sent: ${reason}`);
+      await recordChange(db, actor, found.projectId, `The approved email "${draft.subject}" was not sent: ${why}`);
+      throw error instanceof AppError ? error : new AppError(502, `The email was not sent: ${why}`);
     }
   }
   return note ? { ...dto, note } : dto;

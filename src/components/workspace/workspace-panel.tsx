@@ -16,7 +16,7 @@ import { formatDate, formatDateTime } from "@/lib/dates";
 import type { WorkspaceDto } from "@/lib/workspace";
 
 import { useAgentAction, useWorkspaceChange } from "./use-workspace";
-import { HeldCall } from "./waiting-actions";
+import { AgentQuestion, HeldCall } from "./waiting-actions";
 
 const quiet = "text-sm text-muted-foreground";
 
@@ -81,15 +81,15 @@ export function WorkspacePanel({
 
       <Section title={waiting ? `Waiting for you (${waiting})` : "Waiting for you"}>
         {waiting === 0 && <p className={quiet}>Nothing is waiting.</p>}
-        {agent.questions.length > 0 && (
-          <ul className="flex list-disc flex-col gap-1 pl-5 text-sm">
-            {agent.questions.map((q) => (
-              <li key={q} className="wrap-anywhere">
-                {q}
-              </li>
-            ))}
-          </ul>
-        )}
+        {agent.questions.map((q) => (
+          <AgentQuestion
+            key={q.id}
+            clientId={clientId}
+            question={q}
+            bookTitle={q.bookId ? titles.get(q.bookId) : undefined}
+            canManage={canManage}
+          />
+        ))}
         {unfiled.map((mail) => (
           <div key={mail.id} className="flex flex-col gap-2 rounded-lg border p-3 text-sm">
             <p className="font-semibold wrap-anywhere">{mail.subject || "(no subject)"}</p>

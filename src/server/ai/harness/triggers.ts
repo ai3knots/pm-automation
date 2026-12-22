@@ -16,6 +16,7 @@ import { AUTOPILOT_LIMITS } from "../../../lib/ai-autopilot";
 import { plainText } from "../../../lib/comment-doc";
 import { dateIn } from "../../../lib/dates";
 import { redactText } from "../../../lib/screen";
+import { editsMade } from "../../agent/proposal-edits";
 import { proposalTitle } from "../../agent/proposal-titles";
 import { businessTimeZone } from "../../time-zone";
 import { autonomyFor } from "../autopilot";
@@ -28,7 +29,7 @@ export const RECENT_DAYS = 7;
  * themselves, so several made one after another cost one run. Anything else that wakes it
  * takes them along at once.
  */
-const SETTLE_MS = 10 * 60 * 1000;
+export const SETTLE_MS = 10 * 60 * 1000;
 const COMMENT_CHARS = 600;
 
 export type BookTriggers = {
@@ -46,9 +47,45 @@ export type BookTriggers = {
   /** Written by people. The AI's own comments never count. */
   newComments: { id: string; cardId: string; card: string; by: string | null; at: string; text: string }[];
   /** What people did with suggestions. One the CRM withdrew by itself is no decision. */
-  decisions: { id: string; suggestion: string; outcome: "approved" | "rejected"; by: string | null; at: string }[];
+  decisions: {
+    id: string;
+    suggestion: string;
+    outcome: "approved" | "rejected";
+    by: string | null;
+    at: string;
+    /** Why it was rejected, in their words. */
+    reason?: string;
+    /** What they changed before approving. */
+    changed?: { part: string; was: string; now: string }[];
+  }[];
   handoffChange: { status: string; at: string } | null;
 };
+
+const REJECTED_DAYS = 60;
+
+/** Suggestions people turned down lately, so the agent does not make them again. */
+export async function rejectedBefore(db: Db, bookIds: string[], now: Date) {
+  if (bookIds.length === 0) return [];
+  const rows = await db
+    .select()
+    .from(agentProposals)
+    .where(
+      and(
+        inArray(agentProposals.projectId, bookIds),
+        eq(agentProposals.status, "rejected"),
+        gt(agentProposals.decidedAt, new Date(now.getTime() - REJECTED_DAYS * 86_400_000)),
+        lte(agentProposals.decidedAt, now),
+      ),
+    )
+    .orderBy(desc(agentProposals.decidedAt))
+    .limit(12);
+  return rows.map((p) => ({
+    bookId: p.projectId,
+    on: dateIn(businessTimeZone(), p.decidedAt!),
+    suggestion: redactText(proposalTitle(p.payload)).text,
+    reason: p.decisionReason ?? "none given",
+  }));
+}
 
 export async function collectBookTriggers(
   db: Db,
@@ -193,6 +230,16 @@ export async function collectBookTriggers(
     outcome: proposal.status === "approved" ? ("approved" as const) : ("rejected" as const),
     by,
     at: proposal.decidedAt!.toISOString(),
+    ...(proposal.decisionReason ? { reason: proposal.decisionReason } : {}),
+    ...(proposal.editedFrom
+      ? {
+          changed: editsMade(proposal.editedFrom, proposal.payload).map((e) => ({
+            part: e.part,
+            was: redactText(e.was).text,
+            now: redactText(e.now).text,
+          })),
+        }
+      : {}),
   }));
 
   const [handoffRow] = await db

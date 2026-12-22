@@ -1178,6 +1178,10 @@ export const agentProposals = pgTable(
     status: proposalStatus("status").notNull().default("pending"),
     decidedById: uuid("decided_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
     decidedAt: timestamp("decided_at", { withTimezone: true }),
+    // Why a person rejected it, in their words. The project agent reads it.
+    decisionReason: text("decision_reason"),
+    // How it was first suggested, when a person changed it before approving.
+    editedFrom: jsonb("edited_from").$type<ProposalPayload>(),
     ...timestamps,
   },
   (t) => [
@@ -1292,7 +1296,6 @@ export const clientAgentState = pgTable("client_agent_state", {
   bookLines: jsonb("book_lines").$type<BookLine[]>().notNull().default([]),
   steps: jsonb("steps").$type<PlanStep[]>().notNull().default([]),
   waitingOn: jsonb("waiting_on").$type<string[]>().notNull().default([]),
-  questions: jsonb("questions").$type<string[]>().notNull().default([]),
   // Written by people in the chat. The agent reads these and never changes them.
   instructions: jsonb("instructions").$type<PmInstruction[]>().notNull().default([]),
   plannedAt: timestamp("planned_at", { withTimezone: true }),
@@ -1333,6 +1336,35 @@ export const clientFacts = pgTable(
     check("client_facts_has_source", sql`jsonb_array_length(${t.sources}) > 0`),
     check("client_facts_confirmed_complete", sql`(${t.confirmedById} is null) = (${t.confirmedAt} is null)`),
     check("client_facts_replaced_is_ended", sql`${t.replacedById} is null or ${t.endedAt} is not null`),
+  ],
+);
+
+/** What the project agent asks the PM, and what came of it. */
+export const clientQuestions = pgTable(
+  "client_questions",
+  {
+    id: id(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "restrict" }),
+    // Null: about the client, not one book.
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "restrict" }),
+    question: text("question").notNull(),
+    why: text("why"),
+    // Answers the PM can pick. They may always write their own.
+    options: jsonb("options").$type<string[]>().notNull().default([]),
+    // Null while it waits. "withdrawn" is the agent taking it back.
+    outcome: text("outcome").$type<"answered" | "dismissed" | "withdrawn">(),
+    answer: text("answer"),
+    closedById: uuid("closed_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [
+    index("client_questions_client_idx").on(t.clientId, t.closedAt),
+    check("client_questions_question_present", sql`length(trim(${t.question})) > 0`),
+    check("client_questions_closed_complete", sql`(${t.outcome} is null) = (${t.closedAt} is null)`),
+    check("client_questions_answer_matches", sql`(${t.outcome} is not distinct from 'answered') = (${t.answer} is not null)`),
   ],
 );
 

@@ -32,6 +32,17 @@ export type BookLine = { bookId: string; line: string };
 
 export type PmInstruction = { id: string; text: string; byId: string; at: string };
 
+/** Something the agent asks the PM. */
+export type QuestionDto = {
+  id: string;
+  bookId: string | null;
+  question: string;
+  why: string | null;
+  /** Answers to pick from. Empty: only a written one. */
+  options: string[];
+  askedAt: string;
+};
+
 export const PLAN_LIMITS = {
   summary: 800,
   line: 240,
@@ -43,6 +54,9 @@ export const PLAN_LIMITS = {
   step: 240,
   waiting: 10,
   questions: 6,
+  options: 4,
+  option: 80,
+  answer: 600,
   note: 240,
   instructions: 20,
   instruction: 300,

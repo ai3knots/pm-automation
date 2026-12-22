@@ -1,13 +1,103 @@
 "use client";
 
+import { useState } from "react";
+
 import { ProposalCard } from "@/components/agent/proposal-card";
-import { FormError } from "@/components/form-fields";
+import { FormError, SubmitButton, TextAreaField } from "@/components/form-fields";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
+import { PLAN_LIMITS, type QuestionDto } from "@/lib/client-agent";
 import { formatDateTime } from "@/lib/dates";
 import type { WorkspaceDto } from "@/lib/workspace";
 
-import { useAgentAction, useWorkspace } from "./use-workspace";
+import { useAgentAction, useWorkspace, useWorkspaceChange } from "./use-workspace";
+
+/** Something the agent asks: pick an answer, write one, or say it is not needed. */
+export function AgentQuestion({
+  clientId,
+  question,
+  bookTitle,
+  canManage,
+}: {
+  clientId: string;
+  question: QuestionDto;
+  bookTitle?: string;
+  canManage: boolean;
+}) {
+  const change = useWorkspaceChange(clientId);
+  const [writing, setWriting] = useState(question.options.length === 0);
+  const [written, setWritten] = useState("");
+  const answer = (text: string | null) =>
+    change.mutate({ action: "answer", questionId: question.id, answer: text });
+  const sending = (text: string | null) => change.isPending && change.variables.answer === text;
+  return (
+    <div className="flex flex-col items-start gap-2 rounded-lg border bg-card p-3 text-sm">
+      <p className="font-semibold wrap-anywhere">{question.question}</p>
+      {(bookTitle || question.why) && (
+        <p className="text-muted-foreground wrap-anywhere">
+          {[bookTitle && `${bookTitle}.`, question.why].filter(Boolean).join(" ")}
+        </p>
+      )}
+      {canManage && (
+        <>
+          {writing && (
+            <TextAreaField
+              label="Your answer"
+              value={written}
+              maxLength={PLAN_LIMITS.answer}
+              disabled={change.isPending}
+              onChange={setWritten}
+            />
+          )}
+          <div className="flex flex-wrap gap-2">
+            {writing ? (
+              <SubmitButton
+                type="button"
+                size="sm"
+                disabled={change.isPending || !written.trim()}
+                pending={sending(written.trim())}
+                onClick={() => answer(written.trim())}
+              >
+                Send
+              </SubmitButton>
+            ) : (
+              <>
+                {question.options.map((option) => (
+                  <Button
+                    key={option}
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-auto max-w-full whitespace-normal"
+                    disabled={change.isPending}
+                    onClick={() => answer(option)}
+                  >
+                    {sending(option) && <Spinner data-icon="inline-start" aria-hidden="true" />}
+                    {option}
+                  </Button>
+                ))}
+                <Button type="button" size="sm" variant="ghost" disabled={change.isPending} onClick={() => setWriting(true)}>
+                  Something else
+                </Button>
+              </>
+            )}
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              aria-label={`Not needed: ${question.question}`}
+              disabled={change.isPending}
+              onClick={() => answer(null)}
+            >
+              Not needed
+            </Button>
+          </div>
+          <FormError error={change.error} />
+        </>
+      )}
+    </div>
+  );
+}
 
 /** A call that waits for a person's yes. */
 export function HeldCall({

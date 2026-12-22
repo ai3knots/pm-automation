@@ -27,6 +27,7 @@ import { createTask, updateTask } from "../../tasks";
 import { businessTimeZone } from "../../time-zone";
 import { logInteraction } from "../../timeline";
 import { queueEmail } from "../actions";
+import { closeQuestion } from "../client-questions";
 import { addInstruction, addStep, planChanges, setStepDone } from "../client-state";
 import { defineTool, type HarnessToolContext, type ToolExecutionResult } from "./types";
 
@@ -348,6 +349,19 @@ export function chatActionTools(options: {
     },
   );
 
+  const answerQuestion = write(
+    "answer_question",
+    "Answer one of the agent's open questions with what the person said. A null answer means it is not needed.",
+    z.strictObject({ questionId: id, answer: z.string().min(1).max(PLAN_LIMITS.answer).nullable() }),
+    async (ctx, args) => {
+      await anyOfMine(ctx.db);
+      const closed = await closeQuestion(ctx.db, clientId, args.questionId, { staffId: staff.id, answer: args.answer }, ctx.now);
+      return closed.ok
+        ? did(args.answer ? `Answered: ${closed.question}` : `Not needed: ${closed.question}`)
+        : { ok: false, error: closed.error };
+    },
+  );
+
   const memoryHistory = defineTool({
     name: "get_memory_history",
     description: "What the agent used to know and what took its place, and how its plan has changed, newest first.",
@@ -424,6 +438,7 @@ export function chatActionTools(options: {
     rememberFactsTool,
     confirmFacts,
     endFactTool,
+    answerQuestion,
     memoryHistory,
     remember,
     newStep,

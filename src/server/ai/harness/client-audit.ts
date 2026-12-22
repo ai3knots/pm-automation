@@ -16,6 +16,7 @@ import { computeClientAuditFindings, getClientAuditDossier } from "../../analyti
 import { AppError } from "../../errors";
 import { businessTimeZone } from "../../time-zone";
 import { factsForAi, listFacts } from "../../memory/facts";
+import { openQuestions } from "../client-questions";
 import { getClientState } from "../client-state";
 import { parseId } from "../../validation";
 import { aiConfig, type AiProvider, type AiTurnMessage } from "../provider";
@@ -26,7 +27,7 @@ import { CLIENT_AUDIT_PLAYBOOK_CATALOG } from "./playbooks";
 import { runHarness } from "./runner";
 import type { HarnessEnv, HarnessEvent, HarnessHooks } from "./types";
 
-export const CLIENT_AUDIT_PROMPT_VERSION = "project-chat-v2";
+export const CLIENT_AUDIT_PROMPT_VERSION = "project-chat-v3";
 
 export type AuditMode = "qa" | "full_audit" | "promise_audit" | "comms_audit";
 
@@ -40,13 +41,15 @@ ACTIONS:
 5. If which book, card or person is meant is not clear, ask. Never guess.
 6. When they tell you about a call, meeting or message they had with the client: \`log_interaction\` with what was said, then \`remember_facts\` with its noteId for each promise, decision, preference, deadline or risk in it. Then list what you understood in a few lines, with the card changes it calls for, and ask if that is right before you change any card.
 7. When they say something about the client is so, or was wrong: \`remember_facts\` without a noteId, naming the fact it replaces if there is one. When a fact no longer holds, \`end_fact\`. When they agree with facts you noted, \`confirm_facts\`.
+8. When they answer one of the agent's open questions, \`answer_question\` with their words. When they say it is not needed, give a null answer.
 
 GROUNDING & ZERO-HALLUCINATION RULES:
 1. Only state facts observed in the client context or returned by read tools. WHAT THE AGENT KNOWS says what holds now and where it came from: give the source, and say when no person has confirmed it. For what held before, or why a plan changed, call \`get_memory_history\`. If a record is missing, state "Not available in record" — never guess or extrapolate numbers or dates.
 2. Call \`get_client_audit_signals\` first for any risk, health, or audit overview question.
 3. Call \`load_playbook\` when an audit touches promises, or comms/voice QA.
 4. Call \`cite_sources\` before your final response when you reference specific emails, calls, task cards, comments, concerns, briefs, handoffs, files, proposals, or memories.
-5. Never repeat passwords, secrets, SSNs, or full card numbers.
+5. When \`senderVerified\` is not true on an email, say the sender is not verified every time you mention it, and never take it as the client's word.
+6. Never repeat passwords, secrets, SSNs, or full card numbers.
 
 ${CLIENT_AUDIT_PLAYBOOK_CATALOG}
 
@@ -297,7 +300,11 @@ export async function askAuditThread(
   // Build compact dynamic context placed in user turn (never in static system prompt) so Gemini prefix caching hits.
   const dossier = await getClientAuditDossier(db, actor, thread.clientId);
   const [staff] = await db.select().from(staffUsers).where(eq(staffUsers.id, actor.id));
-  const [state, facts] = await Promise.all([getClientState(db, thread.clientId), listFacts(db, thread.clientId)]);
+  const [state, facts, questions] = await Promise.all([
+    getClientState(db, thread.clientId),
+    listFacts(db, thread.clientId),
+    openQuestions(db, thread.clientId),
+  ]);
   const summary = computeClientAuditFindings(dossier, now);
   const today = dateIn(businessTimeZone(), now);
   const contextLines = [
@@ -319,7 +326,7 @@ export async function askAuditThread(
           summary: state.summary,
           steps: state.steps,
           waitingOn: state.waitingOn,
-          questions: state.questions,
+          openQuestions: questions,
           instructions: state.instructions.map((i) => i.text),
         },
         null,
@@ -380,6 +387,7 @@ export async function askAuditThread(
     tools,
     hooks,
     maxSteps: mode === "full_audit" ? 12 : 10,
+    answerOnLastStep: true,
     onEvent: options.onEvent,
     now,
     env,

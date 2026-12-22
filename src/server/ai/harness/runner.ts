@@ -58,6 +58,9 @@ function scrubPayload(value: unknown): unknown {
 }
 
 /** Runs a bounded multi-turn agent loop, persisting every step and accounting tokens in ai_runs. */
+const LAST_STEP =
+  "You can use no more tools. Answer now from what you have read, and say plainly what you could not check or did not get to do.";
+
 export async function runHarness(
   db: Db,
   provider: AiProvider,
@@ -183,11 +186,12 @@ export async function runHarness(
 
       stepsUsed += 1;
       const turnStart = Date.now();
+      const mustAnswer = options.answerOnLastStep === true && stepsUsed === maxSteps;
       const turnRequest = {
         model: options.model,
-        system: options.system,
+        system: mustAnswer ? `${options.system}\n\n${LAST_STEP}` : options.system,
         messages,
-        tools: toolSpecs,
+        tools: mustAnswer ? [] : toolSpecs,
         temperature: options.temperature,
       };
       let streamedAnyText = false;
