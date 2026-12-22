@@ -37,7 +37,6 @@ const NAV_DESTINATIONS: {
   { label: "Projects", href: "/projects", capability: "canProjects" },
   { label: "Clients", href: "/clients", capability: "canClientChat" },
   { label: "PM Sheet", href: "/projects?view=sheet", capability: "canProjects" },
-  { label: "Agent inbox", href: "/agent-inbox", capability: "canAgentInbox" },
   { label: "Notifications", href: "/notifications" },
   { label: "Staff & Access", href: "/staff", capability: "canStaff" },
   { label: "Settings", href: "/settings", capability: "canSettings" },

@@ -171,7 +171,6 @@ describe("My work for someone limited to task work", () => {
       ]);
       expect(work).toMatchObject({
         concerns: [],
-        proposals: [],
         attention: [],
         projects: [],
       });

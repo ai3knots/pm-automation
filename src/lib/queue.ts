@@ -1,9 +1,9 @@
-// Everything on My work that is asking for this person now, as one list.
+// The concerns and dated cards that ask for this person now, as one list.
 import type { MyWorkDto } from "./domain";
 
 export type QueueItem = {
   key: string;
-  kind: "client" | "task" | "concern" | "proposals";
+  kind: "client" | "task" | "concern";
   id: string;
   projectId: string;
   bookTitle: string;
@@ -18,21 +18,14 @@ export type QueueItem = {
   canFinish: boolean;
 };
 
-/** Smaller comes first: concerns, late work, today, voice agent suggestions, then the rest. */
+/** Smaller comes first: concerns, late work, then today. */
 function rank(item: QueueItem) {
   if (item.kind === "concern") return -1;
   if (item.overdue) return 0;
-  if (item.dueToday) return 1;
-  if (item.kind === "proposals") return 2;
-  return 3;
+  return item.dueToday ? 1 : 2;
 }
 
-export function needsYou({
-  concerns,
-  proposals,
-  attention,
-  today,
-}: MyWorkDto): QueueItem[] {
+export function needsYou({ concerns, attention, today }: MyWorkDto): QueueItem[] {
   const items = new Map<string, QueueItem>();
   type Basics = Pick<QueueItem, "kind" | "id" | "projectId" | "bookTitle" | "title">;
   const entry = (basics: Basics) => {
@@ -58,10 +51,6 @@ export function needsYou({
 
   for (const { id, projectId, bookTitle, summary, ownerName } of concerns) {
     entry({ kind: "concern", id, projectId, bookTitle, title: summary }).who = ownerName;
-  }
-  for (const { projectId, bookTitle, count } of proposals) {
-    const title = `${count} voice agent ${count === 1 ? "suggestion" : "suggestions"} to check`;
-    entry({ kind: "proposals", id: projectId, projectId, bookTitle, title });
   }
   for (const { kind, id, projectId, bookTitle, title, dueDate, who, canFinish } of attention) {
     const item = entry({ kind, id, projectId, bookTitle, title });

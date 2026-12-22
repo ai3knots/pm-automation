@@ -1,6 +1,5 @@
 // Allowed values shared by the database schema, validation and screens.
 // Keep this file free of server imports so the browser can use it.
-import type { ProposalAlert } from "./agent";
 import type { CommentDoc } from "./comment-doc";
 import type { CommentSource } from "./comment-sources";
 import type { ConcernAlert } from "./health";
@@ -529,8 +528,6 @@ export type MyTaskDto = TaskDto & { canFinish: boolean };
 export type MyWorkDto = {
   /** Open major concerns on my books, or given to me. */
   concerns: ConcernAlert[];
-  /** My books with voice agent suggestions to check. */
-  proposals: ProposalAlert[];
   /** Overdue and due today, oldest first. */
   attention: AttentionItem[];
   /** Most urgent first. */

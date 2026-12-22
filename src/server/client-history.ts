@@ -189,7 +189,7 @@ async function read(db: Db, scope: Scope): Promise<HistoryItem[]> {
       title: FLOW_LABELS[c.flow],
       by: "June",
       body: c.connected ? c.digest?.summary ?? null : "They did not pick up.",
-      href: `/agent-inbox?session=${c.id}`,
+      href: `/calls/${c.id}`,
     })),
     ...entries.map(({ entry, by }) => {
       const change = entry.kind === "record_change";

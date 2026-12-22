@@ -116,7 +116,7 @@ async function proposalUnder(db: Db, key: string) {
   return row?.proposalId ?? null;
 }
 
-/** Leaves it in the Agent inbox for a person, with why it was not sent. */
+/** Leaves it for a person, with why it was not sent. */
 export async function queueEmail(
   db: Db,
   request: SendRequest & { reasons: string[]; mode: AutopilotMode },
@@ -259,7 +259,7 @@ export async function raiseEscalation(db: Db, request: EscalationRequest) {
   );
 }
 
-/** Leaves the warning in the Agent inbox as a suggested card, when escalation is set to suggest. */
+/** Leaves the warning as a suggested card, when escalation is set to suggest. */
 export async function queueEscalation(db: Db, request: EscalationRequest & { reasons: string[]; mode: AutopilotMode }) {
   const key = escalationKey(request);
   if (await alreadyActed(db, key)) return proposalUnder(db, key);
@@ -415,7 +415,7 @@ async function updateAiCardIn(db: Db, input: { card: Card; changes: CardChange; 
   });
 }
 
-/** Leaves a change for a person to approve in the Agent inbox. */
+/** Leaves a change for a person to approve. */
 export async function queueCardChange(
   db: Db,
   input: { card: Card; changes: CardChange; rationale: string; evidence: string[]; reasons: string[]; mode: AutopilotMode; now: Date },
@@ -449,7 +449,7 @@ export async function queueCardChange(
   });
 }
 
-/** Leaves a new card for a person to approve in the Agent inbox. */
+/** Leaves a new card for a person to approve. */
 export async function queueCardSuggestion(
   db: Db,
   input: { projectId: string; title: string; description: string; priority: "low" | "medium" | "high"; rationale: string; evidence: string[]; reasons: string[]; mode: AutopilotMode; now: Date },
@@ -593,7 +593,7 @@ async function assignAiCardIn(
   });
 }
 
-/** Leaves the choice for a person in the Agent inbox. */
+/** Leaves the choice for a person. */
 export async function queueAssignment(
   db: Db,
   input: { card: Card; to: { id: string; name: string }; rationale: string; evidence: string[]; reasons: string[]; mode: AutopilotMode; now: Date },
@@ -686,7 +686,7 @@ export async function commentAiCard(
   );
 }
 
-/** Leaves a grounded AI comment on an existing card in Agent inbox for approval. */
+/** Leaves a grounded AI comment on an existing card for approval. */
 export async function queueCardComment(
   db: Db,
   input: {

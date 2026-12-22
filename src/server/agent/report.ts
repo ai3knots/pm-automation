@@ -203,7 +203,7 @@ function writeUp(facts: Facts): CallReport {
 }
 
 const reviewText = (report: CallReport) =>
-  `${report.digest}\n\nThe summary draft for the client and the quality checks are on the call, in the Agent inbox.`.slice(0, 4000);
+  `${report.digest}\n\nThe summary draft for the client and the quality checks are on the call’s page.`.slice(0, 4000);
 
 /** Called as a welcome call ends. Does nothing for other calls, or twice. */
 export async function buildReport(db: Db, session: SessionRow, now: Date) {

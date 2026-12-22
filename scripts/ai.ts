@@ -68,7 +68,7 @@ async function main() {
       const config = aiConfig();
       console.log(`Drafting explanations with ${config.analysisModel}...`);
       const { made, skipped } = await draftHelp(db, geminiProvider(), config);
-      console.log(`${made} draft${made === 1 ? "" : "s"} written${skipped ? `, ${skipped} left out for their wording` : ""}. An admin approves them in the Agent inbox; none is used on a call before that.`);
+      console.log(`${made} draft${made === 1 ? "" : "s"} written${skipped ? `, ${skipped} left out for their wording` : ""}. An admin approves them in Settings; none is used on a call before that.`);
       return;
     }
     if (positionals[0] === "cost") {

@@ -9,8 +9,8 @@ export type CommentSource =
   | { kind: "brief"; briefType: BriefType; label: string; quote?: string }
   | { kind: "handoff"; label: string; quote?: string };
 
-/** Extended citation types supported by the unified Client Audit AI assistant. */
-export type AuditCitation =
+/** What the chat may cite. `clientId` says whose it is, in a chat about several clients. */
+export type AuditCitation = { clientId?: string } & (
   | { kind: "call"; sessionId: string; projectId?: string; label: string; quote?: string }
   | { kind: "email"; emailId: string; label: string; quote?: string }
   | { kind: "brief"; briefType: BriefType; projectId?: string; label: string; quote?: string }
@@ -21,7 +21,8 @@ export type AuditCitation =
   | { kind: "proposal"; proposalId: string; projectId: string; label: string; quote?: string }
   | { kind: "comment"; commentId: string; taskId: string; projectId: string; label: string; quote?: string }
   | { kind: "lead_note"; noteId: string; clientId: string; label: string; quote?: string }
-  | { kind: "memory"; memoryId: string; clientId: string; label: string; quote?: string };
+  | { kind: "memory"; memoryId: string; clientId: string; label: string; quote?: string }
+);
 
 /** Unverified source citation emitted by an AI model before server validation. */
 export const sourceRef = z.discriminatedUnion("kind", [
@@ -51,7 +52,7 @@ export type SourceRef = z.infer<typeof sourceRef>;
 export function sourceHref(projectId: string, source: CommentSource): string {
   switch (source.kind) {
     case "call":
-      return `/agent-inbox?session=${encodeURIComponent(source.sessionId)}`;
+      return `/calls/${encodeURIComponent(source.sessionId)}`;
     case "email":
       return `/projects/${projectId}?email=${encodeURIComponent(source.emailId)}`;
     case "brief":

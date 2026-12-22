@@ -7,7 +7,6 @@ const today = "2026-12-02";
 const book = { projectId: "p", bookTitle: "Book" };
 const empty: MyWorkDto = {
   concerns: [],
-  proposals: [],
   attention: [],
   projects: [],
   tasks: [],

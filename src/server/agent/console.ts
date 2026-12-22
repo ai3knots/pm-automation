@@ -1,4 +1,4 @@
-// What staff see of the voice agents: what waits for them, and what was done.
+// What staff see of the voice agents: each call, and for an admin the switches and the record.
 import { and, count, desc, eq, inArray, isNull, type SQL } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
@@ -13,14 +13,14 @@ import {
 import {
   AGENT_TOOLS,
   type AgentEventDto,
-  type AgentInboxDto,
+  type AgentConsoleDto,
   type AgentSessionDetailDto,
   type AgentSessionDto,
 } from "../../lib/agent";
 import type { StaffDto } from "../../lib/domain";
 import { getAutopilot } from "../ai/autopilot";
+import { visibleLeadsWhere } from "../access";
 import { AppError } from "../errors";
-import { businessTimeZone } from "../time-zone";
 import { parseId } from "../validation";
 import { listProposals } from "./proposals";
 import { purgeTranscripts } from "./sessions";
@@ -72,6 +72,7 @@ async function listSessions(db: Db, where: SQL | undefined, now: Date): Promise<
       mode: session.mode,
       projectId: session.projectId,
       bookTitle,
+      clientId: session.clientId,
       clientName,
       startedBy,
       startedAt: session.createdAt.toISOString(),
@@ -87,11 +88,10 @@ async function listSessions(db: Db, where: SQL | undefined, now: Date): Promise<
   });
 }
 
-export async function getInbox(
+export async function getAgentConsole(
   db: Db,
-  staff: StaffDto,
   { env, now = new Date() }: { env?: AgentEnv; now?: Date } = {},
-): Promise<AgentInboxDto> {
+): Promise<AgentConsoleDto> {
   await purgeTranscripts(db, now);
   const other = await db
     .select()
@@ -102,11 +102,9 @@ export async function getInbox(
   return {
     serverEnabled: agentsEnabled(env),
     flows: await listFlowSwitches(db),
-    proposals: await listProposals(db, staff, eq(agentProposals.status, "pending")),
     sessions: await listSessions(db, undefined, now),
     autopilot: await getAutopilot(db),
     other: other.map(toEvent),
-    timeZone: businessTimeZone(),
   };
 }
 
@@ -118,7 +116,8 @@ export async function getSessionDetail(
 ): Promise<AgentSessionDetailDto> {
   await purgeTranscripts(db, now);
   const id = parseId(sessionId);
-  const [session] = await listSessions(db, eq(agentSessions.id, id), now);
+  const mayRead = await visibleLeadsWhere(db, staff, "client_comms.read");
+  const [session] = await listSessions(db, and(eq(agentSessions.id, id), mayRead), now);
   if (!session) throw new AppError(404, "Call not found");
   const [{ transcript, report }] = await db
     .select({ transcript: agentSessions.transcript, report: agentSessions.report })

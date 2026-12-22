@@ -1,4 +1,4 @@
-import { getSessionDetail } from "@/server/agent/inbox";
+import { getSessionDetail } from "@/server/agent/console";
 import { changeSession } from "@/server/agent/sessions";
 import { route } from "@/server/route";
 

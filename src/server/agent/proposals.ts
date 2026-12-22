@@ -17,7 +17,6 @@ import {
 } from "../../db/schema";
 import {
   type AnswerValue,
-  type ProposalAlert,
   type ProposalDto,
   type ProposalPayload,
 } from "../../lib/agent";
@@ -423,21 +422,6 @@ export async function listProposals(
   return result;
 }
 
-/** Books of mine with suggestions waiting. */
-export async function listProposalAlerts(db: Db, staff: StaffDto): Promise<ProposalAlert[]> {
-  return db
-    .select({ projectId: projects.id, bookTitle: projects.bookTitle, count: count() })
-    .from(agentProposals)
-    .innerJoin(projects, eq(agentProposals.projectId, projects.id))
-    .where(
-      and(
-        eq(agentProposals.status, "pending"),
-        onAccountTeam(db, staff.id),
-      ),
-    )
-    .groupBy(projects.id, projects.bookTitle)
-    .orderBy(asc(projects.bookTitle));
-}
 
 /** What approving a suggestion did that the person should hear about. */
 type Applied = { note?: string } | void;

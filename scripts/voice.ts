@@ -654,7 +654,7 @@ async function setUpCall(db: Db, flow: AgentFlow, options: CallOptions) {
   }
   const admin = await findCaller(db, options.owner, matches[0].id);
   await requireFlowOn(db, flow).catch((error) => {
-    throw new Error(`${error.message}. Turn on ${FLOW_CALLS[flow].toLowerCase()} on the Agent inbox screen.`);
+    throw new Error(`${error.message}. Turn on ${FLOW_CALLS[flow].toLowerCase()} in Settings, AI and calls.`);
   });
   await requireCrm();
   return { made, agent, book: matches[0], admin };
@@ -888,7 +888,7 @@ async function follow(
       Date.now() - (session.endedAt?.getTime() ?? 0) <= REOPEN_SECONDS * 1000;
     if (session.endedAt && !mayReopen) over = "June closed the record.";
     else if (interrupted && onInterrupt === "leave") {
-      console.log("Stopped watching. The call carries on; see Agent inbox.");
+      console.log("Stopped watching. The call carries on; see Settings, Logs.");
       return;
     } else if (interrupted) over = session.endedAt ? "June closed the record." : "Given up.";
     else if (session.expiresAt <= new Date()) over = session.endedAt ? "June closed the record." : "The session ran out of time.";
@@ -922,7 +922,7 @@ async function follow(
     return;
   }
   const judging = Boolean(session.report);
-  const saved = "Transcript saved. See Agent inbox.";
+  const saved = "Transcript saved. See Settings, Logs.";
   console.log(
     judging
       ? "Waiting for ElevenLabs to judge the transcript (up to 3 minutes)…"
@@ -1126,11 +1126,11 @@ async function evaluate(db: Db, options: CallOptions & { only?: string }) {
   if (passed < results.length) process.exitCode = 1;
 }
 
-/** Knowledge entries: seed the first drafts, or list them. Approving them is for an admin in the Agent inbox. */
+/** Knowledge entries: seed the first drafts, or list them. Approving them is for an admin in Settings. */
 async function knowledge(db: Db, action: string | undefined) {
   if (action === "seed") {
     const { added, total } = await seedKnowledge(db);
-    console.log(`Added ${added} draft entries (${total - added} were there already). An admin approves them in the Agent inbox.`);
+    console.log(`Added ${added} draft entries (${total - added} were there already). An admin approves them in Settings, Knowledge.`);
     return;
   }
   for (const e of await listKnowledge(db)) console.log(`${e.state.padEnd(8)} ${e.audience.padEnd(11)} ${e.topic}`);

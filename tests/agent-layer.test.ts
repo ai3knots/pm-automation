@@ -7,6 +7,7 @@ import { addClientWork } from "../scripts/client-work";
 import type { Db } from "../src/db/client";
 import {
   agentEvents,
+  agentProposals,
   agentSessions,
   concerns,
   discoveryNotes,
@@ -21,9 +22,9 @@ import type { StaffDto } from "../src/lib/domain";
 import { redactTranscript } from "../src/lib/screen";
 import { callTool } from "../src/server/agent/dispatch";
 import { handleAgentRequest } from "../src/server/agent/http";
-import { getInbox, getSessionDetail } from "../src/server/agent/inbox";
+import { getSessionDetail } from "../src/server/agent/console";
 import { listComments } from "../src/server/comments";
-import { decideProposal } from "../src/server/agent/proposals";
+import { decideProposal, listProposals } from "../src/server/agent/proposals";
 import { callReadiness } from "../src/server/agent/readiness";
 import { awaitingAnalysis, recordAnalysis } from "../src/server/agent/report";
 import {
@@ -41,7 +42,6 @@ import { getDoNotCall, setDoNotCall } from "../src/server/do-not-call";
 import { approveSpokenPromises, saveHandoff } from "../src/server/handoff";
 import { getProjectHealth, raiseConcern } from "../src/server/health";
 import { getClient, updateLead } from "../src/server/leads";
-import { getMyWork } from "../src/server/my-work";
 import { getProject, updateProject } from "../src/server/projects";
 import { listClientSafeEntries } from "../src/server/status";
 import { listTimeline } from "../src/server/timeline";
@@ -79,7 +79,7 @@ const events = (db: Db, sessionId: string) =>
 const tasksOf = (db: Db, projectId: string) =>
   db.select().from(tasks).where(and(eq(tasks.projectId, projectId), isNull(tasks.clientType)));
 
-const pending = async (db: Db, staff: StaffDto) => (await getInbox(db, staff, { env })).proposals;
+const pending = (db: Db, staff: StaffDto) => listProposals(db, staff, eq(agentProposals.status, "pending"));
 
 describe("which project a call can reach", () => {
   it("is the one it was started for, whatever the agent sends", () =>
@@ -728,9 +728,6 @@ describe("suggestions", () => {
 
       const waiting = await pending(db, pm);
       expect(waiting).toHaveLength(5);
-      expect((await getMyWork(db, pm)).proposals).toEqual([
-        { projectId: project.id, bookTitle: "Test Book", count: 5 },
-      ]);
       for (const proposal of waiting) {
         await decideProposal(db, pm, proposal.id, { decision: "approve" });
       }
@@ -741,7 +738,7 @@ describe("suggestions", () => {
         rating: "green",
         safe: 1,
       });
-      expect((await getMyWork(db, pm)).proposals).toEqual([]);
+      expect(await pending(db, pm)).toEqual([]);
       const timeline = await listTimeline(db, project.id);
       expect(
         timeline.filter((e) => e.summary.startsWith("Approved a voice agent suggestion")),
@@ -787,7 +784,6 @@ describe("suggestions", () => {
       await updateProject(db, pm, project.id, { amId: primary.id, additionalAmIds: [second.id] });
       const [seen] = await pending(db, second);
       expect(seen.canDecide).toBe(true);
-      expect((await getMyWork(db, second)).proposals).toHaveLength(1);
       await decideProposal(db, second, seen.id, { decision: "approve" });
       expect((await getProject(db, project.id)).genre).toBe("Poetry");
     }));

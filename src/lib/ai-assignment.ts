@@ -17,7 +17,7 @@ export const WORK_DEPARTMENT: Record<ClientWorkType, Department | null> = {
 
 /**
  * The kinds of work the AI may hand to someone by itself, while it has not started. Anything
- * else it suggests, and a person decides in the Agent inbox.
+ * else it suggests, and a person decides.
  */
 export const ROUTINE_WORK: readonly ClientWorkType[] = ["proofreading", "formatting", "cover"];
 

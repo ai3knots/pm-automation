@@ -60,11 +60,13 @@ import {
   citationHref,
   citationKindLabel,
   STARTERS,
+  TODAY_STARTERS,
   useClientAuditChat,
 } from "./use-client-audit-chat";
 
 export type ClientAuditChatProps = {
-  clientId: string;
+  /** Null: about all of the person's clients. */
+  clientId: string | null;
   projectId?: string | null;
   clientName?: string;
   bookTitle?: string;
@@ -106,7 +108,7 @@ function Sources({
   citations,
   onSelect,
 }: {
-  clientId: string;
+  clientId: string | null;
   citations: AuditCitation[];
   onSelect: (citation: AuditCitation) => void;
 }) {
@@ -176,6 +178,8 @@ export function ClientAuditChat({
   const loading = chat.messagesQuery.isLoading && Boolean(chat.effectiveThreadId);
   const empty = chat.messages.length === 0 && !chat.streaming && !chat.abortedOutput && !chat.streamError;
   const about = bookTitle ?? clientName;
+  // The opening already answers the first one about a client.
+  const starters = clientId ? STARTERS.slice(opening ? 1 : 0) : TODAY_STARTERS;
   const start = (
     <div className={cn("flex flex-1 flex-col gap-5", !opening && "items-center justify-center text-center")}>
       {opening ?? (
@@ -189,7 +193,7 @@ export function ClientAuditChat({
             <span className="max-w-72 truncate">Continue: {chat.threads[0].title}</span>
           </PromptSuggestion>
         )}
-        {(opening ? STARTERS.filter((s) => s !== STARTERS[0]) : STARTERS).map((s) => (
+        {starters.map((s) => (
           <PromptSuggestion key={s.label} size="sm" onClick={() => void chat.sendMessage(s.prompt, s.mode)}>
             {s.label}
           </PromptSuggestion>
@@ -236,9 +240,9 @@ export function ClientAuditChat({
                               )}
                               {t.detail}
                             </p>
-                            {(t.proposalId || t.callId) && (
+                            {(t.proposalId || t.callId) && (clientId ?? t.clientId) && (
                               <PreparedAction
-                                clientId={clientId}
+                                clientId={(clientId ?? t.clientId)!}
                                 proposalId={t.proposalId}
                                 callId={t.callId}
                                 timeZone={chat.resolvedTimeZone}

@@ -1845,9 +1845,8 @@ export const aiHarnessThreads = pgTable(
   "ai_harness_threads",
   {
     id: id(),
-    clientId: uuid("client_id")
-      .notNull()
-      .references(() => clients.id, { onDelete: "restrict" }),
+    // Null: about all of its owner's clients. Only they can open it.
+    clientId: uuid("client_id").references(() => clients.id, { onDelete: "restrict" }),
     projectId: uuid("project_id").references(() => projects.id, { onDelete: "restrict" }),
     createdById: uuid("created_by_id")
       .notNull()
@@ -1859,6 +1858,7 @@ export const aiHarnessThreads = pgTable(
   (t) => [
     index("ai_harness_threads_scope_idx").on(t.clientId, t.projectId, t.updatedAt),
     index("ai_harness_threads_creator_idx").on(t.createdById, t.updatedAt),
+    check("ai_harness_threads_book_has_client", sql`${t.clientId} is not null or ${t.projectId} is null`),
   ],
 );
 
@@ -1873,7 +1873,7 @@ export const aiHarnessMessages = pgTable(
     content: text("content").notNull(),
     citations: jsonb("citations").$type<AuditCitation[]>().notNull().default([]),
     toolSummary: jsonb("tool_summary")
-      .$type<{ tool: string; label: string; ok: boolean; detail?: string; proposalId?: string; callId?: string }[]>()
+      .$type<{ tool: string; label: string; ok: boolean; detail?: string; proposalId?: string; callId?: string; clientId?: string }[]>()
       .notNull()
       .default([]),
     harnessRunId: uuid("harness_run_id").references(() => aiHarnessRuns.id, {

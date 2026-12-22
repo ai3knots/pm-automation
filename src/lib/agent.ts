@@ -545,6 +545,7 @@ export type AgentSessionDto = {
   mode: AgentMode;
   projectId: string;
   bookTitle: string;
+  clientId: string;
   clientName: string;
   startedBy: string | null;
   startedAt: string;
@@ -583,23 +584,18 @@ export type FlowSwitchDto = {
   updatedAt: string | null;
 };
 
-export type AgentInboxDto = {
+/** What an admin sees of the AI and June, in Settings. */
+export type AgentConsoleDto = {
   /** Whether the server has voice agents switched on at all. */
   serverEnabled: boolean;
   flows: FlowSwitchDto[];
-  /** Waiting for approval, oldest first. */
-  proposals: ProposalDto[];
   /** Newest first. */
   sessions: AgentSessionDto[];
   /** What the AI may do on its own, and what it has done. */
   autopilot: AutopilotDto;
   /** Changes of the switches, and calls refused before any conversation. Newest first. */
   other: AgentEventDto[];
-  timeZone: string;
 };
-
-/** Suggestions waiting on one book, for My work. */
-export type ProposalAlert = { projectId: string; bookTitle: string; count: number };
 
 export type DoNotCallDto = {
   on: boolean;

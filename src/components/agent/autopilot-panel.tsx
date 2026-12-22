@@ -244,7 +244,8 @@ export function AutopilotPanel({
           );
         })}
         <p className="text-muted-foreground">
-          Waiting now: {autopilot.digest.today.waitingNow.suggestions} in the Agent inbox,{" "}
+          Waiting now: {autopilot.digest.today.waitingNow.suggestions} suggestion
+          {autopilot.digest.today.waitingNow.suggestions === 1 ? "" : "s"},{" "}
           {autopilot.digest.today.waitingNow.heldCalls} held call
           {autopilot.digest.today.waitingNow.heldCalls === 1 ? "" : "s"}.
         </p>

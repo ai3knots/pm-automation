@@ -21,7 +21,8 @@ export const AUDIT_MODES = [
 ] as const;
 
 export const auditThreadCreate = z.strictObject({
-  clientId: uuid,
+  /** Left out: about all of the person's clients. */
+  clientId: uuid.nullable().optional(),
   projectId: uuid.nullable().optional(),
   title: z.string().trim().min(1).max(160).optional(),
 });

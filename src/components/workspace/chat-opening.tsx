@@ -3,10 +3,12 @@
 import Link from "next/link";
 import { useState } from "react";
 
+import { BulkDecide } from "@/components/agent/bulk-decide";
 import { ProposalCard } from "@/components/agent/proposal-card";
 import { HistoryRow } from "@/components/clients/history-item";
 import { FormError, SelectField } from "@/components/form-fields";
 import { Button } from "@/components/ui/button";
+import { FLOW_LABELS, type ProposalDto } from "@/lib/agent";
 import { formatDateTime } from "@/lib/dates";
 import type { WorkspaceDto } from "@/lib/workspace";
 
@@ -19,6 +21,34 @@ const FIRST = 3;
 export const waitingCount = ({ agent, unfiled, heldCalls, proposals }: WorkspaceDto) =>
   agent.questions.length + unfiled.length + heldCalls.length + proposals.length;
 
+/** Suggestions from one call, or all of the assistant's own, to decide one by one or at once. */
+function Suggestions({ proposals, timeZone }: { proposals: ProposalDto[]; timeZone: string }) {
+  const [first] = proposals;
+  if (proposals.length === 1) return <ProposalCard proposal={first} timeZone={timeZone} />;
+  const from = first.sessionId
+    ? `from the ${first.flow ? FLOW_LABELS[first.flow].toLowerCase() : "call"}, ${formatDateTime(first.createdAt, timeZone)}`
+    : "from the AI assistant";
+  const decidable = proposals.filter((p) => p.canDecide);
+  return (
+    <div className="flex flex-col gap-3 text-sm">
+      <p className="font-semibold wrap-anywhere">
+        {proposals.length} suggestions {from}
+      </p>
+      <details>
+        <summary className="cursor-pointer text-muted-foreground">Go through them</summary>
+        <ul className="mt-3 divide-y border-t">
+          {proposals.map((proposal) => (
+            <li key={proposal.id} className="py-4 last:pb-0">
+              <ProposalCard proposal={proposal} timeZone={timeZone} />
+            </li>
+          ))}
+        </ul>
+      </details>
+      {decidable.length > 1 && <BulkDecide proposals={decidable} from={from} />}
+    </div>
+  );
+}
+
 /** What waits for the PM: the agent's questions first, then what the client is waiting for. */
 function Waiting({ clientId, data, timeZone }: { clientId: string; data: WorkspaceDto; timeZone: string }) {
   const change = useWorkspaceChange(clientId);
@@ -26,6 +56,12 @@ function Waiting({ clientId, data, timeZone }: { clientId: string; data: Workspa
   const { agent, books, canManage } = data;
   const titles = new Map(books.map((b) => [b.id, b.bookTitle]));
   const card = "rounded-lg border bg-card p-3";
+  const drafts = data.proposals.filter((p) => p.kind === "email_draft").map((p) => [p]);
+  const others = Map.groupBy(
+    data.proposals.filter((p) => p.kind !== "email_draft"),
+    (p) => p.sessionId ?? "assistant",
+  );
+  const total = waitingCount(data);
   const rows = [
     ...agent.questions.map((q) => (
       <AgentQuestion
@@ -50,22 +86,20 @@ function Waiting({ clientId, data, timeZone }: { clientId: string; data: Workspa
       </div>
     )),
     ...data.heldCalls.map((call) => <HeldCall key={call.id} clientId={clientId} call={call} timeZone={timeZone} />),
-    ...data.proposals
-      .toSorted((a, b) => Number(b.kind === "email_draft") - Number(a.kind === "email_draft"))
-      .map((proposal) => (
-        <div key={proposal.id} className={card}>
-          <ProposalCard proposal={proposal} timeZone={timeZone} />
-        </div>
-      )),
+    ...[...drafts, ...others.values()].map((group) => (
+      <div key={group[0].id} className={card}>
+        <Suggestions proposals={group} timeZone={timeZone} />
+      </div>
+    )),
   ];
   return (
     <section aria-label="Needs you" className="flex flex-col gap-3">
-      <h2 className="font-heading font-semibold">{rows.length ? `Needs you (${rows.length})` : "Nothing needs you"}</h2>
+      <h2 className="font-heading font-semibold">{total ? `Needs you (${total})` : "Nothing needs you"}</h2>
       <FormError error={change.error} />
       {all ? rows : rows.slice(0, FIRST)}
       {!all && rows.length > FIRST && (
         <Button type="button" size="sm" variant="outline" className="self-start" onClick={() => setAll(true)}>
-          Show all {rows.length}
+          Show {rows.length - FIRST} more
         </Button>
       )}
     </section>

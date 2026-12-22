@@ -36,7 +36,15 @@ export const STARTERS: { label: string; prompt: string; mode: AuditMode }[] = [
   },
 ];
 
+/** For the chat about all of a person's clients. */
+export const TODAY_STARTERS: typeof STARTERS = [
+  { label: "What should I do first?", prompt: "What should I do first today, across my clients, and why?", mode: "qa" },
+  { label: "Who is waiting on us?", prompt: "Which clients are waiting on us, for what, and since when?", mode: "qa" },
+  { label: "What is late?", prompt: "What is late, by client, and who has the next move?", mode: "qa" },
+];
+
 export const TOOL_LABELS: Record<string, string> = {
+  get_client: "Reading up on a client",
   list_people: "Looking up staff",
   comment_card: "Commenting on a card",
   create_card: "Adding a card",
@@ -78,8 +86,11 @@ export function formatToolLabel(tool: string): string {
   return TOOL_LABELS[tool] ?? tool.replace(/_/g, " ");
 }
 
-export function citationHref(clientId: string, c: AuditCitation): string {
-  const client = `/clients/${clientId}`;
+/** `clientId` is the chat's own client. One about several has each source's own. */
+export function citationHref(clientId: string | null, c: AuditCitation): string {
+  const whose = clientId ?? c.clientId;
+  if (!whose) return "/clients";
+  const client = `/clients/${whose}`;
   switch (c.kind) {
     case "email":
       return `${client}?tab=history&show=email&item=${c.emailId}`;
@@ -90,14 +101,13 @@ export function citationHref(clientId: string, c: AuditCitation): string {
       return `/projects/${c.projectId}/files`;
     case "concern":
       return `/projects/${c.projectId}`;
-    case "proposal":
-      return `/agent-inbox`;
     case "brief":
       return c.projectId ? `/projects/${c.projectId}/briefs/${c.briefType}` : client;
     case "handoff":
       return c.projectId ? `/projects/${c.projectId}/handoff` : client;
     case "call":
-      return c.projectId ? `/projects/${c.projectId}` : client;
+      return `/calls/${c.sessionId}`;
+    case "proposal":
     case "lead_note":
     case "memory":
       return client;
@@ -140,7 +150,8 @@ export function useClientAuditChat({
   timeZone,
   startNew = false,
 }: {
-  clientId: string;
+  /** Null: about all of the person's clients. */
+  clientId: string | null;
   projectId?: string | null;
   timeZone?: string;
   /** Begin with an empty chat instead of the last one. */
@@ -181,9 +192,10 @@ export function useClientAuditChat({
   }, []);
 
   const threadsQuery = useQuery<AuditThreadDto[]>({
-    queryKey: ["ai-threads", clientId, projectId ?? "all"],
+    queryKey: ["ai-threads", clientId ?? "mine", projectId ?? "all"],
     queryFn: () => {
-      const qs = new URLSearchParams({ clientId });
+      const qs = new URLSearchParams();
+      if (clientId) qs.set("clientId", clientId);
       if (projectId) qs.set("projectId", projectId);
       return api<AuditThreadDto[]>(`/ai-harness/threads?${qs.toString()}`);
     },
@@ -244,6 +256,11 @@ export function useClientAuditChat({
             body: { clientId, projectId, title: trimmed.slice(0, 60) },
           });
           threadId = created.id;
+          // Listed at once, or the screen would fall back to the last chat until the list is read again.
+          queryClient.setQueryData<AuditThreadDto[]>(["ai-threads", clientId ?? "mine", projectId ?? "all"], (prev) => [
+            created,
+            ...(prev ?? []),
+          ]);
           setSelectedThreadId(created.id);
         }
 
@@ -260,7 +277,7 @@ export function useClientAuditChat({
 
         if (!res.ok || !res.body) {
           const payload = (await res.json().catch(() => null)) as { error?: string } | null;
-          throw new Error(payload?.error || "Failed to reach Client Audit AI");
+          throw new Error(payload?.error || "Could not reach the assistant");
         }
 
         const reader = res.body.getReader();
@@ -331,6 +348,10 @@ export function useClientAuditChat({
               };
               if (ev.userMessage && ev.assistantMessage) {
                 hydratedFromSse = true;
+                // The saved messages take the place of the streamed ones in the same moment.
+                setStreaming(false);
+                setPendingUserMessage(null);
+                setStreamText("");
                 queryClient.setQueryData<{
                   thread: AuditThreadDto;
                   messages: AuditMessageDto[];
@@ -354,7 +375,7 @@ export function useClientAuditChat({
               }
             } else if (eventName === "error" && parsed && typeof parsed === "object") {
               const ev = parsed as { error?: string };
-              throw new Error(ev.error || "Client Audit AI run failed");
+              throw new Error(ev.error || "The assistant could not finish");
             }
           }
         }
@@ -364,12 +385,11 @@ export function useClientAuditChat({
             queryKey: ["ai-thread-messages", threadId],
           });
         }
-        await queryClient.invalidateQueries({
-          queryKey: ["ai-threads", clientId, projectId ?? "all"],
-        });
+        // Not waited for: the answer is in place, so the streamed copy of it must go now.
+        void queryClient.invalidateQueries({ queryKey: ["ai-threads", clientId ?? "mine", projectId ?? "all"] });
         // An answer may have changed cards, the plan or what waits to be confirmed.
-        await queryClient.invalidateQueries({ queryKey: ["clients", clientId] });
-        await queryClient.invalidateQueries({ queryKey: ["projects"] });
+        void queryClient.invalidateQueries({ queryKey: clientId ? ["clients", clientId] : ["clients"] });
+        void queryClient.invalidateQueries({ queryKey: ["projects"] });
       } catch (err) {
         if ((err as Error)?.name === "AbortError") {
           if (localText.trim() || localTools.length > 0) {
@@ -381,7 +401,7 @@ export function useClientAuditChat({
             });
           }
         } else {
-          setStreamError((err as Error).message || "Client Audit AI request failed");
+          setStreamError((err as Error).message || "The assistant could not answer");
           setLastFailedRequest({ text: trimmed, mode });
         }
       } finally {

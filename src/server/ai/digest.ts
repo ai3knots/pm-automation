@@ -22,7 +22,7 @@ type Env = Record<string, string | undefined>;
 const ATTENTION_SHOWN = 15;
 const DECISION_DAYS = 14;
 
-/** What the CRM leaves in the Agent inbox, in words. */
+/** What the CRM leaves for a person, in words. */
 const SUGGESTION_LABELS: Record<string, string> = {
   email_draft: "Emails to approve",
   task_suggestion: "Suggested cards",
@@ -161,6 +161,6 @@ export function formatDigest(d: DigestDto) {
       lines.push(`- ${r.label}: ${r.approved} approved, ${r.rejected} rejected, ${r.pending} waiting${rate}`);
     }
   }
-  lines.push("", `Waiting now: ${d.waitingNow.suggestions} suggestion${d.waitingNow.suggestions === 1 ? "" : "s"} in the Agent inbox, ${d.waitingNow.heldCalls} held call${d.waitingNow.heldCalls === 1 ? "" : "s"}.`);
+  lines.push("", `Waiting now: ${d.waitingNow.suggestions} suggestion${d.waitingNow.suggestions === 1 ? "" : "s"}, ${d.waitingNow.heldCalls} held call${d.waitingNow.heldCalls === 1 ? "" : "s"}.`);
   return lines.join("\n");
 }

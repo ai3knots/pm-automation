@@ -379,7 +379,7 @@ export function computeClientAuditFindings(
         detail: `Subject: "${latestNonAuto.subject || "(no subject)"}"`,
         detectedAt: latestNonAuto.occurredAt,
         entity: { kind: "email", id: latestNonAuto.id },
-        recommendedAction: "Respond to the client or review pending AI email drafts in Agent Inbox.",
+        recommendedAction: "Respond to the client or review the pending AI email drafts.",
         investigatePrompt: `Read the unanswered email "${latestNonAuto.subject}" and check if there is a pending draft or blocker.`,
       });
     }
@@ -415,7 +415,7 @@ export function computeClientAuditFindings(
       detail: oldest.aiNote ?? `Oldest pending proposal created ${oldest.createdAt.slice(0, 10)}.`,
       detectedAt: oldest.createdAt,
       entity: { kind: "proposal", id: oldest.id, projectId: oldest.projectId },
-      recommendedAction: "Approve or reject pending AI drafts/proposals in Agent Inbox.",
+      recommendedAction: "Approve or reject the pending AI drafts and suggestions.",
       investigatePrompt: "Review pending AI proposals for this client and summarize what is waiting on staff approval.",
     });
   }

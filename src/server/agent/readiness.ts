@@ -121,7 +121,7 @@ async function briefChecks(db: Db, projectId: string): Promise<ReadinessCheck[]>
       label: "Earlier answers are filed",
       ok: !piled,
       detail: piled
-        ? `${waiting} answers from earlier calls are waiting in the Agent inbox. Decide them first, so the client is not asked again`
+        ? `${waiting} answers from earlier calls are waiting to be decided. Decide them first, so the client is not asked again`
         : null,
     },
   ];

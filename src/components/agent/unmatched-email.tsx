@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import { FormDialog } from "@/components/form-dialog";
 import { FormError, SelectField, SubmitButton } from "@/components/form-fields";
+import { Section } from "@/components/layout/section";
 import { FieldGroup } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { UnmatchedEmailDto } from "@/lib/account-work";
@@ -72,18 +73,16 @@ function PlaceForm({ email, onSaved }: { email: UnmatchedEmailDto; onSaved: () =
   );
 }
 
-/** Mail from addresses no client has, for account management to put on the right book. */
+/** Mail from addresses no client has, to put on the right book. Nothing shows when there is none. */
 export function UnmatchedEmail({ timeZone }: { timeZone: string }) {
   const unmatched = useQuery({
     queryKey: ["emails", "unmatched"],
     queryFn: () => api<UnmatchedEmailDto[]>("/emails/unmatched"),
   });
   if (unmatched.error) return <FormError error={unmatched.error} />;
-  if (!unmatched.data) return <Skeleton className="h-16" />;
-  if (unmatched.data.length === 0) {
-    return <p className="text-sm text-muted-foreground">Every email that came in is on a book.</p>;
-  }
+  if (!unmatched.data?.length) return null;
   return (
+    <Section title={`Email from unknown addresses (${unmatched.data.length})`}>
     <ul className="divide-y text-sm">
       {unmatched.data.map((email) => (
         <li key={email.id} className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0">
@@ -113,5 +112,6 @@ export function UnmatchedEmail({ timeZone }: { timeZone: string }) {
         </li>
       ))}
     </ul>
+    </Section>
   );
 }

@@ -1,14 +1,11 @@
 import { createAuditThread, listAuditThreads } from "@/server/ai/harness/client-audit";
-import { AppError } from "@/server/errors";
 import { route } from "@/server/route";
 import { auditThreadCreate, parseComms } from "@/server/validation-comms";
 
 export const GET = route(
   async ({ db, staff, query }) => {
-    const clientId = query.get("clientId");
-    if (!clientId) throw new AppError(400, "clientId is required");
-    const projectId = query.get("projectId");
-    return listAuditThreads(db, staff, clientId, projectId);
+    // Without a client: the person's own chats about all their clients.
+    return listAuditThreads(db, staff, query.get("clientId"), query.get("projectId"));
   },
   { require: "client_comms.read" },
 );

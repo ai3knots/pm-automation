@@ -3,7 +3,6 @@
 import {
   Bell,
   BookOpen,
-  Bot,
   Inbox,
   Layers,
   type LucideIcon,
@@ -42,7 +41,8 @@ export type AppCapabilities = {
   canClientWork: boolean;
   canClientChat: boolean;
   canSales: boolean;
-  canAgentInbox: boolean;
+  /** Their first page is Today, about their clients, in place of My work. */
+  seesToday: boolean;
   canStaff: boolean;
   canSettings: boolean;
 };
@@ -73,7 +73,6 @@ const NAV_GROUPS: NavGroup[] = [
   {
     label: "Operations",
     items: [
-      { label: "Agent inbox", href: "/agent-inbox", icon: Bot, capability: "canAgentInbox" },
       { label: "Staff", href: "/staff", icon: ShieldCheck, capability: "canStaff" },
       { label: "Settings", href: "/settings", icon: Settings, capability: "canSettings" },
     ],
@@ -98,7 +97,9 @@ function Navigation({ staff, capabilities }: { staff: Who; capabilities: AppCapa
 
   const visibleGroups = NAV_GROUPS.map((group) => ({
     label: group.label,
-    items: group.items.filter((item) => !item.capability || capabilities[item.capability]),
+    items: group.items
+      .filter((item) => !item.capability || capabilities[item.capability])
+      .map((item) => (item.href === "/my-work" && capabilities.seesToday ? { ...item, label: "Today" } : item)),
   })).filter((group) => group.items.length > 0);
 
   return (

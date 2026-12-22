@@ -53,7 +53,7 @@ export function factSourceHref(clientId: string, source: FactSource): string {
     case "email":
       return `/clients/${clientId}?tab=history&show=email&item=${source.id}`;
     case "call":
-      return `/agent-inbox?session=${encodeURIComponent(source.id)}`;
+      return `/calls/${encodeURIComponent(source.id)}`;
     case "comment":
       return `/projects/${source.projectId}/tasks/${source.taskId}`;
     case "brief":

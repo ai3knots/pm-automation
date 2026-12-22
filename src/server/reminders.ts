@@ -302,7 +302,7 @@ async function raise(
       let proposalId: string | null = null;
       let note = "";
       if (aiWrites) {
-        note = "The AI assistant is writing a reminder email for the client. It will send it, or leave a draft in the Agent inbox.";
+        note = "The AI assistant is writing a reminder email for the client. It will send it, or leave a draft for you to approve.";
       } else if (level === 1 && waiting.email && waiting.client.email) {
         if (sensitiveIn(`${waiting.email.subject}\n${waiting.email.text}`).length > 0) {
           note = "No email was drafted: it would have read like sensitive details.";
@@ -319,7 +319,7 @@ async function raise(
             },
             now,
           );
-          note = "A reminder email for the client is waiting for approval in the Agent inbox.";
+          note = "A reminder email for the client is waiting for approval on the client’s page.";
         }
       }
       const cardId = await addSystemCard(

@@ -18,7 +18,7 @@ Once:
 
 1. `.env.local` needs `ELEVENLABS_API_KEY`, `AGENTS_ENABLED=true` and `AGENT_PLATFORM_SECRET`. Restart `npm run dev` after changing them.
 2. `cloudflared` must be installed.
-3. In the CRM, sign in as an admin, open **Agent inbox** and turn on the kind of call.
+3. In the CRM, sign in as an admin, open **Settings, AI and calls** and turn on the kind of call.
 
 Each time:
 
@@ -27,7 +27,7 @@ Each time:
    `npm run voice -- test status_update --book "Beneath the Banyan"`
 3. Open the agent link it prints, reload the page, and start a test call from the dashboard.
 4. Watch the terminal: each tool call appears as `ok` or `REFUSED: why`.
-5. Afterwards look at **Agent inbox** and the project's timeline in the CRM. Press Enter for another call, or `q` to finish.
+5. Afterwards look at **Settings, Logs** and the project's timeline in the CRM. Press Enter for another call, or `q` to finish.
 
 One run of `test` gives one session: one book, one conversation, 30 minutes. Press Enter before every new call.
 

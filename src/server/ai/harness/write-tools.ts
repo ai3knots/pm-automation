@@ -525,7 +525,7 @@ export function projectWriteTools(options: {
   const flagScopeIssue = defineTool({
     name: "flag_scope_issue",
     description:
-      "Flag a genuine ambiguity, handoff/brief contradiction, scope mismatch, special request, or timeline risk for staff review in Agent inbox.",
+      "Flag a genuine ambiguity, handoff/brief contradiction, scope mismatch, special request, or timeline risk for staff review.",
     access: "write",
     autopilotKind: "card_changes",
     schema: z.strictObject({

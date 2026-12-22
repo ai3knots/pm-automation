@@ -29,7 +29,7 @@ function fixFor(label: string, projectId: string, clientId: string) {
     "Cover form received": [`${book}/briefs/cover_design`, "Open the cover brief"],
     "A brief form has been sent": [`${book}/briefs`, "Open the briefs"],
     "Something is left to ask": [`${book}/briefs`, "Open the briefs"],
-    "Earlier answers are filed": ["/agent-inbox", "Open the Agent inbox"],
+    "Earlier answers are filed": [`/clients/${clientId}`, "Decide them"],
   };
   return fixes[label] ?? null;
 }
@@ -92,7 +92,7 @@ function Memories({ projectId }: { projectId: string }) {
   if (!notes.data) return <Skeleton className="h-8" />;
   return (
     <Part title="What June remembers about the client">
-      {notes.data.length === 0 && <Nothing>Nothing yet. Notes appear here once a person approves them in the Agent inbox.</Nothing>}
+      {notes.data.length === 0 && <Nothing>Nothing yet. Notes appear here once a person approves them.</Nothing>}
       <ul className="flex flex-col gap-2">
         {notes.data.map((m) => (
           <li key={m.id} className="flex flex-wrap items-center justify-between gap-2">

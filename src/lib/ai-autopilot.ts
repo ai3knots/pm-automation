@@ -15,7 +15,7 @@ export const AUTOPILOT_KINDS = [
 ] as const;
 export type AutopilotKind = (typeof AUTOPILOT_KINDS)[number];
 
-/** Off: not done. Suggest: waits in the Agent inbox. Auto: done when every safety check passes. */
+/** Off: not done. Suggest: waits for a person. Auto: done when every safety check passes. */
 export const AUTOPILOT_MODES = ["off", "suggest", "auto"] as const;
 export type AutopilotMode = (typeof AUTOPILOT_MODES)[number];
 

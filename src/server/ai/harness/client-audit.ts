@@ -3,14 +3,14 @@
 import { and, asc, desc, eq, isNull } from "drizzle-orm";
 
 import type { Db } from "../../../db/client";
-import { aiHarnessMessages, aiHarnessThreads, clients, projects, staffUsers } from "../../../db/schema";
+import { aiHarnessMessages, aiHarnessThreads, projects, staffUsers } from "../../../db/schema";
 import type { AuditCitation } from "../../../lib/comment-sources";
 import { fence } from "../../../lib/ai-fence";
 import { dateIn } from "../../../lib/dates";
 import type { StaffDto } from "../../../lib/domain";
-import { type Actor } from "../../../lib/rbac";
+import { type Actor, can } from "../../../lib/rbac";
 import { redactText, sensitiveIn } from "../../../lib/screen";
-import { ensureActor, visibleLeadsWhere } from "../../access";
+import { ensureActor } from "../../access";
 import type { AgentServices } from "../../agent/services";
 import { computeClientAuditFindings, getClientAuditDossier } from "../../analytics/client-audit";
 import { AppError } from "../../errors";
@@ -20,6 +20,8 @@ import { openQuestions } from "../client-questions";
 import { getClientState } from "../client-state";
 import { parseId } from "../../validation";
 import { aiConfig, type AiProvider, type AiTurnMessage } from "../provider";
+import { ALL_CLIENTS_PROMPT_VERSION, ALL_CLIENTS_SYSTEM_PROMPT, allClientsContext, allClientsTools } from "./all-clients-chat";
+import { assertClientAuditAccess } from "./chat-access";
 import { chatActionTools } from "./chat-tools";
 import { clientReadTools } from "./client-read-tools";
 import { composeHooks, policyHooks } from "./hooks";
@@ -72,11 +74,14 @@ export type ToolSummaryItem = {
   /** Set when it waits for the person to confirm it. */
   proposalId?: string;
   callId?: string;
+  /** Whose it is, in a chat about several clients. */
+  clientId?: string;
 };
 
 export type AuditThreadDto = {
   id: string;
-  clientId: string;
+  /** Null: about all of its owner's clients. */
+  clientId: string | null;
   projectId: string | null;
   title: string;
   createdById: string;
@@ -95,26 +100,29 @@ export type AuditMessageDto = {
   createdAt: string;
 };
 
-async function assertClientAuditAccess(
-  db: Db,
-  actorOrDto: Actor | StaffDto,
-  clientId: string,
-): Promise<{ actor: Actor; client: { id: string; name: string } }> {
+type Thread = typeof aiHarnessThreads.$inferSelect;
+
+const threadDto = (r: Thread): AuditThreadDto => ({
+  id: r.id,
+  clientId: r.clientId,
+  projectId: r.projectId,
+  title: r.title,
+  createdById: r.createdById,
+  createdAt: r.createdAt.toISOString(),
+  updatedAt: r.updatedAt.toISOString(),
+});
+
+/** A client's chat is for whoever may read that client. One about all clients is for its owner. */
+async function openThread(db: Db, actorOrDto: Actor | StaffDto, threadId: string): Promise<{ actor: Actor; thread: Thread }> {
+  const [thread] = await db
+    .select()
+    .from(aiHarnessThreads)
+    .where(and(eq(aiHarnessThreads.id, parseId(threadId)), isNull(aiHarnessThreads.archivedAt)));
   const actor = await ensureActor(db, actorOrDto);
-  const id = parseId(clientId);
-  const [exists] = await db.select({ id: clients.id, name: clients.name }).from(clients).where(eq(clients.id, id));
-  if (!exists) throw new AppError(404, "Client not found");
-
-  const leadVisibility = await visibleLeadsWhere(db, actor, "client_comms.read");
-  const [visible] = await db
-    .select({ id: clients.id, name: clients.name })
-    .from(clients)
-    .where(leadVisibility ? and(eq(clients.id, id), leadVisibility) : eq(clients.id, id));
-
-  if (!visible) {
-    throw new AppError(403, "Your role does not have access to this client");
-  }
-  return { actor, client: visible };
+  if (!thread || (!thread.clientId && thread.createdById !== actor.id)) throw new AppError(404, "Chat not found");
+  if (thread.clientId) await assertClientAuditAccess(db, actor, thread.clientId);
+  else if (!can(actor, "client_comms.read")) throw new AppError(403, "Your role does not have access to this chat");
+  return { actor, thread };
 }
 
 function screenOutputText(raw: string): string {
@@ -128,19 +136,21 @@ function screenOutputText(raw: string): string {
 export async function listAuditThreads(
   db: Db,
   actorOrDto: Actor | StaffDto,
-  clientId: string,
+  clientId: string | null,
   projectId?: string | null,
 ): Promise<AuditThreadDto[]> {
-  await assertClientAuditAccess(db, actorOrDto, clientId);
-  const cId = parseId(clientId);
-  const pId = projectId ? parseId(projectId) : null;
+  const actor = await ensureActor(db, actorOrDto);
+  if (clientId) await assertClientAuditAccess(db, actor, clientId);
+  const pId = clientId && projectId ? parseId(projectId) : null;
 
   const rows = await db
     .select()
     .from(aiHarnessThreads)
     .where(
       and(
-        eq(aiHarnessThreads.clientId, cId),
+        clientId
+          ? eq(aiHarnessThreads.clientId, parseId(clientId))
+          : and(isNull(aiHarnessThreads.clientId), eq(aiHarnessThreads.createdById, actor.id)),
         pId ? eq(aiHarnessThreads.projectId, pId) : undefined,
         isNull(aiHarnessThreads.archivedAt),
       ),
@@ -148,22 +158,23 @@ export async function listAuditThreads(
     .orderBy(desc(aiHarnessThreads.updatedAt))
     .limit(40);
 
-  return rows.map((r) => ({
-    id: r.id,
-    clientId: r.clientId,
-    projectId: r.projectId,
-    title: r.title,
-    createdById: r.createdById,
-    createdAt: r.createdAt.toISOString(),
-    updatedAt: r.updatedAt.toISOString(),
-  }));
+  return rows.map(threadDto);
 }
 
 export async function createAuditThread(
   db: Db,
   actorOrDto: Actor | StaffDto,
-  input: { clientId: string; projectId?: string | null; title?: string },
+  input: { clientId?: string | null; projectId?: string | null; title?: string },
 ): Promise<AuditThreadDto> {
+  if (!input.clientId) {
+    const owner = await ensureActor(db, actorOrDto);
+    if (!can(owner, "client_comms.read")) throw new AppError(403, "Your role does not have access to this chat");
+    const [made] = await db
+      .insert(aiHarnessThreads)
+      .values({ createdById: owner.id, title: input.title?.trim() || "All clients" })
+      .returning();
+    return threadDto(made);
+  }
   const { actor, client } = await assertClientAuditAccess(db, actorOrDto, input.clientId);
   let projectId: string | null = null;
   if (input.projectId) {
@@ -187,15 +198,7 @@ export async function createAuditThread(
     })
     .returning();
 
-  return {
-    id: inserted.id,
-    clientId: inserted.clientId,
-    projectId: inserted.projectId,
-    title: inserted.title,
-    createdById: inserted.createdById,
-    createdAt: inserted.createdAt.toISOString(),
-    updatedAt: inserted.updatedAt.toISOString(),
-  };
+  return threadDto(inserted);
 }
 
 export async function getAuditThreadMessages(
@@ -203,14 +206,7 @@ export async function getAuditThreadMessages(
   actorOrDto: Actor | StaffDto,
   threadId: string,
 ): Promise<{ thread: AuditThreadDto; messages: AuditMessageDto[] }> {
-  const id = parseId(threadId);
-  const [thread] = await db
-    .select()
-    .from(aiHarnessThreads)
-    .where(and(eq(aiHarnessThreads.id, id), isNull(aiHarnessThreads.archivedAt)));
-  if (!thread) throw new AppError(404, "Client Audit thread not found");
-
-  await assertClientAuditAccess(db, actorOrDto, thread.clientId);
+  const { thread } = await openThread(db, actorOrDto, threadId);
 
   const msgs = await db
     .select()
@@ -219,15 +215,7 @@ export async function getAuditThreadMessages(
     .orderBy(asc(aiHarnessMessages.createdAt));
 
   return {
-    thread: {
-      id: thread.id,
-      clientId: thread.clientId,
-      projectId: thread.projectId,
-      title: thread.title,
-      createdById: thread.createdById,
-      createdAt: thread.createdAt.toISOString(),
-      updatedAt: thread.updatedAt.toISOString(),
-    },
+    thread: threadDto(thread),
     messages: msgs.map((m) => ({
       id: m.id,
       threadId: m.threadId,
@@ -239,6 +227,40 @@ export async function getAuditThreadMessages(
       createdAt: m.createdAt.toISOString(),
     })),
   };
+}
+
+/** What a client's chat starts from: where things stand, what the agent knows and its plan. */
+async function clientContext(db: Db, actor: Actor, clientId: string, projectId: string | null, mode: AuditMode, now: Date) {
+  const [dossier, state, facts, questions] = await Promise.all([
+    getClientAuditDossier(db, actor, clientId),
+    getClientState(db, clientId),
+    listFacts(db, clientId),
+    openQuestions(db, clientId),
+  ]);
+  const summary = computeClientAuditFindings(dossier, now);
+  const { slaMetrics: sla } = summary;
+  return [
+    `AUDIT SCOPE CONTEXT (Today: ${dateIn(businessTimeZone(), now)} | Mode: ${mode})`,
+    `Client: ${dossier.client.name} (ID: ${dossier.client.id}) | Status: ${dossier.client.status} | Overall Audit: ${summary.overallStatus.toUpperCase()} (riskScore: ${summary.riskScore})`,
+    `SLA Snapshot: unansweredEmailHours=${sla.unansweredEmailHours ?? "none"}, overdueClientTasks=${sla.overdueClientTasks}, openMajorConcerns=${sla.openMajorConcerns}, pendingProposals=${sla.pendingProposals}, unconfirmedPromises=${sla.unconfirmedPromises}`,
+    `Books (${dossier.projects.length}): ${dossier.projects.map((p) => `${p.bookTitle} [${p.id}] stage=${p.stage} health=${p.health.rating ?? "unrated"}`).join("; ") || "none"}`,
+    ...(projectId ? [`Focused Book ID: ${projectId}`] : []),
+    fence("WHAT THE AGENT KNOWS:", factsForAi(facts)),
+    fence(
+      "THE PROJECT AGENT'S PLAN AND THE PM'S STANDING INSTRUCTIONS:",
+      JSON.stringify(
+        {
+          summary: state.summary,
+          steps: state.steps,
+          waitingOn: state.waitingOn,
+          openQuestions: questions,
+          instructions: state.instructions.map((i) => i.text),
+        },
+        null,
+        2,
+      ),
+    ),
+  ].join("\n");
 }
 
 export async function askAuditThread(
@@ -254,14 +276,7 @@ export async function askAuditThread(
     onEvent?: (event: HarnessEvent) => void | Promise<void>;
   } = {},
 ): Promise<{ userMessage: AuditMessageDto; assistantMessage: AuditMessageDto }> {
-  const tId = parseId(threadId);
-  const [thread] = await db
-    .select()
-    .from(aiHarnessThreads)
-    .where(and(eq(aiHarnessThreads.id, tId), isNull(aiHarnessThreads.archivedAt)));
-  if (!thread) throw new AppError(404, "Client Audit thread not found");
-
-  const { actor } = await assertClientAuditAccess(db, actorOrDto, thread.clientId);
+  const { actor, thread } = await openThread(db, actorOrDto, threadId);
   const now = options.now ?? new Date();
   const env = options.env ?? process.env;
   const mode: AuditMode = input.mode ?? "qa";
@@ -297,62 +312,32 @@ export async function askAuditThread(
       return { role: "model", text, toolCalls: [] };
     });
 
-  // Build compact dynamic context placed in user turn (never in static system prompt) so Gemini prefix caching hits.
-  const dossier = await getClientAuditDossier(db, actor, thread.clientId);
   const [staff] = await db.select().from(staffUsers).where(eq(staffUsers.id, actor.id));
-  const [state, facts, questions] = await Promise.all([
-    getClientState(db, thread.clientId),
-    listFacts(db, thread.clientId),
-    openQuestions(db, thread.clientId),
-  ]);
-  const summary = computeClientAuditFindings(dossier, now);
-  const today = dateIn(businessTimeZone(), now);
-  const contextLines = [
-    `AUDIT SCOPE CONTEXT (Today: ${today} | Mode: ${mode})`,
-    `Client: ${dossier.client.name} (ID: ${dossier.client.id}) | Status: ${dossier.client.status} | Overall Audit: ${summary.overallStatus.toUpperCase()} (riskScore: ${summary.riskScore})`,
-    `SLA Snapshot: unansweredEmailHours=${summary.slaMetrics.unansweredEmailHours ?? "none"}, overdueClientTasks=${summary.slaMetrics.overdueClientTasks}, openMajorConcerns=${summary.slaMetrics.openMajorConcerns}, pendingProposals=${summary.slaMetrics.pendingProposals}, unconfirmedPromises=${summary.slaMetrics.unconfirmedPromises}`,
-    `Books (${dossier.projects.length}): ${dossier.projects.map((p) => `${p.bookTitle} [${p.id}] stage=${p.stage} health=${p.health.rating ?? "unrated"}`).join("; ") || "none"}`,
-  ];
-  if (thread.projectId) {
-    contextLines.push(`Focused Book ID: ${thread.projectId}`);
-  }
-  if (staff) contextLines.push(`Writing to you: ${staff.name} (${staff.id})`);
-  contextLines.push(
-    fence("WHAT THE AGENT KNOWS:", factsForAi(facts)),
-    fence(
-      "THE PROJECT AGENT'S PLAN AND THE PM'S STANDING INSTRUCTIONS:",
-      JSON.stringify(
-        {
-          summary: state.summary,
-          steps: state.steps,
-          waitingOn: state.waitingOn,
-          openQuestions: questions,
-          instructions: state.instructions.map((i) => i.text),
-        },
-        null,
-        2,
-      ),
-    ),
-  );
-  const initialUserMessage = `${contextLines.join("\n")}\n\nUSER REQUEST (${mode}):\n${input.message}`;
-
   const collectedCitations: AuditCitation[] = [];
   const toolSummary: ToolSummaryItem[] = [];
-
-  const reads = clientReadTools({
-    actor,
-    clientId: thread.clientId,
-    projectId: thread.projectId,
-    services: options.services,
-    onCitations: async (verified) => {
-      collectedCitations.push(...verified);
-      await options.onEvent?.({ type: "citations", citations: verified });
-    },
-  });
-  const tools = [...reads, ...(staff ? chatActionTools({ staff, clientId: thread.clientId, threadId: thread.id, env }) : [])];
+  const onCitations = async (verified: AuditCitation[]) => {
+    collectedCitations.push(...verified);
+    await options.onEvent?.({ type: "citations", citations: verified });
+  };
+  const { clientId } = thread;
+  // What changes goes in the user's turn, never in the system prompt, so the prompt can be cached.
+  const context = clientId
+    ? await clientContext(db, actor, clientId, thread.projectId, mode, now)
+    : `Today: ${dateIn(businessTimeZone(), now)}\n${await allClientsContext(db, actor, now)}`;
+  const initialUserMessage = [
+    context,
+    `Writing to you: ${staff.name} (${staff.id})`,
+    `\nUSER REQUEST (${mode}):\n${input.message}`,
+  ].join("\n");
+  const tools = clientId
+    ? [
+        ...clientReadTools({ actor, clientId, projectId: thread.projectId, services: options.services, onCitations }),
+        ...chatActionTools({ staff, clientId, threadId: thread.id, env }),
+      ]
+    : allClientsTools({ actor, staff, threadId: thread.id, env, services: options.services, onCitations });
 
   const toolSummaryHook: HarnessHooks = {
-    async afterTool(_ctx, tool, _args, result) {
+    async afterTool(_ctx, tool, args, result) {
       const { done, proposalId, callId } = (result.output ?? {}) as Record<string, string | undefined>;
       toolSummary.push({
         tool: tool.name,
@@ -362,6 +347,7 @@ export async function askAuditThread(
         ...(!result.ok && tool.access === "write" ? { detail: result.error } : {}),
         ...(proposalId ? { proposalId } : {}),
         ...(callId ? { callId } : {}),
+        ...(!clientId && typeof args.clientId === "string" ? { clientId: args.clientId } : {}),
       });
     },
   };
@@ -374,19 +360,20 @@ export async function askAuditThread(
   const config = aiConfig(env);
   const result = await runHarness(db, provider, {
     agent: "client_audit",
-    clientId: thread.clientId,
+    clientId,
     projectId: thread.projectId,
     actorStaffId: actor.id,
-    trigger: "client_audit_chat",
+    trigger: clientId ? "client_audit_chat" : "today_chat",
     triggerKey: `${thread.id}:${userMsg.id}`,
     model: config.analysisModel,
-    promptVersion: CLIENT_AUDIT_PROMPT_VERSION,
-    system: CLIENT_AUDIT_SYSTEM_PROMPT,
+    promptVersion: clientId ? CLIENT_AUDIT_PROMPT_VERSION : ALL_CLIENTS_PROMPT_VERSION,
+    system: clientId ? CLIENT_AUDIT_SYSTEM_PROMPT : ALL_CLIENTS_SYSTEM_PROMPT,
     initialMessages: historyMsgs,
     initialUserMessage,
     tools,
     hooks,
-    maxSteps: mode === "full_audit" ? 12 : 10,
+    // Looking into several clients takes more steps than one.
+    maxSteps: mode === "full_audit" || !clientId ? 12 : 10,
     answerOnLastStep: true,
     onEvent: options.onEvent,
     now,

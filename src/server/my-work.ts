@@ -13,7 +13,6 @@ import {
 import { type Actor, can, hasFullProjectView, scopeOf } from "../lib/rbac";
 import { moveRefusal } from "../lib/task-board";
 import { ensureActor } from "./access";
-import { listProposalAlerts } from "./agent/proposals";
 import { listMyBoards } from "./card-views";
 import { blockers, listClientWork } from "./client-tasks";
 import { listMyMentions } from "./comments";
@@ -78,7 +77,6 @@ async function getTaskWork(db: Db, actor: Actor, now: Date): Promise<MyWorkPageD
   return {
     inReview: [],
     concerns: [],
-    proposals: [],
     attention: [],
     projects: [],
     tasks,
@@ -170,7 +168,6 @@ export async function getMyWork(
   return {
     inReview,
     concerns: await listConcernAlerts(db, actor),
-    proposals: await listProposalAlerts(db, actor),
     attention: [...dueWork, ...dueTasks].sort(compareUrgency),
     projects: projects
       .map((project) => {

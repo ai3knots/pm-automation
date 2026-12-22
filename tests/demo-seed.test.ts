@@ -25,7 +25,8 @@ import { BRIEF_STATUSES } from "../src/lib/intake";
 import { needsYou } from "../src/lib/queue";
 import { departmentsLedBy, STAFF_ROLES } from "../src/lib/roles";
 import { isClosedStage, TASK_PRIORITIES, TASK_STAGES } from "../src/lib/task-board";
-import { getInbox } from "../src/server/agent/inbox";
+import { getAgentConsole } from "../src/server/agent/console";
+import { listProposals } from "../src/server/agent/proposals";
 import { callReadiness } from "../src/server/agent/readiness";
 import { getDoNotCall } from "../src/server/do-not-call";
 import { listBoardProjects } from "../src/server/boards";
@@ -89,9 +90,8 @@ describe("demo data", () => {
         expect(queue.some((i) => i.dueToday)).toBe(true);
         expect(queue.some((i) => i.kind === "task")).toBe(true);
         expect(queue.some((i) => i.kind === "concern")).toBe(true);
-        expect(queue.some((i) => i.kind === "proposals")).toBe(true);
 
-        const inbox = await getInbox(db, owner);
+        const inbox = await getAgentConsole(db);
         expect(inbox.sessions.map((s) => s.endReason).sort()).toEqual([
           "completed",
           "completed",
@@ -99,7 +99,7 @@ describe("demo data", () => {
           "handed_over",
           "handed_over",
         ]);
-        expect(inbox.proposals).toHaveLength(4);
+        expect(await listProposals(db, owner, eq(agentProposals.status, "pending"))).toHaveLength(4);
         expect(inbox.flows.some((f) => f.enabled)).toBe(false);
 
         const ratings = (await listBoardProjects(db, owner)).map((p) => p.health.rating);

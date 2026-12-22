@@ -4,7 +4,7 @@
 //   execute  every check passed and the kind of action is on "auto"
 //   defer    only the moment is wrong (out of hours, too soon, the day's limit): nothing is
 //            written down, and a later round tries again
-//   queue    a person decides: it goes to the Agent inbox
+//   queue    a person decides: it waits for them
 //   drop     it must not happen at all, even with a person's click
 import { and, eq, gte, inArray, isNull, not, or, sql } from "drizzle-orm";
 

@@ -3,29 +3,23 @@ import { Suspense } from "react";
 
 import { requireStaff } from "@/auth/session";
 import { SettingsConsole, type SettingsTabId } from "@/components/settings/settings-console";
+import { isAdmin } from "@/lib/roles";
 import { businessTimeZone } from "@/server/time-zone";
 
 export const metadata: Metadata = { title: "Settings" };
 
-const VALID_TABS = new Set<string>([
-  "brands",
-  "mailboxes",
-  "templates",
-  "ai",
-  "security",
-]);
+const VALID_TABS = new Set<string>(["brands", "mailboxes", "ai", "knowledge", "logs", "security"]);
 
 export default async function SettingsPage({
   searchParams,
 }: {
   searchParams: Promise<{ tab?: string }>;
 }) {
-  await requireStaff("agent.admin");
-  const { tab } = await searchParams;
+  const [staff, { tab }] = await Promise.all([requireStaff("agent.admin"), searchParams]);
   const initialTab: SettingsTabId = tab && VALID_TABS.has(tab) ? (tab as SettingsTabId) : "brands";
   return (
     <Suspense fallback={null}>
-      <SettingsConsole initialTab={initialTab} timeZone={businessTimeZone()} />
+      <SettingsConsole initialTab={initialTab} isAdmin={isAdmin(staff.role)} timeZone={businessTimeZone()} />
     </Suspense>
   );
 }
