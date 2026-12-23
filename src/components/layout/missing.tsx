@@ -12,7 +12,7 @@ export function Missing() {
       description="It may not exist, or your role may not include it."
     >
       <Button asChild>
-        <Link href="/my-work">Go to My work</Link>
+        <Link href="/my-work">Go to Today</Link>
       </Button>
     </EmptyState>
   );

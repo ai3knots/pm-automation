@@ -187,6 +187,20 @@ export async function visibleProjectsWhere(
   return sql`exists (select 1 from ${tasks} t where t.project_id = ${projects.id} and t.archived_at is null and (t.assignee_id = ${actor.id} or exists (select 1 from ${taskMembers} tm where tm.task_id = t.id and tm.staff_id = ${actor.id})))`;
 }
 
+/**
+ * The projects someone may open. Sales has no `projects.read`, only the prices of its own deals, so
+ * it opens the projects it created or whose client is its own. `undefined` when unrestricted.
+ */
+export async function openableProjectsWhere(db: Db, actorOrDto: Actor | StaffDto): Promise<SQL | undefined> {
+  const actor = await ensureActor(db, actorOrDto);
+  if (scopeOf(actor, "projects.read")) return visibleProjectsWhere(db, actor, "projects.read");
+  const scope = scopeOf(actor, "projects.financials.read");
+  if (!scope) return sql`false`;
+  if (scope === "all") return undefined;
+  const ids = uuidList(scope === "downline" ? await getTeamIds(db, actor.id) : [actor.id]);
+  return sql`(${projects.createdById} in (${ids}) or exists (select 1 from ${clients} c where c.id = ${projects.clientId} and c.owner_id in (${ids})))`;
+}
+
 /** 4-tier SQL visibility predicate for `clients` (leads & closed clients). */
 export async function visibleLeadsWhere(
   db: Db,

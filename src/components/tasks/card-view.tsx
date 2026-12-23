@@ -111,7 +111,7 @@ export function CardView({
   initialCard,
 }: {
   viewer: { id: string; role: StaffRole };
-  /** Whether this person may open the project's own pages, not just its board. */
+  /** Whether this person may open the project's other cards, not just their own. */
   seesProject: boolean;
   initialCard: CardPageDto | CardPageWithMetaDto;
 }) {
@@ -230,16 +230,9 @@ export function CardView({
   const memberChoices = options.members.filter((person) => person.id !== task.ownerId);
   const board = `/projects/${project.id}/tasks`;
   const crumbs: Crumb[] = [
-    ...(seesProject
-      ? [
-          { label: "Projects", href: "/projects" },
-          { label: project.bookTitle, href: `/projects/${project.id}` },
-          { label: "Tasks", href: board },
-        ]
-      : [
-          { label: "My work", href: "/my-work" },
-          { label: project.bookTitle, href: board },
-        ]),
+    { label: "Projects", href: "/projects" },
+    { label: project.bookTitle, href: `/projects/${project.id}` },
+    { label: "Tasks", href: board },
     { label: task.title },
   ];
 

@@ -48,7 +48,7 @@ export function BriefPage({
         title={title}
         description={`Answers for ${project.bookTitle}`}
       >
-        <ProjectTabs projectId={id} />
+        <ProjectTabs projectId={id} full />
       </PageHeader>
       <FormError error={briefs.error} />
       {hasResponse ? (

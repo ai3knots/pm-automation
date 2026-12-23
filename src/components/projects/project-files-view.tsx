@@ -8,7 +8,7 @@ import { useMemo } from "react";
 
 import { FormError } from "@/components/form-fields";
 import { EmptyState } from "@/components/layout/empty-state";
-import { ProjectHeading } from "@/components/projects/project-heading";
+import { type HeadingProject, ProjectHeading } from "@/components/projects/project-heading";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -16,7 +16,6 @@ import { setAddress } from "@/lib/address";
 import { api } from "@/lib/api";
 import { formatBytes } from "@/lib/attachments";
 import { formatDateTime } from "@/lib/dates";
-import type { ProjectDto } from "@/lib/domain";
 import type { ProjectFileDto } from "@/server/project-files";
 
 type FileFilter = "all" | "from_client" | "sent_to_client" | "internal";
@@ -48,11 +47,13 @@ export function ProjectFilesView({
   timeZone,
   initialFiles,
 }: {
-  project: ProjectDto;
+  project: HeadingProject;
   timeZone: string;
   initialFiles: ProjectFileDto[];
 }) {
   const searchParams = useSearchParams();
+  // What the client sent is only there with the whole record. The team sees the files on its cards.
+  const full = project.clientId !== undefined;
   const rawFilter = searchParams.get("filter") as FileFilter | null;
   const filter: FileFilter = rawFilter && VALID_FILTERS.has(rawFilter) ? rawFilter : "all";
   const { data, error } = useQuery({
@@ -86,7 +87,7 @@ export function ProjectFilesView({
             if (value) setAddress({ filter: value === "all" ? "" : value });
           }}
         >
-          {FILTERS.map((f) => (
+          {FILTERS.filter((f) => full || f.id !== "from_client").map((f) => (
             <ToggleGroupItem key={f.id} value={f.id}>
               {f.label}
             </ToggleGroupItem>
@@ -103,7 +104,9 @@ export function ProjectFilesView({
           title="No files match this filter."
           description={
             data.files.length === 0
-              ? "Files sent by the client or attached to cards will appear here."
+              ? full
+                ? "Files sent by the client or attached to cards will appear here."
+                : "Files attached to your cards will appear here."
               : "Try choosing another filter above."
           }
         />

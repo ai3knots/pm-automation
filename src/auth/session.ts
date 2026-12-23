@@ -24,6 +24,8 @@ export function actorMeets(actor: Actor, requirement: StaffRequirement): boolean
       return actor.traits.isSystemAdmin;
     case "accounts":
       return hasFullProjectView(actor);
+    case "projects":
+      return can(actor, "projects.read") || hasFullProjectView(actor);
     case "leads":
       return can(actor, "leads.read");
     default:

@@ -5,10 +5,10 @@ import { and, asc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { staffUsers, tasks } from "../db/schema";
 import { AUTOPILOT_LIMITS } from "../lib/ai-autopilot";
-import type { BoardProjectDto } from "../lib/board";
+import type { BoardProjectDto, ListedProjectDto } from "../lib/board";
 import { dateIn } from "../lib/dates";
-import { isOnAccountTeam, type StaffDto } from "../lib/domain";
-import { type Actor, can, scopeOf } from "../lib/rbac";
+import { isOnAccountTeam, type ProjectDto, type StaffDto } from "../lib/domain";
+import { type Actor, can, hasFullProjectView, scopeOf } from "../lib/rbac";
 import { ensureActor } from "./access";
 import { staffLoads } from "./ai/staffing";
 import { blockers, listClientWork } from "./client-tasks";
@@ -18,6 +18,22 @@ import { listProjects } from "./projects";
 import { compareCards, readableBy, selectTasks, type TaskWithMetaDto } from "./tasks";
 import { businessTimeZone } from "./time-zone";
 import { compareUrgency } from "./urgency";
+
+/** Picked field by field, so nothing new about a project reaches the team by itself. */
+const forTeam = (p: ProjectDto): ListedProjectDto => ({
+  id: p.id,
+  bookTitle: p.bookTitle,
+  stage: p.stage,
+  state: p.state,
+  icon: p.icon,
+  color: p.color,
+  tags: p.tags,
+  pmId: p.pmId,
+  pmName: p.pmName,
+  amId: p.amId,
+  amName: p.amName,
+  additionalAms: p.additionalAms,
+});
 
 export type BoardScope = "client" | "all" | "internal";
 
@@ -40,25 +56,31 @@ export async function listBoardProjects(
   staff: Actor | StaffDto,
   { mine = false, clientId }: { mine?: boolean; clientId?: string } = {},
 ): Promise<BoardProjectDto[]> {
-  const projects = await listProjects(db, { clientId, mineFor: mine ? staff.id : undefined });
-  const clientWork = await listClientWork(
-    db,
-    projects.map((p) => p.id),
-  );
-  const health = await healthSummaries(
-    db,
-    projects.map((p) => p.id),
-  );
+  const actor = await ensureActor(db, staff);
+  const full = hasFullProjectView(actor);
+  const projects = await listProjects(db, { clientId, mineFor: mine ? staff.id : undefined }, actor);
+  const ids = projects.map((p) => p.id);
+  let clientWork = await listClientWork(db, ids);
+  if (!full && ids.length > 0) {
+    // What waits is told of the cards they can open, without what the client is told.
+    const rows = await db
+      .select({ id: tasks.id })
+      .from(tasks)
+      .where(and(inArray(tasks.projectId, ids), await readableBy(db, actor)));
+    const readable = new Set(rows.map((r) => r.id));
+    clientWork = clientWork.filter((d) => readable.has(d.id)).map((d) => ({ ...d, clientNextStep: null }));
+  }
+  const health = full ? await healthSummaries(db, ids) : null;
   return projects
     .map((project) => {
       const own = clientWork.filter((d) => d.projectId === project.id);
       const blocking = blockers(own);
       return {
-        project,
+        project: full ? project : forTeam(project),
         bottleneck: blocking[0] ?? null,
         waiting: blocking.length,
         overdue: own.filter((d) => d.overdue).length,
-        health: health.get(project.id)!,
+        health: health?.get(project.id) ?? null,
       };
     })
     .sort(

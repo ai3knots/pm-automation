@@ -7,28 +7,33 @@ import { PitchBanner } from "@/components/health/pitch-banner";
 import { GuardedLink } from "@/components/layout/guarded-link";
 import { PageHeader } from "@/components/layout/page-header";
 import { ProjectStateBadge } from "@/components/status";
-import type { ProjectDto } from "@/lib/domain";
+import type { ProjectDto, TaskProjectDto } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 
 import { ProjectMark } from "./project-mark";
 import { ProjectMembersDrawer } from "./project-members-drawer";
 
+/** The last ones hold prices, client details and what sales promised, so the team is not given them. */
 const TABS = [
-  ["Overview", ""],
-  ["Tasks", "/tasks"],
-  ["Files", "/files"],
-  ["Plans", "/plans"],
-  ["Briefs & book", "/briefs"],
-  ["Handoff", "/handoff"],
+  ["Overview", "", true],
+  ["Tasks", "/tasks", true],
+  ["Files", "/files", true],
+  ["Plans", "/plans", false],
+  ["Briefs & book", "/briefs", false],
+  ["Handoff", "/handoff", false],
 ] as const;
 
+/** Who the client is comes only with the whole record. */
+export type HeadingProject = Pick<TaskProjectDto, "id" | "bookTitle" | "state" | "icon" | "color"> &
+  Partial<Pick<ProjectDto, "clientId" | "clientName">>;
+
 /** The screens of one project. */
-export function ProjectTabs({ projectId }: { projectId: string }) {
+export function ProjectTabs({ projectId, full }: { projectId: string; full: boolean }) {
   const pathname = usePathname();
   const base = `/projects/${projectId}`;
   return (
     <nav aria-label="Project" className="-mx-1 flex gap-1 overflow-x-auto border-b text-sm">
-      {TABS.map(([label, path]) => {
+      {TABS.filter(([, , everyone]) => full || everyone).map(([label, path]) => {
         const href = `${base}${path}`;
         const page = pathname === href;
         // A tab stays marked on the pages under it.
@@ -58,12 +63,11 @@ export function ProjectHeading({
   project,
   actions,
 }: {
-  project: Pick<
-    ProjectDto,
-    "id" | "bookTitle" | "clientId" | "clientName" | "state" | "icon" | "color"
-  >;
+  project: HeadingProject;
   actions?: React.ReactNode;
 }) {
+  const client =
+    project.clientId && project.clientName ? { id: project.clientId, name: project.clientName } : null;
   return (
     <>
       <PageHeader
@@ -72,26 +76,30 @@ export function ProjectHeading({
         mark={<ProjectMark icon={project.icon} color={project.color} />}
         badges={project.state !== "active" && <ProjectStateBadge state={project.state} />}
         description={
-          <GuardedLink className="hover:underline" href={`/clients/${project.clientId}`}>
-            {project.clientName}
-          </GuardedLink>
+          client && (
+            <GuardedLink className="hover:underline" href={`/clients/${client.id}`}>
+              {client.name}
+            </GuardedLink>
+          )
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <AskAiButton
-              clientId={project.clientId}
-              projectId={project.id}
-              clientName={project.clientName}
-              bookTitle={project.bookTitle}
-            />
+            {client && (
+              <AskAiButton
+                clientId={client.id}
+                projectId={project.id}
+                clientName={client.name}
+                bookTitle={project.bookTitle}
+              />
+            )}
             <ProjectMembersDrawer projectId={project.id} />
             {actions}
           </div>
         }
       >
-        <ProjectTabs projectId={project.id} />
+        <ProjectTabs projectId={project.id} full={client !== null} />
       </PageHeader>
-      <PitchBanner projectId={project.id} clientName={project.clientName} />
+      {client && <PitchBanner projectId={project.id} clientName={client.name} />}
     </>
   );
 }

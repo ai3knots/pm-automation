@@ -10,7 +10,7 @@ import { CheckField, FormError } from "@/components/form-fields";
 import { HealthBadge, ProjectStateBadge } from "@/components/status";
 import { WaitingOn } from "@/components/waiting-on";
 import { api } from "@/lib/api";
-import type { BoardProjectDto } from "@/lib/board";
+import { type BoardProjectDto, nothingWaits } from "@/lib/board";
 import { workTitle, PROJECT_STAGES, type ProjectStage, STAGE_LABELS } from "@/lib/domain";
 
 import { BoardSkeleton } from "./board-skeleton";
@@ -35,10 +35,12 @@ function Card({ card }: { card: BoardProjectDto }) {
         >
           {project.bookTitle}
         </Link>
-        <span className="text-xs wrap-anywhere text-muted-foreground">{project.clientName}</span>
+        {project.clientName && (
+          <span className="text-xs wrap-anywhere text-muted-foreground">{project.clientName}</span>
+        )}
       </div>
       {project.state !== "active" && <ProjectStateBadge state={project.state} />}
-      {health.rating && <HealthBadge rating={health.rating} />}
+      {health?.rating && <HealthBadge rating={health.rating} />}
       {bottleneck ? (
         <div className="flex flex-col gap-1.5 border-t pt-2">
           <Link
@@ -54,7 +56,7 @@ function Card({ card }: { card: BoardProjectDto }) {
           )}
         </div>
       ) : (
-        <p className="border-t pt-2 text-xs text-muted-foreground">Nothing is waiting on anyone.</p>
+        <p className="border-t pt-2 text-xs text-muted-foreground">{nothingWaits(card)}</p>
       )}
     </>
   );
@@ -62,9 +64,11 @@ function Card({ card }: { card: BoardProjectDto }) {
 
 export function ProjectBoard({
   mine,
+  canMove,
   initialCards,
 }: {
   mine: boolean;
+  canMove: boolean;
   initialCards?: BoardProjectDto[];
 }) {
   const queryClient = useQueryClient();
@@ -115,7 +119,9 @@ export function ProjectBoard({
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-muted-foreground">
-          Moving a card changes the project’s stage, and is written to its timeline.
+          {canMove
+            ? "Moving a card changes the project’s stage, and is written to its timeline."
+            : "The projects you work on, by stage. Account management moves them."}
         </p>
         <div className="w-fit">
           <CheckField label="Show completed and cancelled" checked={closed} onChange={setClosed} />
@@ -129,7 +135,7 @@ export function ProjectBoard({
         idOf={(card) => card.project.id}
         titleOf={(card) => card.project.bookTitle}
         columnOf={(card) => card.project.stage}
-        refusal={() => null}
+        refusal={() => (canMove ? null : "Only account management can move a project")}
         onMove={(card, to) =>
           move.mutate({
             id: card.project.id,

@@ -8,7 +8,7 @@ import { loadActorById, visibleLeadsWhere, visibleTasksWhere } from "../src/serv
 import { answersForClient } from "../src/server/account-team";
 import { createLead } from "../src/server/leads";
 import { getDownlineIds } from "../src/server/org-chart";
-import { requireProjectView } from "../src/server/project-access";
+import { requireOpenProject, requireProjectView } from "../src/server/project-access";
 import { createProject, getProject, listProjects, updateProject } from "../src/server/projects";
 import { listRoles } from "../src/server/roles";
 import {
@@ -49,6 +49,8 @@ describe("Roles, reporting lines and access", () => {
       const visibleToB = await listProjects(db, {}, pmB);
       expect(visibleToB.map((p) => p.id)).not.toContain(projA.id);
       await expect(getProject(db, projA.id, pmB)).rejects.toMatchObject({ status: 404 });
+      await expect(requireOpenProject(db, (await loadActorById(db, pmA.id))!, projA.id)).resolves.toBeUndefined();
+      await expect(requireOpenProject(db, (await loadActorById(db, pmB.id))!, projA.id)).rejects.toMatchObject({ status: 404 });
       await expect(requireProjectView(db, upsellerB, projA.id)).rejects.toMatchObject({
         status: 404,
       });

@@ -21,7 +21,7 @@ import {
 } from "../lib/domain";
 import { formatMoney } from "../lib/money";
 import { type Actor, can } from "../lib/rbac";
-import { ensureActor, visibleProjectsWhere } from "./access";
+import { ensureActor, openableProjectsWhere, visibleProjectsWhere } from "./access";
 import { checkRole } from "./assignees";
 import { AppError } from "./errors";
 import { diff, recordChange } from "./timeline";
@@ -138,7 +138,7 @@ export async function listProjects(
   let actor: Actor | undefined;
   if (actorOrDto) {
     actor = await ensureActor(db, actorOrDto);
-    const vis = await visibleProjectsWhere(db, actor, "projects.read");
+    const vis = await openableProjectsWhere(db, actor);
     if (vis) conditions.push(vis);
   }
   if (filter.clientId) conditions.push(eq(projects.clientId, parseId(filter.clientId)));
@@ -155,7 +155,7 @@ export async function getProject(db: Db, id: string, actorOrDto?: Actor | StaffD
   let vis: SQL | undefined;
   if (actorOrDto) {
     actor = await ensureActor(db, actorOrDto);
-    vis = await visibleProjectsWhere(db, actor, "projects.read");
+    vis = await openableProjectsWhere(db, actor);
   }
   const rows = await selectProjects(db).where(
     vis ? and(eq(projects.id, projectId), vis) : eq(projects.id, projectId),

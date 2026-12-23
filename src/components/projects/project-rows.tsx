@@ -4,7 +4,7 @@ import { DueDate } from "@/components/due-date";
 import { HealthBadge, ProjectStateBadge } from "@/components/status";
 import { Badge } from "@/components/ui/badge";
 import { WaitingOn } from "@/components/waiting-on";
-import type { BoardProjectDto } from "@/lib/board";
+import { type BoardProjectDto, nothingWaits } from "@/lib/board";
 import { workTitle, STAGE_LABELS } from "@/lib/domain";
 
 import { ProjectMark } from "./project-mark";
@@ -20,7 +20,7 @@ export function ProjectRows({
 }) {
   return (
     <ul className="divide-y overflow-hidden rounded-xl border bg-card">
-      {projects.map(({ project, bottleneck, waiting, health }) => (
+      {projects.map(({ project, bottleneck, waiting, overdue, health }) => (
         <li
           key={project.id}
           className="grid gap-x-6 gap-y-3 p-4 text-sm md:grid-cols-[minmax(0,1.4fr)_minmax(0,0.8fr)_minmax(0,1.7fr)] [content-visibility:auto] [contain-intrinsic-size:auto_108px]"
@@ -34,7 +34,7 @@ export function ProjectRows({
               >
                 {project.bookTitle}
               </Link>
-              {!hideClient && (
+              {!hideClient && project.clientId && (
                 <Link
                   href={`/clients/${project.clientId}`}
                   className="wrap-anywhere text-muted-foreground hover:underline"
@@ -58,7 +58,7 @@ export function ProjectRows({
           <div className="flex min-w-0 flex-col items-start gap-1">
             <span className="font-semibold">{STAGE_LABELS[project.stage]}</span>
             {project.state !== "active" && <ProjectStateBadge state={project.state} />}
-            <HealthBadge rating={health.rating} />
+            {health && <HealthBadge rating={health.rating} />}
             <span className="text-xs wrap-anywhere text-muted-foreground">
               PM: {project.pmName ?? "not assigned"}
             </span>
@@ -90,7 +90,9 @@ export function ProjectRows({
               </div>
             </div>
           ) : (
-            <p className="text-muted-foreground">Nothing is waiting on anyone.</p>
+            <p className="text-muted-foreground">
+              {nothingWaits({ project, bottleneck, waiting, overdue, health })}
+            </p>
           )}
         </li>
       ))}

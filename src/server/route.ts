@@ -8,6 +8,7 @@ import type { Actor, Capability } from "@/lib/rbac";
 import type { Access } from "@/lib/roles";
 
 import { AppError } from "./errors";
+import { requireOpenProject } from "./project-access";
 
 type Context = {
   db: Db;
@@ -47,11 +48,16 @@ export function route(
       if (!actorMeets(staff, requirement)) {
         throw new AppError(403, "Your role does not have access to this");
       }
+      // An address without an id has none.
+      const params = (await context.params) ?? {};
+      const url = new URL(request.url);
+      // Their role may read some projects. This one has to be among them.
+      if (params.id && url.pathname.startsWith("/api/projects/")) await requireOpenProject(getDb(), staff, params.id);
       const result = await handler({
         db: getDb(),
         staff,
-        params: await context.params,
-        query: new URL(request.url).searchParams,
+        params,
+        query: url.searchParams,
         request,
         body: () =>
           request.json().catch(() => {

@@ -13,12 +13,18 @@ import { ProjectList } from "./project-list";
 /** The projects as a list, board by stage, or editable PM sheet. */
 export function ProjectsView({
   selfId,
+  full,
+  canMove,
   viewMode,
   mine,
   initialProjects,
   staffList = [],
 }: {
   selfId: string;
+  /** Whether they see clients and health. Without it the sheet is not offered. */
+  full: boolean;
+  /** Whether they may change a project's stage. */
+  canMove: boolean;
   viewMode: "list" | "board" | "sheet";
   mine: boolean;
   initialProjects: BoardProjectDto[];
@@ -65,7 +71,7 @@ export function ProjectsView({
           items={[
             { label: "List", href: listHref(mine), selected: viewMode === "list" },
             { label: "Board", href: boardHref(mine), selected: viewMode === "board" },
-            { label: "Sheet", href: sheetHref(mine), selected: viewMode === "sheet" },
+            ...(full ? [{ label: "Sheet", href: sheetHref(mine), selected: viewMode === "sheet" }] : []),
           ]}
         />
       </div>
@@ -73,7 +79,7 @@ export function ProjectsView({
         {viewMode === "board" ? "Board" : viewMode === "sheet" ? "Sheet" : "List"}
       </h2>
       {viewMode === "board" ? (
-        <ProjectBoard mine={mine} initialCards={initialProjects} />
+        <ProjectBoard mine={mine} canMove={canMove} initialCards={initialProjects} />
       ) : viewMode === "sheet" ? (
         <PmSheetView
           mine={mine}
@@ -81,7 +87,7 @@ export function ProjectsView({
           staffList={staffList}
         />
       ) : (
-        <ProjectList mine={mine} selfId={selfId} initialProjects={initialProjects} />
+        <ProjectList mine={mine} selfId={selfId} full={full} initialProjects={initialProjects} />
       )}
     </div>
   );

@@ -81,6 +81,12 @@ describe("signed-in pages", () => {
       "projects/[id]/tasks/[taskId]/page.tsx",
       "projects/[id]/tasks/page.tsx",
     ]);
+    // The list, the overview and the files, each with only what the team may know.
+    expect(asking("projects")).toEqual([
+      "projects/(list)/page.tsx",
+      "projects/[id]/files/page.tsx",
+      "projects/[id]/page.tsx",
+    ]);
     expect(asking("leads")).toEqual(["clients/[id]/page.tsx"]);
     expect(asking("staff.read")).toEqual(["staff/page.tsx"]);
   });

@@ -21,17 +21,13 @@ import { AgentPreviewSection } from "@/components/health/agent-preview";
 import { HealthSection } from "@/components/health/health-section";
 import { useHealth } from "@/components/health/pitch-banner";
 import { Section } from "@/components/layout/section";
-import { Stepper } from "@/components/layout/stepper";
-import type { Tone } from "@/components/status";
 import { api } from "@/lib/api";
 import { formatDateTime } from "@/lib/dates";
 import {
   type CardOptionsDto,
-  PROJECT_STAGES,
   type ProjectDto,
   type ProjectEmailDto,
   type ProjectStatusDto,
-  STAGE_LABELS,
   STATE_LABELS,
   type ClientWorkDto,
   type TaskDto,
@@ -45,16 +41,10 @@ import { EmailClientDialog } from "./email-client-dialog";
 import { ProjectForm } from "./project-form";
 import { ProjectHeading } from "./project-heading";
 import { ProjectRecord } from "./project-record";
+import { ProjectStage } from "./project-stage";
 import { Bottleneck, PackageSummary } from "./project-summary";
 import { SetupChecklist } from "./setup-checklist";
 import { TimelineSection } from "./timeline-section";
-
-const STAGE_STEPS = PROJECT_STAGES.map((stage) => STAGE_LABELS[stage]);
-
-function stageTone({ stage, state }: ProjectDto): Tone {
-  if (state === "completed" || stage === "published") return "done";
-  return state === "active" ? "ours" : "idle";
-}
 
 /** The status view: where is this book, and what happens next? */
 function EmailViewerDialog({ projectId, timeZone }: { projectId: string; timeZone: string }) {
@@ -203,31 +193,19 @@ export function ProjectDetail(props: {
         }
       />
 
-      <div className="flex flex-col gap-4">
-        <Stepper
-          label="Stage of the project"
-          steps={STAGE_STEPS}
-          current={PROJECT_STAGES.indexOf(project.stage)}
-          tone={stageTone(project)}
-        />
-        <dl className="grid grid-cols-2 gap-x-10 gap-y-3 text-sm sm:flex sm:flex-wrap">
-          {[
-            ["State", STATE_LABELS[project.state]],
-            ["Genre", project.genre ?? "Not recorded"],
-            ["Project Manager", project.pmName ?? "Not assigned"],
-            ["Account Manager", project.amName ?? "Not assigned"],
-            ...(project.additionalAms.length > 0
-              ? [["Also managing the account", project.additionalAms.map((a) => a.name).join(", ")]]
-              : []),
-            ["Last updated", formatDateTime(lastUpdatedAt, timeZone)],
-          ].map(([term, value]) => (
-            <div key={term} className="min-w-0">
-              <dt className="text-muted-foreground">{term}</dt>
-              <dd className="wrap-anywhere">{value}</dd>
-            </div>
-          ))}
-        </dl>
-      </div>
+      <ProjectStage
+        project={project}
+        facts={[
+          ["State", STATE_LABELS[project.state]],
+          ["Genre", project.genre ?? "Not recorded"],
+          ["Project Manager", project.pmName ?? "Not assigned"],
+          ["Account Manager", project.amName ?? "Not assigned"],
+          ...(project.additionalAms.length > 0
+            ? [["Also managing the account", project.additionalAms.map((a) => a.name).join(", ")] as [string, string]]
+            : []),
+          ["Last updated", formatDateTime(lastUpdatedAt, timeZone)],
+        ]}
+      />
 
       <SetupChecklist
         project={project}

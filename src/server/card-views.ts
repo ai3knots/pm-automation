@@ -30,7 +30,7 @@ import {
 import type { Actor } from "../lib/rbac";
 import { departmentsLedBy } from "../lib/roles";
 import { CLOSED_STAGES } from "../lib/task-board";
-import { ensureActor } from "./access";
+import { ensureActor, visibleProjectsWhere } from "./access";
 import { listAttachments } from "./attachments";
 import { type ChecklistItemDto, listChecklists } from "./checklists";
 import { listComments } from "./comments";
@@ -228,7 +228,14 @@ export async function listMyBoards(db: Db, staff: Actor | StaffDto): Promise<MyB
     })
     .from(projectMembers)
     .innerJoin(projects, eq(projectMembers.projectId, projects.id))
-    .where(and(eq(projectMembers.staffId, actor.id), isNull(projects.archivedAt)))
+    .where(
+      and(
+        eq(projectMembers.staffId, actor.id),
+        isNull(projects.archivedAt),
+        // One they were put on without a card would only open as "not found".
+        await visibleProjectsWhere(db, actor),
+      ),
+    )
     .orderBy(asc(projects.bookTitle));
   if (mine.length === 0) return [];
   const readWhere = await readableBy(db, actor);

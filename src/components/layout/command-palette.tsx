@@ -16,6 +16,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { api } from "@/lib/api";
+import type { BoardProjectDto } from "@/lib/board";
 import { confirmLeaving } from "@/lib/unsaved";
 import { cn } from "@/lib/utils";
 
@@ -32,11 +33,11 @@ const NAV_DESTINATIONS: {
   href: string;
   capability?: keyof AppCapabilities;
 }[] = [
-  { label: "My work", href: "/my-work" },
+  { label: "Today", href: "/my-work" },
   { label: "Client work", href: "/client-work", capability: "canClientWork" },
   { label: "Projects", href: "/projects", capability: "canProjects" },
   { label: "Clients", href: "/clients", capability: "canClientChat" },
-  { label: "PM Sheet", href: "/projects?view=sheet", capability: "canProjects" },
+  { label: "PM Sheet", href: "/projects?view=sheet", capability: "canSheet" },
   { label: "Notifications", href: "/notifications" },
   { label: "Staff & Access", href: "/staff", capability: "canStaff" },
   { label: "Settings", href: "/settings", capability: "canSettings" },
@@ -69,6 +70,9 @@ export function CommandPalette({ capabilities }: { capabilities: AppCapabilities
       return;
     }
 
+    const wanted = q.toLowerCase();
+    const matches = (...parts: (string | null | undefined)[]) =>
+      parts.some((part) => part?.toLowerCase().includes(wanted));
     let cancelled = false;
     const timer = setTimeout(() => {
       setSearching(true);
@@ -79,11 +83,10 @@ export function CommandPalette({ capabilities }: { capabilities: AppCapabilities
 
           if (capabilities.canProjects) {
             requests.push(
-              api<{ id: string; bookTitle: string; clientName: string }[]>(
-                `/board/projects?q=${encodeURIComponent(q)}`,
-              )
-                .then((projects) => {
-                  for (const p of projects.slice(0, 5)) {
+              api<BoardProjectDto[]>("/board/projects")
+                .then((rows) => {
+                  const found = rows.map((r) => r.project).filter((p) => matches(p.bookTitle, p.clientName));
+                  for (const p of found.slice(0, 5)) {
                     results.push({
                       id: `proj-${p.id}`,
                       label: p.bookTitle,
@@ -99,11 +102,9 @@ export function CommandPalette({ capabilities }: { capabilities: AppCapabilities
 
           if (capabilities.canLeads) {
             requests.push(
-              api<{ id: string; name: string; email: string | null }[]>(
-                `/leads?q=${encodeURIComponent(q)}`,
-              )
+              api<{ id: string; name: string; email: string | null }[]>("/leads")
                 .then((clients) => {
-                  for (const l of clients.slice(0, 5)) {
+                  for (const l of clients.filter((c) => matches(c.name, c.email)).slice(0, 5)) {
                     results.push({
                       id: `client-${l.id}`,
                       label: l.name,
@@ -189,7 +190,7 @@ export function CommandPalette({ capabilities }: { capabilities: AppCapabilities
         <DialogContent className="gap-0 overflow-hidden p-0 sm:max-w-lg">
           <DialogHeader className="sr-only">
             <DialogTitle>Quick jump</DialogTitle>
-            <DialogDescription>Search pages, books and clients.</DialogDescription>
+            <DialogDescription>Search the pages and books you can open.</DialogDescription>
           </DialogHeader>
           <div className="flex items-center border-b px-3">
             <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -211,8 +212,8 @@ export function CommandPalette({ capabilities }: { capabilities: AppCapabilities
                   go(items[activeIndex].href);
                 }
               }}
-              placeholder="Jump to a page, book, or lead…"
-              aria-label="Search pages, books and clients"
+              placeholder="Jump to a page or book…"
+              aria-label="Search pages and books"
               className="border-0 shadow-none focus-visible:ring-0"
             />
           </div>

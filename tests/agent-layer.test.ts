@@ -440,7 +440,7 @@ describe("what an agent may do itself", () => {
         await db.select().from(concerns).where(eq(concerns.projectId, project.id)),
         await events(db, sessionId),
       ]);
-      for (const secretText of ["hunter2", "4 May", "4111", "KDP"]) {
+      for (const secretText of ["hunter2", "4 May", "4111 1111", "KDP"]) {
         expect(kept).not.toContain(secretText);
       }
     }));

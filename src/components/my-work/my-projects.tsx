@@ -8,7 +8,7 @@ import { ProjectMark } from "@/components/projects/project-mark";
 import { ProjectStateBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { WaitingOn } from "@/components/waiting-on";
-import { workTitle, STAGE_LABELS, type WorkProjectDto } from "@/lib/domain";
+import { type MyBoardDto, workTitle, STAGE_LABELS, type WorkProjectDto } from "@/lib/domain";
 
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -73,6 +73,39 @@ function Project({ item, today }: { item: WorkProjectDto; today: string }) {
         <p className="text-sm text-muted-foreground">No client work is waiting on anyone.</p>
       )}
     </li>
+  );
+}
+
+/** The same, for someone limited to task work: the projects they have cards on. */
+export function MyBoards({ boards }: { boards: MyBoardDto[] }) {
+  return (
+    <Section title={`My projects (${boards.length})`}>
+      {boards.length === 0 ? (
+        <p className="text-muted-foreground">
+          You are not on a project yet. You join one when you are given a card.
+        </p>
+      ) : (
+        <ul className="divide-y">
+          {boards.map((project) => (
+            <li key={project.id} className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">
+              <ProjectMark icon={project.icon} color={project.color} />
+              <div className="flex min-w-0 grow flex-col">
+                <Link
+                  href={`/projects/${project.id}`}
+                  className="font-heading font-semibold wrap-anywhere hover:underline"
+                >
+                  {project.bookTitle}
+                </Link>
+                <span className="text-sm text-muted-foreground tabular-nums">
+                  {project.openCards === 1 ? "1 open card" : `${project.openCards} open cards`}
+                </span>
+              </div>
+              {project.state !== "active" && <ProjectStateBadge state={project.state} />}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
   );
 }
 

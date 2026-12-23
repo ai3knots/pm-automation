@@ -20,10 +20,13 @@ const CLEARED = { q: "", stage: "", state: "", tag: "", sort: "" };
 export function ProjectList({
   mine,
   selfId,
+  full,
   initialProjects,
 }: {
   mine: boolean;
   selfId: string;
+  /** Whether they see clients. Without it the books are one list, under no names. */
+  full: boolean;
   initialProjects: BoardProjectDto[];
 }) {
   const { data, error } = useQuery({
@@ -51,7 +54,7 @@ export function ProjectList({
       (!filters.stage || project.stage === filters.stage) &&
       (!filters.state || project.state === filters.state) &&
       (!filters.tag || project.tags.some((tag) => tag.toLowerCase() === filters.tag)) &&
-      (!wanted || `${project.bookTitle} ${project.clientName}`.toLowerCase().includes(wanted)),
+      (!wanted || `${project.bookTitle} ${project.clientName ?? ""}`.toLowerCase().includes(wanted)),
   );
   // Every tag in use, once whatever its capitals. One still named in the address stays listed.
   const tags = new Map(data.flatMap(({ project }) => project.tags.map((t) => [t.toLowerCase(), t])));
@@ -63,7 +66,8 @@ export function ProjectList({
   // One project per client, with its books inside. Those this person manages come first.
   const byClient = new Map<string, BoardProjectDto[]>();
   for (const book of shown) {
-    byClient.set(book.project.clientId, [...(byClient.get(book.project.clientId) ?? []), book]);
+    const client = book.project.clientId ?? "";
+    byClient.set(client, [...(byClient.get(client) ?? []), book]);
   }
   const isMine = (books: BoardProjectDto[]) => books.some((b) => b.project.pmId === selfId);
   const groups = [...byClient].toSorted(([, a], [, b]) => Number(isMine(b)) - Number(isMine(a)));
@@ -79,7 +83,9 @@ export function ProjectList({
           description={
             mine
               ? "They appear here once you are the PM or AM, or own an open piece of client work."
-              : "A project appears when sales sends the handoff form."
+              : full
+                ? "A project appears when sales sends the handoff form."
+                : "A project appears here once you are given a card on it."
           }
         />
       </>
@@ -90,9 +96,9 @@ export function ProjectList({
       <div className="grid grid-cols-2 items-end gap-3 lg:grid-cols-[2fr_1fr_1fr_1fr_1fr]">
         <TextField
           className="col-span-2 lg:col-span-1"
-          label="Search books and clients"
+          label={full ? "Search books and clients" : "Search books"}
           type="search"
-          placeholder="Title or client…"
+          placeholder={full ? "Title or client…" : "Title…"}
           {...field("q")}
         />
         <SelectField
@@ -124,8 +130,8 @@ export function ProjectList({
       </div>
       <FormError error={error} />
       <p aria-live="polite" className="text-sm text-muted-foreground tabular-nums">
-        {groups.length} of {clientCount} project{clientCount === 1 ? "" : "s"}, {shown.length} book
-        {shown.length === 1 ? "" : "s"}
+        {full && `${groups.length} of ${clientCount} project${clientCount === 1 ? "" : "s"}, `}
+        {shown.length} book{shown.length === 1 ? "" : "s"}
       </p>
       {shown.length === 0 ? (
         <EmptyState icon={SearchX} title="Nothing matches those filters.">
@@ -133,6 +139,8 @@ export function ProjectList({
             Clear filters
           </Button>
         </EmptyState>
+      ) : !full ? (
+        <ProjectRows projects={shown} />
       ) : (
         groups.map(([clientId, books]) => (
           <section key={clientId} aria-label={books[0].project.clientName} className="flex flex-col gap-2">

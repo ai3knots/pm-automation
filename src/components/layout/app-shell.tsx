@@ -38,11 +38,10 @@ import { ROLE_LABELS, type StaffRole } from "@/lib/roles";
 export type AppCapabilities = {
   canLeads: boolean;
   canProjects: boolean;
+  /** The sheet edits projects, so it is for account management. */
+  canSheet: boolean;
   canClientWork: boolean;
   canClientChat: boolean;
-  canSales: boolean;
-  /** Their first page is Today, about their clients, in place of My work. */
-  seesToday: boolean;
   canStaff: boolean;
   canSettings: boolean;
 };
@@ -59,11 +58,12 @@ type NavGroup = {
   items: Item[];
 };
 
+// One menu for everyone, always in this order. What a person may not open is left out.
 const NAV_GROUPS: NavGroup[] = [
   {
     label: "Work",
     items: [
-      { label: "My work", href: "/my-work", icon: Inbox },
+      { label: "Today", href: "/my-work", icon: Inbox },
       { label: "Clients", href: "/clients", icon: Users, capability: "canClientChat" },
       { label: "Client work", href: "/client-work", icon: Layers, capability: "canClientWork" },
       { label: "Projects", href: "/projects", icon: BookOpen, capability: "canProjects" },
@@ -97,9 +97,7 @@ function Navigation({ staff, capabilities }: { staff: Who; capabilities: AppCapa
 
   const visibleGroups = NAV_GROUPS.map((group) => ({
     label: group.label,
-    items: group.items
-      .filter((item) => !item.capability || capabilities[item.capability])
-      .map((item) => (item.href === "/my-work" && capabilities.seesToday ? { ...item, label: "Today" } : item)),
+    items: group.items.filter((item) => !item.capability || capabilities[item.capability]),
   })).filter((group) => group.items.length > 0);
 
   return (

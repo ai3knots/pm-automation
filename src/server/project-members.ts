@@ -70,6 +70,21 @@ export async function listProjectMembers(
   }));
 }
 
+/** The team, and for whoever may change it, everyone who could be added. */
+export async function getProjectTeam(db: Db, actorOrDto: Actor | StaffDto, projectId: string) {
+  const actor = await ensureActor(db, actorOrDto);
+  const members = await listProjectMembers(db, actor, projectId);
+  const canManage = can(actor, "projects.team.assign");
+  const staff = canManage
+    ? await db
+        .select({ id: staffUsers.id, name: staffUsers.name })
+        .from(staffUsers)
+        .where(eq(staffUsers.isActive, true))
+        .orderBy(asc(staffUsers.name), asc(staffUsers.id))
+    : [];
+  return { members, canManage, staff };
+}
+
 export async function addProjectMembers(
   db: Db,
   actorOrDto: Actor | StaffDto,

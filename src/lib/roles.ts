@@ -101,4 +101,4 @@ export const needsDepartment = (role: StaffRole) =>
   role === "employee" || role === "production_member";
 
 /** What a page or an API route asks of the person using it. */
-export type Access = "anyone" | "leads" | "accounts" | "admin";
+export type Access = "anyone" | "leads" | "projects" | "accounts" | "admin";

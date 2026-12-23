@@ -17,7 +17,7 @@ export type ClientToday = TodayClient & {
   summary: string;
 };
 
-/** Account management starts on Today. Everyone else has My work, with their own cards. */
+/** Whose Today has their clients and the agent's chat on it, above their own cards. */
 export const seesToday = (staff: Actor) => managesAccounts(staff.role) && can(staff, "client_comms.read");
 
 /** Major concerns and late steps first, then what the client is waiting for, then the rest. */

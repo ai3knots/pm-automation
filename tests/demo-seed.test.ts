@@ -102,7 +102,7 @@ describe("demo data", () => {
         expect(await listProposals(db, owner, eq(agentProposals.status, "pending"))).toHaveLength(4);
         expect(inbox.flows.some((f) => f.enabled)).toBe(false);
 
-        const ratings = (await listBoardProjects(db, owner)).map((p) => p.health.rating);
+        const ratings = (await listBoardProjects(db, owner)).map((p) => p.health?.rating);
         for (const rating of ["green", "yellow", "red", null]) expect(ratings).toContain(rating);
 
         const mine = await listProjects(db, { mineFor: owner.id });

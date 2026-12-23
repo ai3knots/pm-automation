@@ -21,7 +21,8 @@ import {
 } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/lib/api";
-import type { StaffDto } from "@/lib/domain";
+import type { PersonRef } from "@/lib/domain";
+import { ROLE_LABELS, type StaffRole } from "@/lib/roles";
 import type { ProjectMemberDto } from "@/server/project-members";
 
 export function ProjectMembersDrawer({ projectId }: { projectId: string }) {
@@ -33,18 +34,13 @@ export function ProjectMembersDrawer({ projectId }: { projectId: string }) {
 
   const membersQuery = useQuery({
     queryKey: ["projects", projectId, "members"],
-    queryFn: () => api<{ members: ProjectMemberDto[] }>(`/projects/${projectId}/members`),
-    enabled: open,
-  });
-
-  const staffQuery = useQuery({
-    queryKey: ["staff", "active"],
-    queryFn: () => api<StaffDto[]>("/staff?isActive=true"),
+    queryFn: () => api<{ members: ProjectMemberDto[]; canManage: boolean; staff: PersonRef[] }>(`/projects/${projectId}/members`),
     enabled: open,
   });
 
   const members = membersQuery.data?.members ?? [];
-  const allStaff = staffQuery.data ?? [];
+  const canManage = membersQuery.data?.canManage ?? false;
+  const allStaff = membersQuery.data?.staff ?? [];
   const memberIds = new Set(members.map((m) => m.id));
   const inviteChoices = allStaff.filter((s) => !memberIds.has(s.id));
 
@@ -118,12 +114,12 @@ export function ProjectMembersDrawer({ projectId }: { projectId: string }) {
         <DialogHeader className="pr-8">
           <DialogTitle>Project team</DialogTitle>
           <DialogDescription>
-            People explicitly assigned to work on this project.
+            Everyone working on this project.
           </DialogDescription>
         </DialogHeader>
 
         <div className="flex flex-col gap-5">
-          <FormError error={membersQuery.error ?? staffQuery.error} />
+          <FormError error={membersQuery.error} />
 
           {inviteChoices.length > 0 && (
             <form
@@ -210,8 +206,8 @@ export function ProjectMembersDrawer({ projectId }: { projectId: string }) {
           ) : members.length === 0 ? (
             <EmptyState
               icon={Users}
-              title="No explicit project members yet."
-              description="Invite staff above to assign them to this project."
+              title="No project members yet."
+              description="People join when they are given a card."
             />
           ) : (
             <ul className="divide-y rounded-xl border bg-card">
@@ -220,7 +216,7 @@ export function ProjectMembersDrawer({ projectId }: { projectId: string }) {
                   <div className="flex min-w-0 flex-col gap-0.5">
                     <span className="truncate text-sm font-medium">{member.name}</span>
                     <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                      <span>{member.role}</span>
+                      <span>{ROLE_LABELS[member.role as StaffRole]}</span>
                       {member.department && <span>· {member.department}</span>}
                       {member.openCards > 0 && (
                         <Badge variant="outline" className="tabular-nums">
@@ -229,18 +225,20 @@ export function ProjectMembersDrawer({ projectId }: { projectId: string }) {
                       )}
                     </div>
                   </div>
-                  <ConfirmButton
-                    variant="ghost"
-                    size="icon-sm"
-                    disabled={remove.isPending}
-                    aria-label={`Remove ${member.name} from project`}
-                    title={`Remove ${member.name}?`}
-                    description="They will lose explicit assignment on this project. If they own open cards, you will be asked to reassign them."
-                    confirm="Remove"
-                    onConfirm={() => remove.mutate({ member })}
-                  >
-                    <X aria-hidden="true" />
-                  </ConfirmButton>
+                  {canManage && (
+                    <ConfirmButton
+                      variant="ghost"
+                      size="icon-sm"
+                      disabled={remove.isPending}
+                      aria-label={`Remove ${member.name} from project`}
+                      title={`Remove ${member.name}?`}
+                      description="They will lose explicit assignment on this project. If they own open cards, you will be asked to reassign them."
+                      confirm="Remove"
+                      onConfirm={() => remove.mutate({ member })}
+                    >
+                      <X aria-hidden="true" />
+                    </ConfirmButton>
+                  )}
                 </li>
               ))}
             </ul>

@@ -5,15 +5,9 @@ import { KanbanSquare, Plus, X } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 
 import { TaskKanban } from "@/components/board/lazy";
-import { DueDate } from "@/components/due-date";
 import { FormDialog } from "@/components/form-dialog";
 import { CheckField, FormError, SelectField } from "@/components/form-fields";
-import { PageHeader } from "@/components/layout/page-header";
-import { Section } from "@/components/layout/section";
 import { ProjectHeading } from "@/components/projects/project-heading";
-import { ProjectMark } from "@/components/projects/project-mark";
-import { ClientStatusBadge, ProjectStateBadge } from "@/components/status";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Empty,
@@ -25,75 +19,11 @@ import {
 } from "@/components/ui/empty";
 import { setAddress } from "@/lib/address";
 import { api } from "@/lib/api";
-import { formatDate } from "@/lib/dates";
-import {
-  type ProjectDto,
-  STAGE_LABELS,
-  STATE_LABELS,
-  type TaskBoardDto,
-  type TaskProjectDto,
-} from "@/lib/domain";
+import type { ProjectDto, TaskBoardDto } from "@/lib/domain";
 import { DEPARTMENT_LABELS, DEPARTMENTS, type StaffRole } from "@/lib/roles";
 import { TASK_PRIORITIES, TASK_PRIORITY_LABELS } from "@/lib/task-board";
 
 import { TaskForm } from "./task-form";
-
-/** What anyone on the project may know about it. Holds no money, client or health details. */
-function AboutProject({ project }: { project: TaskProjectDto }) {
-  const date = (value: string | null) => (value ? formatDate(value) : "Not set");
-  const facts = [
-    ["State", STATE_LABELS[project.state]],
-    ["Stage", STAGE_LABELS[project.stage]],
-    ["Project Manager", project.pmName ?? "Not assigned"],
-    [
-      project.amNames.length > 1 ? "Account Managers" : "Account Manager",
-      project.amNames.join(", ") || "Not assigned",
-    ],
-    ["Start date", date(project.startDate)],
-    ["End date", date(project.endDate)],
-    ["Estimated hours", project.estimatedHours === null ? "Not set" : String(project.estimatedHours)],
-  ];
-  return (
-    <Section title="About this project">
-      {project.description && (
-        <p className="max-w-3xl wrap-anywhere whitespace-pre-wrap">{project.description}</p>
-      )}
-      {project.tags.length > 0 && (
-        <ul aria-label="Tags" className="flex flex-wrap gap-1.5">
-          {project.tags.map((tag) => (
-            <li key={tag}>
-              <Badge variant="secondary">{tag}</Badge>
-            </li>
-          ))}
-        </ul>
-      )}
-      <dl className="grid grid-cols-2 gap-x-10 gap-y-3 text-sm sm:flex sm:flex-wrap">
-        {facts.map(([term, value]) => (
-          <div key={term} className="min-w-0">
-            <dt className="text-muted-foreground">{term}</dt>
-            <dd className="wrap-anywhere">{value}</dd>
-          </div>
-        ))}
-      </dl>
-      {project.clientWork.length > 0 && (
-        <div className="flex flex-col gap-1">
-          <h3 className="font-heading font-semibold">Client work</h3>
-          <ul className="max-w-3xl divide-y text-sm">
-            {project.clientWork.map((d) => (
-              <li key={d.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2">
-                <span className="wrap-anywhere">{d.title}</span>
-                <span className="flex flex-wrap items-center gap-3">
-                  <ClientStatusBadge status={d.status} />
-                  <DueDate date={d.dueDate} overdue={d.overdue} />
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-    </Section>
-  );
-}
 
 export function TaskBoardView({
   viewer,
@@ -164,17 +94,7 @@ export function TaskBoardView({
 
   return (
     <div data-wide className="flex min-w-0 flex-col gap-5">
-      {record ? (
-        <ProjectHeading project={record} actions={add} />
-      ) : (
-        <PageHeader
-          crumbs={[{ label: "My work", href: "/my-work" }, { label: project.bookTitle }]}
-          title={project.bookTitle}
-          mark={<ProjectMark icon={project.icon} color={project.color} />}
-          badges={project.state !== "active" && <ProjectStateBadge state={project.state} />}
-          actions={add}
-        />
-      )}
+      <ProjectHeading project={record ?? project} actions={add} />
       <FormError error={error} />
       <h2 className="sr-only">Board</h2>
       <p className="text-sm text-muted-foreground">
@@ -262,7 +182,6 @@ export function TaskBoardView({
       ) : (
         <TaskKanban viewer={viewer} queryKey={queryKey} cards={shown} />
       )}
-      {!record && <AboutProject project={project} />}
     </div>
   );
 }

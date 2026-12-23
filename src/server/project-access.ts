@@ -5,7 +5,7 @@ import type { Db } from "../db/client";
 import { projectAccountManagers, projectMembers, projects, staffUsers } from "../db/schema";
 import type { StaffDto } from "../lib/domain";
 import type { Actor } from "../lib/rbac";
-import { ensureActor, visibleProjectsWhere } from "./access";
+import { ensureActor, openableProjectsWhere, visibleProjectsWhere } from "./access";
 import { AppError } from "./errors";
 import { parseId } from "./validation";
 
@@ -28,6 +28,14 @@ export async function requireProjectView(db: Db, actorOrDto: Actor | StaffDto, p
     .where(vis ? and(eq(projects.id, id), vis) : eq(projects.id, id));
   if (!row) throw new AppError(404, "Project not found");
   return row.id;
+}
+
+/** Refuses a project this person may not open, as if it did not exist. Every project API route asks this first. */
+export async function requireOpenProject(db: Db, actor: Actor, projectId: string) {
+  const id = parseId(projectId);
+  const where = await openableProjectsWhere(db, actor);
+  const [row] = await db.select({ id: projects.id }).from(projects).where(and(eq(projects.id, id), where));
+  if (!row) throw new AppError(404, "Project not found");
 }
 
 /**

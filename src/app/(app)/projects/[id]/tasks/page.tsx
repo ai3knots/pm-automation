@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 
 import { requireStaff } from "@/auth/session";
 import { TaskBoardView } from "@/components/tasks/task-board-view";
-import { managesAccounts } from "@/lib/roles";
+import { hasFullProjectView } from "@/lib/rbac";
 import { loadProject, loadTaskBoard } from "@/server/page-data";
 
 export async function generateMetadata({
@@ -14,10 +14,10 @@ export async function generateMetadata({
 export default async function TaskBoardPage({ params }: PageProps<"/projects/[id]/tasks">) {
   const staff = await requireStaff("anyone");
   const { id } = await params;
-  // The whole record, and the screens that go with it, are for account management only.
+  // The whole record is for account management only. The team's heading comes from the board.
   const [board, record] = await Promise.all([
     loadTaskBoard(id),
-    managesAccounts(staff.role) ? loadProject(id) : Promise.resolve(null),
+    hasFullProjectView(staff) ? loadProject(id) : Promise.resolve(null),
   ]);
   return (
     <TaskBoardView

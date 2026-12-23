@@ -171,7 +171,8 @@ describe("My work for someone limited to task work", () => {
       ]);
       expect(work).toMatchObject({
         concerns: [],
-        attention: [],
+        // The late one is at the top of their day, as it is for everyone.
+        attention: [{ kind: "client", title: "Cover", overdue: true, canFinish: false }],
         projects: [],
       });
       expect(JSON.stringify(work)).not.toContain("PLANTED");

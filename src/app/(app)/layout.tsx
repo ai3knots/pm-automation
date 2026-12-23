@@ -2,9 +2,8 @@ import { cookies } from "next/headers";
 
 import { requireStaff } from "@/auth/session";
 import { AppShell, type AppCapabilities } from "@/components/layout/app-shell";
-import { can } from "@/lib/rbac";
+import { can, hasFullProjectView } from "@/lib/rbac";
 import { ROLE_LABELS } from "@/lib/roles";
-import { seesToday } from "@/server/today";
 
 // This only draws the frame. Each page still checks sign-in itself,
 // because a layout is not re-run on every navigation.
@@ -21,11 +20,10 @@ export default async function AppLayout({
   const capabilities: AppCapabilities = {
     canLeads: can(staff, "leads.read"),
     canProjects: can(staff, "projects.read"),
+    canSheet: can(staff, "projects.read") && hasFullProjectView(staff),
     canClientWork:
       can(staff, "client_comms.read") || can(staff, "projects.financials.read") || can(staff, "projects.review"),
     canClientChat: can(staff, "client_comms.read"),
-    canSales: can(staff, "projects.financials.read") || can(staff, "leads.write"),
-    seesToday: seesToday(staff),
     canStaff:
       can(staff, "staff.read") ||
       can(staff, "roles.manage") ||

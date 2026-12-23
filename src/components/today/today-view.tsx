@@ -11,7 +11,8 @@ import { DueDate } from "@/components/due-date";
 import { FormError } from "@/components/form-fields";
 import { Section } from "@/components/layout/section";
 import { Mentions } from "@/components/my-work/mentions";
-import { MyProjects } from "@/components/my-work/my-projects";
+import { MyBoards, MyProjects } from "@/components/my-work/my-projects";
+import { TaskStageBadge } from "@/components/status";
 import { TaskStageButton } from "@/components/tasks/task-stage-button";
 import type { InReviewItem, MyWorkPageDto } from "@/lib/account-work";
 import { api } from "@/lib/api";
@@ -52,7 +53,7 @@ function InReview({ items }: { items: InReviewItem[] }) {
   );
 }
 
-function Tasks({ tasks, today }: { tasks: MyTaskDto[]; today: string }) {
+function Tasks({ tasks, today, stages = false }: { tasks: MyTaskDto[]; today: string; stages?: boolean }) {
   return (
     <ul className="divide-y">
       {tasks.map((task) => (
@@ -69,6 +70,7 @@ function Tasks({ tasks, today }: { tasks: MyTaskDto[]; today: string }) {
                 {task.bookTitle}
               </Link>
               <DueDate date={task.dueDate} overdue={task.overdue} dueToday={task.dueDate === today} />
+              {stages && <TaskStageBadge stage={task.stage} />}
             </span>
           </div>
           {task.canFinish && (
@@ -93,14 +95,18 @@ function Later({ title, children }: { title: string; children: React.ReactNode }
   );
 }
 
-/** The first page an account manager sees: who needs them, and a chat about all their clients. */
+/**
+ * The first page everyone sees. Account management also gets who needs them and a chat about all
+ * their clients; without that, the rest keeps its place.
+ */
 export function TodayView({
   initialWork,
   initialToday,
   timeZone,
 }: {
   initialWork: MyWorkPageDto;
-  initialToday: TodayDto;
+  /** Null for someone without clients of their own. */
+  initialToday: TodayDto | null;
   timeZone: string;
 }) {
   const work = useQuery({
@@ -112,18 +118,19 @@ export function TodayView({
     // Under "clients", so whatever changes a client refreshes this too.
     queryKey: ["clients", "today"],
     queryFn: () => api<TodayDto>("/today"),
-    initialData: initialToday,
+    initialData: initialToday ?? undefined,
+    enabled: initialToday !== null,
     // The agent works in the background, so what it leaves shows without a reload.
     refetchInterval: 60_000,
   });
   const { data } = work;
-  const { clients } = today.data;
+  const clients = today.data?.clients;
 
   const { due, others } = useMemo(() => {
     const queue = needsYou(data);
     const queued = new Set(queue.map((i) => i.id));
     // A concern shown with its client is not said twice.
-    const shown = new Set(clients.flatMap((c) => c.concerns.map((concern) => concern.id)));
+    const shown = new Set((clients ?? []).flatMap((c) => c.concerns.map((concern) => concern.id)));
     return { due: queue.filter((i) => !shown.has(i.id)), others: data.tasks.filter((t) => !queued.has(t.id)) };
   }, [data, clients]);
 
@@ -134,32 +141,52 @@ export function TodayView({
         <h1 className="font-heading text-lg font-semibold">Today</h1>
         <p className="text-sm text-muted-foreground">{formatDate(data.today)}</p>
       </div>
-      <ClientAuditChat
-        clientId={null}
-        timeZone={timeZone}
-        waiting={clients.length + due.length}
-        opening={
-          <div className="flex flex-col gap-6">
-            <FormError error={today.error ?? work.error} />
-            <HeldHandoffs timeZone={timeZone} />
-            <ClientNeeds data={today.data} />
+      {today.data ? (
+        <ClientAuditChat
+          clientId={null}
+          timeZone={timeZone}
+          waiting={today.data.clients.length + due.length}
+          opening={
+            <div className="flex flex-col gap-6">
+              <FormError error={today.error ?? work.error} />
+              <HeldHandoffs timeZone={timeZone} />
+              <ClientNeeds data={today.data} />
+              <DueNow items={due} />
+              <InReview items={data.inReview} />
+              <Mentions mentions={data.mentions} />
+              <UnmatchedEmail timeZone={timeZone} />
+              {others.length > 0 && (
+                <Later title={`My other tasks (${others.length})`}>
+                  <Tasks tasks={others} today={data.today} />
+                </Later>
+              )}
+              {data.projects.length > 0 && (
+                <Later title={`My books (${data.projects.length})`}>
+                  <MyProjects projects={data.projects} today={data.today} />
+                </Later>
+              )}
+            </div>
+          }
+        />
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-6 sm:px-6">
+            <FormError error={work.error} />
             <DueNow items={due} />
-            <InReview items={data.inReview} />
             <Mentions mentions={data.mentions} />
-            <UnmatchedEmail timeZone={timeZone} />
-            {others.length > 0 && (
-              <Later title={`My other tasks (${others.length})`}>
-                <Tasks tasks={others} today={data.today} />
-              </Later>
+            {(others.length > 0 || due.length === 0) && (
+              <Section title={`My tasks (${others.length})`}>
+                {others.length > 0 ? (
+                  <Tasks tasks={others} today={data.today} stages />
+                ) : (
+                  <p className="text-muted-foreground">You have no open tasks. Cards given to you appear here.</p>
+                )}
+              </Section>
             )}
-            {data.projects.length > 0 && (
-              <Later title={`My books (${data.projects.length})`}>
-                <MyProjects projects={data.projects} today={data.today} />
-              </Later>
-            )}
+            <MyBoards boards={data.boards} />
           </div>
-        }
-      />
+        </div>
+      )}
     </div>
   );
 }

@@ -1,8 +1,8 @@
-import { addProjectMembers, listProjectMembers } from "@/server/project-members";
+import { addProjectMembers, getProjectTeam } from "@/server/project-members";
 import { route } from "@/server/route";
 
 export const GET = route(
-  async ({ db, staff, params }) => ({ members: await listProjectMembers(db, staff, params.id) }),
+  ({ db, staff, params }) => getProjectTeam(db, staff, params.id),
   { require: "projects.read" },
 );
 

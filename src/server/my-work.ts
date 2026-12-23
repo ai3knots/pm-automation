@@ -42,10 +42,30 @@ async function myCards(db: Db, actor: Actor, now: Date): Promise<MyTaskDto[]> {
   }));
 }
 
+/** The cards that are late or due today. */
+const dueBy = (tasks: MyTaskDto[], today: string): AttentionItem[] =>
+  tasks.flatMap((t) =>
+    t.dueDate && t.dueDate <= today
+      ? [
+          {
+            kind: t.client ? ("client" as const) : ("task" as const),
+            id: t.id,
+            projectId: t.projectId,
+            bookTitle: t.bookTitle,
+            title: t.title,
+            who: t.ownerName,
+            dueDate: t.dueDate,
+            overdue: t.overdue,
+            canFinish: t.canFinish,
+          },
+        ]
+      : [],
+  );
+
 /**
  * For someone without full project view: their own cards (plus downline team open
- * cards for Dept Heads with `tasks.read: downline`), and nothing else. Client work
- * notes, concerns and prices are never gathered, so cannot be sent.
+ * cards for Dept Heads with `tasks.read: downline`), those due by today, and nothing
+ * else. Client work notes, concerns and prices are never gathered, so cannot be sent.
  */
 async function getTaskWork(db: Db, actor: Actor, now: Date): Promise<MyWorkPageDto> {
   const ownTasks = await myCards(db, actor, now);
@@ -74,15 +94,16 @@ async function getTaskWork(db: Db, actor: Actor, now: Date): Promise<MyWorkPageD
     }
   }
 
+  const today = dateIn(businessTimeZone(), now);
   return {
     inReview: [],
     concerns: [],
-    attention: [],
+    attention: dueBy(tasks, today),
     projects: [],
     tasks,
     boards: await listMyBoards(db, actor),
     mentions: await listMyMentions(db, actor),
-    today: dateIn(businessTimeZone(), now),
+    today,
   };
 }
 
@@ -130,22 +151,9 @@ export async function getMyWork(
       );
   });
   // Client work is listed above, as what it is.
-  const dueTasks: AttentionItem[] = myTasks.flatMap((t) =>
-    !t.client && t.dueDate && t.dueDate <= today
-      ? [
-          {
-            kind: "task" as const,
-            id: t.id,
-            projectId: t.projectId,
-            bookTitle: t.bookTitle,
-            title: t.title,
-            who: t.ownerName,
-            dueDate: t.dueDate,
-            overdue: t.overdue,
-            canFinish: t.canFinish,
-          },
-        ]
-      : [],
+  const dueTasks = dueBy(
+    myTasks.filter((t) => !t.client),
+    today,
   );
 
   // Back from the team and waiting for the PM or AM to check it and send it on.
