@@ -64,7 +64,7 @@ export async function syncCardBrief(db: Db, card: Card, answers: Record<string, 
   return true;
 }
 
-/** After a brief's answers change (or a card is made): refreshes every open card that draws on it. */
+/** After a brief's answers change: refreshes every open card that draws on it. The others with something still to ask are read again. */
 export async function syncCardBriefs(db: Db, projectId: string, brief: BriefType, now = new Date()) {
   const [row] = await db
     .select({ answers: briefs.answers })
@@ -79,11 +79,18 @@ export async function syncCardBriefs(db: Db, projectId: string, brief: BriefType
         eq(tasks.projectId, projectId),
         isNull(tasks.archivedAt),
         inArray(tasks.stage, [...OPEN]),
-        inArray(tasks.clientType, cardTypesFor(brief) as never[]),
+        inArray(tasks.clientType, Object.keys(CARD_BRIEF) as never[]),
       ),
     );
+  const drawing = cardTypesFor(brief);
   let changed = 0;
-  for (const card of cards) if (await syncCardBrief(db, card, row.answers, now)) changed += 1;
+  for (const card of cards) {
+    if (drawing.includes(card.clientType!)) {
+      if (await syncCardBrief(db, card, row.answers, now)) changed += 1;
+    } else if (card.briefSummary?.open.length) {
+      await db.update(tasks).set({ briefSummaryHash: null }).where(eq(tasks.id, card.id));
+    }
+  }
   return changed;
 }
 

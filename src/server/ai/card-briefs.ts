@@ -7,7 +7,7 @@ import { z } from "zod";
 
 import type { Db } from "../../db/client";
 import { briefs, tasks } from "../../db/schema";
-import { briefRows, buildBriefBlock, CARD_BRIEF, diffRows, rowsRecord, withBriefBlock } from "../../lib/card-brief";
+import { briefRows, buildBriefBlock, CARD_BRIEF, diffRows, formRows, rowsRecord, withBriefBlock } from "../../lib/card-brief";
 import { CLIENT_WORK_TYPE_LABELS } from "../../lib/domain";
 import { plainText, textComment, type DescriptionDoc } from "../../lib/comment-doc";
 import { dateIn } from "../../lib/dates";
@@ -27,14 +27,14 @@ const OPEN = ["onboarded", "todo", "in_progress", "revisions", "waiting", "ready
 const STARTED = new Set(["in_progress", "revisions", "waiting", "ready", "review", "on_hold"]);
 const RETRY_AFTER_MS = 60 * 60 * 1000;
 
-export const CARD_BRIEF_PROMPT = `You prepare one piece of client work for the person who will do it, at a company that publishes and ghostwrites e-books. You are given the answers the client gave in their brief form for this work, and, when they changed their answers, what changed.
+export const CARD_BRIEF_PROMPT = `You prepare one piece of client work for the person who will do it, at a company that publishes and ghostwrites e-books. You are given the answers the client gave in their brief form for this work, everything else they said in their forms, and, when they changed their answers, what changed.
 
 Write:
 - "summary": 3 to 6 short lines naming what matters most for doing this work well: what the client wants, their strongest preferences, what to avoid, and anything unusual. Each line must come from an answer you were given. Do not invent preferences, quote prices or promise results.
-- "open": up to 3 things the answers leave unclear that the team should ask the client. Empty if nothing is unclear.
+- "open": up to 3 things only the client can tell us and this work cannot be done well without. Read all their answers first, the other forms too: never ask what any of them already says, even in passing. Never ask about our own dates, progress or how we do the work. Usually empty.
 - "changeNote": only when you were told what changed: one plain sentence on what the change means for the work (for example "The cover concept now leans darker, so earlier sketches may need another pass"). Empty otherwise.
 
-Plain words, no jargon, no markdown. Never repeat a password, a date of birth or a home address. Write only about this card's work.`;
+Plain words, no jargon, no markdown. Never repeat a password, a date of birth or a home address. Write only about this card's work: the other answers are there so that you do not ask for them again.`;
 
 const result = z.strictObject({
   summary: z.array(z.string().min(5).max(220)).max(6),
@@ -78,10 +78,11 @@ export async function readCardBrief(
   const autonomy = await autonomyFor(db, "card_changes", card.projectId, env);
   if (autonomy.mode !== "auto" || (await isHandsOff(db, card.projectId))) return skipped;
 
-  const [brief] = await db
-    .select({ answers: briefs.answers })
+  const forms = await db
+    .select({ type: briefs.type, answers: briefs.answers })
     .from(briefs)
-    .where(and(eq(briefs.projectId, card.projectId), eq(briefs.type, slice.brief)));
+    .where(eq(briefs.projectId, card.projectId));
+  const brief = forms.find((f) => f.type === slice.brief);
   const rows = briefRows(card.clientType, brief?.answers);
   if (rows.length === 0) return skipped;
   const hash = hashRows(rows);
@@ -102,12 +103,19 @@ export async function readCardBrief(
   const diff = diffRows(card.briefSnapshot, rows);
   const labels = new Map(rows.map((r) => [r.key, r.label]));
   const changes = update ? changeLines(diff, labels) : [];
-  if (update && changes.length === 0 && card.briefSummary) {
+  // No hash on a card that has a reading: another form came in, and may answer what it still asks.
+  const again = card.briefSummary !== null && card.briefSummaryHash === null;
+  if (update && changes.length === 0 && card.briefSummary && !again) {
     // The same answers, only worded back differently by a re-save: keep the reading as it is.
     await db.update(tasks).set({ briefSummaryHash: hash, briefSnapshot: rowsRecord(rows) }).where(eq(tasks.id, card.id));
     return skipped;
   }
 
+  const elsewhere = forms.flatMap((f) =>
+    formRows(f.type, f.answers ?? {}, f.type === slice.brief ? slice.keys : []).map(
+      (r) => `- ${BRIEF_TYPE_LABELS[f.type]}, ${r.label}: ${r.value}`,
+    ),
+  );
   const input = [
     `Book: ${project.bookTitle}`,
     `This work: ${card.title} (${CLIENT_WORK_TYPE_LABELS[card.clientType!]})`,
@@ -115,6 +123,7 @@ export async function readCardBrief(
     "",
     "Their answers:",
     ...rows.map((r) => `- ${r.label}: ${r.value}`),
+    ...(elsewhere.length > 0 ? ["", "What else they said in their forms:", ...elsewhere] : []),
     ...(changes.length > 0 ? ["", "What changed since the last reading:", ...changes.map((c) => `- ${c}`)] : []),
   ].join("\n");
 
@@ -148,6 +157,7 @@ export async function readCardBrief(
     const [fresh] = await tx.select().from(tasks).where(eq(tasks.id, card.id)).for("update");
     // The answers or the PM's text moved on while the AI was reading: leave it for the next round.
     if (!fresh || fresh.briefHash !== hash || fresh.description !== card.description) return false;
+    if (fresh.briefSummaryHash === hash) return false;
     await tx
       .update(tasks)
       .set({
@@ -165,10 +175,10 @@ export async function readCardBrief(
       mode: "auto",
       decision: "executed",
       summary: `Wrote what matters from the ${BRIEF_TYPE_LABELS[slice.brief]} form into "${card.title}"`,
-      reason: update ? "The client changed their answers" : "The client's brief is in",
+      reason: changes.length > 0 ? "The client changed their answers" : again ? "Another of the client's forms is in" : "The client's brief is in",
       payload: { type: "update_description", cardId: card.id },
       undo: { type: "restore_description", cardId: card.id, before, afterText: text },
-      key: `brief-read:${card.id}:${hash}`,
+      key: `brief-read:${card.id}:${hash}${again ? `:${now.getTime()}` : ""}`,
       now,
     });
     return true;

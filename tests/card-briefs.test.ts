@@ -82,6 +82,12 @@ describe("which answers a card carries", () => {
     }
   });
 
+  it("keeps a long answer whole, down to its last sentence", () => {
+    const concept = `${"A white lighthouse at dusk with a storm coming in. ".repeat(12)}One concept with the woman and one without.`;
+    expect(concept.length).toBeGreaterThan(600);
+    expect(briefRows("cover", { ...COVER, concept }).find((r) => r.key === "concept")?.value).toBe(concept);
+  });
+
   it("replaces only its own block and keeps what the PM wrote", () => {
     const mine = textComment([{ type: "text", text: "Use the brass from the old logo." }]);
     const first = withBriefBlock(mine, buildBriefBlock({ formLabel: "Cover design", rows: briefRows("cover", COVER), updatedOn: "1 Dec" }));
@@ -198,6 +204,33 @@ describe("the AI's reading", () => {
       cover = await cardOf(db, project.id, "cover");
       expect(cover.description).not.toContain("Pale grey ship in fog now leads the cover");
       expect(cover.description).toContain("pale grey");
+    }));
+
+  it("sees the other forms, and reads a card's open questions again when another form comes in", () =>
+    rolledBack(async (db) => {
+      const { pm, project } = await setUp(db);
+      await addPlan(db, pm, project.id, { planCode: "publishing_kickstarter" });
+      await saveBrief(db, pm, project.id, "cover_design", { status: "submitted", answers: COVER });
+      const unsure = fake({ open: ["Which trim size should the cover be made for?"] });
+      await readCardBriefs(db, unsure.provider, CONFIG, { env: ENV });
+      expect((await cardOf(db, project.id, "cover")).description).toContain("Which trim size");
+
+      await saveBrief(db, pm, project.id, "formatting_publishing", {
+        status: "submitted",
+        answers: { fontPreferences: "Garamond throughout", ebookPrice: "$4.99" },
+      });
+      const { provider, asked } = fake();
+      await readCardBriefs(db, provider, CONFIG, { env: ENV });
+      const reading = asked.find((input) => input.includes("This work: Cover"));
+      expect(reading).toContain("Garamond throughout");
+      expect(reading).not.toContain("4.99");
+      const cover = await cardOf(db, project.id, "cover");
+      expect(cover.description).not.toContain("Which trim size");
+      // The client changed nothing on this form, so nobody is told they did.
+      expect(await db.select().from(comments).where(eq(comments.taskId, cover.id))).toHaveLength(0);
+      const calls = asked.length;
+      await readCardBriefs(db, provider, CONFIG, { env: ENV });
+      expect(asked).toHaveLength(calls);
     }));
 
   it("does nothing when the autopilot is not on automatic for card changes", () =>

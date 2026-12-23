@@ -37,6 +37,7 @@ import { getClient, updateLead } from "../leads";
 import { mayEmail, sendEmail } from "../mail";
 import { gmailMailbox } from "../mail/gmail";
 import { AppError } from "../errors";
+import { settledDateCards } from "../form-received";
 import { healthSummaries, recordHealth } from "../health";
 import { getProject, onAccountTeam, updateProject } from "../projects";
 import { TASK_STAGE_LABELS } from "../../lib/task-board";
@@ -556,20 +557,22 @@ Noticed from: ${payload.evidence.join("; ")}`.slice(0, 4000),
         if (open.has(taskId)) await updateTask(db, actor, taskId, { startDate, dueDate });
         else kept.push(work);
       }
-      if ((await undatedOf(db, projectId)).length === 0) {
-        const { bookTitle } = await getProject(db, projectId);
-        const [card] = await db
+      const { bookTitle } = await getProject(db, projectId);
+      const settled = await settledDateCards(db, projectId, bookTitle);
+      if ((await undatedOf(db, projectId)).length === 0) settled.push(setDatesTitle(bookTitle));
+      if (settled.length > 0) {
+        const cards = await db
           .select({ id: tasks.id })
           .from(tasks)
           .where(
             and(
               eq(tasks.projectId, projectId),
-              eq(tasks.title, setDatesTitle(bookTitle)),
+              inArray(tasks.title, settled),
               isNull(tasks.archivedAt),
               notInArray(tasks.stage, [...FINISHED]),
             ),
           );
-        if (card) await updateTask(db, actor, card.id, { stage: "completed" });
+        for (const card of cards) await updateTask(db, actor, card.id, { stage: "completed" });
       }
       return kept.length > 0 ? { note: `Left as they were: ${kept.join(", ")}` } : undefined;
     }

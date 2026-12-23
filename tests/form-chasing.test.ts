@@ -2,7 +2,7 @@
 // form is for, resends links on request, hands the PM a card to date the work when a form comes
 // back, and chases the dates if that day passes.
 import { eq } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { addClientWork } from "../scripts/client-work";
 import type { Db } from "../src/db/client";
@@ -33,6 +33,7 @@ beforeEach(() => {
   process.env.BUSINESS_TIME_ZONE = "UTC";
 });
 afterEach(() => {
+  vi.unstubAllEnvs();
   if (zone === undefined) delete process.env.BUSINESS_TIME_ZONE;
   else process.env.BUSINESS_TIME_ZONE = zone;
 });
@@ -47,8 +48,9 @@ async function setUp(db: Db) {
 const cardsOf = (db: Db, projectId: string) => db.select().from(tasks).where(eq(tasks.projectId, projectId));
 
 describe("a form that comes back", () => {
-  it("hands the PM a card to date the work, due the next business day, once", () =>
+  it("hands the PM a card to date the work, due the next business day, once, while the AI is off", () =>
     rolledBack(async (db) => {
+      vi.stubEnv("AI_ENABLED", "false");
       const { pm, am, project } = await setUp(db);
       await addClientWork(db, pm, project.id, { type: "cover" });
       await saveBrief(db, pm, project.id, "cover_design", { status: "sent", sentOn: "2026-11-02" });
@@ -68,6 +70,15 @@ describe("a form that comes back", () => {
       await saveBrief(db, pm, project.id, "cover_design", { status: "submitted" });
       expect((await cardsOf(db, project.id)).filter((t) => t.title.startsWith("Confirm dates for the cover design"))).toHaveLength(1);
       expect(am.id).toBeDefined();
+    }));
+
+  it("makes no card when the AI drafts the roadmap instead", () =>
+    rolledBack(async (db) => {
+      const { pm, project } = await setUp(db);
+      await addClientWork(db, pm, project.id, { type: "cover" });
+      vi.stubEnv("AI_ENABLED", "true");
+      await saveBrief(db, pm, project.id, "cover_design", { status: "submitted" });
+      expect((await cardsOf(db, project.id)).filter((t) => t.title.startsWith("Confirm dates"))).toHaveLength(0);
     }));
 
   it("makes no card when the work it starts is already dated", () =>

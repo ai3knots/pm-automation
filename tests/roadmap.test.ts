@@ -6,6 +6,7 @@ import { addClientWork } from "../scripts/client-work";
 import type { Db } from "../src/db/client";
 import { agentProposals, briefs, handoffs, projects, tasks } from "../src/db/schema";
 import { setDatesTitle } from "../src/lib/handoff";
+import { confirmDatesTitle } from "../src/server/form-received";
 import type { BriefType } from "../src/lib/intake";
 import { planRoadmap, type RoadmapCard, roadmapText } from "../src/lib/roadmap";
 import { decideProposal, expireStaleProposals, listProposals } from "../src/server/agent/proposals";
@@ -178,7 +179,7 @@ describe("drafting and approving it", () => {
 
   it("takes in the next form with a new draft, and keeps a date set by hand", () =>
     rolledBack(async (db) => {
-      const { pm, setDates, formIn, ready, use, work, drafts } = await setUp(db);
+      const { pm, project, setDates, formIn, ready, use, work, drafts } = await setUp(db);
       expect(await ready()).toBeNull();
       await formIn("cover_design");
       expect((await ready())?.cards.map((c) => c.title)).toEqual(["Cover"]);
@@ -188,6 +189,10 @@ describe("drafting and approving it", () => {
       await use("draft_roadmap", { extra: [] });
       const waiting = (await drafts()).filter((p) => p.status === "pending");
       expect(waiting).toHaveLength(1);
+      // Cards from before the roadmap: the ones it settles close with it.
+      const older = async (type: BriefType) =>
+        (await createTask(db, pm, project.id, { title: confirmDatesTitle(type, project.bookTitle), estimatedHours: 0.25, priority: "high", ownerId: pm.id })).id;
+      const [settled, unsettled] = [await older("editing_proofreading"), await older("formatting_publishing")];
 
       const cover = (await work()).cover;
       await db.update(tasks).set({ dueDate: "2026-12-01" }).where(eq(tasks.id, cover.id));
@@ -199,6 +204,9 @@ describe("drafting and approving it", () => {
       // Two pieces still have no date, so the PM's card stays open.
       const [open] = await db.select().from(tasks).where(eq(tasks.id, setDates.id));
       expect(open.stage).not.toBe("completed");
+      const stageOf = async (id: string) => (await db.select().from(tasks).where(eq(tasks.id, id)))[0].stage;
+      expect(await stageOf(settled)).toBe("completed");
+      expect(await stageOf(unsettled)).not.toBe("completed");
     }));
 
   it("is not made again once turned down, and is withdrawn when the cards were dated by hand", () =>

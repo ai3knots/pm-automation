@@ -110,7 +110,8 @@ const SUMMARY_TITLE = "What matters most";
 const FOOTER_START = "Kept up to date from the ";
 /** A description holds at most 5,000 characters. The block stays well inside that, leaving room for the PM's own text. */
 const BLOCK_BUDGET = 3200;
-const VALUE_MAX = 500;
+/** Long enough for a full paragraph: what is cut here never reaches the person doing the work. */
+const VALUE_MAX = 1200;
 
 export type BriefRow = { key: string; label: string; value: string };
 
@@ -136,9 +137,17 @@ export function briefRows(
 ): BriefRow[] {
   const slice = cardType ? CARD_BRIEF[cardType] : undefined;
   if (!slice || !answers) return [];
-  const fields = new Map(BRIEF_FIELDS[slice.brief].map((f) => [f.key, f]));
+  return readableRows(slice.brief, slice.keys, answers);
+}
+
+/** Every answer of one form that may be shown, but for the keys to skip. */
+export const formRows = (brief: BriefType, answers: Record<string, unknown>, skip: string[] = []) =>
+  readableRows(brief, BRIEF_FIELDS[brief].map((f) => f.key).filter((key) => !skip.includes(key)), answers);
+
+function readableRows(brief: BriefType, keys: string[], answers: Record<string, unknown>): BriefRow[] {
+  const fields = new Map(BRIEF_FIELDS[brief].map((f) => [f.key, f]));
   const rows: BriefRow[] = [];
-  for (const key of slice.keys) {
+  for (const key of keys) {
     const field = fields.get(key);
     if (!field || field.writtenOnly) continue;
     const value = valueOf(field, answers[key]);
@@ -220,7 +229,7 @@ export function buildBriefBlock(input: {
   const items: InlineNode[][] = [];
   for (const row of input.rows) {
     const size = row.label.length + row.value.length + 4;
-    if (used + size > BLOCK_BUDGET) break;
+    if (used + size > BLOCK_BUDGET) continue;
     used += size;
     items.push([run(`${row.label}: `, true), run(row.value)]);
   }

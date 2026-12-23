@@ -85,6 +85,24 @@ describe("forms the client has not sent back", () => {
       expect(await db.select().from(reminders).where(eq(reminders.projectId, project.id))).toHaveLength(3);
     }));
 
+  it("close their cards and withdraw the unsent email when the last form comes back", () =>
+    rolledBack(async (db) => {
+      const { pm, project } = await setUp(db);
+      await saveBrief(db, pm, project.id, "cover_design", { status: "sent", sentOn: "2026-11-02" });
+      await saveBrief(db, pm, project.id, "editing_proofreading", { status: "sent", sentOn: "2026-11-02" });
+      const [raised] = await runReminders(db, { now: at("2026-11-03"), env: ENV });
+      const card = async () => (await cardsOf(db, project.id)).find((t) => t.id === raised.cardId)!;
+      const email = async () => (await db.select().from(agentProposals).where(eq(agentProposals.projectId, project.id)))[0];
+
+      await saveBrief(db, pm, project.id, "cover_design", { status: "submitted" });
+      expect((await card()).stage).toBe("todo");
+      expect((await email()).status).toBe("pending");
+
+      await saveBrief(db, pm, project.id, "editing_proofreading", { status: "needs_information" });
+      expect((await card()).stage).toBe("completed");
+      expect((await email()).status).toBe("expired");
+    }));
+
   it("are left alone once they come back", () =>
     rolledBack(async (db) => {
       const { pm, project } = await setUp(db);

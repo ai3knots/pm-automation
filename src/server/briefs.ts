@@ -15,7 +15,7 @@ import { BRIEF_ANSWERS, requiredAnswers } from "./brief-schemas";
 import { syncCardBriefs } from "./card-brief";
 import { AppError } from "./errors";
 import { briefSave } from "./intake-validation";
-import { cameBack, onFormReceived } from "./form-received";
+import { cameBack, onFormReceived, stopChasingForms } from "./form-received";
 import { businessTimeZone } from "./time-zone";
 import { recordChange, requireProject } from "./timeline";
 import { parse } from "./validation";
@@ -110,5 +110,6 @@ export async function saveBrief(
   // The cards that draw on these answers carry them in their descriptions.
   await syncCardBriefs(db, projectId, type);
   if (backWithUs) await onFormReceived(db, projectId, type);
+  await stopChasingForms(db, projectId);
   return saved;
 }

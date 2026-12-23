@@ -14,7 +14,7 @@ import { isAdmin } from "../../lib/roles";
 import { holdsSecret } from "../../lib/screen";
 import { requiredAnswers } from "../brief-schemas";
 import { syncCardBriefs } from "../card-brief";
-import { cameBack, onFormReceived } from "../form-received";
+import { cameBack, onFormReceived, stopChasingForms } from "../form-received";
 import { AppError } from "../errors";
 import { guessContentType, listDriveFile } from "../files/registry";
 import { businessTimeZone } from "../time-zone";
@@ -145,6 +145,7 @@ async function fileInBrief(db: Db, projectId: string, responseRowId: string) {
   await listUploads(db, projectId, response);
   await syncCardBriefs(db, projectId, type);
   if (cameBack(current?.status, next.status)) await onFormReceived(db, projectId, type, response.submittedAt);
+  await stopChasingForms(db, projectId);
   const left =
     missing.length > 0
       ? `still missing: ${missing.map((f) => f.label).join("; ")}`
