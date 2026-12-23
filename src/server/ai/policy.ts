@@ -428,6 +428,8 @@ export type CardRequest = CardSource &
       message: string;
       /** The PM's answer this comment passes on, which the day's limit does not hold back. */
       answerId?: string | null;
+      /** The client's email or call it passes on (see clientWordsIn). The limit does not hold that back either. */
+      clientWords?: string | null;
       key?: string;
       now: Date;
       env?: Env;
@@ -473,6 +475,22 @@ async function newAnswer(db: Db, projectId: string, answerId: string, now: Date)
   return !passedOn;
 }
 
+/** Whether nothing on this card has passed on that email or call of the client's yet. */
+async function newClientWords(db: Db, cardId: string, clientWords: string) {
+  const [passedOn] = await db
+    .select({ id: aiActions.id })
+    .from(aiActions)
+    .where(
+      and(
+        eq(aiActions.decision, "executed"),
+        sql`${aiActions.payload}->>'clientWords' = ${clientWords}`,
+        sql`${aiActions.payload}->>'cardId' = ${cardId}`,
+      ),
+    )
+    .limit(1);
+  return !passedOn;
+}
+
 export async function gateCard(db: Db, request: CardRequest): Promise<CardVerdict> {
   const { env = process.env, now, projectId } = request;
   const refuse = (reasons: string[]): CardVerdict => ({ verdict: "drop", reasons, to: null, mode: "off", card: null, related: null });
@@ -503,7 +521,8 @@ export async function gateCard(db: Db, request: CardRequest): Promise<CardVerdic
         request.type === "create_card"
           ? sql`${aiActions.payload}->>'type' = 'create_card'`
           : request.type === "comment_card"
-            ? sql`${aiActions.payload}->>'type' = 'comment_card'`
+            ? // What the client said does not use up the day's comments.
+              and(sql`${aiActions.payload}->>'type' = 'comment_card'`, sql`${aiActions.payload}->>'clientWords' is null`)
             : // Only a change to this card counts: a comment on it does not hold a move back.
               and(sql`${aiActions.payload}->>'type' = 'update_card'`, sql`${aiActions.payload}->>'cardId' = ${request.cardId}`),
       ),
@@ -573,7 +592,8 @@ export async function gateCard(db: Db, request: CardRequest): Promise<CardVerdic
     // Past the day's comments, more are left out rather than left for a person to post.
     if (
       recent.n >= MAX_AI_COMMENTS_PER_DAY &&
-      !(request.answerId && (await newAnswer(db, projectId, request.answerId, now)))
+      !(request.answerId && (await newAnswer(db, projectId, request.answerId, now))) &&
+      !(request.clientWords && (await newClientWords(db, card.id, request.clientWords)))
     ) {
       return refuse([COMMENTS_SPENT]);
     }

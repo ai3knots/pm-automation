@@ -372,6 +372,8 @@ export type AgentContext = {
   contact: { bestDays: string[] | null; bestHours: string | null; language: string | null };
   /** Things a person approved June remembering about this client from earlier calls. */
   memory: string[];
+  /** What the client settled with the team, and a person confirmed. No prices. `with`: who they spoke to, if that is how. */
+  agreed: { what: string; on: string; with: string | null }[];
   rules: {
     /** Agents never offer or price services. */
     mayOfferServices: false;

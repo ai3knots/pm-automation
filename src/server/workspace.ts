@@ -26,7 +26,7 @@ import { recentHistory } from "./client-history";
 import { AppError } from "./errors";
 import { getLead } from "./leads";
 import { fileClientEmail } from "./mail";
-import { confirmFact, endFact, listFacts } from "./memory/facts";
+import { confirmFact, endFact, listFacts, openToJune } from "./memory/facts";
 import { parse, parseId } from "./validation";
 
 const oneCall = (flow: keyof typeof FLOW_CALLS) => FLOW_CALLS[flow].replace(/s$/, "");
@@ -106,6 +106,7 @@ export async function getWorkspace(db: Db, actor: Actor | StaffDto, clientId: st
       plannedAt: state.plannedAt?.toISOString() ?? null,
     },
     facts,
+    juneFacts: await openToJune(db, facts),
     canManage,
     proposals,
     heldCalls: held.map((c) => ({

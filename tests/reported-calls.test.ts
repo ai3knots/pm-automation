@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { Db } from "../src/db/client";
-import { agentProposals, aiActions, clientQuestions, comments, tasks, timelineEntries } from "../src/db/schema";
+import { agentProposals, aiActions, clientQuestions, comments, emails, notifications, tasks, timelineEntries } from "../src/db/schema";
 import { MAX_AI_COMMENTS_PER_DAY } from "../src/lib/ai-progress";
 import { textComment } from "../src/lib/comment-doc";
 import { decideProposal, listProposals } from "../src/server/agent/proposals";
@@ -13,7 +13,9 @@ import { projectWriteTools } from "../src/server/ai/harness/write-tools";
 import { askForCallReports } from "../src/server/ai/reported-calls";
 import { getClientHistory } from "../src/server/client-history";
 import { addComment, listComments } from "../src/server/comments";
-import { listFacts, rememberFacts, resolveSource } from "../src/server/memory/facts";
+import { buildAgentContext } from "../src/server/agent/context";
+import { agreementsForJune, confirmFact, listFacts, openToJune, rememberFacts, resolveSource } from "../src/server/memory/facts";
+import { ledgerFor } from "../src/server/memory/ledger";
 import { updateProject } from "../src/server/projects";
 import { createTask, updateTask } from "../src/server/tasks";
 import { addManagedProject, addStaff, setupTestDb } from "./helpers";
@@ -210,6 +212,134 @@ describe("a call reported in a comment", () => {
       const topics = "Marcus spoke with the client regarding website options, price and timing.";
       expect(await use(db, made, "log_reported_call", report(said, { clientSaid: topics }))).toMatchObject({ ok: false });
       expect(await use(db, made, "log_reported_call", report(said))).toMatchObject({ ok: true });
+    }));
+});
+
+describe("what June knows of it", () => {
+  const website = "The client agreed to a 5-page author website for $1,800.";
+
+  it("is what a person confirmed, without the price, and who spoke with the client", () =>
+    rolledBack(async (db) => {
+      const made = await setUp(db);
+      const said = await say(db, made, "Called the client. 5-page website agreed at $1800.");
+      const talk = await say(db, made, "I think we should do the blurb first.");
+      const remember = async (commentId: string, text: string, kind: "decision" | "risk" = "decision") => {
+        const source = await resolveSource(db, made.client.id, { kind: "comment", id: commentId });
+        if (!source.ok) throw new Error(source.error);
+        const [fact] = await rememberFacts(
+          db,
+          made.client.id,
+          [{ fact: { kind, bookId: made.project.id, text }, source: source.source }],
+          { staffId: null, confirmed: false },
+          new Date(),
+        );
+        if (!fact.ok) throw new Error(fact.error);
+        return fact.id;
+      };
+      const agreed = await remember(said, website);
+      const others = [
+        await remember(said, "The client may leave if the website is late.", "risk"),
+        await remember(said, "The client will be billed for the cost of the domain name."),
+        await remember(talk, "We do the blurb first."),
+      ];
+      const forJune = () => agreementsForJune(db, made.client.id, made.project.id);
+
+      // No call was logged from the comment yet, so it is the team talking among themselves.
+      for (const id of [agreed, ...others]) await confirmFact(db, made.client.id, id, made.pm.id, new Date());
+      expect(await forJune()).toEqual([]);
+
+      expect(await use(db, made, "log_reported_call", report(said))).toMatchObject({ ok: true });
+      expect(await forJune()).toEqual([
+        { what: "The client agreed to a 5-page author website for the agreed price.", on: expect.any(String), with: "Marcus Test" },
+      ]);
+      expect(await openToJune(db, await listFacts(db, made.client.id))).toEqual([agreed]);
+      const { context } = await buildAgentContext(db, made.project.id);
+      expect(JSON.stringify(context)).not.toContain("1,800");
+      expect(context.agreed).toHaveLength(1);
+    }));
+
+  it("waits until a person has confirmed it, and leaves out another book's", () =>
+    rolledBack(async (db) => {
+      const made = await setUp(db);
+      const said = await say(db, made, "Called the client. 5-page website agreed at $1800.");
+      await use(db, made, "log_reported_call", report(said));
+      const source = await resolveSource(db, made.client.id, { kind: "comment", id: said });
+      if (!source.ok) throw new Error(source.error);
+      const [fact] = await rememberFacts(
+        db,
+        made.client.id,
+        [{ fact: { kind: "decision", bookId: made.project.id, text: website }, source: source.source }],
+        { staffId: null, confirmed: false },
+        new Date(),
+      );
+      expect(await agreementsForJune(db, made.client.id, made.project.id)).toEqual([]);
+      if (fact.ok) await confirmFact(db, made.client.id, fact.id, made.pm.id, new Date());
+      expect(await agreementsForJune(db, made.client.id, made.project.id)).toHaveLength(1);
+      expect(await agreementsForJune(db, made.client.id, made.card.id)).toEqual([]);
+    }));
+
+  it("includes that the call took place, once when it was corrected", () =>
+    rolledBack(async (db) => {
+      const made = await setUp(db);
+      const said = await say(db, made, "Called the client. 5-page website agreed at $1800.", minutesFromNow(-60));
+      await use(db, made, "log_reported_call", report(said));
+      const fix = await say(db, made, "Correction: it is 3 pages, not 5.", minutesFromNow(-30));
+      expect(await use(db, made, "log_reported_call", report(fix, { corrects: true, price: null, agreed: ["A three-page website"] }))).toMatchObject({ ok: true });
+      const ledger = await ledgerFor(db, { clientId: made.client.id, projectId: made.project.id, audience: "client_safe" });
+      expect(ledger.touchpoints).toEqual([expect.objectContaining({ channel: "call", by: "team", about: "A call with Marcus Test" })]);
+    }));
+});
+
+describe("the day's comments", () => {
+  it("are not used up by what the client said, which is passed on once a card, and the PM hears of one held back", () =>
+    rolledBack(async (db) => {
+      const made = await setUp(db);
+      const mail = async (senderVerified: boolean) => {
+        const [row] = await db
+          .insert(emails)
+          .values({
+            state: "received",
+            address: "author@example.invalid",
+            subject: "Cover",
+            body: "Please make the title larger",
+            messageId: `<${Math.random()}@example.invalid>`,
+            senderVerified,
+            clientId: made.client.id,
+            projectId: made.project.id,
+            occurredAt: new Date(),
+          })
+          .returning();
+        return [{ kind: "email", emailId: row.id }];
+      };
+      const comment = (message: string, sources: object[] = []) =>
+        ({ cardId: made.card.id, message, sources, rationale: "For the team.", evidence: [] });
+      const spend = (n: number) =>
+        db.insert(aiActions).values(
+          Array.from({ length: n }, () => ({
+            projectId: made.project.id,
+            kind: "card_changes" as const,
+            mode: "auto" as const,
+            decision: "executed" as const,
+            summary: "Commented",
+            payload: { type: "comment_card" },
+          })),
+        );
+
+      await spend(MAX_AI_COMMENTS_PER_DAY - 1);
+      const theirs = await mail(true);
+      expect(await use(db, made, "comment_card", comment("The client asks for a larger title on the cover.", theirs))).toMatchObject({ ok: true });
+      // That one did not count, so there is still one left.
+      expect(await use(db, made, "comment_card", comment("The brief has arrived and is complete."))).toMatchObject({ ok: true });
+      expect(await use(db, made, "comment_card", comment("Reminder: the dates need another look."))).toMatchObject({ ok: false });
+      expect(await use(db, made, "comment_card", comment("Somebody should check the spelling of the blurb."))).toMatchObject({ ok: false });
+      expect(await use(db, made, "comment_card", comment("The client also wants a darker sky painted.", await mail(true)))).toMatchObject({ ok: true });
+      expect(await use(db, made, "comment_card", comment("Another thought about lettering styles entirely.", theirs))).toMatchObject({ ok: false });
+      expect(await use(db, made, "comment_card", comment("Somebody unknown wants every colour changed.", await mail(false)))).toMatchObject({ ok: false });
+
+      const told = await db.select().from(notifications).where(eq(notifications.recipientId, made.pm.id));
+      const held = told.filter((n) => n.title.includes("held back"));
+      expect(held).toHaveLength(1);
+      expect(held[0]).toMatchObject({ body: "Reminder: the dates need another look.", entityId: made.card.id });
     }));
 });
 

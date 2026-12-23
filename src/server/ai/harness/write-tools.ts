@@ -10,12 +10,15 @@ import { nextCallWindow } from "../../../lib/ai-calls";
 import { alike, MEMORY_LIMITS, noteProblem } from "../../../lib/ai-memory";
 import { CARD_OWNERS, COMMENT_MENTIONS } from "../../../lib/ai-progress";
 import { sourceRef } from "../../../lib/comment-sources";
+import { dateIn } from "../../../lib/dates";
 import { redactText, screenText, sensitiveIn } from "../../../lib/screen";
 import { liveNotes } from "../../agent/memory";
 import { addSystemProposal, pendingProposal } from "../../agent/proposals";
-import { verifyCommentSources } from "../../comment-sources";
+import { clientWordsIn, verifyCommentSources } from "../../comment-sources";
 import { repeatedAiComment, withoutTagWords } from "../../comments";
 import { callPreference } from "../../call-preference";
+import { notify } from "../../notifications";
+import { businessTimeZone } from "../../time-zone";
 import {
   assignAiCard,
   commentAiCard,
@@ -89,6 +92,8 @@ export function projectWriteTools(options: {
         return { ok: false, verdict: "drop", error: "A similar comment was already posted on this card recently." };
       }
 
+      const verifiedSources = await verifyCommentSources(ctx.db, projectId, sourcesInput);
+      const clientWords = await clientWordsIn(ctx.db, verifiedSources, ctx.now);
       const key = `comment:${args.cardId}:${createHash("sha256").update(message).digest("hex").slice(0, 16)}`;
       const verdict = await gateCard(ctx.db, {
         type: "comment_card",
@@ -97,6 +102,7 @@ export function projectWriteTools(options: {
         parentCommentId: args.parentCommentId,
         message,
         answerId: args.answerId,
+        clientWords,
         key,
         unverifiedSource,
         now: ctx.now,
@@ -111,6 +117,21 @@ export function projectWriteTools(options: {
           reasons: verdict.reasons,
           now: ctx.now,
         });
+        const owner = pmId ? await activeOwner(ctx.db, pmId, amId) : amId;
+        if (verdict.reasons.includes(COMMENTS_SPENT) && owner) {
+          // Once a day for each card, or a retry in other words would tell them again.
+          await notify(ctx.db, {
+            recipientId: owner,
+            actorType: "ai",
+            kind: "ai_escalation",
+            title: "A comment by the AI was held back: it has posted its comments on this book for today",
+            body: message.slice(0, 300),
+            href: `/projects/${projectId}/tasks/${args.cardId}`,
+            entityType: "task",
+            entityId: args.cardId,
+            dedupeKey: `comment-held:${args.cardId}:${dateIn(businessTimeZone(), ctx.now)}`,
+          });
+        }
         return {
           ok: false,
           verdict: "drop",
@@ -126,7 +147,6 @@ export function projectWriteTools(options: {
         pmId,
         amId,
       });
-      const verifiedSources = await verifyCommentSources(ctx.db, projectId, sourcesInput);
       const rationale = clean(args.rationale);
       const evidence = args.evidence.map(clean);
 
@@ -160,6 +180,7 @@ export function projectWriteTools(options: {
         sources: verifiedSources,
         rationale,
         answerId: args.answerId,
+        clientWords,
         key,
         now: ctx.now,
       });

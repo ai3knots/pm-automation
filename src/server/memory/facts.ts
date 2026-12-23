@@ -7,6 +7,7 @@ import type { Db } from "../../db/client";
 import {
   agentProposals,
   agentSessions,
+  aiActions,
   briefs,
   clientFacts,
   clientQuestions,
@@ -20,7 +21,7 @@ import {
   timelineEntries,
 } from "../../db/schema";
 import { FLOW_LABELS } from "../../lib/agent";
-import { FACT_KINDS, FACT_LIMITS, FACT_SOURCES, type FactDto, type FactKind, type FactSource } from "../../lib/client-facts";
+import { agreementForJune, FACT_KINDS, FACT_LIMITS, juneMayUse, FACT_SOURCES, type FactDto, type FactKind, type FactSource } from "../../lib/client-facts";
 import { dateIn, formatDate } from "../../lib/dates";
 import { BRIEF_TYPE_LABELS, BRIEF_TYPES } from "../../lib/intake";
 import { sensitiveIn } from "../../lib/screen";
@@ -383,7 +384,66 @@ export async function moveFacts(db: Db, factIds: string[], source: FactSource, n
   await db.update(clientFacts).set({ sources: [source], updatedAt: now }).where(inArray(clientFacts.id, factIds));
 }
 
-/** How the client likes to work, once a person has confirmed it. The only facts June is given. */
+/** Sources that are the client's own words, or a talk with them. The rest is ours, and stays inside. */
+const FROM_CLIENT: readonly FactSource["kind"][] = ["email", "call", "brief"];
+
+/**
+ * Of these facts, the ones the client knows of already. A comment counts only if a call or message
+ * with them was logged from it: any other comment is the team talking among themselves. The value
+ * is who on the team spoke with them, when that is how it was settled.
+ */
+async function knownToClient(db: Db, facts: { id: string; sources: FactSource[] }[]) {
+  const commentIds = facts.flatMap((f) => f.sources.filter((s) => s.kind === "comment").map((s) => s.id));
+  const reported = commentIds.length
+    ? await db
+        .select({ id: comments.id, by: staffUsers.name })
+        .from(aiActions)
+        .innerJoin(comments, sql`${comments.id}::text = ${aiActions.payload}->>'commentId'`)
+        .innerJoin(staffUsers, eq(comments.authorId, staffUsers.id))
+        .where(
+          and(
+            sql`${aiActions.payload}->>'type' = 'log_call'`,
+            inArray(comments.id, commentIds),
+            isNull(comments.deletedAt),
+          ),
+        )
+    : [];
+  const spokeWith = new Map(reported.map((r) => [r.id, r.by]));
+  const known = new Map<string, string | null>();
+  for (const { id, sources } of facts) {
+    // One inside source is enough to keep it inside.
+    if (!sources.every((s) => FROM_CLIENT.includes(s.kind) || spokeWith.has(s.id))) continue;
+    known.set(id, sources.map((s) => spokeWith.get(s.id)).find(Boolean) ?? null);
+  }
+  return known;
+}
+
+export type Agreement = { what: string; on: string; with: string | null };
+
+/** What was settled with the client about this book, or about them, and a person has confirmed. For June. */
+export async function agreementsForJune(db: Db, clientId: string, projectId: string): Promise<Agreement[]> {
+  const facts = (await listFacts(db, clientId)).filter(
+    (f) => f.confirmedBy !== null && (f.bookId === null || f.bookId === projectId),
+  );
+  const known = await knownToClient(db, facts);
+  return facts
+    .flatMap((f) => {
+      const what = known.has(f.id) ? agreementForJune(f.kind, f.text) : null;
+      return what ? [{ what, on: f.on, with: known.get(f.id) ?? null }] : [];
+    })
+    .sort((a, b) => b.on.localeCompare(a.on))
+    .slice(0, FACT_LIMITS.toldToJune);
+}
+
+/** The facts June may use once they are confirmed, so whoever confirms one can see that. */
+export async function openToJune(db: Db, facts: FactDto[]): Promise<string[]> {
+  const known = await knownToClient(db, facts);
+  return facts
+    .filter((f) => juneMayUse(f.kind, f.text) && (f.kind === "preference" || known.has(f.id)))
+    .map((f) => f.id);
+}
+
+/** How the client likes to work, once a person has confirmed it. */
 export async function confirmedPreferences(db: Db, clientId: string): Promise<string[]> {
   const kind: FactKind = "preference";
   const rows = await db

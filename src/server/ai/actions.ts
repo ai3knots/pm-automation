@@ -644,6 +644,8 @@ export async function commentAiCard(
     rationale: string;
     /** The PM's answer it passes on. */
     answerId?: string | null;
+    /** The client's email or call it passes on. */
+    clientWords?: string | null;
     key?: string;
     now: Date;
   },
@@ -683,6 +685,7 @@ export async function commentAiCard(
           cardId: input.card.id,
           commentId: created.id,
           ...(input.answerId ? { answerId: input.answerId } : {}),
+          ...(input.clientWords ? { clientWords: input.clientWords } : {}),
         },
         undo: { type: "delete_comment", cardId: input.card.id, commentId: created.id },
         key: input.key,

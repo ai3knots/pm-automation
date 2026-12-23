@@ -43,7 +43,7 @@ export function WorkspacePanel({
 }) {
   const change = useWorkspaceChange(clientId);
   const switchId = useId();
-  const { agent, facts, canManage, books } = data;
+  const { agent, facts, juneFacts, canManage, books } = data;
   const titles = new Map(books.map((b) => [b.id, b.bookTitle]));
   const steps = agent.steps.toSorted((a, b) => (a.due ?? "9999").localeCompare(b.due ?? "9999"));
   const open = steps.filter((s) => !s.done);
@@ -148,6 +148,7 @@ export function WorkspacePanel({
                   </span>
                 ))}
                 . {fact.confirmedBy ? `Confirmed by ${fact.confirmedBy}.` : "Not confirmed yet."}
+                {juneFacts.includes(fact.id) && (fact.confirmedBy ? " June knows this." : " June will know this once confirmed.")}
               </p>
               {canManage && (
                 <div className="flex gap-1">

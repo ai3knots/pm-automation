@@ -62,7 +62,7 @@ export const helpDrafts = z.strictObject({
 });
 
 // A note is shown to June, who speaks to the client: nothing delicate is kept, however it is worded.
-const DELICATE =
+export const DELICATE =
   /\b(health|medical|illness|ill\b|sick|disease|diagnos\w*|cancer|pregnan\w*|surgery|hospital|therap\w*|depress\w*|religio\w*|church|politic\w*|divorc\w*|lawsuit|sue|legal|lawyer|refund\w*|payment|paid|price|cost\w*|debt|money|salary|income|bank\w*|complain\w*|angry|upset|furious|unhappy|address|birthday|born|age[ds]?|password|passport|visa|citizen\w*|died|death|funeral|grie\w*)\b/i;
 
 /** Why a note must not be kept, or null when it may be offered to a person. */

@@ -1,5 +1,7 @@
 // What the project agent knows about a client: short facts, each with where it came from.
+import { DELICATE, noteProblem } from "./ai-memory";
 import type { BriefType } from "./intake";
+import { screenText } from "./screen";
 
 export const FACT_KINDS = ["promise", "decision", "preference", "deadline", "risk", "fact"] as const;
 export type FactKind = (typeof FACT_KINDS)[number];
@@ -20,6 +22,8 @@ export const FACT_LIMITS = {
   atOnce: 8,
   /** Facts that hold at once for one client. All of them are read in every run. */
   perClient: 100,
+  /** Agreements June is given at the start of a call, newest first. */
+  toldToJune: 10,
 } as const;
 
 export const FACT_SOURCES = ["email", "call", "team_note", "comment", "brief", "handoff", "answer", "decision"] as const;
@@ -46,6 +50,25 @@ export type FactDto = {
   sources: FactSource[];
   confirmedBy: string | null;
 };
+
+const MONEY = /(?:[$£€₨]|\brs\.?)\s?\d(?:[\d,.]*\d)?|\b\d(?:[\d,.]*\d)?\s?(?:usd|gbp|eur|pkr|dollars?|pounds|euros?|rupees)\b/gi;
+const SETTLED: readonly FactKind[] = ["promise", "decision", "deadline"];
+
+/**
+ * Something settled with the client, as June may say it, or null when she may not. A sum is left
+ * out, because prices are for the account manager to say.
+ */
+export function agreementForJune(kind: FactKind, text: string): string | null {
+  if (!SETTLED.includes(kind)) return null;
+  // The rest is judged without the sum, or "the agreed price" would itself read as delicate.
+  if (DELICATE.test(text.replace(MONEY, ""))) return null;
+  const said = text.replace(MONEY, "the agreed price");
+  return screenText(said).length === 0 ? said : null;
+}
+
+/** Whether June may use this fact at all once a person has confirmed it. */
+export const juneMayUse = (kind: FactKind, text: string) =>
+  kind === "preference" ? noteProblem(text) === null : agreementForJune(kind, text) !== null;
 
 /** Where a person can read the record behind a fact. */
 export function factSourceHref(clientId: string, source: FactSource): string {

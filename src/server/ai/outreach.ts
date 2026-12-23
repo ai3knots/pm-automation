@@ -494,7 +494,7 @@ async function raiseForPerson({ db, env, now }: Reader, mail: MailRow, cls: Inbo
       now,
     };
     if (g.verdict === "execute") {
-      await commentAiCard(db, { ...comment, rationale: "Grounded client decision or feedback from email on the matching deliverable." });
+      await commentAiCard(db, { ...comment, clientWords: `email:${mail.id}`, rationale: "Grounded client decision or feedback from email on the matching deliverable." });
       return ["commented on deliverable"];
     }
     if (g.verdict === "queue") {

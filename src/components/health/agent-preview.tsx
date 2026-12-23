@@ -230,6 +230,7 @@ function Preview({ projectId, clientId }: { projectId: string; clientId: string 
       {[
         ["Waiting on the client", context.clientActions],
         ["Already told us", context.knownAnswers.map((k) => `${k.topic}: ${k.answer}`)],
+        ["Settled with them", context.agreed.map((a) => a.what)],
         ["Hoping for, to ask about", context.hopes],
         ["Worries to raise gently", context.concernsToRaise],
       ].map(([title, items]) => (

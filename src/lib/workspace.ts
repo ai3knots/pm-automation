@@ -19,6 +19,8 @@ export type WorkspaceDto = {
   };
   /** What the agent knows, newest first. */
   facts: FactDto[];
+  /** Ids of the facts June may use once they are confirmed. */
+  juneFacts: string[];
   /** Whether this person answers for the client, so may steer its agent. */
   canManage: boolean;
   proposals: ProposalDto[];

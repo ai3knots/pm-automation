@@ -3,7 +3,7 @@
 // they like to be reached, and (for staff only) the risks. Built from the record each
 // time, never from what a model remembers, so the two agents can never tell a client
 // different things. Every line is masked and kept short, newest first.
-import { and, desc, eq, gt, inArray, isNotNull, isNull, ne } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
 import {
@@ -18,7 +18,10 @@ import {
   formResponses,
   projects,
   scheduledCalls,
+  comments,
+  staffUsers,
   tasks,
+  timelineEntries,
 } from "../../db/schema";
 import type { ProposalPayload } from "../../lib/agent";
 import { dateIn } from "../../lib/dates";
@@ -47,7 +50,7 @@ export type LedgerAudience = "client_safe" | "staff";
 
 export type Touchpoint = {
   on: string;
-  channel: "email_in" | "email_out" | "call";
+  channel: "email_in" | "email_out" | "call" | "message";
   /** Who it was from: the client, a person on the team, the CRM's AI, or June's follow-up. */
   by: "client" | "team" | "ai" | "june";
   about: string;
@@ -197,8 +200,36 @@ export async function ledgerFor(db: Db, scope: Scope): Promise<Ledger> {
       about: masked(c.digest?.summary ?? "A call with June"),
     } as Touchpoint & { at: Date });
   }
+  // Calls and messages the team had themselves and reported in a comment. Only that they happened:
+  // what was agreed reaches June once a person has confirmed it (agreementsForJune).
+  const reported = bookIds.length
+    ? await db
+        .select({ id: timelineEntries.id, at: timelineEntries.occurredAt, kind: timelineEntries.kind, by: staffUsers.name, corrects: timelineEntries.correctsEntryId })
+        .from(aiActions)
+        .innerJoin(timelineEntries, sql`${timelineEntries.id}::text = ${aiActions.payload}->>'entryId'`)
+        .innerJoin(comments, sql`${comments.id}::text = ${aiActions.payload}->>'commentId'`)
+        .innerJoin(staffUsers, eq(comments.authorId, staffUsers.id))
+        .where(
+          and(
+            inArray(aiActions.projectId, bookIds),
+            sql`${aiActions.payload}->>'type' = 'log_call'`,
+            gt(timelineEntries.occurredAt, since),
+          ),
+        )
+    : [];
+  const putRight = new Set(reported.map((r) => r.corrects));
+  const talks = reported
+    .filter((r) => !putRight.has(r.id))
+    .map((r) => ({
+      at: r.at,
+      on: day(r.at),
+      channel: r.kind === "message" ? ("message" as const) : ("call" as const),
+      by: "team" as const,
+      about: masked(r.kind === "message" ? `Messages with ${r.by}` : `A call with ${r.by}`),
+    }));
+  touchpoints.push(...talks);
   const ordered = (touchpoints as (Touchpoint & { at: Date })[]).sort((a, b) => b.at.getTime() - a.at.getTime());
-  const lastTeamContact = ordered.find((t) => t.channel === "email_out")?.at ?? null;
+  const lastTeamContact = ordered.find((t) => t.channel === "email_out" || talks.some((r) => r.at === t.at))?.at ?? null;
 
   // Work sent to the client, and forms they filled in: either may answer a request.
   const sentWork = bookIds.length
@@ -300,6 +331,8 @@ export async function ledgerFor(db: Db, scope: Scope): Promise<Ledger> {
     if (r.stage === "completed") return { ...base, status: "settled" as const, settledBy: "The team finished it" };
     const reply = ordered.find((t) => t.channel === "email_out" && t.at > r.at);
     if (reply) return { ...base, status: "may_be_settled" as const, settledBy: `We emailed them on ${reply.on}` };
+    const talk = talks.find((t) => t.at > r.at);
+    if (talk) return { ...base, status: "may_be_settled" as const, settledBy: `${talk.about} on ${talk.on}` };
     const work = sentWork.find((w) => w.at! > r.at);
     if (work) return { ...base, status: "may_be_settled" as const, settledBy: `Work was sent to them on ${day(work.at!)}` };
     const form = forms.find((f) => f.at > r.at);

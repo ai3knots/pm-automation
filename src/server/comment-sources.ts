@@ -1,6 +1,6 @@
 // Validates AI-emitted source citations against real records on the project.
 // Cross-project or fabricated IDs are dropped silently; quotes are screened.
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, gte, isNull } from "drizzle-orm";
 import { z } from "zod";
 
 import type { Db } from "../db/client";
@@ -113,6 +113,48 @@ export async function verifyCommentSources(
     }
   }
   return verified;
+}
+
+/** How long after an email or call the client's words may still be passed on past the day's limit. */
+const CLIENT_WORDS_DAYS = 3;
+
+/**
+ * The client's own email or call among these sources, if there is one: what they wrote from an
+ * address we could verify, or said to June on the phone. Passing that on is never held back.
+ */
+export async function clientWordsIn(db: Db, sources: CommentSource[], now: Date): Promise<string | null> {
+  const since = new Date(now.getTime() - CLIENT_WORDS_DAYS * 86_400_000);
+  for (const source of sources) {
+    if (source.kind === "email") {
+      const [mail] = await db
+        .select({ heldBack: emails.heldBack })
+        .from(emails)
+        .where(
+          and(
+            eq(emails.id, source.emailId),
+            eq(emails.state, "received"),
+            eq(emails.automatic, false),
+            eq(emails.senderVerified, true),
+            gte(emails.occurredAt, since),
+          ),
+        );
+      if (mail && !mail.heldBack) return `email:${source.emailId}`;
+    } else if (source.kind === "call") {
+      const [call] = await db
+        .select({ id: agentSessions.id })
+        .from(agentSessions)
+        .where(
+          and(
+            eq(agentSessions.id, source.sessionId),
+            eq(agentSessions.mode, "phone"),
+            eq(agentSessions.connected, true),
+            gte(agentSessions.createdAt, since),
+          ),
+        );
+      if (call) return `call:${call.id}`;
+    }
+  }
+  return null;
 }
 
 export const auditCitationRef = z.discriminatedUnion("kind", [

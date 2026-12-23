@@ -48,6 +48,7 @@ import { FORM_TITLES } from "../forms/send";
 import { listClientSafeEntries } from "../status";
 import { businessTimeZone } from "../time-zone";
 import { memoriesForJune } from "./memory";
+import { agreementsForJune } from "../memory/facts";
 import { pendingFeedbackOn } from "../memory/ledger";
 import { callReadiness } from "./readiness";
 
@@ -298,6 +299,7 @@ export async function buildAgentContext(
         language: screened("The client's language", handoff?.language ?? null),
       },
       memory: await memoriesForJune(db, project.clientId, now),
+      agreed: await agreementsForJune(db, project.clientId, project.id),
       rules: {
         mayOfferServices: false,
         needsPerson: blocks.length > 0 || health?.rating === "red",
