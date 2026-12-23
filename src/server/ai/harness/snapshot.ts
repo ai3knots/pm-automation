@@ -1,10 +1,12 @@
 // A compact index of one book, so the agent pulls full records only when it needs them.
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 
 import type { Db } from "../../../db/client";
 import { attachments, clients, projects, staffUsers, taskChecklists, tasks } from "../../../db/schema";
 import { dateIn } from "../../../lib/dates";
+import { repeatedFiles } from "../../repeated-files";
 import { businessTimeZone } from "../../time-zone";
+import { redactText } from "../../../lib/screen";
 
 /** Lightweight initial snapshot (~compact index) so the agent pulls deep records on demand. */
 export async function buildCompactSnapshot(db: Db, projectId: string, now = new Date()) {
@@ -65,16 +67,33 @@ export async function buildCompactSnapshot(db: Db, projectId: string, now = new 
   const clientCardIds = openCards.filter((c) => c.clientType).map((c) => c.id);
   const fileRows = clientCardIds.length
     ? await db
-        .select({
-          taskId: attachments.taskId,
-          total: sql<number>`count(*)::int`,
-          sent: sql<number>`count(${attachments.sentToClientAt})::int`,
-        })
+        .select()
         .from(attachments)
         .where(and(inArray(attachments.taskId, clientCardIds), isNull(attachments.removedAt)))
-        .groupBy(attachments.taskId)
+        .orderBy(asc(attachments.createdAt), asc(attachments.id))
     : [];
-  const fileMap = new Map(fileRows.map((r) => [r.taskId, { onCard: r.total, sentToClient: r.sent }]));
+  const repeats = await repeatedFiles(fileRows);
+  const filesOn = (cardId: string) => {
+    const files = fileRows.filter((f) => f.taskId === cardId);
+    const newest = files.at(-1);
+    const earlier = newest && repeats.get(newest.id);
+    return {
+      onCard: files.length,
+      sentToClient: files.filter((f) => f.sentToClientAt).length,
+      ...(newest
+        ? {
+            newest: {
+              name: redactText(newest.name).text,
+              addedBy: staffById.get(newest.uploadedById) ?? null,
+              at: newest.createdAt.toISOString(),
+              ...(earlier
+                ? { repeat: `Exactly the same file as the one added ${earlier.createdAt.toISOString()}. Nothing in it has changed.` }
+                : {}),
+            },
+          }
+        : {}),
+    };
+  };
 
   const snapshot = {
     today: dateIn(businessTimeZone(), now),
@@ -94,7 +113,7 @@ export async function buildCompactSnapshot(db: Db, projectId: string, now = new 
       dueDate: c.dueDate,
       owner: staffById.get(c.assigneeId) ?? null,
       checklist: checklistMap.get(c.id) ?? { done: 0, total: 0 },
-      ...(c.clientType ? { files: fileMap.get(c.id) ?? { onCard: 0, sentToClient: 0 } } : {}),
+      ...(c.clientType ? { files: filesOn(c.id) } : {}),
       ...(c.stage === "ready" ? { note: "Passed our check, not with the client yet. The PM or AM still has to send it." } : {}),
     })),
   };

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Download, Send, Trash2 } from "lucide-react";
+import { Copy, Download, Send, Trash2 } from "lucide-react";
 
 import { ConfirmButton } from "@/components/form-dialog";
 import { FormError } from "@/components/form-fields";
@@ -85,6 +85,11 @@ function File({ file, timeZone, card }: { file: AttachmentDto; timeZone: string;
             {formatBytes(file.sizeBytes)}, {file.uploadedBy},{" "}
             <span className="tabular-nums">{formatDateTime(file.at, timeZone)}</span>
           </span>
+          {file.sameAs && (
+            <ToneBadge tone="alert" icon={Copy} className="mt-1 h-auto max-w-full whitespace-normal">
+              Same file as the one added {formatDateTime(file.sameAs.at, timeZone)}
+            </ToneBadge>
+          )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {file.canMarkSent && card?.task.client && (

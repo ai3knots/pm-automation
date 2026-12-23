@@ -1,13 +1,16 @@
 // Small pictures of attached files, and what the agent is told of work on its way to the client.
 import sharp from "sharp";
+import { eq, inArray } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
 import { addClientWork } from "../scripts/client-work";
 import { attachments, scheduledCalls } from "../src/db/schema";
+import { removeStoredFile } from "../src/server/attachment-store";
 import { buildCompactSnapshot } from "../src/server/ai/harness/snapshot";
 import { recentCalls } from "../src/server/ai/harness/triggers";
+import { addAttachment, listAttachments } from "../src/server/attachments";
 import { previewResponse } from "../src/server/preview";
 import { updateTask } from "../src/server/tasks";
 import { addManagedProject, setupTestDb } from "./helpers";
@@ -65,6 +68,47 @@ describe("What the agent is told", () => {
       });
       await updateTask(db, pm, cover.id, { stage: "waiting" });
       expect(await card()).not.toHaveProperty("note");
+    }));
+
+  it("says when the newest file repeats an earlier one, and stops once a new one is added", () =>
+    rolledBack(async (db) => {
+      const { pm, project } = await addManagedProject(db);
+      const cover = await addClientWork(db, pm, project.id, { type: "cover", dueDate: "2031-03-01" });
+      const other = await addClientWork(db, pm, project.id, { type: "formatting", dueDate: "2031-03-01" });
+      const at = new Date("2026-12-23T10:00:00Z").getTime();
+      let count = 0;
+      const add = async (cardId: string, name: string, bytes: number[]) => {
+        const { id } = await addAttachment(db, pm, cardId, { name, bytes: new Uint8Array(bytes) });
+        // One transaction has one time, so each is given its own.
+        await db.update(attachments).set({ createdAt: new Date(at + count++ * 60_000) }).where(eq(attachments.id, id));
+        return id;
+      };
+      const newest = async () => {
+        const built = await buildCompactSnapshot(db, project.id);
+        return built!.snapshot.openCards.find((c) => c.id === cover.id)!.files!.newest;
+      };
+      const stored = async () =>
+        (await db.select().from(attachments).where(inArray(attachments.taskId, [cover.id, other.id]))).map((f) => f.storageName);
+      try {
+        await add(cover.id, "a.png", [1, 2, 3]);
+        await add(cover.id, "same size.png", [3, 2, 1]);
+        await add(other.id, "a.png", [3, 2, 1]);
+        expect(await newest()).not.toHaveProperty("repeat");
+
+        await add(cover.id, "a v2.png", [1, 2, 3]);
+        expect((await listAttachments(db, pm, cover.id)).map((f) => f.sameAs)).toEqual([
+          null,
+          null,
+          { name: "a.png", at: new Date(at).toISOString() },
+        ]);
+        expect((await listAttachments(db, pm, other.id))[0].sameAs).toBeNull();
+        expect(await newest()).toMatchObject({ name: "a v2.png", addedBy: pm.name, repeat: expect.stringContaining("same file") });
+
+        await add(cover.id, "a v3.png", [1, 2, 4]);
+        expect(await newest()).not.toHaveProperty("repeat");
+      } finally {
+        for (const name of await stored()) await removeStoredFile(name);
+      }
     }));
 
   it("lists a cancelled call as cancelled", () =>

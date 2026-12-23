@@ -459,6 +459,8 @@ export type AttachmentDto = {
   /** Set when an account manager marked this card file as sent to the client. */
   sentToClientAt: string | null;
   canMarkSent: boolean;
+  /** The earlier file on this card with exactly the same content, if any. */
+  sameAs: { name: string; at: string } | null;
 };
 
 /** Someone called on me in a comment. */

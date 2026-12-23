@@ -12,6 +12,7 @@ import type { AttachmentDto, StaffDto } from "../lib/domain";
 import { managesAccounts } from "../lib/roles";
 import { readStoredFile, removeStoredFile, storeFile } from "./attachment-store";
 import { AppError } from "./errors";
+import { repeatedFiles } from "./repeated-files";
 import { requireCard } from "./tasks";
 import { attachmentSentUpdate, parse, parseId } from "./validation";
 
@@ -37,6 +38,11 @@ export async function listAttachments(
     .innerJoin(staffUsers, eq(attachments.uploadedById, staffUsers.id))
     .where(and(eq(attachments.taskId, taskId), isNull(attachments.removedAt)))
     .orderBy(asc(attachments.createdAt), asc(attachments.id));
+  const repeats = await repeatedFiles(rows.map((row) => row.file));
+  const sameAs = (id: string) => {
+    const earlier = repeats.get(id);
+    return earlier ? { name: earlier.name, at: earlier.createdAt.toISOString() } : null;
+  };
   return rows.map(({ file, uploadedBy }) => ({
     id: file.id,
     commentId: file.commentId,
@@ -48,6 +54,7 @@ export async function listAttachments(
     canRemove: canRemove(actor, file.uploadedById),
     sentToClientAt: file.sentToClientAt?.toISOString() ?? null,
     canMarkSent: manages && isClient,
+    sameAs: sameAs(file.id),
   }));
 }
 
