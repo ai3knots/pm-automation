@@ -26,7 +26,9 @@ export type Made = {
   secretId?: string;
   tools: Partial<Record<AgentToolName, { id: string; local: string; remote: string }>>;
   agents: Partial<Record<AgentFlow, { id: string; local: string; remote: string }>>;
-  /** June's knowledge base: one text document per approved entry, by topic. */
+  /** What June knows about how we work: one text document that is always in her prompt. */
+  juneKnowledge?: { id: string; hash: string };
+  /** What came before it: one searched document per entry. Removed by the next push. */
   knowledge?: Record<string, { id: string; hash: string }>;
   /** The welcome call's FAQ: one text document that is always in the prompt. */
   welcomeFaq?: { id: string; hash: string };

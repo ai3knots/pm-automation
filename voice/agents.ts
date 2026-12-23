@@ -131,7 +131,7 @@ export const SOUND = {
   /** No "one second" filler: on a real call it was heard after most saves. -1 is off. */
   fillerAfterSeconds: -1,
   /** Waits longer before replying. Brief gathering was set to patient by ear, so it stays so. */
-  patient: ["welcome_call", "brief_gathering"] as AgentFlow[],
+  patient: ["welcome_call", "brief_gathering", "all_in_one"] as AgentFlow[],
   /** No "let me pull that up": the prompt has her answer first, then look. */
   quietWhileLooking: ["get_status"] as AgentToolName[],
   /** Speaking over the goodbye made it start again. */

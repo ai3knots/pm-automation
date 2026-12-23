@@ -133,7 +133,9 @@ export async function buildAgentContext(
       nextMove: d.waitingOn,
       dueDate: paused ? null : d.dueDate,
       overdue: !paused && d.overdue,
-      clientNextStep: screened(`Client next step on ${workTitle({ ...d, name })}`, d.clientNextStep),
+      // Finished work asks nothing of the client, whatever was last written on the card.
+      clientNextStep:
+        d.waitingOn === "nobody" ? null : screened(`Client next step on ${workTitle({ ...d, name })}`, d.clientNextStep),
     };
     return { id: full.id, type: d.type, view };
   });

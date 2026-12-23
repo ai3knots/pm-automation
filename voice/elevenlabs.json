@@ -194,112 +194,18 @@
     },
     "all_in_one": {
       "id": "agent_9201m9tbf2s5e20sfte220jb60m2",
-      "local": "a15b31cd2038600b",
-      "remote": "a15b31cd2038600b"
+      "local": "1e03b5dcc0217960",
+      "remote": "1e03b5dcc0217960"
     }
   },
   "secretId": "LwNKDwDXwNlS1HBr5nBF",
   "webhookId": "923a3bba78c74677a1785096c614daa4",
-  "knowledge": {
-    "brief_cover": {
-      "id": "PmdwVTis3ZoGqCwE1jGs",
-      "hash": "e9f41fc385d90c2b"
-    },
-    "brief_editing": {
-      "id": "tSjBnOw6wub0pOrSYRYA",
-      "hash": "9f518571bd058b63"
-    },
-    "brief_formatting": {
-      "id": "iXtGHTGvEQkWX0N7vole",
-      "hash": "dc3778bc12e3c868"
-    },
-    "brief_forms": {
-      "id": "9ePXr7N0qaSD796BDQsT",
-      "hash": "1fbaf3837280ce44"
-    },
-    "brief_illustration": {
-      "id": "tjU7lMz7qFYIo5FmXnvQ",
-      "hash": "b2491d2daee20613"
-    },
-    "call_recording": {
-      "id": "oqkcky7EQHYHGvWeatT1",
-      "hash": "b39b7f7b6338d871"
-    },
-    "company_services": {
-      "id": "k4Hpqn3ABLGWf8EAC6cC",
-      "hash": "1a9106089dc31240"
-    },
-    "dates_timelines": {
-      "id": "3J70dLJjyNtgfaX6opJG",
-      "hash": "699c0210210101f4"
-    },
-    "giving_feedback": {
-      "id": "Cq8TfIr4mmkr4x2JEIFp",
-      "hash": "967a77c4c8b99aa5"
-    },
-    "listing_changes": {
-      "id": "2UK3k1qNCUXR6mO8OotV",
-      "hash": "2e83cc34f8e42d0c"
-    },
-    "listings_isbn": {
-      "id": "OUV1ky5fX1DetlRvw5ZQ",
-      "hash": "71e63a1a4c42515f"
-    },
-    "never_passwords": {
-      "id": "TZ2CXJ2nHmMKNr6RrvUf",
-      "hash": "2e7180ac905201ea"
-    },
-    "prices_plans": {
-      "id": "tOKHjPvIWhW4TPnkCRM2",
-      "hash": "07a50829cf2e972f"
-    },
-    "revisions": {
-      "id": "F0q9UjXgiFl5xZOwN06L",
-      "hash": "dcb2d943a863ed7c"
-    },
-    "sending_files": {
-      "id": "F4J0or9sU4fmsyr09nUH",
-      "hash": "cc87e7a9b2e322b2"
-    },
-    "stage_assessment": {
-      "id": "svZmAvUguBqTtDWnuiBE",
-      "hash": "5e6220082cf17582"
-    },
-    "stage_finalization": {
-      "id": "fYrCuaWru1s7Q1AkJF1l",
-      "hash": "45a970fcdf70b674"
-    },
-    "stage_onboarding": {
-      "id": "MkrNAYpjBZkZYIuFKkD8",
-      "hash": "e3e92b90076c2a33"
-    },
-    "stage_production": {
-      "id": "gL9xcRcLURyyDjP1gGEu",
-      "hash": "f789bfe68202ed05"
-    },
-    "stage_published": {
-      "id": "cARi1kblpAKbCdPu5cpQ",
-      "hash": "300005b43b14dde1"
-    },
-    "stage_publishing": {
-      "id": "4Ypy0VZkCqXaXaI8ofxO",
-      "hash": "3d55baa4f4a744b2"
-    },
-    "stop_calls": {
-      "id": "PLu8yT28tFxN3bR36K3l",
-      "hash": "7f4dec03ea93cddb"
-    },
-    "team_pm_am": {
-      "id": "Krnkl579GW8GQtnTQjAl",
-      "hash": "1e066d081b11b11c"
-    },
-    "who_is_june": {
-      "id": "xY4SDdejqAeKCV1JZaO2",
-      "hash": "eed4de1b9e9f3570"
-    }
-  },
   "welcomeFaq": {
     "id": "0vFKCHUJp6W7cdRkRahB",
     "hash": "86bfbf5247b0b67f"
+  },
+  "juneKnowledge": {
+    "id": "s2Oj3rqw2ETpPmmcLas8",
+    "hash": "8fa8937bea92f5c9"
   }
 }

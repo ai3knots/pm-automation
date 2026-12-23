@@ -21,7 +21,7 @@ import { setFlowSwitch } from "../src/server/agent/settings";
 import { saveBrief } from "../src/server/briefs";
 import { raiseConcern } from "../src/server/health";
 import { PLACEHOLDERS, TOKEN_VARIABLE, VOICE_AGENTS } from "../voice/agents";
-import { agentConfig, flatJunePrompt, JUNE_BASE_TOOLS, JUNE_STAGES, localAgent, readOpening, readPrompt } from "../voice/config";
+import { agentConfig, flatJunePrompt, JUNE_BASE_TOOLS, JUNE_STAGES, juneKnowledge, localAgent, readFaq, readOpening, readPrompt } from "../voice/config";
 import { createGate } from "../voice/gate";
 import { toolConfig, VOICE_TOOLS } from "../voice/tools";
 import { addManagedProject, readyForBriefs, addStaff, readyForWelcome, setupTestDb } from "./helpers";
@@ -83,8 +83,11 @@ describe("what every agent is told", () => {
     }
   });
 
-  it("gives the recording notice first on an all-in-one call, and asks for no code", () => {
-    expect(readOpening("all_in_one")).toMatch(/^Hi there[\s\S]*this is June calling from[\s\S]*transcribed[\s\S]*speaking with \{\{client_first_name\}\}\?$/);
+  it("opens an all-in-one call as the welcome call does, says what it is only when asked, and asks for no code", () => {
+    expect(readOpening("all_in_one")).toBe(readOpening("welcome_call"));
+    expect(readPrompt("all_in_one")).toContain("Don't bring up what you are unprompted");
+    // Asked about it, she is straight about the notes that are kept.
+    expect(readPrompt("all_in_one")).toMatch(/recorded[\s\S]*written down as notes[\s\S]*no audio is kept/);
     const prompt = flatJunePrompt().replace(/[`*"“”]/g, "");
     for (const must of [
       "handle it first",
@@ -98,6 +101,15 @@ describe("what every agent is told", () => {
       expect(prompt).toContain(must);
     }
     expect(prompt).not.toMatch(/six-digit|verify_caller|<<HARD_RULES>>/);
+  });
+
+  it("gives June one knowledge document: the welcome FAQ, then approved entries it does not cover", () => {
+    const entry = (topic: string) => ({ topic, question: `About ${topic}?`, answer: `The answer on ${topic}.` });
+    const text = juneKnowledge(readFaq(), ["stage_production", "brief_cover", "sending_files", "who_is_june"].map(entry));
+    expect(text.startsWith(readFaq())).toBe(true);
+    for (const topic of ["stage_production", "brief_cover", "sending_files"]) expect(text.split(`The answer on ${topic}.`)).toHaveLength(2);
+    expect(text).not.toContain("who_is_june");
+    expect(juneKnowledge(readFaq(), [])).toBe(readFaq());
   });
 
   it("names every all-in-one tool in June's prompt, and gives each stage only its own", () => {

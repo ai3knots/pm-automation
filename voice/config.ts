@@ -143,14 +143,37 @@ const isStage = (value: string) => ({
 });
 const asked = (condition: string) => ({ type: "llm" as const, condition });
 
-type Knowledge = { type: "text"; name: string; id: string; usage_mode: "auto" }[];
+type Knowledge = { type: "text"; name: string; id: string; usage_mode: "prompt" }[];
+
+export const readFaq = () => clean(readFileSync(new URL("./prompts/welcome_call.faq.md", import.meta.url), "utf8"));
+
+/** Approved entries June's prompt or the FAQ already covers, so nothing is said in two ways. */
+const ALREADY_COVERED = ["who_is_june", "call_recording", "team_pm_am"];
+
+/**
+ * What June knows about how we work, as one document: the welcome call's FAQ, so both agents
+ * answer alike, then the entries an admin approved that it does not cover.
+ */
+export function juneKnowledge(faq: string, entries: { topic: string; question: string; answer: string }[]) {
+  const extra = entries.filter((e) => !ALREADY_COVERED.includes(e.topic));
+  const section = (title: string, own: typeof extra) =>
+    own.length === 0 ? [] : [`---\n\n## ${title}`, ...own.map((e) => `### ${e.question}\n\n**Answer:**\n${e.answer}`)];
+  const isStage = (e: { topic: string }) => e.topic.startsWith("stage_");
+  const isForm = (e: { topic: string }) => e.topic.startsWith("brief_");
+  return [
+    faq,
+    ...section("8. The stages of a book", extra.filter(isStage)),
+    ...section("9. The forms", extra.filter(isForm)),
+    ...section("10. Files, listings and other questions", extra.filter((e) => !isStage(e) && !isForm(e))),
+  ].join("\n\n");
+}
 
 /**
  * June's workflow. Moving from the opening to the conversation is decided by the CRM (the
  * stage her identity check returns), not by the model; the other moves are judged from the
  * conversation. `exact` false uses a judged condition there too, if an expression is refused.
  */
-export function juneWorkflow(toolId: (tool: AgentToolName) => string, knowledge: Knowledge, exact = true) {
+export function juneWorkflow(toolId: (tool: AgentToolName) => string, exact = true) {
   const node = (stage: CallStage, x: number, edges: string[]) => ({
     type: "override_agent" as const,
     label: JUNE_STAGES[stage].label,
@@ -158,7 +181,8 @@ export function juneWorkflow(toolId: (tool: AgentToolName) => string, knowledge:
     edge_order: edges,
     additional_prompt: readStagePrompt(stage),
     additional_tool_ids: JUNE_STAGES[stage].tools.map(toolId),
-    additional_knowledge_base: stage === "conversation" || stage === "escalation" ? knowledge : [],
+    // Every stage has the agent's own knowledge document.
+    additional_knowledge_base: [],
   });
   const confirmed = exact
     ? isStage("conversation")
@@ -204,7 +228,9 @@ export function juneSettings(knowledge: Knowledge) {
   return {
     tts: { expressive_mode: true },
     turn: {
-      turn_eagerness: "normal",
+      // As on the welcome call: she waits for the client to finish.
+      turn_eagerness: "patient",
+      turn_timeout: 12,
       // No filler when a reply is slow: "Let me just check that." was heard with nothing after
       // it, and nudged her into calling tools again. Slow tools have their own line first.
       soft_timeout_config: { timeout_seconds: SOUND.fillerAfterSeconds },
@@ -215,7 +241,8 @@ export function juneSettings(knowledge: Knowledge) {
         temperature: 0.5,
         max_tokens: 600,
         reasoning_effort: "low",
-        rag: { enabled: knowledge.length > 0 },
+        // The whole document is in front of her, so nothing is searched for.
+        rag: { enabled: false },
         knowledge_base: knowledge,
         built_in_tools: {
           end_call: {
@@ -225,6 +252,12 @@ export function juneSettings(knowledge: Knowledge) {
             params: { system_tool_type: "end_call" },
             interruption_mode: "disable_during_tool",
             disable_interruptions: true,
+          },
+          skip_turn: {
+            type: "system",
+            name: "skip_turn",
+            description: "Stay quiet when the client asks for a moment, until they speak again.",
+            params: { system_tool_type: "skip_turn" },
           },
           // No voicemail_detection: it would hang up without telling the CRM, which then could not
           // tell a voicemail from a dropped call. June leaves the message and calls mph_log_voicemail.
