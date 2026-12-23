@@ -3,6 +3,7 @@ import { CORRECTABLE_LABELS, type ProposalPayload } from "../../lib/agent";
 import { BRIEF_FIELDS } from "../../lib/brief-fields";
 import { HEALTH_LABELS } from "../../lib/health";
 import { BRIEF_TYPE_LABELS } from "../../lib/intake";
+import { TASK_STAGE_LABELS } from "../../lib/task-board";
 
 export function proposalTitle(payload: ProposalPayload) {
   switch (payload.kind) {
@@ -26,7 +27,9 @@ export function proposalTitle(payload: ProposalPayload) {
     case "task_suggestion":
       return `Add a card: ${payload.title}`;
     case "card_change":
-      return `Change a card: ${payload.work}`;
+      return payload.changes.stage && Object.keys(payload.changes).length === 1
+        ? `Move to ${TASK_STAGE_LABELS[payload.changes.stage]}: ${payload.work}`
+        : `Change a card: ${payload.work}`;
     case "card_comment":
       return `Comment on: ${payload.work}`;
     case "memory_note":

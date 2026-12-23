@@ -160,14 +160,14 @@ export function projectWriteTools(options: {
 
   const updateCard = defineTool({
     name: "update_card",
-    description: "Propose or apply a stage move (todo/in_progress) or date update on an existing task card.",
+    description: "Propose or apply a stage move or date update on an existing task card. `revisions` is for client work in `waiting` that the client has asked to change: it is always left for the PM to approve.",
     access: "write",
     autopilotKind: "card_changes",
     schema: z.strictObject({
       cardId: z.string().min(1).max(60),
       startDate: date.nullable().optional(),
       dueDate: date.nullable().optional(),
-      stage: z.enum(["todo", "in_progress"]).optional(),
+      stage: z.enum(["todo", "in_progress", "revisions"]).optional(),
       rationale: z.string().min(1).max(300),
       evidence: z.array(z.string().max(200)).max(5),
     }),

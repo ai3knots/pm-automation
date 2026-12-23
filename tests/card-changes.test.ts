@@ -9,11 +9,11 @@ import { undoAiAction } from "../src/server/ai/actions";
 import { setMaster, setMode } from "../src/server/ai/autopilot";
 import type { AnyHarnessTool } from "../src/server/ai/harness/types";
 import { projectWriteTools } from "../src/server/ai/harness/write-tools";
-import { decideProposal } from "../src/server/agent/proposals";
+import { decideProposal, listProposals } from "../src/server/agent/proposals";
 import { listComments, listMyMentions } from "../src/server/comments";
 import { updateProject } from "../src/server/projects";
 import { createTask } from "../src/server/tasks";
-import { addManagedProject, addStaff, setupTestDb } from "./helpers";
+import { addManagedProject, addStaff, sendToClient, setupTestDb } from "./helpers";
 
 const rolledBack = setupTestDb();
 
@@ -101,6 +101,40 @@ describe("what the agent may ask for", () => {
       const create = tools.find((t) => t.name === "create_card")!.schema;
       expect(create.safeParse({ ...NEW_CARD, owner: "someone-else-id" }).success).toBe(false);
       expect(tools.map((t) => t.name).filter((n) => /complete|delete|approve/.test(n))).toEqual([]);
+    }));
+});
+
+describe("work the client wants changed", () => {
+  const back = { stage: "revisions", ...why };
+
+  it("is suggested for Revisions, and moves only once the PM approves", () =>
+    rolledBack(async (db) => {
+      const made = await setUp(db);
+      const cover = await addClientWork(db, made.pm, made.project.id, { type: "cover", dueDate: "2026-11-20" });
+      await sendToClient(db, cover.id);
+      expect(await use(db, made, "update_card", { cardId: cover.id, ...back })).toMatchObject({ ok: true, verdict: "queue" });
+      const stage = async () => (await db.select().from(tasks).where(eq(tasks.id, cover.id)))[0].stage;
+      expect(await stage()).toBe("waiting");
+
+      // Asked for again while it waits, it is still one suggestion.
+      await use(db, made, "update_card", { cardId: cover.id, ...back });
+      const drafts = await draftsOf(db, made.project.id);
+      expect(drafts).toHaveLength(1);
+      expect((await listProposals(db, made.pm, undefined)).map((p) => p.title)).toContain("Move to Revisions: Cover");
+
+      await decideProposal(db, made.pm, drafts[0].id, { decision: "approve" });
+      expect(await stage()).toBe("revisions");
+    }));
+
+  it("is not suggested for work the client does not have", () =>
+    rolledBack(async (db) => {
+      const made = await setUp(db);
+      const cover = await addClientWork(db, made.pm, made.project.id, { type: "cover", dueDate: "2026-11-20" });
+      const internal = await internalCard(db, made.pm, made.project.id);
+      for (const cardId of [cover.id, internal.id]) {
+        expect(await use(db, made, "update_card", { cardId, ...back })).toMatchObject({ ok: false, verdict: "drop" });
+      }
+      expect(await draftsOf(db, made.project.id)).toHaveLength(0);
     }));
 });
 

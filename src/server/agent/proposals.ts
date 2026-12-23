@@ -335,7 +335,9 @@ Why: ${payload.reason}`,
         proposed: `${lines.join("\n")}\n\nWhy: ${payload.reason}`,
         caution: c.ownerId
           ? `Noticed from: ${payload.evidence.join("; ") || "the project record"}. Approving gives the card to this person.`
-          : `Noticed from: ${payload.evidence.join("; ") || "the project record"}. If this is a date the client was told, tell them before you approve.`,
+          : c.stage === "revisions"
+            ? `Noticed from: ${payload.evidence.join("; ") || "the project record"}. Approving makes it the team's turn again.`
+            : `Noticed from: ${payload.evidence.join("; ") || "the project record"}. If this is a date the client was told, tell them before you approve.`,
       };
     }
     case "card_comment": {
