@@ -20,7 +20,7 @@ import { dateIn, formatDate, formatDateTime } from "../../lib/dates";
 import { sensitiveIn } from "../../lib/screen";
 import { ANSWER_CARD, CALLBACK_CARD } from "../agent/report";
 import { addAiComment } from "../comments";
-import { endFactsFrom } from "../memory/facts";
+import { endFactsFrom, factsFrom, moveFacts, resolveSource } from "../memory/facts";
 import { businessTimeZone } from "../time-zone";
 import { autonomyFor, isDuplicate, logAiAction } from "./autopilot";
 
@@ -42,7 +42,8 @@ export type ReportedCall = {
   calledOn: string | null;
   /** The time they gave, as HH:MM. Without one the time of the comment stands. */
   calledAt: string | null;
-  discussed: string;
+  /** What the client said and wants, not a list of what was talked about. */
+  clientSaid: string;
   agreed: string[];
   price: string | null;
   deadline: string | null;
@@ -52,9 +53,32 @@ export type ReportedCall = {
   unclear: string[];
   /** It puts right what was logged before on the same card. */
   corrects: boolean;
+  /** For a correction: whether each fact remembered from the earlier report still holds. */
+  earlierFacts: { factId: string; stillTrue: boolean }[];
 };
 
 const numbersIn = (text: string) => (text.replace(/(\d),(?=\d{3})/g, "$1").match(/\d+(?:\.\d+)?/g) ?? []).map(Number);
+
+/** One sentence that only names topics tells nobody what the client said. */
+const onlyTopics = (text: string) =>
+  text.trim().split(/[.!?]\s+/).length === 1 &&
+  /\b(regarding|concerning)\b|^(\S+ ){0,3}(discussed|spoke|talked|called|covered|reviewed|went over)\b/i.test(text.trim());
+
+/** Everything people wrote in the comments that calls on this card were logged from. */
+async function reportedOn(db: Db, cardId: string) {
+  const rows = await db
+    .select({ body: comments.body })
+    .from(aiActions)
+    .innerJoin(comments, sql`${comments.id}::text = ${aiActions.payload}->>'commentId'`)
+    .where(
+      and(
+        sql`${aiActions.payload}->>'type' = ${LOGGED}`,
+        sql`${aiActions.payload}->>'cardId' = ${cardId}`,
+        isNull(comments.deletedAt),
+      ),
+    );
+  return rows.map((r) => plainText(r.body)).join("\n");
+}
 
 /** The last call logged from each of these cards. */
 export async function loggedCalls(db: Db, cardIds: string[]) {
@@ -87,9 +111,10 @@ export async function logReportedCall(
   if (autonomy.mode !== "auto") return no("You may not log calls on this book. Ask the PM in your plan instead.");
 
   const [found] = await db
-    .select({ comment: comments, card: tasks, by: staffUsers.name })
+    .select({ comment: comments, card: tasks, by: staffUsers.name, clientId: projects.clientId })
     .from(comments)
     .innerJoin(tasks, eq(comments.taskId, tasks.id))
+    .innerJoin(projects, eq(tasks.projectId, projects.id))
     .innerJoin(staffUsers, eq(comments.authorId, staffUsers.id))
     .where(
       and(
@@ -103,16 +128,31 @@ export async function logReportedCall(
       ),
     );
   if (!found) return no("That is not a recent comment by a person on this book");
-  const { comment, card, by } = found;
+  const { comment, card, by, clientId } = found;
+  if (onlyTopics(input.clientSaid)) {
+    return no("`clientSaid` only names topics. Write what the client has, wants and asked, such as: They have no website and want a simple one readers can find.");
+  }
 
+  const earlier = (await loggedCalls(db, [card.id])).get(card.id);
+  if (input.corrects && !earlier) return no("No call is logged on this card yet, so there is nothing to correct");
+
+  // A price nobody wrote must not end up in the record. A correction seldom repeats it.
   const said = plainText(comment.body);
-  // A price nobody wrote must not end up in the record.
-  const written = numbersIn(said);
+  const written = numbersIn(input.corrects ? `${said}\n${await reportedOn(db, card.id)}` : said);
   if (input.price && !numbersIn(input.price).every((n) => written.includes(n))) {
     return no("That price is not in the comment. Leave it out, and put it under `unclear`.");
   }
-  const earlier = (await loggedCalls(db, [card.id])).get(card.id);
-  if (input.corrects && !earlier) return no("No call is logged on this card yet, so there is nothing to correct");
+  // What the earlier report taught us is lost, or kept though wrong, unless each fact is looked at.
+  const held = input.corrects ? await factsFrom(db, earlier!.commentId) : [];
+  const verdicts = new Map(input.earlierFacts.map((f) => [f.factId, f.stillTrue]));
+  const unjudged = held.filter((f) => !verdicts.has(f.id));
+  if (unjudged.length > 0) {
+    return no(
+      `Say in \`earlierFacts\` whether each of these still holds after the correction: ${unjudged.map((f) => `${f.id} "${f.text}"`).join("; ")}`,
+    );
+  }
+  const source = await resolveSource(db, clientId, { kind: "comment", id: comment.id });
+  if (!source.ok) return no(source.error);
 
   const zone = businessTimeZone();
   const writtenOn = dateIn(zone, comment.createdAt);
@@ -134,10 +174,10 @@ export async function logReportedCall(
     ...(input.deadline ? [`Needed by: ${formatDate(input.deadline)}.`] : []),
     ...(input.stillOpen.length > 0 ? [`Still open: ${input.stillOpen.join("; ")}.`] : []),
   ];
-  const summary = [`${by} reported a ${what} with the client ${when}.`, input.discussed, ...facts].join(" ").slice(0, 2000);
+  const summary = [`${by} reported a ${what} with the client ${when}.`, input.clientSaid, ...facts].join(" ").slice(0, 2000);
   const reply = [
     input.corrects ? "Corrected in the client's history." : `Logged in the client's history as your ${what} with them ${when}.`,
-    `Discussed: ${input.discussed}`,
+    `What the client said: ${input.clientSaid}`,
     ...facts,
     ...(input.unclear.length > 0 ? ["Please tell me:", ...input.unclear.map((q) => `- ${q}`)] : []),
     "If any of this is wrong, say so here and I will put it right.",
@@ -160,7 +200,10 @@ export async function logReportedCall(
           correctsEntryId: input.corrects ? earlier!.entryId : null,
         })
         .returning({ id: timelineEntries.id });
-      if (input.corrects) await endFactsFrom(tx, earlier!.commentId, "The call it came from was corrected", now);
+      if (input.corrects) {
+        await moveFacts(tx, held.filter((f) => verdicts.get(f.id)).map((f) => f.id), source.source, now);
+        await endFactsFrom(tx, earlier!.commentId, "The call it came from was corrected", now);
+      }
       const posted = await addAiComment(tx, {
         projectId,
         taskId: card.id,

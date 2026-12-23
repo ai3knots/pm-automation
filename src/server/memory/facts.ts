@@ -362,6 +362,27 @@ export async function endFactsFrom(db: Db, recordId: string, reason: string, now
     );
 }
 
+/** What is remembered from one record and no person has confirmed. */
+export async function factsFrom(db: Db, recordId: string) {
+  return db
+    .select({ id: clientFacts.id, text: clientFacts.text })
+    .from(clientFacts)
+    .where(
+      and(
+        isNull(clientFacts.endedAt),
+        isNull(clientFacts.confirmedAt),
+        sql`${clientFacts.sources} @> ${JSON.stringify([{ id: recordId }])}::jsonb`,
+      ),
+    )
+    .orderBy(clientFacts.createdAt);
+}
+
+/** A record was put right by a newer one, which is now what these facts rest on. */
+export async function moveFacts(db: Db, factIds: string[], source: FactSource, now: Date) {
+  if (factIds.length === 0) return;
+  await db.update(clientFacts).set({ sources: [source], updatedAt: now }).where(inArray(clientFacts.id, factIds));
+}
+
 /** How the client likes to work, once a person has confirmed it. The only facts June is given. */
 export async function confirmedPreferences(db: Db, clientId: string): Promise<string[]> {
   const kind: FactKind = "preference";

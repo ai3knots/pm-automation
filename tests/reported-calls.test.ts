@@ -3,7 +3,8 @@ import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { Db } from "../src/db/client";
-import { agentProposals, comments, tasks, timelineEntries } from "../src/db/schema";
+import { agentProposals, aiActions, clientQuestions, comments, tasks, timelineEntries } from "../src/db/schema";
+import { MAX_AI_COMMENTS_PER_DAY } from "../src/lib/ai-progress";
 import { textComment } from "../src/lib/comment-doc";
 import { decideProposal, listProposals } from "../src/server/agent/proposals";
 import { setMaster } from "../src/server/ai/autopilot";
@@ -12,6 +13,7 @@ import { projectWriteTools } from "../src/server/ai/harness/write-tools";
 import { askForCallReports } from "../src/server/ai/reported-calls";
 import { getClientHistory } from "../src/server/client-history";
 import { addComment, listComments } from "../src/server/comments";
+import { listFacts, rememberFacts, resolveSource } from "../src/server/memory/facts";
 import { updateProject } from "../src/server/projects";
 import { createTask, updateTask } from "../src/server/tasks";
 import { addManagedProject, addStaff, setupTestDb } from "./helpers";
@@ -78,7 +80,7 @@ const report = (commentId: string, extra: object = {}) => ({
   kind: "call",
   calledOn: null,
   calledAt: null,
-  discussed: "The client wants an author website.",
+  clientSaid: "The client wants an author website.",
   agreed: ["A five-page website"],
   price: "$1,800",
   deadline: null,
@@ -160,6 +162,89 @@ describe("a call reported in a comment", () => {
       const history = JSON.stringify(await getClientHistory(db, made.pm, made.client.id, {}));
       expect(history).toContain("$1,500");
       expect(history).not.toContain("$1,800");
+    }));
+
+  it("keeps the price and what still holds when something else is corrected", () =>
+    rolledBack(async (db) => {
+      const made = await setUp(db);
+      const first = await say(db, made, "Called the client in the evening, website agreed at $1800, live by May.");
+      await use(db, made, "log_reported_call", report(first));
+      const from = await resolveSource(db, made.client.id, { kind: "comment", id: first });
+      if (!from.ok) throw new Error(from.error);
+      const fact = (text: string) => ({
+        fact: { kind: "decision" as const, bookId: made.project.id, text },
+        source: from.source,
+      });
+      const [price, evening] = await rememberFacts(
+        db,
+        made.client.id,
+        [fact("The website costs $1,800."), fact("The client takes calls in the evening.")],
+        { staffId: null, confirmed: false },
+        new Date(),
+      );
+      if (!price.ok || !evening.ok) throw new Error("not remembered");
+
+      const second = await say(db, made, "It was not in the evening. The rest is right.");
+      const fix = { corrects: true };
+      // Nothing is lost in silence: the agent has to say what still holds.
+      expect(await use(db, made, "log_reported_call", report(second, fix))).toMatchObject({
+        ok: false,
+        error: expect.stringContaining(price.id),
+      });
+      expect(await listFacts(db, made.client.id)).toHaveLength(2);
+      const earlierFacts = [
+        { factId: price.id, stillTrue: true },
+        { factId: evening.id, stillTrue: false },
+      ];
+      expect(await use(db, made, "log_reported_call", report(second, { ...fix, price: "$9", earlierFacts }))).toMatchObject({ ok: false });
+      expect(await use(db, made, "log_reported_call", report(second, { ...fix, earlierFacts }))).toMatchObject({ ok: true });
+      expect(await listFacts(db, made.client.id)).toMatchObject([{ id: price.id, sources: [{ id: second }] }]);
+      const calls = await callsOf(db, made.project.id);
+      expect(calls.find((c) => c.correctsEntryId)!.summary).toContain("Price: $1,800.");
+    }));
+
+  it("says what the client said, not which topics came up", () =>
+    rolledBack(async (db) => {
+      const made = await setUp(db);
+      const said = await say(db, made, "Called the client. 5-page website agreed at $1800.");
+      const topics = "Marcus spoke with the client regarding website options, price and timing.";
+      expect(await use(db, made, "log_reported_call", report(said, { clientSaid: topics }))).toMatchObject({ ok: false });
+      expect(await use(db, made, "log_reported_call", report(said))).toMatchObject({ ok: true });
+    }));
+});
+
+describe("the PM's answer", () => {
+  it("is passed on once, also when the day's comments are used up", () =>
+    rolledBack(async (db) => {
+      const made = await setUp(db);
+      await db.insert(aiActions).values(
+        Array.from({ length: MAX_AI_COMMENTS_PER_DAY }, () => ({
+          projectId: made.project.id,
+          kind: "card_changes" as const,
+          mode: "auto" as const,
+          decision: "executed" as const,
+          summary: "Commented",
+          payload: { type: "comment_card" },
+        })),
+      );
+      const [asked] = await db
+        .insert(clientQuestions)
+        .values({
+          clientId: made.client.id,
+          projectId: made.project.id,
+          question: "May we buy the domain name?",
+          outcome: "answered",
+          answer: "Yes",
+          closedById: made.pm.id,
+          closedAt: new Date(),
+        })
+        .returning();
+      const comment = (message: string, answerId?: string) =>
+        ({ cardId: made.card.id, message, answerId, rationale: "The PM answered.", evidence: [] });
+      expect(await use(db, made, "comment_card", comment("The brief arrived."))).toMatchObject({ ok: false, error: expect.stringContaining("create_card") });
+      expect(await use(db, made, "comment_card", comment("Not an answer of theirs.", made.card.id))).toMatchObject({ ok: false });
+      expect(await use(db, made, "comment_card", comment("Priya says yes: please buy the domain name and tell the client.", asked.id))).toMatchObject({ ok: true });
+      expect(await use(db, made, "comment_card", comment("Reminder about something else entirely.", asked.id))).toMatchObject({ ok: false });
     }));
 });
 

@@ -31,7 +31,7 @@ import {
 } from "../actions";
 import { autonomyFor, logAiAction } from "../autopilot";
 import { callOptions } from "../calls";
-import { gateAssignment, gateCard, gateEscalation } from "../policy";
+import { COMMENTS_SPENT, gateAssignment, gateCard, gateEscalation } from "../policy";
 import { activeOwner, resolveMentionTargets, suggestionKey } from "./write-helpers";
 import { MAX_EXTRA_DAYS } from "../../../lib/roadmap";
 import { DEPARTMENTS } from "../../../lib/roles";
@@ -66,6 +66,12 @@ export function projectWriteTools(options: {
       message: z.string().min(1).max(1200),
       mentions: z.array(z.enum(COMMENT_MENTIONS)).max(4).optional(),
       sources: z.array(sourceRef).max(4).optional(),
+      answerId: z
+        .string()
+        .regex(UUID)
+        .nullable()
+        .optional()
+        .describe("The id under THE PM'S ANSWERS, when this comment passes that answer on to whoever must act on it."),
       rationale: z.string().min(1).max(300),
       evidence: z.array(z.string().max(200)).max(5),
     }),
@@ -90,6 +96,7 @@ export function projectWriteTools(options: {
         cardId: args.cardId,
         parentCommentId: args.parentCommentId,
         message,
+        answerId: args.answerId,
         key,
         unverifiedSource,
         now: ctx.now,
@@ -107,7 +114,9 @@ export function projectWriteTools(options: {
         return {
           ok: false,
           verdict: "drop",
-          error: verdict.reasons.join("; ") || "Comment refused by policy gate",
+          error: verdict.reasons.includes(COMMENTS_SPENT)
+            ? `${COMMENTS_SPENT}. If someone must act on this, put it on a card of its own with create_card. Either way keep it in your plan as a step for that person.`
+            : verdict.reasons.join("; ") || "Comment refused by policy gate",
         };
       }
 
@@ -150,6 +159,7 @@ export function projectWriteTools(options: {
         mentionIds,
         sources: verifiedSources,
         rationale,
+        answerId: args.answerId,
         key,
         now: ctx.now,
       });
@@ -341,11 +351,11 @@ export function projectWriteTools(options: {
         .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
         .nullable()
         .describe("The time the comment gives, as 24-hour HH:MM exactly as they said it, with no time zone change. Null when it gives none."),
-      discussed: z
+      clientSaid: z
         .string()
         .min(1)
         .max(600)
-        .describe("What the client said and wants, in two or three plain sentences. Not a list of topics, and not what is under agreed or stillOpen."),
+        .describe("What the client has, wants and asked, in two or three plain sentences, such as: They have no website and only use Facebook. They want something simple that readers can find. Never which topics came up, and not what is under agreed or stillOpen. For a correction, everything they said on the call, not only what changed."),
       agreed: z.array(z.string().min(1).max(200)).max(8).describe("Every point agreed, leaving none out."),
       price: z.string().max(80).nullable(),
       deadline: date.nullable(),
@@ -358,11 +368,17 @@ export function projectWriteTools(options: {
         .max(3)
         .describe("Full questions for the person who wrote the comment, only where the comment is missing or contradicts something needed. Never what it already settles or what belongs under stillOpen. Usually empty."),
       corrects: z.boolean(),
+      earlierFacts: z
+        .array(z.strictObject({ factId: z.string().regex(UUID), stillTrue: z.boolean() }))
+        .max(20)
+        .optional()
+        .describe("Only for a correction: each fact in WHAT YOU KNOW that came from the earlier report, and whether it still holds. One that does not is ended, so `remember` what is true instead."),
     }),
     async execute(ctx, args) {
       const done = await logReportedCall(ctx.db, {
         ...args,
-        discussed: clean(args.discussed),
+        clientSaid: clean(args.clientSaid),
+        earlierFacts: args.earlierFacts ?? [],
         agreed: args.agreed.map(clean),
         stillOpen: args.stillOpen.map(clean),
         unclear: args.unclear.map(clean),

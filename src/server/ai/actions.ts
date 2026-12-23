@@ -642,6 +642,8 @@ export async function commentAiCard(
     mentionIds: string[];
     sources: CommentSource[];
     rationale: string;
+    /** The PM's answer it passes on. */
+    answerId?: string | null;
     key?: string;
     now: Date;
   },
@@ -676,7 +678,12 @@ export async function commentAiCard(
         decision: "executed",
         summary: `Commented on "${input.card.title}"`,
         reason: input.rationale,
-        payload: { type: "comment_card", cardId: input.card.id, commentId: created.id },
+        payload: {
+          type: "comment_card",
+          cardId: input.card.id,
+          commentId: created.id,
+          ...(input.answerId ? { answerId: input.answerId } : {}),
+        },
         undo: { type: "delete_comment", cardId: input.card.id, commentId: created.id },
         key: input.key,
         now: input.now,

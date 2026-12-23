@@ -14,6 +14,7 @@ import {
   agentSessions,
   aiActions,
   callFollowUps,
+  clientQuestions,
   clients,
   comments,
   concerns,
@@ -425,6 +426,8 @@ export type CardRequest = CardSource &
       cardId: string;
       parentCommentId?: string | null;
       message: string;
+      /** The PM's answer this comment passes on, which the day's limit does not hold back. */
+      answerId?: string | null;
       key?: string;
       now: Date;
       env?: Env;
@@ -437,12 +440,37 @@ export type CardVerdict = Verdict & {
   parentCommentId?: string | null;
 };
 
+export const COMMENTS_SPENT = "The AI has posted its comments on this book for today";
 const OPEN = ["onboarded", "todo", "in_progress", "revisions", "waiting", "ready", "review", "on_hold"] as const;
 
 function addDays(date: string, days: number) {
   const d = new Date(`${date}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
+}
+
+/** A recent answer of the PM's about this book that no comment has passed on yet. */
+async function newAnswer(db: Db, projectId: string, answerId: string, now: Date) {
+  const [answer] = await db
+    .select({ id: clientQuestions.id })
+    .from(clientQuestions)
+    .innerJoin(projects, eq(projects.clientId, clientQuestions.clientId))
+    .where(
+      and(
+        eq(clientQuestions.id, answerId),
+        eq(clientQuestions.outcome, "answered"),
+        gte(clientQuestions.closedAt, new Date(now.getTime() - 3 * 24 * 3_600_000)),
+        eq(projects.id, projectId),
+        or(isNull(clientQuestions.projectId), eq(clientQuestions.projectId, projectId)),
+      ),
+    );
+  if (!answer) return false;
+  const [passedOn] = await db
+    .select({ id: aiActions.id })
+    .from(aiActions)
+    .where(and(eq(aiActions.decision, "executed"), sql`${aiActions.payload}->>'answerId' = ${answerId}`))
+    .limit(1);
+  return !passedOn;
 }
 
 export async function gateCard(db: Db, request: CardRequest): Promise<CardVerdict> {
@@ -543,8 +571,11 @@ export async function gateCard(db: Db, request: CardRequest): Promise<CardVerdic
       }
     }
     // Past the day's comments, more are left out rather than left for a person to post.
-    if (recent.n >= MAX_AI_COMMENTS_PER_DAY) {
-      return refuse(["The AI has posted its comments on this book for today"]);
+    if (
+      recent.n >= MAX_AI_COMMENTS_PER_DAY &&
+      !(request.answerId && (await newAnswer(db, projectId, request.answerId, now)))
+    ) {
+      return refuse([COMMENTS_SPENT]);
     }
     return {
       verdict: waits.length === 0 ? "execute" : "queue",
