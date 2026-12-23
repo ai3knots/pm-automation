@@ -6,6 +6,7 @@ import {
   Inbox,
   Layers,
   type LucideIcon,
+  Phone,
   Settings,
   ShieldCheck,
   Users,
@@ -65,6 +66,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { label: "Today", href: "/my-work", icon: Inbox },
       { label: "Clients", href: "/clients", icon: Users, capability: "canClientChat" },
+      { label: "Calls", href: "/calls", icon: Phone, capability: "canClientChat" },
       { label: "Client work", href: "/client-work", icon: Layers, capability: "canClientWork" },
       { label: "Projects", href: "/projects", icon: BookOpen, capability: "canProjects" },
       { label: "Notifications", href: "/notifications", icon: Bell },

@@ -31,7 +31,7 @@ const STATES: Record<CallState, { label: string; tone: Tone }> = {
   cancelled: { label: "Cancelled", tone: "idle" },
 };
 
-function ScheduleForm({ projectId, onSaved }: { projectId: string; onSaved: () => void }) {
+export function ScheduleForm({ projectId, onSaved }: { projectId: string; onSaved: () => void }) {
   const queryClient = useQueryClient();
   const [values, setValues] = useState({ flow: "status_update", when: "next", from: "", to: "" });
   const schedule = useMutation({
@@ -40,6 +40,7 @@ function ScheduleForm({ projectId, onSaved }: { projectId: string; onSaved: () =
         method: "POST",
         body: {
           flow: values.flow,
+          ...(values.when === "soon" && { soon: true }),
           // Typed in the browser's own time.
           ...(values.when === "pick" && {
             earliestAt: values.from ? new Date(values.from).toISOString() : undefined,
@@ -49,7 +50,10 @@ function ScheduleForm({ projectId, onSaved }: { projectId: string; onSaved: () =
       }),
     meta: { success: "Call scheduled. June rings when it is due and every check passes" },
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["projects", projectId] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["projects", projectId] }),
+        queryClient.invalidateQueries({ queryKey: ["calls"] }),
+      ]);
       onSaved();
     },
   });
@@ -77,6 +81,7 @@ function ScheduleForm({ projectId, onSaved }: { projectId: string; onSaved: () =
           value={values.when}
           onChange={(value) => set("when", value)}
           options={[
+            { value: "soon", label: "As soon as possible" },
             { value: "next", label: "Next business day" },
             { value: "pick", label: "Choose a time" },
           ]}
@@ -101,7 +106,7 @@ function ScheduleForm({ projectId, onSaved }: { projectId: string; onSaved: () =
           </div>
         )}
         <p className="text-sm text-muted-foreground">
-          Next business day means within call hours in the client’s own time zone. When it is due,
+          The first two keep to call hours in the client’s own time zone. When it is due,
           June still checks the allowed numbers, Do not call and whether the book is ready.
         </p>
         <FormError error={schedule.error} />

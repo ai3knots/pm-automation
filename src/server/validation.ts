@@ -259,11 +259,22 @@ export const clientEmailSend = z.strictObject({
 export const emailPlacement = z.strictObject({ projectId: z.uuid("Choose a book") });
 
 // A call a person schedules for June. Left out, the window is the next business day.
+export const callChange = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.enum(["release", "cancel"]) }),
+  z.strictObject({
+    action: z.literal("move"),
+    earliestAt: z.iso.datetime({ offset: true, error: "Enter a valid start time" }),
+    latestAt: z.iso.datetime({ offset: true, error: "Enter a valid end time" }),
+  }),
+]);
+
 export const callSchedule = z
   .strictObject({
     flow: z.enum(AGENT_FLOWS, "Choose a kind of call"),
     earliestAt: z.iso.datetime({ offset: true, error: "Enter a valid start time" }).optional(),
     latestAt: z.iso.datetime({ offset: true, error: "Enter a valid end time" }).optional(),
+    /** In the first call hours there are, today's too. */
+    soon: z.boolean().optional(),
   })
   .refine((v) => (v.earliestAt === undefined) === (v.latestAt === undefined), {
     message: "Give both a start and an end, or neither",

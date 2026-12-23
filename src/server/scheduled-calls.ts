@@ -79,7 +79,9 @@ export async function scheduleCall(
   const window =
     values.earliestAt && values.latestAt
       ? { earliestAt: new Date(values.earliestAt), latestAt: new Date(values.latestAt) }
-      : nextBusinessDayWindow(now, zone, env);
+      : values.soon
+        ? nextCallWindow(now, zone, parseBusinessHours(env.CALL_HOURS || DEFAULT_CALL_HOURS))
+        : nextBusinessDayWindow(now, zone, env);
   if (!window) throw new AppError(400, "No call hours are coming up. Give a time for the call");
   if (window.latestAt <= window.earliestAt) throw new AppError(400, "The end has to be after the start");
   if (window.latestAt <= now) throw new AppError(400, "That time has passed");

@@ -24,7 +24,7 @@ export default async function CallPage({ params }: PageProps<"/calls/[id]">) {
     <div className="flex flex-col gap-6">
       <PageHeader
         crumbs={[
-          { label: "Clients", href: "/clients" },
+          { label: "Calls", href: "/calls" },
           { label: session.clientName, href: `/clients/${session.clientId}` },
           { label: "Call" },
         ]}

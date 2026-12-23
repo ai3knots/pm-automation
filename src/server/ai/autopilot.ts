@@ -29,7 +29,7 @@ import type { StaffDto } from "../../lib/domain";
 import { isAdmin } from "../../lib/roles";
 import { answersForClient } from "../account-team";
 import { AppError } from "../errors";
-import { parse, parseId } from "../validation";
+import { callChange, parse, parseId } from "../validation";
 import { dateIn } from "../../lib/dates";
 import { businessTimeZone } from "../time-zone";
 import { buildDigest, shiftDay } from "./digest";
@@ -291,16 +291,28 @@ export async function listScheduledCalls(db: Db): Promise<ScheduledCallDto[]> {
  * the number must be allowed.
  */
 export async function changeScheduledCall(db: Db, actor: StaffDto, id: string, input: unknown, now = new Date()) {
-  const { action } = parse(z.strictObject({ action: z.enum(["release", "cancel"]) }), input);
+  const change = parse(callChange, input);
+  const { action } = change;
   const [call] = await db.select().from(scheduledCalls).where(eq(scheduledCalls.id, parseId(id))).for("update");
   if (!call) throw new AppError(404, "That call was not found");
   if (!(await answersForClient(db, actor, call.projectId))) {
-    throw new AppError(403, "Only the project’s PM or AM, or an admin, can release or cancel a call");
+    throw new AppError(403, "Only the project’s PM or AM, or an admin, can change a call");
   }
   if (call.state !== "queued" && call.state !== "held") throw new AppError(409, "That call is no longer waiting");
   if (action === "cancel") {
     await db.update(scheduledCalls).set({ state: "cancelled", reason: `${CANCELLED_BY}${actor.name}`, updatedAt: now }).where(eq(scheduledCalls.id, call.id));
     return { state: "cancelled" as const };
+  }
+  if (change.action === "move") {
+    const [earliestAt, latestAt] = [new Date(change.earliestAt), new Date(change.latestAt)];
+    if (latestAt <= earliestAt) throw new AppError(400, "The end has to be after the start");
+    if (latestAt <= now) throw new AppError(400, "That time has passed");
+    // Whoever picks the time says yes to the call.
+    await db
+      .update(scheduledCalls)
+      .set({ state: "queued", earliestAt, latestAt, approvedById: actor.id, reason: `Moved by ${actor.name}`, updatedAt: now })
+      .where(eq(scheduledCalls.id, call.id));
+    return { state: "queued" as const };
   }
   if (call.latestAt <= now) throw new AppError(409, "The time for this call has passed. Cancel it; the AI will suggest another if it is still needed");
   await db
