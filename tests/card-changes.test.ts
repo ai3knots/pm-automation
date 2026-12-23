@@ -95,7 +95,7 @@ describe("what the agent may ask for", () => {
     rolledBack(async (db) => {
       const tools = toolsFor(await setUp(db));
       const update = tools.find((t) => t.name === "update_card")!.schema;
-      for (const extra of [{ stage: "completed" }, { stage: "review" }, { assigneeId: "y" }]) {
+      for (const extra of [{ stage: "published" }, { stage: "cancelled" }, { stage: "review" }, { assigneeId: "y" }]) {
         expect(update.safeParse({ cardId: "x", ...extra, ...why }).success).toBe(false);
       }
       const create = tools.find((t) => t.name === "create_card")!.schema;
@@ -126,13 +126,30 @@ describe("work the client wants changed", () => {
       expect(await stage()).toBe("revisions");
     }));
 
+  it("is suggested for Completed once they approve it, and closes only when the PM agrees", () =>
+    rolledBack(async (db) => {
+      const made = await setUp(db);
+      const cover = await addClientWork(db, made.pm, made.project.id, { type: "cover", dueDate: "2026-11-20" });
+      await sendToClient(db, cover.id);
+      const done = { stage: "completed", ...why };
+      expect(await use(db, made, "update_card", { cardId: cover.id, ...done })).toMatchObject({ ok: true, verdict: "queue" });
+      const stage = async () => (await db.select().from(tasks).where(eq(tasks.id, cover.id)))[0].stage;
+      expect(await stage()).toBe("waiting");
+      expect((await listProposals(db, made.pm, undefined)).map((p) => p.title)).toContain("Move to Completed: Cover");
+      const [draft] = await draftsOf(db, made.project.id);
+      await decideProposal(db, made.pm, draft.id, { decision: "approve" });
+      expect(await stage()).toBe("completed");
+    }));
+
   it("is not suggested for work the client does not have", () =>
     rolledBack(async (db) => {
       const made = await setUp(db);
       const cover = await addClientWork(db, made.pm, made.project.id, { type: "cover", dueDate: "2026-11-20" });
       const internal = await internalCard(db, made.pm, made.project.id);
       for (const cardId of [cover.id, internal.id]) {
-        expect(await use(db, made, "update_card", { cardId, ...back })).toMatchObject({ ok: false, verdict: "drop" });
+        for (const stage of ["revisions", "completed"]) {
+          expect(await use(db, made, "update_card", { cardId, ...why, stage })).toMatchObject({ ok: false, verdict: "drop" });
+        }
       }
       expect(await draftsOf(db, made.project.id)).toHaveLength(0);
     }));

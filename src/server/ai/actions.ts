@@ -373,7 +373,7 @@ async function createAiCardIn(db: Db, card: NewCard) {
   return id;
 }
 
-export type CardChange = { startDate?: string | null; dueDate?: string | null; stage?: "todo" | "in_progress" | "revisions" };
+export type CardChange = { startDate?: string | null; dueDate?: string | null; stage?: "todo" | "in_progress" | "revisions" | "completed" };
 
 /** Changes dates or the stage, writing the old values into the timeline and the undo. */
 export async function updateAiCard(

@@ -36,6 +36,7 @@ import { defaultServices } from "../src/server/agent/services";
 import { elevenLabsDialer } from "../voice/dialer";
 import { runChangedClients } from "../src/server/ai/harness";
 import { aiConfig, geminiProvider, guardedProvider } from "../src/server/ai/provider";
+import { askForCallReports } from "../src/server/ai/reported-calls";
 import { tokensUsedOn } from "../src/server/ai/usage";
 import { checkMailOnce, type Mailbox, syncAllMailboxes } from "../src/server/mail";
 import { gmailMailbox } from "../src/server/mail/gmail";
@@ -182,6 +183,14 @@ function jobs(db: Db): Job[] {
       const failed = failures(runs);
       return runs.length > 0 ? `${plural(runs.length, "client")} looked after${failed ? `, ${failed} failed` : ""}` : null;
     }),
+    // After the agent, so a report it has just read is not asked for.
+    {
+      name: "call reports",
+      run: async () => {
+        const asked = await askForCallReports(db);
+        return asked > 0 ? `asked what came of ${plural(asked, "client call")}` : null;
+      },
+    },
     ...aiJob("reminder emails", async (ai) => {
       const nudges = await handleNewReminders(writing(ai));
       const failed = failures(nudges);

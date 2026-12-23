@@ -415,7 +415,7 @@ export type CardRequest = CardSource &
       type: "update_card";
       projectId: string;
       cardId: string;
-      changes: { startDate?: string | null; dueDate?: string | null; stage?: "todo" | "in_progress" | "revisions" };
+      changes: { startDate?: string | null; dueDate?: string | null; stage?: "todo" | "in_progress" | "revisions" | "completed" };
       now: Date;
       env?: Env;
     }
@@ -574,11 +574,12 @@ export async function gateCard(db: Db, request: CardRequest): Promise<CardVerdic
   if (card.clientType && !card.dueDate && (changes.startDate || changes.dueDate)) {
     return refuse(["First dates for client work go in a roadmap the PM approves"]);
   }
-  if (changes.stage === "revisions") {
+  if (changes.stage === "revisions" || changes.stage === "completed") {
+    const back = changes.stage === "revisions";
     if (!card.clientType || card.stage !== "waiting") {
-      return refuse(["Only client work that is waiting for the client's feedback can go to Revisions"]);
+      return refuse([`Only client work that is waiting for the client's feedback can go to ${back ? "Revisions" : "Completed"}`]);
     }
-    waits.push("The PM or AM decides when client work goes back for changes");
+    waits.push(back ? "The PM or AM decides when client work goes back for changes" : "The PM or AM decides when client work is finished");
   } else if (changes.stage) {
     if (card.stage !== "onboarded" && card.stage !== "todo" && card.stage !== "in_progress") {
       return refuse(["The AI only moves cards between Project Onboarded, To Do and In Progress"]);

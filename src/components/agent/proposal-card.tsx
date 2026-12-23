@@ -173,9 +173,9 @@ export function ProposalCard({ proposal, timeZone }: { proposal: ProposalDto; ti
           , {proposal.clientName}.{" "}
           {proposal.flow
             ? `Voice agent, ${FLOW_LABELS[proposal.flow].toLowerCase()},`
-            : proposal.kind === "scope_flag" || proposal.kind === "task_suggestion"
+            : proposal.kind === "scope_flag"
               ? "AI review of the handoff and briefs,"
-              : proposal.kind === "card_change" || proposal.kind === "card_comment" || proposal.kind === "roadmap" || proposal.ai
+              : proposal.kind === "task_suggestion" || proposal.kind === "card_change" || proposal.kind === "card_comment" || proposal.kind === "roadmap" || proposal.ai
                 ? "AI assistant,"
                 : "Reminder from the CRM,"}{" "}
           {formatDateTime(proposal.createdAt, timeZone)}.

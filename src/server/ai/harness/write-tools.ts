@@ -34,6 +34,9 @@ import { callOptions } from "../calls";
 import { gateAssignment, gateCard, gateEscalation } from "../policy";
 import { activeOwner, resolveMentionTargets, suggestionKey } from "./write-helpers";
 import { MAX_EXTRA_DAYS } from "../../../lib/roadmap";
+import { DEPARTMENTS } from "../../../lib/roles";
+import { suggestProductionCard } from "../production-cards";
+import { logReportedCall } from "../reported-calls";
 import { draftRoadmap } from "../roadmap";
 import { defineTool } from "./types";
 
@@ -160,14 +163,14 @@ export function projectWriteTools(options: {
 
   const updateCard = defineTool({
     name: "update_card",
-    description: "Propose or apply a stage move or date update on an existing task card. `revisions` is for client work in `waiting` that the client has asked to change: it is always left for the PM to approve.",
+    description: "Propose or apply a stage move or date update on an existing task card. `revisions` is for client work in `waiting` that the client has asked to change, `completed` for client work in `waiting` that the client has approved as final: both are always left for the PM to approve.",
     access: "write",
     autopilotKind: "card_changes",
     schema: z.strictObject({
       cardId: z.string().min(1).max(60),
       startDate: date.nullable().optional(),
       dueDate: date.nullable().optional(),
-      stage: z.enum(["todo", "in_progress", "revisions"]).optional(),
+      stage: z.enum(["todo", "in_progress", "revisions", "completed"]).optional(),
       rationale: z.string().min(1).max(300),
       evidence: z.array(z.string().max(200)).max(5),
     }),
@@ -320,6 +323,90 @@ export function projectWriteTools(options: {
         now: ctx.now,
       });
       return { ok: true, verdict: "execute", output: { title: args.title, ownerId } };
+    },
+  });
+
+  const logReportedCallTool = defineTool({
+    name: "log_reported_call",
+    description:
+      "Log a call or message with the client that a person reported in a comment on a card. It goes into the client's history, and your understanding of it is posted under their comment for them to check. Only what the comment says: never fill a gap. Once per comment.",
+    access: "write",
+    autopilotKind: "card_changes",
+    schema: z.strictObject({
+      commentId: z.string().regex(UUID),
+      kind: z.enum(["call", "message"]),
+      calledOn: date.nullable().describe("The day it happened, only when the comment says it was not the day it was written. Otherwise null."),
+      calledAt: z
+        .string()
+        .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+        .nullable()
+        .describe("The time the comment gives, as 24-hour HH:MM exactly as they said it, with no time zone change. Null when it gives none."),
+      discussed: z
+        .string()
+        .min(1)
+        .max(600)
+        .describe("What the client said and wants, in two or three plain sentences. Not a list of topics, and not what is under agreed or stillOpen."),
+      agreed: z.array(z.string().min(1).max(200)).max(8).describe("Every point agreed, leaving none out."),
+      price: z.string().max(80).nullable(),
+      deadline: date.nullable(),
+      stillOpen: z
+        .array(z.string().min(1).max(200))
+        .max(5)
+        .describe("Talked about without agreeing, or something we promised to find out."),
+      unclear: z
+        .array(z.string().min(1).max(200))
+        .max(3)
+        .describe("Full questions for the person who wrote the comment, only where the comment is missing or contradicts something needed. Never what it already settles or what belongs under stillOpen. Usually empty."),
+      corrects: z.boolean(),
+    }),
+    async execute(ctx, args) {
+      const done = await logReportedCall(ctx.db, {
+        ...args,
+        discussed: clean(args.discussed),
+        agreed: args.agreed.map(clean),
+        stillOpen: args.stillOpen.map(clean),
+        unclear: args.unclear.map(clean),
+        projectId,
+        now: ctx.now,
+        env: ctx.env,
+      });
+      return done.ok
+        ? { ok: true, verdict: "execute", output: { posted: done.reply } }
+        : { ok: false, verdict: "drop", error: done.error };
+    },
+  });
+
+  const suggestProduction = defineTool({
+    name: "suggest_production_card",
+    description:
+      "Suggest new work for the production team that was agreed with the client and is on no card, such as an author website. It goes to the head of the department once the PM or AM approves. Say what to make and what the client wants, never the price.",
+    access: "write",
+    autopilotKind: "card_changes",
+    schema: z.strictObject({
+      title: z.string().min(1).max(120),
+      description: z.string().min(1).max(1000),
+      department: z.enum(DEPARTMENTS),
+      dueDate: date.nullable(),
+      priority: z.enum(["low", "medium", "high"]),
+      rationale: z.string().min(1).max(300),
+      evidence: z.array(z.string().max(200)).min(1).max(5),
+    }),
+    async execute(ctx, args) {
+      const made = await suggestProductionCard(ctx.db, {
+        projectId,
+        title: clean(args.title),
+        description: clean(args.description),
+        department: args.department,
+        dueDate: args.dueDate,
+        priority: args.priority,
+        reason: clean(args.rationale),
+        evidence: args.evidence.map(clean),
+        now: ctx.now,
+        env: ctx.env,
+      });
+      return made.ok
+        ? { ok: true, verdict: "queue", output: { title: args.title, wouldGoTo: made.owner ?? "the PM" } }
+        : { ok: false, verdict: "drop", error: made.error };
     },
   });
 
@@ -682,6 +769,8 @@ export function projectWriteTools(options: {
     commentCard,
     updateCard,
     createCard,
+    logReportedCallTool,
+    suggestProduction,
     escalateToTeam,
     assignCard,
     draftRoadmapTool,

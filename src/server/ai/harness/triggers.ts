@@ -22,6 +22,7 @@ import { proposalTitle } from "../../agent/proposal-titles";
 import { businessTimeZone } from "../../time-zone";
 import { autonomyFor } from "../autopilot";
 import { callOptions, type CallOption } from "../calls";
+import { loggedCalls } from "../reported-calls";
 import { handoffOpen } from "../policy";
 import { roadmapReady } from "../roadmap";
 import { candidatesFor, isProduction, loadOf, staffLoads } from "../staffing";
@@ -50,7 +51,7 @@ export type BookTriggers = {
   updatedBriefs: { type: string; status: string; updatedAt: string }[];
   newForms: { id: string; form: string; submittedAt: string }[];
   /** Written by people. The AI's own comments never count. */
-  newComments: { id: string; cardId: string; card: string; by: string | null; at: string; text: string }[];
+  newComments: { id: string; cardId: string; card: string; by: string | null; at: string; text: string; callLoggedHere?: string }[];
   /** What people did with suggestions. One the CRM withdrew by itself is no decision. */
   decisions: {
     id: string;
@@ -241,6 +242,7 @@ export async function collectBookTriggers(
     )
     .orderBy(desc(comments.createdAt))
     .limit(10);
+  const logged = await loggedCalls(db, [...new Set(commentRows.map((r) => r.comment.taskId))]);
   const newComments = commentRows.map(({ comment, card, by }) => ({
     id: comment.id,
     cardId: comment.taskId,
@@ -248,6 +250,7 @@ export async function collectBookTriggers(
     by,
     at: comment.createdAt.toISOString(),
     text: redactText(plainText(comment.body)).text.slice(0, COMMENT_CHARS),
+    ...(logged.has(comment.taskId) ? { callLoggedHere: redactText(logged.get(comment.taskId)!.summary).text } : {}),
   }));
 
   const decisionRows = await db

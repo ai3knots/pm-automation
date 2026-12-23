@@ -96,6 +96,14 @@ async function read(db: Db, scope: Scope): Promise<HistoryItem[]> {
                 entryKinds.length
                   ? and(eq(timelineEntries.recordedByType, "staff"), inArray(timelineEntries.kind, entryKinds))
                   : undefined,
+                // A call someone reported in a comment, which the agent wrote down for them.
+                entryKinds.length
+                  ? and(
+                      eq(timelineEntries.recordedByType, "ai"),
+                      inArray(timelineEntries.kind, entryKinds),
+                      inArray(timelineEntries.kind, ["call", "message"]),
+                    )
+                  : undefined,
                 // June's and the agent's own changes show with the call and with what the agent did.
                 has("work")
                   ? and(inArray(timelineEntries.recordedByType, ["staff", "system"]), eq(timelineEntries.kind, "record_change"))

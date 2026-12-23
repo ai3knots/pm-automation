@@ -25,7 +25,7 @@ export function proposalTitle(payload: ProposalPayload) {
     case "scope_flag":
       return `Confirm with sales: ${payload.title}`;
     case "task_suggestion":
-      return `Add a card: ${payload.title}`;
+      return payload.ownerName ? `Add a card for ${payload.ownerName}: ${payload.title}` : `Add a card: ${payload.title}`;
     case "card_change":
       return payload.changes.stage && Object.keys(payload.changes).length === 1
         ? `Move to ${TASK_STAGE_LABELS[payload.changes.stage]}: ${payload.work}`

@@ -8,6 +8,7 @@ import type { HealthRating } from "./health";
 import type { BriefType } from "./intake";
 import type { CallReport, Readiness } from "./call-review";
 import type { CallStage } from "./june";
+import type { Department } from "./roles";
 import type { RoadmapItem } from "./roadmap";
 import type { TaskStage } from "./task-board";
 import type { ScreenReason } from "./screen";
@@ -465,6 +466,12 @@ export type ProposalPayload =
       reason: string;
       evidence: string[];
       priority: FlagSeverity;
+      /** Set on new work for the production team: whose department, who gets the card, and by when. */
+      department?: Department;
+      ownerId?: string;
+      /** Only for reading. */
+      ownerName?: string;
+      dueDate?: string;
     }
   // A change to a card's dates or stage that the AI assistant may not make by itself, such as
   // moving a date the client was told. Approving makes it, as the approver.

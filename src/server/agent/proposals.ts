@@ -21,13 +21,13 @@ import {
   type ProposalPayload,
 } from "../../lib/agent";
 import { BRIEF_FIELDS } from "../../lib/brief-fields";
-import { dateIn } from "../../lib/dates";
+import { dateIn, formatDate } from "../../lib/dates";
 import { isOnAccountTeam, type StaffDto } from "../../lib/domain";
 import { MEMORY_LIMITS } from "../../lib/ai-memory";
 import { setDatesTitle } from "../../lib/handoff";
 import { HEALTH_LABELS } from "../../lib/health";
 import { roadmapText } from "../../lib/roadmap";
-import { isAdmin, managesAccounts } from "../../lib/roles";
+import { DEPARTMENT_LABELS, isAdmin, managesAccounts } from "../../lib/roles";
 import { SCREEN_REASON_LABELS, screenText, sensitiveIn } from "../../lib/screen";
 import { saveBrief } from "../briefs";
 import { verifyCommentSources } from "../comment-sources";
@@ -98,6 +98,16 @@ export async function addSystemProposal(
     .values({ source: "system", sessionId: null, projectId, payload: kept as ProposalPayload, createdAt: now })
     .returning({ id: agentProposals.id });
   return made.id;
+}
+
+/** The person, unless they have left since. */
+async function stillHere(db: Db, staffId?: string) {
+  if (!staffId) return null;
+  const [person] = await db
+    .select({ id: staffUsers.id })
+    .from(staffUsers)
+    .where(and(eq(staffUsers.id, staffId), eq(staffUsers.isActive, true)));
+  return person?.id ?? null;
 }
 
 /** How a card was when a suggestion about it was made. */
@@ -309,10 +319,21 @@ async function compare(db: Db, projectId: string, clientId: string, payload: Pro
     case "task_suggestion":
       return {
         current: null,
-        proposed: `${payload.description}
-
-Why: ${payload.reason}`,
-        caution: `Noticed from: ${payload.evidence.join("; ")}. Approving adds an internal card. It is not client work.`,
+        proposed: [
+          payload.description,
+          payload.department &&
+            [
+              `Department: ${DEPARTMENT_LABELS[payload.department]}`,
+              `Owner: ${payload.ownerName ?? "you, as nobody leads that department"}`,
+              `End date: ${payload.dueDate ? formatDate(payload.dueDate) : "none"}`,
+            ].join("\n"),
+          `Why: ${payload.reason}`,
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
+        caution: payload.department
+          ? `Noticed from: ${payload.evidence.join("; ")}. Approving gives this work to the production team, so check that the price and scope are agreed.`
+          : `Noticed from: ${payload.evidence.join("; ")}. Approving adds an internal card. It is not client work.`,
       };
     case "card_change": {
       const [card] = await db
@@ -337,6 +358,8 @@ Why: ${payload.reason}`,
           ? `Noticed from: ${payload.evidence.join("; ") || "the project record"}. Approving gives the card to this person.`
           : c.stage === "revisions"
             ? `Noticed from: ${payload.evidence.join("; ") || "the project record"}. Approving makes it the team's turn again.`
+            : c.stage === "completed"
+              ? `Noticed from: ${payload.evidence.join("; ") || "the project record"}. Approving closes this work, so check that the client approved this version.`
             : `Noticed from: ${payload.evidence.join("; ") || "the project record"}. If this is a date the client was told, tell them before you approve.`,
       };
     }
@@ -530,7 +553,8 @@ Noticed from: ${payload.evidence.join("; ")}`.slice(0, 4000),
         priority: flag
           ? payload.severity === "high" ? "high" : "medium"
           : payload.priority,
-        ownerId: pmId ?? undefined,
+        ownerId: (flag ? null : await stillHere(db, payload.ownerId)) ?? pmId ?? undefined,
+        ...(!flag && payload.dueDate ? { dueDate: payload.dueDate } : {}),
       });
       return;
     }

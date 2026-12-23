@@ -24,7 +24,11 @@ export function editableParts(payload: ProposalPayload): ProposalEdit[] {
     case "memory_note":
       return [text("note", "Note", payload.note, 240)];
     case "task_suggestion":
-      return [line("title", "Title", payload.title), text("description", "Description", payload.description)];
+      return [
+        line("title", "Title", payload.title),
+        text("description", "Description", payload.description),
+        ...(payload.dueDate ? [{ key: "dueDate", label: "End date", value: payload.dueDate, type: "date" as const, max: 10 }] : []),
+      ];
     case "scope_flag":
       return [line("title", "Title", payload.title), text("detail", "Detail", payload.detail)];
     case "health_checkpoint":
