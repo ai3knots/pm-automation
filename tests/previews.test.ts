@@ -67,7 +67,9 @@ describe("What the agent is told", () => {
         note: expect.stringContaining("not with the client yet"),
       });
       await updateTask(db, pm, cover.id, { stage: "waiting" });
-      expect(await card()).not.toHaveProperty("note");
+      const { note } = (await card())!;
+      expect(note).toContain("the next move is theirs");
+      expect(note).toContain("Last file sent to them: 1.png");
     }));
 
   it("says when the newest file repeats an earlier one, and stops once a new one is added", () =>

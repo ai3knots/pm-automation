@@ -11,6 +11,8 @@ export const AI_GUARD = {
   pauseMinutes: 15,
   /** Tokens (in and out) a day, unless AI_DAILY_TOKEN_BUDGET says otherwise. */
   dailyTokens: 2_000_000,
+  /** What a token the model had already read (a cached one) counts for, as it costs about that much less. */
+  cachedTokenShare: 0.1,
   /** How long one answer from the model may take. */
   timeoutSeconds: 60,
 } as const;

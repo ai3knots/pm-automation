@@ -39,6 +39,7 @@ export async function buildCompactSnapshot(db: Db, projectId: string, now = new 
       clientType: tasks.clientType,
       dueDate: tasks.dueDate,
       assigneeId: tasks.assigneeId,
+      waitingSince: tasks.waitingSince,
     })
     .from(tasks)
     .where(
@@ -73,6 +74,16 @@ export async function buildCompactSnapshot(db: Db, projectId: string, now = new 
         .orderBy(asc(attachments.createdAt), asc(attachments.id))
     : [];
   const repeats = await repeatedFiles(fileRows);
+  /** Work in Waiting for Feedback has gone out, so a plan that still says "check" or "send" is out of date. */
+  const withClient = (cardId: string, since: string | null) => {
+    const sent = fileRows
+      .filter((f) => f.taskId === cardId && f.sentToClientAt)
+      .toSorted((a, b) => b.sentToClientAt!.getTime() - a.sentToClientAt!.getTime())[0];
+    return [
+      `With the client${since ? ` since ${since}` : ""}: our check is done and the next move is theirs.`,
+      ...(sent ? [`Last file sent to them: ${redactText(sent.name).text}, ${sent.sentToClientAt!.toISOString()}.`] : []),
+    ].join(" ");
+  };
   const filesOn = (cardId: string) => {
     const files = fileRows.filter((f) => f.taskId === cardId);
     const newest = files.at(-1);
@@ -114,6 +125,7 @@ export async function buildCompactSnapshot(db: Db, projectId: string, now = new 
       owner: staffById.get(c.assigneeId) ?? null,
       checklist: checklistMap.get(c.id) ?? { done: 0, total: 0 },
       ...(c.clientType ? { files: filesOn(c.id) } : {}),
+      ...(c.clientType && c.stage === "waiting" ? { note: withClient(c.id, c.waitingSince) } : {}),
       ...(c.stage === "ready" ? { note: "Passed our check, not with the client yet. The PM or AM still has to send it." } : {}),
     })),
   };

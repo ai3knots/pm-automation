@@ -39,6 +39,7 @@ import { aiConfig, geminiProvider, guardedProvider } from "../src/server/ai/prov
 import { tokensUsedOn } from "../src/server/ai/usage";
 import { checkMailOnce, type Mailbox, syncAllMailboxes } from "../src/server/mail";
 import { gmailMailbox } from "../src/server/mail/gmail";
+import { tellOfUnreadMail } from "../src/server/mail/unread";
 import { runReminders } from "../src/server/reminders";
 import { type Job, runJobs } from "../src/server/worker-jobs";
 
@@ -143,6 +144,15 @@ function jobs(db: Db): Job[] {
       if (written === 0 && failed === 0) return null;
       return `${plural(written, "card")} given what the client said in their brief${failed ? `, ${failed} failed` : ""}`;
     }),
+    // While the agent cannot run, nobody else would say that a client wrote.
+    {
+      name: "unread mail",
+      run: async () => {
+        if (await aiReady()) return null;
+        const told = await tellOfUnreadMail(db);
+        return told > 0 ? `${plural(told, "client email")} the AI could not read, PM told` : null;
+      },
+    },
     // Suggestions about a card that has moved on, or that waited a week, leave the inbox.
     {
       name: "suggestions",

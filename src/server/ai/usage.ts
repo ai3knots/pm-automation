@@ -5,6 +5,7 @@ import { and, gte, lt, sql } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { aiRuns } from "../../db/schema";
 import { zonedTime } from "../../lib/ai-calls";
+import { AI_GUARD } from "../../lib/ai-guard";
 import { dateIn } from "../../lib/dates";
 import { businessTimeZone } from "../time-zone";
 
@@ -97,16 +98,20 @@ export function businessDay(date: string) {
   return { start: zonedTime(date, 0, zone), end: zonedTime(next.toISOString().slice(0, 10), 0, zone) };
 }
 
-/** Tokens in and out recorded on a business day (today by default), across every job. */
+/**
+ * Tokens in and out recorded on a business day (today by default), across every job, as they
+ * count towards the daily budget: cached input counts for only a share of itself.
+ */
 export async function tokensUsedOn(db: Db, { day, now = new Date() }: { day?: string; now?: Date } = {}) {
   const { start, end } = businessDay(day ?? dateIn(businessTimeZone(), now));
   const [row] = await db
     .select({
-      used: sql<number>`coalesce(sum(coalesce(${aiRuns.inputTokens}, 0) + coalesce(${aiRuns.outputTokens}, 0)), 0)::int`,
+      fresh: sql<number>`coalesce(sum(coalesce(${aiRuns.inputTokens}, 0) + coalesce(${aiRuns.outputTokens}, 0) - coalesce(${aiRuns.cachedInputTokens}, 0)), 0)::int`,
+      cached: sql<number>`coalesce(sum(${aiRuns.cachedInputTokens}), 0)::int`,
     })
     .from(aiRuns)
     .where(and(gte(aiRuns.createdAt, start), lt(aiRuns.createdAt, end)));
-  return row?.used ?? 0;
+  return row ? row.fresh + Math.round(row.cached * AI_GUARD.cachedTokenShare) : 0;
 }
 
 /** A plain table for the terminal. */
