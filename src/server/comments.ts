@@ -22,6 +22,7 @@ import { removeStoredFile } from "./attachment-store";
 import { releaseCommentFiles } from "./attachments";
 import { AppError } from "./errors";
 import { endFactsFrom } from "./memory/facts";
+import { notify } from "./notifications";
 import { readableBy, readersOf, requireCard } from "./tasks";
 import { businessTimeZone } from "./time-zone";
 import { commentCreate, commentUpdate, parse, parseId } from "./validation";
@@ -29,6 +30,32 @@ import { commentCreate, commentUpdate, parse, parseId } from "./validation";
 /** Its author or an account manager may take a comment down. */
 const canDelete = (actor: StaffDto, authorType: "staff" | "ai", authorId: string | null) =>
   managesAccounts(actor.role) || (authorType === "staff" && actor.id === authorId);
+
+/** Rings the bell of those called. Never holds what was written: a comment taken down is gone everywhere. */
+async function tellMentioned(
+  tx: Db,
+  card: typeof tasks.$inferSelect,
+  commentId: string,
+  staffIds: string[],
+  by: { id: string | null; name: string },
+) {
+  if (staffIds.length === 0) return;
+  const [book] = await tx.select({ title: projects.bookTitle }).from(projects).where(eq(projects.id, card.projectId));
+  for (const recipientId of staffIds) {
+    await notify(tx, {
+      recipientId,
+      actorId: by.id,
+      actorType: by.id ? "staff" : "ai",
+      kind: "mention",
+      title: `${by.name} mentioned you on ${card.title}`,
+      body: book.title,
+      href: `/projects/${card.projectId}/tasks/${card.id}`,
+      entityType: "task",
+      entityId: card.id,
+      dedupeKey: `mention-${commentId}`,
+    });
+  }
+}
 
 /** A card's comments, oldest first. The caller has checked that the card may be read. */
 export async function listComments(db: Db, actor: StaffDto, taskId: string): Promise<CommentDto[]> {
@@ -129,6 +156,7 @@ export async function addComment(db: Db, actor: StaffDto, taskId: string, input:
       await tx
         .insert(commentMentions)
         .values(called.map((staffId) => ({ commentId: comment.id, staffId })));
+      await tellMentioned(tx, card, comment.id, called, actor);
     }
     return { id: comment.id, parentId: resolvedParentId };
   });
@@ -183,6 +211,7 @@ export async function updateComment(db: Db, actor: StaffDto, commentId: string, 
         .insert(commentMentions)
         .values(added.map((staffId) => ({ commentId: comment.id, staffId })))
         .onConflictDoNothing();
+      await tellMentioned(tx, card, comment.id, added, actor);
     }
     return { id: comment.id, editedAt: editedAt.toISOString() };
   });
@@ -485,6 +514,7 @@ export async function addAiComment(
       await tx
         .insert(commentMentions)
         .values(validMentionIds.map((staffId) => ({ commentId: created.id, staffId })));
+      await tellMentioned(tx, card, created.id, validMentionIds, { id: null, name: "AI Assistant" });
     }
     return { id: created.id, parentId: resolvedParentId, mentionedIds: validMentionIds };
   });

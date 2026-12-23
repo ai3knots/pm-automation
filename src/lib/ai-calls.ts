@@ -18,6 +18,9 @@ export const CALL_STATE_LABELS: Record<CallState, string> = {
   cancelled: "Cancelled",
 };
 
+/** How a call someone cancelled is marked, unlike one the system dropped. */
+export const CANCELLED_BY = "Cancelled by ";
+
 /** Fixed in code, like the email limits. */
 export const CALL_LIMITS = {
   /** Calls the autopilot places in a day, across all books. */

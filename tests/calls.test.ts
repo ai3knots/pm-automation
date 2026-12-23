@@ -3,10 +3,13 @@ import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { Db } from "../src/db/client";
-import { agentSessions, aiActions, clients, projects, scheduledCalls, tasks } from "../src/db/schema";
+import { agentSessions, aiActions, briefs, clients, projects, scheduledCalls, tasks } from "../src/db/schema";
 import { AGENT_FLOWS } from "../src/lib/agent";
+import { BRIEF_FIELDS } from "../src/lib/brief-fields";
 import { nextCallWindow } from "../src/lib/ai-calls";
 import { collectCalls, type Dialer, placeDueCalls } from "../src/server/agent/dial";
+import { callOvertaken } from "../src/server/agent/overtaken";
+import { briefCallNeeded, missingQuestions } from "../src/server/agent/questions";
 import { setFlowSwitch } from "../src/server/agent/settings";
 import { undoAiAction } from "../src/server/ai/actions";
 import { changeScheduledCall, setHandsOff, setMaster, setMode } from "../src/server/ai/autopilot";
@@ -158,6 +161,65 @@ describe("queueing a call", () => {
       await setMode(db, admin, "call_queue", { mode: "suggest" });
       expect(await plan(db, project.id)).toMatchObject({ verdict: "queue" });
       expect((await callsOf(db, project.id))[0].state).toBe("held");
+    }));
+
+  it("says plainly whether the call goes ahead by itself", () =>
+    rolledBack(async (db) => {
+      const { project } = await setUp(db);
+      expect(await plan(db, project.id)).toMatchObject({
+        output: { state: "queued", note: expect.stringContaining("not waiting for anyone's approval") },
+      });
+    }));
+
+  it("does not queue again a call someone cancelled, until the usual time has passed", () =>
+    rolledBack(async (db) => {
+      const { project, pm } = await setUp(db);
+      await plan(db, project.id);
+      const [call] = await callsOf(db, project.id);
+      await changeScheduledCall(db, pm, call.id, { action: "cancel" }, NOW);
+      const day = 86_400_000;
+      expect(await plan(db, project.id, "status_update", new Date(NOW.getTime() + 2 * day))).toMatchObject({ ok: false });
+      expect(await plan(db, project.id, "status_update", new Date(NOW.getTime() + 15 * day))).toMatchObject({ ok: true });
+    }));
+
+  it("still queues again a call the system dropped", () =>
+    rolledBack(async (db) => {
+      const { project } = await setUp(db);
+      await queue(db, project.id, { state: "cancelled", reason: "The time window passed" });
+      expect(await plan(db, project.id)).toMatchObject({ ok: true });
+    }));
+
+  it("needs a brief call only for a form still out or a required answer missing", () =>
+    rolledBack(async (db) => {
+      const { project, client, admin } = await setUp(db);
+      await db.delete(briefs).where(eq(briefs.projectId, project.id));
+      const [brief] = await db
+        .insert(briefs)
+        .values({ projectId: project.id, type: "cover_design", status: "sent" })
+        .returning();
+      expect(await briefCallNeeded(db, project.id)).toBe(true);
+
+      await db.update(briefs).set({ status: "submitted" }).where(eq(briefs.id, brief.id));
+      expect(await briefCallNeeded(db, project.id)).toBe(true);
+
+      // Every required question answered, the optional ones left blank.
+      const answers = Object.fromEntries(
+        BRIEF_FIELDS.cover_design
+          .filter((f) => f.required)
+          .map((f) => [
+            f.key,
+            f.kind === "yesno" ? true : f.kind === "number" ? 1 : f.kind === "choice" ? f.options![0].value
+              : f.kind === "choices" ? [f.options![0].value] : f.kind === "lines" ? ["x"] : "x",
+          ]),
+      );
+      await db.update(briefs).set({ answers }).where(eq(briefs.id, brief.id));
+      expect((await missingQuestions(db, project.id)).remaining).toBeGreaterThan(0);
+      expect(await briefCallNeeded(db, project.id)).toBe(false);
+
+      // One already queued by the AI is dropped before it rings; one a person approved is not.
+      const call = await queue(db, project.id, { flow: "brief_gathering" });
+      expect(await callOvertaken(db, call, client.id)).toMatch("Every form is in");
+      expect(await callOvertaken(db, { ...call, approvedById: admin.id }, client.id)).toBeNull();
     }));
 });
 

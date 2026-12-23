@@ -13,7 +13,7 @@ import {
   scheduledCalls,
   staffUsers,
 } from "../../db/schema";
-import type { ScheduledCallDto } from "../../lib/ai-calls";
+import { CANCELLED_BY, type ScheduledCallDto } from "../../lib/ai-calls";
 import {
   type AiActionDto,
   type AiDecision,
@@ -299,7 +299,7 @@ export async function changeScheduledCall(db: Db, actor: StaffDto, id: string, i
   }
   if (call.state !== "queued" && call.state !== "held") throw new AppError(409, "That call is no longer waiting");
   if (action === "cancel") {
-    await db.update(scheduledCalls).set({ state: "cancelled", reason: `Cancelled by ${actor.name}`, updatedAt: now }).where(eq(scheduledCalls.id, call.id));
+    await db.update(scheduledCalls).set({ state: "cancelled", reason: `${CANCELLED_BY}${actor.name}`, updatedAt: now }).where(eq(scheduledCalls.id, call.id));
     return { state: "cancelled" as const };
   }
   if (call.latestAt <= now) throw new AppError(409, "The time for this call has passed. Cancel it; the AI will suggest another if it is still needed");

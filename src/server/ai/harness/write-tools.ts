@@ -519,7 +519,15 @@ export function projectWriteTools(options: {
       return {
         ok: true,
         verdict: state === "queued" ? "execute" : "queue",
-        output: { callId: made.id, flow: option.flow, state },
+        output: {
+          callId: made.id,
+          flow: option.flow,
+          state,
+          note:
+            state === "queued"
+              ? "Queued. June rings by herself in the client's call hours. It is not waiting for anyone's approval."
+              : "Suggested only. Nobody is rung until a person approves it.",
+        },
       };
     },
   });

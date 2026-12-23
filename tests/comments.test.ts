@@ -2,7 +2,7 @@
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
-import { comments } from "../src/db/schema";
+import { comments, notifications } from "../src/db/schema";
 import { textComment } from "../src/lib/comment-doc";
 import { countVisibleComments, groupCommentThreads } from "../src/lib/comment-threads";
 import type { CommentDto } from "../src/lib/domain";
@@ -160,6 +160,11 @@ describe("threaded comments on task cards", () => {
       expect(await listMyMentions(db, bob)).toHaveLength(0);
       expect((await listMyMentions(db, pm)).map((m) => m.commentId)).toEqual([root.id]);
 
+      // Each rings the bell once, however often the comment is edited, without repeating its words.
+      const bells = await db.select().from(notifications).where(eq(notifications.kind, "mention"));
+      expect(bells.map((n) => n.recipientId).sort()).toEqual([bob.id, pm.id].sort());
+      expect(JSON.stringify(bells)).not.toContain("check this");
+
       // Removing PM's mention removes it from PM's mentions.
       const finalEdit = await updateComment(db, alice, root.id, { body: say("Never mind") });
       expect(await listMyMentions(db, pm)).toHaveLength(0);
@@ -274,6 +279,11 @@ describe("threaded comments on task cards", () => {
       expect((await listMyMentions(db, designer)).map((m) => [m.commentId, m.authorName])).toEqual([
         [reply.id, "AI Assistant"],
         [root.id, "AI Assistant"],
+      ]);
+
+      const bells = await db.select().from(notifications).where(eq(notifications.recipientId, pm.id));
+      expect(bells).toMatchObject([
+        { kind: "mention", title: "AI Assistant mentioned you on Cover", href: `/projects/${project.id}/tasks/${task.id}` },
       ]);
 
       const list = await listComments(db, designer, task.id);

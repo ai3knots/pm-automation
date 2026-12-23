@@ -8,6 +8,7 @@ import { aiActions, type RecordChange, scheduledCalls, taskMembers, tasks, timel
 import { isOnAccountTeam, type StaffDto } from "../../lib/domain";
 import { isAdmin } from "../../lib/roles";
 import type { AutopilotMode } from "../../lib/ai-autopilot";
+import { CANCELLED_BY } from "../../lib/ai-calls";
 import { AI_FOOTER, type SendIntent } from "../../lib/ai-outreach";
 import type { CommentSource } from "../../lib/comment-sources";
 import { dateIn } from "../../lib/dates";
@@ -510,7 +511,7 @@ export async function undoAiAction(db: Db, actor: StaffDto, actionId: string) {
     if (!call) throw new AppError(409, "The call is gone");
     if (call.state !== "queued" && call.state !== "held") throw new AppError(409, "That call has already been placed, so it was left alone");
     const when = new Date();
-    await db.update(scheduledCalls).set({ state: "cancelled", reason: `Cancelled by ${actor.name}`, updatedAt: when }).where(eq(scheduledCalls.id, call.id));
+    await db.update(scheduledCalls).set({ state: "cancelled", reason: `${CANCELLED_BY}${actor.name}`, updatedAt: when }).where(eq(scheduledCalls.id, call.id));
     await db.update(aiActions).set({ undoneAt: when, undoneById: actor.id }).where(eq(aiActions.id, action.id));
     return;
   }

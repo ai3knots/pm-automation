@@ -1,13 +1,13 @@
 // Which calls could be queued for a book right now, and why. Decided in code, not by the AI.
-import { and, desc, eq, gte, inArray, isNotNull, ne } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, like, ne } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
 import { agentSessions, emails, projects, scheduledCalls } from "../../db/schema";
 import { AGENT_FLOWS, type AgentFlow } from "../../lib/agent";
-import { CALL_LIMITS } from "../../lib/ai-calls";
+import { CALL_LIMITS, CANCELLED_BY } from "../../lib/ai-calls";
 import { dateIn } from "../../lib/dates";
 import { businessDaysSince } from "../../lib/reminders";
-import { missingQuestions } from "../agent/questions";
+import { briefCallNeeded } from "../agent/questions";
 import { callReadiness } from "../agent/readiness";
 import { type AgentEnv, requireFlowOn } from "../agent/settings";
 import { businessTimeZone } from "../time-zone";
@@ -48,6 +48,22 @@ export async function callOptions(db: Db, projectId: string, now: Date, env: Env
     .from(scheduledCalls)
     .where(and(eq(scheduledCalls.projectId, projectId), gte(scheduledCalls.createdAt, week), ne(scheduledCalls.state, "cancelled")));
 
+  // A person said no to these. The AI does not ask for a brief call again, and a status call only once
+  // the usual time between them has passed. Anyone can still schedule one by hand.
+  const declined = await db
+    .select({ flow: scheduledCalls.flow, at: scheduledCalls.updatedAt })
+    .from(scheduledCalls)
+    .where(
+      and(
+        eq(scheduledCalls.projectId, projectId),
+        eq(scheduledCalls.state, "cancelled"),
+        like(scheduledCalls.reason, `${CANCELLED_BY}%`),
+      ),
+    );
+  const quiet = now.getTime() - CALL_LIMITS.statusEveryDays * 86_400_000;
+  const saidNo = (flow: AgentFlow) =>
+    declined.some((c) => c.flow === flow && (flow === "brief_gathering" || c.at.getTime() > quiet));
+
   // The client's last email that nobody has answered.
   const [lastIn] = await db
     .select({ at: emails.occurredAt })
@@ -70,8 +86,8 @@ export async function callOptions(db: Db, projectId: string, now: Date, env: Env
     // The PM and the team decide the welcome call, from the project's calls panel. The AI never plans it.
     welcome_call: null,
     brief_gathering:
-      welcomeDone && (await missingQuestions(db, projectId)).remaining > 0
-        ? "There are brief questions still unanswered"
+      welcomeDone && (await briefCallNeeded(db, projectId))
+        ? "A brief form is still out, or came back without an answer the team needs"
         : null,
     status_update: unanswered
       ? "The client’s email has gone unanswered"
@@ -87,7 +103,7 @@ export async function callOptions(db: Db, projectId: string, now: Date, env: Env
   const options: CallOption[] = [];
   for (const flow of AGENT_FLOWS) {
     const why = due[flow];
-    if (!why) continue;
+    if (!why || saidNo(flow)) continue;
     if (recent.some((r) => r.flow === flow && ["queued", "held", "placed"].includes(r.state))) continue;
     if (recent.filter((r) => r.flow === flow).length >= CALL_LIMITS.triesPerWeek) continue;
     try {

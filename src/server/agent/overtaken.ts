@@ -7,7 +7,7 @@ import { and, eq, gt, inArray, isNull, ne, or } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { agentSessions, projects, scheduledCalls } from "../../db/schema";
 import { FLOW_LABELS } from "../../lib/agent";
-import { missingQuestions } from "./questions";
+import { briefCallNeeded, missingQuestions } from "./questions";
 
 /** Calls that reached the client and so count as having made the call. */
 export const REACHED_ENDS = ["completed", "handed_over"] as const;
@@ -19,7 +19,7 @@ export const REACHED_ENDS = ["completed", "handed_over"] as const;
  */
 export async function callOvertaken(
   db: Db,
-  call: Pick<typeof scheduledCalls.$inferSelect, "projectId" | "flow" | "createdAt" | "sessionId">,
+  call: Pick<typeof scheduledCalls.$inferSelect, "projectId" | "flow" | "createdAt" | "sessionId" | "approvedById">,
   clientId: string,
 ) {
   const [reached] = await db
@@ -55,8 +55,12 @@ export async function callOvertaken(
       .limit(1);
     if (welcomed) return "The welcome call has already happened";
   }
-  if (call.flow === "brief_gathering" && (await missingQuestions(db, call.projectId)).remaining === 0) {
-    return "There are no brief questions left to ask";
+  if (call.flow === "brief_gathering") {
+    if ((await missingQuestions(db, call.projectId)).remaining === 0) return "There are no brief questions left to ask";
+    // Someone who approved the call may still want the optional questions asked.
+    if (!call.approvedById && !(await briefCallNeeded(db, call.projectId))) {
+      return "Every form is in, with the answers the team needs";
+    }
   }
   return null;
 }
