@@ -1,10 +1,14 @@
 import { markAttachmentSent, openAttachment, removeAttachment } from "@/server/attachments";
 import { fileResponse } from "@/server/file-response";
+import { previewResponse } from "@/server/preview";
 import { route } from "@/server/route";
 
 // Both check that this person can read the card the file is on.
 export const GET = route(
-  async ({ db, staff, params }) => fileResponse(await openAttachment(db, staff, params.id)),
+  async ({ db, staff, params, query }) => {
+    const file = await openAttachment(db, staff, params.id);
+    return query.has("preview") ? previewResponse(file, query.get("preview")) : fileResponse(file);
+  },
   { access: "anyone" },
 );
 

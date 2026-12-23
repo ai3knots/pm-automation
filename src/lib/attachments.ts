@@ -45,6 +45,11 @@ export const ACCEPTED_FILES = Object.keys(FILE_TYPES)
 export const extensionOf = (name: string) =>
   name.includes(".") ? name.slice(name.lastIndexOf(".") + 1).toLowerCase() : "";
 
+/** The pictures a small preview is made of. */
+const PREVIEWED = new Set(["png", "jpg", "jpeg", "gif", "webp", "tif", "tiff"]);
+export const hasPreview = (name: string) => PREVIEWED.has(extensionOf(name));
+export type PreviewSize = "small" | "large";
+
 const MAX_NAME = 150;
 
 /** The file's own name without any folders or invisible characters, shortened if long. */

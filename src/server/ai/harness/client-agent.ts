@@ -38,14 +38,14 @@ import { buildCompactSnapshot } from "./snapshot";
 import { loadPlaybookTool, PLAYBOOK_CATALOG } from "./playbooks";
 import { projectReadTools } from "./read-tools";
 import { runHarness } from "./runner";
-import { awaitingDecision, collectBookTriggers, RECENT_DAYS, rejectedBefore, SETTLE_MS, type BookTriggers } from "./triggers";
+import { awaitingDecision, collectBookTriggers, RECENT_DAYS, recentCalls, rejectedBefore, SETTLE_MS, type BookTriggers } from "./triggers";
 import { type AnyHarnessTool, defineTool, type HarnessResult } from "./types";
 import { projectWriteTools } from "./write-tools";
 
 type Env = Record<string, string | undefined>;
 
 export const CLIENT_AGENT = "client_agent";
-const PROMPT_VERSION = "client-agent-7";
+const PROMPT_VERSION = "client-agent-8";
 /** Mail older than this is left to people. */
 const LOOK_BACK_HOURS = 72;
 const RETRY_AFTER_MS = 60 * 60 * 1000;
@@ -87,7 +87,7 @@ How to work:
 9. Keep your memory with \`remember\`: promises made to the client, decisions, preferences, deadlines and risks that will still matter in weeks. One plain sentence each, saying who and what, with the record it came from. Not what a card, date or brief already shows, and not what you did. When something changed, say which fact it \`replaces\`; when one no longer holds (a promise kept, a risk gone), end it. Never save a guess, or a promise only the client claims we made: write that the client says so.
 10. Ask the PM with \`questions\` in your plan only when you cannot find out yourself and the answer changes what you do next. One thing per question, in plain words, with why it matters. Give two to four short \`options\` when the likely answers are known. Keep an open question with its id, and leave out one you no longer need. THE PM'S ANSWERS come from the PM: act on each now, within the limits of your tools, mark done the steps that only waited for it, and \`remember\` one that will still matter in weeks (source kind \`answer\`).
 11. On the daily check, go through your open steps: do what is yours, and chase what is overdue with a comment on its card.
-12. Before you finish, call \`save_plan\` once with the whole plan: keep open steps that still hold (with their ids), mark finished ones done, add new ones, each with a short why. Steps with a \`byId\` are a person's: keep them, and only mark them done.
+12. Before you finish, call \`save_plan\` once with the whole plan: keep open steps that still hold (with their ids), mark finished ones done, add new ones, each with a short why. Steps with a \`byId\` are a person's: keep them, and only mark them done. Check each open step and each \`waitingOn\` line of the old plan against the records before you keep it. An approval is only awaited if it is under WAITING FOR A PERSON or is a held call under JUNE'S CALLS; mark done any step about a call that is cancelled or finished. Work is with the client only when its card is in \`waiting\`. A card in \`ready\` has not been sent: the next step is the PM's, to send it.
 13. A tool that answers \`queue\` did nothing yet: it left a suggestion for a person. Until they approve it, write in your plan, your summary and your answer that it is suggested and waiting for the PM, never that it is done. WAITING FOR A PERSON lists every such suggestion; the owner and stage on the card itself are what is true. A tool that answers \`execute\` has done it: a call it queued goes ahead by itself, so write that it is queued, never that it waits for approval.
 14. Then answer in one or two sentences: what you did.
 
@@ -376,12 +376,13 @@ export async function runClientAgent(
       const built = await buildCompactSnapshot(db, book.id, now);
       if (built) snapshots.push({ bookId: book.id, ...built.snapshot.project, openCards: built.snapshot.openCards });
     }
-    const [state, facts, past, rejected, waiting] = await Promise.all([
+    const [state, facts, past, rejected, waiting, calls] = await Promise.all([
       getClientState(db, clientId),
       listFacts(db, clientId),
       pastFacts(db, clientId, 1),
       rejectedBefore(db, books.map((b) => b.id), now),
       awaitingDecision(db, books.map((b) => b.id)),
+      recentCalls(db, books.map((b) => b.id), now),
     ]);
     const people = await db.select({ id: staffUsers.id, name: staffUsers.name }).from(staffUsers);
     const nameOf = new Map(people.map((p) => [p.id, p.name]));
@@ -470,8 +471,13 @@ export async function runClientAgent(
           ]
         : []),
       ...(waiting.length > 0
-        ? [fence("WAITING FOR A PERSON (suggested, not done):", JSON.stringify(waiting, null, 2)), ""]
-        : []),
+        ? [fence("WAITING FOR A PERSON (suggested, not done):", JSON.stringify(waiting, null, 2))]
+        : ["WAITING FOR A PERSON (suggested, not done):", "None."]),
+      "",
+      ...(calls.length > 0
+        ? [fence("JUNE'S CALLS (newest first, as they stand now):", JSON.stringify(calls, null, 2))]
+        : ["JUNE'S CALLS:", "None."]),
+      "",
       ...(rejected.length > 0 ? [fence("REJECTED BEFORE:", JSON.stringify(rejected, null, 2)), ""] : []),
       "PENDING TRIGGERS:",
       JSON.stringify(

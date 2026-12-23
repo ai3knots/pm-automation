@@ -9,6 +9,7 @@ import {
   comments,
   formResponses,
   handoffs,
+  scheduledCalls,
   staffUsers,
   tasks,
 } from "../../../db/schema";
@@ -104,6 +105,23 @@ export async function awaitingDecision(db: Db, bookIds: string[]) {
     bookId: p.projectId,
     suggestion: redactText(proposalTitle(p.payload)).text,
     ...(p.payload.kind === "card_change" && p.payload.changes.ownerName ? { wouldGoTo: p.payload.changes.ownerName } : {}),
+  }));
+}
+
+/** June's calls of the last two weeks and how each stands now, so the plan does not keep one that is over. */
+export async function recentCalls(db: Db, bookIds: string[], now: Date) {
+  if (bookIds.length === 0) return [];
+  const rows = await db
+    .select()
+    .from(scheduledCalls)
+    .where(and(inArray(scheduledCalls.projectId, bookIds), gt(scheduledCalls.createdAt, new Date(now.getTime() - 14 * 86_400_000))))
+    .orderBy(desc(scheduledCalls.createdAt))
+    .limit(10);
+  return rows.map((c) => ({
+    bookId: c.projectId,
+    call: c.flow,
+    state: c.state === "held" ? "held: waiting for a person's approval" : c.state,
+    reason: c.reason ? redactText(c.reason).text : null,
   }));
 }
 

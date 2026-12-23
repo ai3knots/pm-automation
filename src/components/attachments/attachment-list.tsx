@@ -7,13 +7,14 @@ import { ConfirmButton } from "@/components/form-dialog";
 import { FormError } from "@/components/form-fields";
 import { EmailClientDialog } from "@/components/projects/email-client-dialog";
 import { ToneBadge } from "@/components/status";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { formatBytes } from "@/lib/attachments";
 import { formatDateTime } from "@/lib/dates";
 import { type AttachmentDto, type CardPageDto, CLIENT_WORK_TYPE_LABELS } from "@/lib/domain";
 import type { CardPageWithMetaDto } from "@/server/card-views";
+
+import { FilePreview } from "./file-preview";
 
 const href = (file: AttachmentDto) => `/api/attachments/${file.id}`;
 
@@ -63,10 +64,8 @@ function File({ file, timeZone, card }: { file: AttachmentDto; timeZone: string;
   return (
     <li className="flex flex-col gap-1 py-2.5 first:pt-0 last:pb-0">
       <div className="flex flex-wrap items-center gap-3">
-        <Badge variant="secondary" className="w-14 justify-center">
-          {file.kind}
-        </Badge>
-        <div className="flex min-w-0 grow flex-col">
+        <FilePreview name={file.name} href={href(file)} />
+        <div className="flex min-w-0 flex-1 basis-56 flex-col">
           <div className="flex flex-wrap items-center gap-2">
             <a
               href={href(file)}
@@ -87,46 +86,53 @@ function File({ file, timeZone, card }: { file: AttachmentDto; timeZone: string;
             <span className="tabular-nums">{formatDateTime(file.at, timeZone)}</span>
           </span>
         </div>
-        {file.canMarkSent && card?.task.client && (
-          <EmailClientDialog
-            trigger="Send to client"
-            size="sm"
-            projectId={card.project.id}
-            bookTitle={card.project.bookTitle}
-            file={{ id: file.id, name: file.name }}
-            card={{ id: card.task.id, work: workName(card), inWaiting: card.task.stage === "waiting" }}
-          />
-        )}
-        {file.canMarkSent && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={toggleSent.isPending}
-            onClick={() => toggleSent.mutate(!file.sentToClientAt)}
-          >
-            {file.sentToClientAt ? "Unmark sent" : "Mark sent"}
+        <div className="flex shrink-0 items-center gap-2">
+          {file.canMarkSent && card?.task.client && (
+            <EmailClientDialog
+              trigger="Send to client"
+              size="sm"
+              projectId={card.project.id}
+              bookTitle={card.project.bookTitle}
+              file={{ id: file.id, name: file.name }}
+              card={{
+                id: card.task.id,
+                work: workName(card),
+                inWaiting: card.task.stage === "waiting",
+                files: card.attachments,
+              }}
+            />
+          )}
+          {file.canMarkSent && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={toggleSent.isPending}
+              onClick={() => toggleSent.mutate(!file.sentToClientAt)}
+            >
+              {file.sentToClientAt ? "Unmark sent" : "Mark sent"}
+            </Button>
+          )}
+          <Button asChild variant="ghost" size="icon-sm">
+            <a href={href(file)} download aria-label={`Download ${file.name}`} title="Download">
+              <Download aria-hidden="true" />
+            </a>
           </Button>
-        )}
-        <Button asChild variant="ghost" size="icon-sm">
-          <a href={href(file)} download aria-label={`Download ${file.name}`} title="Download">
-            <Download aria-hidden="true" />
-          </a>
-        </Button>
-        {file.canRemove && (
-          <ConfirmButton
-            variant="ghost"
-            size="icon-sm"
-            aria-label={`Delete ${file.name}`}
-            disabled={remove.isPending}
-            title="Delete this file?"
-            description={`${file.name} is deleted for everyone and cannot be brought back.`}
-            confirm="Delete file"
-            onConfirm={() => remove.mutate()}
-          >
-            <Trash2 aria-hidden="true" />
-          </ConfirmButton>
-        )}
+          {file.canRemove && (
+            <ConfirmButton
+              variant="ghost"
+              size="icon-sm"
+              aria-label={`Delete ${file.name}`}
+              disabled={remove.isPending}
+              title="Delete this file?"
+              description={`${file.name} is deleted for everyone and cannot be brought back.`}
+              confirm="Delete file"
+              onConfirm={() => remove.mutate()}
+            >
+              <Trash2 aria-hidden="true" />
+            </ConfirmButton>
+          )}
+        </div>
       </div>
       <FormError error={remove.error ?? toggleSent.error} />
     </li>

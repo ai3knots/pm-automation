@@ -1,10 +1,11 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Mail, Paperclip, Send, CircleAlert } from "lucide-react";
+import { Mail, Send, CircleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { useState } from "react";
 
+import { FileThumb } from "@/components/attachments/file-preview";
 import { FormDialog } from "@/components/form-dialog";
 import {
   CheckField,
@@ -14,7 +15,7 @@ import {
   TextField,
 } from "@/components/form-fields";
 import { Alert, AlertTitle } from "@/components/ui/alert";
-import { FieldGroup } from "@/components/ui/field";
+import { FieldGroup, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ClientEmailInfo } from "@/lib/account-work";
 import { api } from "@/lib/api";
@@ -22,7 +23,13 @@ import { api } from "@/lib/api";
 const NOT_ALLOWED = "That address is not allowed for email yet; ask an admin to add it";
 
 /** A client-work card a file is sent from, which can then wait on the client. */
-export type SendingCard = { id: string; work: string; inWaiting: boolean };
+export type SendingCard = {
+  id: string;
+  work: string;
+  inWaiting: boolean;
+  /** Everything on the card, so that several can go in one email. */
+  files: { id: string; name: string; sentToClientAt: string | null }[];
+};
 
 type Props = {
   projectId: string;
@@ -40,6 +47,8 @@ function EmailForm({ projectId, bookTitle, file, card, onSent }: Props) {
     queryFn: () => api<ClientEmailInfo>(`/projects/${projectId}/emails`),
   });
   const work = card?.work ?? "files";
+  // Only the file it was opened from is ticked, so nothing goes to the client by accident.
+  const [picked, setPicked] = useState<string[]>(file ? [file.id] : []);
   const [values, setValues] = useState({
     subject: card ? `Your ${work} for ${bookTitle}` : "",
     // Null until edited, so the greeting can wait for the client's name.
@@ -58,7 +67,7 @@ function EmailForm({ projectId, bookTitle, file, card, onSent }: Props) {
     mutationFn: async () => {
       await api(`/projects/${projectId}/emails`, {
         method: "POST",
-        body: { subject: values.subject, text, attachmentIds: file ? [file.id] : [] },
+        body: { subject: values.subject, text, attachmentIds: picked },
       });
       if (!card || !values.move) return { moved: false };
       // The email has gone; a refused move is said, not treated as a failed send.
@@ -129,11 +138,23 @@ function EmailForm({ projectId, bookTitle, file, card, onSent }: Props) {
           value={text}
           onChange={(value) => set("text", value)}
         />
-        {file && (
-          <p className="flex items-center gap-2 text-sm wrap-anywhere">
-            <Paperclip aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-            {file.name}
-          </p>
+        {card && (
+          <FieldSet className="gap-3">
+            <FieldLegend variant="label">Files to send ({picked.length})</FieldLegend>
+            {card.files.map((f) => (
+              <div key={f.id} className="flex items-center gap-3">
+                <FileThumb name={f.name} href={`/api/attachments/${f.id}`} />
+                <CheckField
+                  label={f.sentToClientAt ? `${f.name} (already sent)` : f.name}
+                  checked={picked.includes(f.id)}
+                  onChange={(checked) => {
+                    send.reset();
+                    setPicked((now) => (checked ? [...now, f.id] : now.filter((id) => id !== f.id)));
+                  }}
+                />
+              </div>
+            ))}
+          </FieldSet>
         )}
         {card && (
           <>
@@ -157,7 +178,7 @@ function EmailForm({ projectId, bookTitle, file, card, onSent }: Props) {
         <SubmitButton
           pending={send.isPending}
           pendingLabel="Sending…"
-          disabled={refusal !== null}
+          disabled={refusal !== null || (!!card && picked.length === 0)}
           className="self-start"
         >
           <Send data-icon="inline-start" aria-hidden="true" />
@@ -184,7 +205,7 @@ export function EmailClientDialog({
       title={props.file ? "Send to client" : "Email the client"}
       description={
         props.file
-          ? "The file goes as an attachment and is marked sent to the client."
+          ? "The files you tick go as attachments and are marked sent to the client."
           : "It goes from the company mailbox to the address on the client’s record."
       }
       trigger={trigger}

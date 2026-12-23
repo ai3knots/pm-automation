@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useMemo } from "react";
 
+import { FilePreview, FileThumb } from "@/components/attachments/file-preview";
 import { FormError } from "@/components/form-fields";
 import { EmptyState } from "@/components/layout/empty-state";
 import { type HeadingProject, ProjectHeading } from "@/components/projects/project-heading";
@@ -133,11 +134,12 @@ export function ProjectFilesView({
                 return (
                   <tr key={`${file.kind}-${file.id}`} className="hover:bg-muted/30">
                     <td className="px-4 py-2.5">
-                      <div className="flex items-center gap-2">
-                        <FileText
-                          className="size-4 shrink-0 text-muted-foreground"
-                          aria-hidden="true"
-                        />
+                      <div className="flex items-center gap-3">
+                        {file.stored ? (
+                          <FilePreview name={file.name} href={downloadHref} />
+                        ) : (
+                          <FileThumb name={file.name} href={null} />
+                        )}
                         <span className="font-medium wrap-anywhere">{file.name}</span>
                       </div>
                     </td>

@@ -2,7 +2,7 @@
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 
 import type { Db } from "../../../db/client";
-import { clients, projects, staffUsers, taskChecklists, tasks } from "../../../db/schema";
+import { attachments, clients, projects, staffUsers, taskChecklists, tasks } from "../../../db/schema";
 import { dateIn } from "../../../lib/dates";
 import { businessTimeZone } from "../../time-zone";
 
@@ -61,6 +61,21 @@ export async function buildCompactSnapshot(db: Db, projectId: string, now = new 
     : [];
   const checklistMap = new Map(checklistRows.map((r) => [r.taskId, { done: r.done, total: r.total }]));
 
+  // What of the client's work has gone to them, so work that only passed our check is not taken as sent.
+  const clientCardIds = openCards.filter((c) => c.clientType).map((c) => c.id);
+  const fileRows = clientCardIds.length
+    ? await db
+        .select({
+          taskId: attachments.taskId,
+          total: sql<number>`count(*)::int`,
+          sent: sql<number>`count(${attachments.sentToClientAt})::int`,
+        })
+        .from(attachments)
+        .where(and(inArray(attachments.taskId, clientCardIds), isNull(attachments.removedAt)))
+        .groupBy(attachments.taskId)
+    : [];
+  const fileMap = new Map(fileRows.map((r) => [r.taskId, { onCard: r.total, sentToClient: r.sent }]));
+
   const snapshot = {
     today: dateIn(businessTimeZone(), now),
     project: {
@@ -79,6 +94,8 @@ export async function buildCompactSnapshot(db: Db, projectId: string, now = new 
       dueDate: c.dueDate,
       owner: staffById.get(c.assigneeId) ?? null,
       checklist: checklistMap.get(c.id) ?? { done: 0, total: 0 },
+      ...(c.clientType ? { files: fileMap.get(c.id) ?? { onCard: 0, sentToClient: 0 } } : {}),
+      ...(c.stage === "ready" ? { note: "Passed our check, not with the client yet. The PM or AM still has to send it." } : {}),
     })),
   };
 
