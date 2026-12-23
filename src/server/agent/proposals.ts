@@ -511,13 +511,18 @@ async function apply(db: Db, actor: StaffDto, projectId: string, payload: Propos
     case "project_correction":
       await updateProject(db, actor, projectId, { [payload.field]: payload.value });
       return;
-    case "health_checkpoint":
+    case "health_checkpoint": {
+      const [call] = sessionId
+        ? await db.select({ flow: agentSessions.flow }).from(agentSessions).where(eq(agentSessions.id, sessionId))
+        : [];
       await recordHealth(db, actor, projectId, {
         rating: payload.rating,
         reason: payload.reason,
-        checkpoint: "welcome_call",
+        // Only a welcome call counts as that checkpoint; any other call is just a rating.
+        checkpoint: call?.flow === "welcome_call" ? "welcome_call" : null,
       });
       return;
+    }
     case "client_update":
       await logInteraction(db, actor, projectId, {
         kind: "call",

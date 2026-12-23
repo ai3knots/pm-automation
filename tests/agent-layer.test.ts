@@ -746,6 +746,19 @@ describe("suggestions", () => {
       ).toHaveLength(5);
     }));
 
+  it("count a health rating as the welcome checkpoint only after a welcome call", () =>
+    rolledBack(async (db) => {
+      for (const [flow, checkpoint] of [["welcome_call", "welcome_call"], ["all_in_one", null]] as const) {
+        const { pm, project, call } = await setUp(db, flow, flow);
+        if (flow === "all_in_one") await call("confirm_identity");
+        await call("propose_checkpoint", { rating: "green", reason: "Pleased" });
+        const [proposal] = await pending(db, pm);
+        expect(proposal.title).toBe("Health after the call: Green");
+        await decideProposal(db, pm, proposal.id, { decision: "approve" });
+        expect((await getProjectHealth(db, project.id)).recorded).toMatchObject({ rating: "green", checkpoint });
+      }
+    }));
+
   it("can be rejected, and are decided only once", () =>
     rolledBack(async (db) => {
       const { pm, project, call } = await setUp(db);

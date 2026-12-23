@@ -15,7 +15,7 @@ export function proposalTitle(payload: ProposalPayload) {
     case "project_correction":
       return `Correct the ${CORRECTABLE_LABELS[payload.field]}`;
     case "health_checkpoint":
-      return `Health after the welcome call: ${HEALTH_LABELS[payload.rating]}`;
+      return `Health after the call: ${HEALTH_LABELS[payload.rating]}`;
     case "client_update":
       return "An update safe to tell the client";
     case "revision_feedback":
