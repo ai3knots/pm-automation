@@ -14,7 +14,7 @@ import { askForCallReports } from "../src/server/ai/reported-calls";
 import { getClientHistory } from "../src/server/client-history";
 import { addComment, listComments } from "../src/server/comments";
 import { buildAgentContext } from "../src/server/agent/context";
-import { agreementsForJune, confirmFact, listFacts, openToJune, rememberFacts, resolveSource } from "../src/server/memory/facts";
+import { agreementsForJune, confirmFact, endFact, listFacts, openToJune, rememberFacts, resolveSource } from "../src/server/memory/facts";
 import { ledgerFor } from "../src/server/memory/ledger";
 import { updateProject } from "../src/server/projects";
 import { createTask, updateTask } from "../src/server/tasks";
@@ -242,7 +242,7 @@ describe("what June knows of it", () => {
         await remember(said, "The client will be billed for the cost of the domain name."),
         await remember(talk, "We do the blurb first."),
       ];
-      const forJune = () => agreementsForJune(db, made.client.id, made.project.id);
+      const forJune = async () => (await agreementsForJune(db, made.client.id, made.project.id)).agreed;
 
       // No call was logged from the comment yet, so it is the team talking among themselves.
       for (const id of [agreed, ...others]) await confirmFact(db, made.client.id, id, made.pm.id, new Date());
@@ -272,10 +272,41 @@ describe("what June knows of it", () => {
         { staffId: null, confirmed: false },
         new Date(),
       );
-      expect(await agreementsForJune(db, made.client.id, made.project.id)).toEqual([]);
+      expect((await agreementsForJune(db, made.client.id, made.project.id)).agreed).toEqual([]);
       if (fact.ok) await confirmFact(db, made.client.id, fact.id, made.pm.id, new Date());
-      expect(await agreementsForJune(db, made.client.id, made.project.id)).toHaveLength(1);
-      expect(await agreementsForJune(db, made.client.id, made.card.id)).toEqual([]);
+      expect((await agreementsForJune(db, made.client.id, made.project.id)).agreed).toHaveLength(1);
+      expect((await agreementsForJune(db, made.client.id, made.card.id)).agreed).toEqual([]);
+    }));
+
+  it("includes what the client said they would send, until the agent sees it was done", () =>
+    rolledBack(async (db) => {
+      const made = await setUp(db);
+      const said = await say(db, made, "Called the client. They will email an author photo and a short bio.");
+      const photo = "The client will email an author photo and a short bio.";
+      const logged = report(said, { price: null, clientWillDo: [photo] });
+      expect(await use(db, made, "log_reported_call", logged)).toMatchObject({ ok: true });
+      const [fact] = await listFacts(db, made.client.id);
+      expect(fact).toMatchObject({ kind: "client_task", text: photo, confirmedBy: null, sources: [{ id: said }] });
+      const toDo = async () => (await buildAgentContext(db, made.project.id)).context.clientToDo;
+      expect(await toDo()).toEqual([]);
+
+      await confirmFact(db, made.client.id, fact.id, made.pm.id, new Date());
+      expect(await toDo()).toEqual([{ what: photo, on: expect.any(String), with: "Marcus Test" }]);
+
+      // A correction that says the same in other words does not add it twice.
+      const fix = await say(db, made, "Correction: they will send the author photo and the short bio by email next week.");
+      const again = report(fix, {
+        corrects: true,
+        price: null,
+        clientWillDo: ["The client will email the author photo and short bio next week."],
+        earlierFacts: [{ factId: fact.id, stillTrue: true }],
+      });
+      expect(await use(db, made, "log_reported_call", again)).toMatchObject({ ok: true });
+      expect(await listFacts(db, made.client.id)).toHaveLength(1);
+
+      const done = await endFact(db, made.client.id, fact.id, { staffId: null, reason: "They emailed both" }, new Date());
+      expect(done).toMatchObject({ ok: true });
+      expect(await toDo()).toEqual([]);
     }));
 
   it("includes that the call took place, once when it was corrected", () =>

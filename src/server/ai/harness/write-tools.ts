@@ -378,6 +378,11 @@ export function projectWriteTools(options: {
         .max(600)
         .describe("What the client has, wants and asked, in two or three plain sentences, such as: They have no website and only use Facebook. They want something simple that readers can find. Never which topics came up, and not what is under agreed or stillOpen. For a correction, everything they said on the call, not only what changed."),
       agreed: z.array(z.string().min(1).max(200)).max(8).describe("Every point agreed, leaving none out."),
+      clientWillDo: z
+        .array(z.string().min(1).max(200))
+        .max(4)
+        .optional()
+        .describe("What the client said they would send or do, one full sentence each, with the date worked out when they gave one, such as: The client will email an author photo in the week of 4 January 2027. It is kept as a fact for a person to confirm, so do not `remember` it again."),
       price: z.string().max(80).nullable(),
       deadline: date.nullable(),
       stillOpen: z
@@ -401,6 +406,7 @@ export function projectWriteTools(options: {
         clientSaid: clean(args.clientSaid),
         earlierFacts: args.earlierFacts ?? [],
         agreed: args.agreed.map(clean),
+        clientWillDo: (args.clientWillDo ?? []).map(clean),
         stillOpen: args.stillOpen.map(clean),
         unclear: args.unclear.map(clean),
         projectId,

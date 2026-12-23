@@ -3,7 +3,7 @@ import { DELICATE, noteProblem } from "./ai-memory";
 import type { BriefType } from "./intake";
 import { screenText } from "./screen";
 
-export const FACT_KINDS = ["promise", "decision", "preference", "deadline", "risk", "fact"] as const;
+export const FACT_KINDS = ["promise", "decision", "preference", "deadline", "client_task", "risk", "fact"] as const;
 export type FactKind = (typeof FACT_KINDS)[number];
 
 export const FACT_KIND_LABELS: Record<FactKind, string> = {
@@ -11,6 +11,7 @@ export const FACT_KIND_LABELS: Record<FactKind, string> = {
   decision: "Decision",
   preference: "Preference",
   deadline: "Deadline",
+  client_task: "Client will do",
   risk: "Risk",
   fact: "Fact",
 };
@@ -52,7 +53,7 @@ export type FactDto = {
 };
 
 const MONEY = /(?:[$£€₨]|\brs\.?)\s?\d(?:[\d,.]*\d)?|\b\d(?:[\d,.]*\d)?\s?(?:usd|gbp|eur|pkr|dollars?|pounds|euros?|rupees)\b/gi;
-const SETTLED: readonly FactKind[] = ["promise", "decision", "deadline"];
+const SETTLED: readonly FactKind[] = ["promise", "decision", "deadline", "client_task"];
 
 /**
  * Something settled with the client, as June may say it, or null when she may not. A sum is left

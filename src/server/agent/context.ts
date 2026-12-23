@@ -299,7 +299,7 @@ export async function buildAgentContext(
         language: screened("The client's language", handoff?.language ?? null),
       },
       memory: await memoriesForJune(db, project.clientId, now),
-      agreed: await agreementsForJune(db, project.clientId, project.id),
+      ...(await agreementsForJune(db, project.clientId, project.id)),
       rules: {
         mayOfferServices: false,
         needsPerson: blocks.length > 0 || health?.rating === "red",

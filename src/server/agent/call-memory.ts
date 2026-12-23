@@ -23,6 +23,8 @@ import type { SessionRow } from "./sessions";
 const DAY = 86_400_000;
 const UNANSWERED_DAYS = 21;
 const DUE_SOON_DAYS = 14;
+/** How long the client has to do what they said before June brings it up. */
+const REMIND_AFTER_DAYS = 5;
 
 const masked = (text: string) => redactText(text).text;
 const day = (at: Date) => dateIn(businessTimeZone(), at);
@@ -99,6 +101,7 @@ export type AgendaItem = {
     | "needs_person"
     | "late"
     | "waiting_on_client"
+    | "client_to_do"
     | "unanswered_email"
     | "client_request"
     | "brief_questions"
@@ -158,6 +161,11 @@ export async function buildAgenda(
   const answered = new Set(waitingItemsFor(context, await answeredWork(db, session.projectId, now)));
   for (const action of context.clientActions) {
     if (!answered.has(`waiting_on_client:${slug(action)}`)) add("waiting_on_client", action);
+  }
+
+  const remindFrom = day(new Date(now.getTime() - REMIND_AFTER_DAYS * DAY));
+  for (const { what, on } of context.clientToDo) {
+    if (on <= remindFrom) add("client_to_do", `Said on ${on}, and may be done by now, so ask gently: ${what}`, what);
   }
 
   const since = new Date(now.getTime() - UNANSWERED_DAYS * DAY);

@@ -14,13 +14,15 @@ import {
   tasks,
   timelineEntries,
 } from "../../db/schema";
+import { alike } from "../../lib/ai-memory";
+import { FACT_LIMITS } from "../../lib/client-facts";
 import { plainText } from "../../lib/comment-doc";
 import { zonedTime } from "../../lib/ai-calls";
 import { dateIn, formatDate, formatDateTime } from "../../lib/dates";
 import { sensitiveIn } from "../../lib/screen";
 import { ANSWER_CARD, CALLBACK_CARD } from "../agent/report";
 import { addAiComment } from "../comments";
-import { endFactsFrom, factsFrom, moveFacts, resolveSource } from "../memory/facts";
+import { endFactsFrom, factsFrom, listFacts, moveFacts, rememberFacts, resolveSource } from "../memory/facts";
 import { businessTimeZone } from "../time-zone";
 import { autonomyFor, isDuplicate, logAiAction } from "./autopilot";
 
@@ -45,6 +47,8 @@ export type ReportedCall = {
   /** What the client said and wants, not a list of what was talked about. */
   clientSaid: string;
   agreed: string[];
+  /** What the client said they would send or do, each a full sentence. Kept as facts for a person to confirm. */
+  clientWillDo: string[];
   price: string | null;
   deadline: string | null;
   /** Talked about without agreeing, or promised an answer. */
@@ -170,6 +174,7 @@ export async function logReportedCall(
   const what = input.kind === "call" ? "call" : "message";
   const facts = [
     input.agreed.length > 0 ? `Agreed: ${input.agreed.join("; ")}.` : "Nothing was agreed yet.",
+    ...(input.clientWillDo.length > 0 ? [`The client's part: ${input.clientWillDo.map((w) => w.replace(/\.$/, "")).join("; ")}.`] : []),
     ...(input.price ? [`Price: ${input.price}.`] : []),
     ...(input.deadline ? [`Needed by: ${formatDate(input.deadline)}.`] : []),
     ...(input.stillOpen.length > 0 ? [`Still open: ${input.stillOpen.join("; ")}.`] : []),
@@ -204,6 +209,19 @@ export async function logReportedCall(
         await moveFacts(tx, held.filter((f) => verdicts.get(f.id)).map((f) => f.id), source.source, now);
         await endFactsFrom(tx, earlier!.commentId, "The call it came from was corrected", now);
       }
+      const known = (await listFacts(tx, clientId)).filter((f) => f.kind === "client_task" && f.bookId === projectId);
+      await rememberFacts(
+        tx,
+        clientId,
+        input.clientWillDo
+          .filter((text) => !known.some((f) => alike(f.text, text)))
+          .map((text) => ({
+            fact: { kind: "client_task" as const, bookId: projectId, text: text.slice(0, FACT_LIMITS.text), happenedOn: day },
+            source: source.source,
+          })),
+        { staffId: null, confirmed: false },
+        now,
+      );
       const posted = await addAiComment(tx, {
         projectId,
         taskId: card.id,

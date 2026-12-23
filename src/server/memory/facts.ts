@@ -325,7 +325,9 @@ export async function endFact(
   if (!uuid.safeParse(factId).success) return { ok: false as const, error: "That fact was not found" };
   const [fact] = await db.select().from(clientFacts).where(and(current(clientId), eq(clientFacts.id, factId))).for("update");
   if (!fact) return { ok: false as const, error: "That fact was not found" };
-  if (!by.staffId && fact.confirmedAt) {
+  // Seeing that the client has done what they said undoes nothing a person confirmed, and June
+  // would otherwise go on asking for it.
+  if (!by.staffId && fact.confirmedAt && fact.kind !== "client_task") {
     return { ok: false as const, error: "A person confirmed that, so only a person ends it. Ask the PM in your plan." };
   }
   const reason = sensitiveIn(by.reason).length > 0 ? null : by.reason.slice(0, FACT_LIMITS.text);
@@ -420,19 +422,25 @@ async function knownToClient(db: Db, facts: { id: string; sources: FactSource[] 
 
 export type Agreement = { what: string; on: string; with: string | null };
 
-/** What was settled with the client about this book, or about them, and a person has confirmed. For June. */
-export async function agreementsForJune(db: Db, clientId: string, projectId: string): Promise<Agreement[]> {
+/**
+ * What was settled with the client about this book, or about them, and a person has confirmed, and
+ * apart from it what the client said they would send or do. For June.
+ */
+export async function agreementsForJune(db: Db, clientId: string, projectId: string) {
   const facts = (await listFacts(db, clientId)).filter(
     (f) => f.confirmedBy !== null && (f.bookId === null || f.bookId === projectId),
   );
   const known = await knownToClient(db, facts);
-  return facts
-    .flatMap((f) => {
-      const what = known.has(f.id) ? agreementForJune(f.kind, f.text) : null;
-      return what ? [{ what, on: f.on, with: known.get(f.id) ?? null }] : [];
-    })
-    .sort((a, b) => b.on.localeCompare(a.on))
-    .slice(0, FACT_LIMITS.toldToJune);
+  const told = (theirs: boolean): Agreement[] =>
+    facts
+      .filter((f) => (f.kind === "client_task") === theirs)
+      .flatMap((f) => {
+        const what = known.has(f.id) ? agreementForJune(f.kind, f.text) : null;
+        return what ? [{ what, on: f.on, with: known.get(f.id) ?? null }] : [];
+      })
+      .sort((a, b) => b.on.localeCompare(a.on))
+      .slice(0, FACT_LIMITS.toldToJune);
+  return { agreed: told(false), clientToDo: told(true) };
 }
 
 /** The facts June may use once they are confirmed, so whoever confirms one can see that. */

@@ -374,6 +374,8 @@ export type AgentContext = {
   memory: string[];
   /** What the client settled with the team, and a person confirmed. No prices. `with`: who they spoke to, if that is how. */
   agreed: { what: string; on: string; with: string | null }[];
+  /** What the client said they would send or do, confirmed by a person. They may have done it since. */
+  clientToDo: { what: string; on: string; with: string | null }[];
   rules: {
     /** Agents never offer or price services. */
     mayOfferServices: false;
