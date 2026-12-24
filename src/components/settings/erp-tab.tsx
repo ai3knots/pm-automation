@@ -20,6 +20,7 @@ import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
+import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api } from "@/lib/api";
 import type { ErpImportResult, ErpOverview, ErpPreview, ErpProjectRow, ErpSyncResult } from "@/lib/erp";
@@ -34,6 +35,11 @@ export function ErpTab() {
       else toast.success(result.changes > 0 ? `${result.changes} change${result.changes === 1 ? "" : "s"} brought in` : "Nothing new in the ERP");
       void queryClient.invalidateQueries();
     },
+    onError: (failure) => toast.error(failure.message),
+  });
+  const arriving = useMutation({
+    mutationFn: (on: boolean) => api("/erp/new", { method: "POST", body: { on } }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["settings", "erp"] }),
     onError: (failure) => toast.error(failure.message),
   });
   const [open, setOpen] = useState<ErpProjectRow | null>(null);
@@ -72,6 +78,24 @@ export function ErpTab() {
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
+          <div className="flex items-start gap-3">
+            <Switch
+              id="erp-new"
+              checked={data.newProjects !== null}
+              onCheckedChange={(on) => arriving.mutate(on)}
+              disabled={arriving.isPending}
+            />
+            <div className="flex flex-col gap-1">
+              <label htmlFor="erp-new" className="text-sm font-medium">
+                Bring in new projects by themselves
+              </label>
+              <p className="text-sm text-muted-foreground">
+                {data.newProjects
+                  ? `Projects numbered above #${data.newProjects.after} arrive here${data.newProjects.by ? `, switched on by ${data.newProjects.by}` : ""}. A sales handoff waits for its project.`
+                  : "Off: a project comes over only when you import it below, and a sales handoff makes its own."}
+              </p>
+            </div>
+          </div>
           <div className="flex flex-wrap items-center gap-3">
             <Button variant="outline" size="sm" onClick={() => checking.mutate()} disabled={checking.isPending}>
               {checking.isPending && <Spinner data-icon="inline-start" />}
@@ -114,9 +138,14 @@ export function ErpTab() {
                         <Link href={`/projects/${project.projectId}`}>Open</Link>
                       </Button>
                     ) : (
-                      <Button variant="outline" size="sm" onClick={() => setOpen(project)}>
-                        Preview
-                      </Button>
+                      <span className="inline-flex items-center gap-2">
+                        {data.newProjects && project.erpId > data.newProjects.after && (
+                          <Badge variant="outline">Not arrived</Badge>
+                        )}
+                        <Button variant="outline" size="sm" onClick={() => setOpen(project)}>
+                          Preview
+                        </Button>
+                      </span>
                     )}
                   </TableCell>
                 </TableRow>
@@ -217,7 +246,7 @@ function ImportDialog({ project, onClose }: { project: ErpProjectRow; onClose: (
                 {preview.cards.length} cards, {preview.comments} comments, {preview.files} files
               </li>
               {preview.state !== "active" && <li>It comes in as {preview.state.replace("_", " ")}.</li>}
-              <li>AI hands off is switched on until someone hands the project over.</li>
+              <li>AI hands off is switched on until its sales handoff is accepted, or someone switches it off.</li>
             </ul>
             {client.kind === "missing" && (
               <div className="grid gap-3 sm:grid-cols-2">

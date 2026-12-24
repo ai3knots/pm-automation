@@ -470,6 +470,13 @@
       "when": 1798915200000,
       "tag": "0066_erp_sync",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1799001600000,
+      "tag": "0067_erp_arrivals",
+      "breakpoints": true
     }
   ]
 }

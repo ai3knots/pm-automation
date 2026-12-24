@@ -24,7 +24,7 @@ import { erpFromEnv } from "../src/server/erp/client";
 import { syncErp } from "../src/server/erp/sync";
 import { checkFormsOnce } from "../src/server/forms";
 import { googleForms } from "../src/server/forms/google";
-import { checkHandoffs } from "../src/server/forms/handoff";
+import { checkHandoffs, takeWaitingHandoffs } from "../src/server/forms/handoff";
 import { readCardBriefs } from "../src/server/ai/card-briefs";
 import { checkFinishedWork } from "../src/server/ai/file-checks";
 import { afterCalls } from "../src/server/ai/after-call";
@@ -120,8 +120,14 @@ function jobs(db: Db): Job[] {
             name: "erp",
             run: async () => {
               const result = await syncErp(db, erp);
+              // Handoffs that were waiting for a project that has now arrived.
+              const taken = await takeWaitingHandoffs(db, { mailbox });
               if (result.errors.length > 0) throw new Error(result.errors.join("; "));
-              return result.changes > 0 ? `${result.changes} change${result.changes === 1 ? "" : "s"} brought in` : null;
+              const done = [
+                result.changes > 0 ? `${result.changes} change${result.changes === 1 ? "" : "s"} brought in` : "",
+                taken.length > 0 ? `${taken.length} waiting handoff${taken.length === 1 ? "" : "s"} taken in` : "",
+              ].filter(Boolean);
+              return done.join(", ") || null;
             },
           },
         ]

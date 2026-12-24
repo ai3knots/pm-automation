@@ -158,6 +158,9 @@ export type ErpProjectRow = {
   projectId: string | null;
 };
 
+/** Whether new ERP projects arrive by themselves, and from which number on. */
+export type ErpArrivals = { after: number; by: string | null } | null;
+
 export type ErpSyncStatus = { checkedAt: string | null; error: string | null };
 
 export type ErpSyncResult = {
@@ -174,6 +177,7 @@ export type ErpOverview =
       configured: true;
       company: string;
       environment: string;
+      newProjects: ErpArrivals;
       sync: ErpSyncStatus;
       projects: ErpProjectRow[];
       people: ErpPersonMatch[];

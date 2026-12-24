@@ -5,7 +5,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import type { Db } from "../../db/client";
-import { aiHandsOff, clients, erpLinks, erpState, projectMembers, projects } from "../../db/schema";
+import { aiHandsOff, clients, erpLinks, erpState, projectMembers, projects, staffUsers, timelineEntries } from "../../db/schema";
 import { fileRefusal } from "../../lib/attachments";
 import type { StaffDto } from "../../lib/domain";
 import {
@@ -43,6 +43,12 @@ const linkedProject = async (db: Db, erpId: number) => {
   return link?.projectId ?? null;
 };
 
+async function nameOf(db: Db, staffId: string | null) {
+  if (!staffId) return null;
+  const [found] = await db.select({ name: staffUsers.name }).from(staffUsers).where(eq(staffUsers.id, staffId));
+  return found?.name ?? null;
+}
+
 export async function erpOverview(db: Db, erp: ErpSource | null): Promise<ErpOverview> {
   if (!erp) return { configured: false };
   const [me, list, staff, links, [state]] = await Promise.all([
@@ -55,6 +61,7 @@ export async function erpOverview(db: Db, erp: ErpSource | null): Promise<ErpOve
   const imported = new Map(links.map((link) => [link.erpId, link.projectId]));
   return {
     configured: true,
+    newProjects: state?.newAfter != null ? { after: state.newAfter, by: await nameOf(db, state.newById) } : null,
     company: me.company,
     environment: me.environment,
     sync: { checkedAt: state?.checkedAt?.toISOString() ?? null, error: state?.error ?? null },
@@ -174,6 +181,8 @@ export async function importProject(
   erpId: number,
   input: unknown = {},
   now = new Date(),
+  /** It arrived by itself, so the history does not say a person imported it. */
+  { arrived = false } = {},
 ): Promise<ErpImportResult> {
   const chosen = parse(choice, input);
   const already = "That ERP project has already been imported";
@@ -220,7 +229,16 @@ export async function importProject(
 
       const link = linker(tx, created.id, now);
       await link("project", created.id, erpId, project.version, { view });
-      await recordChange(tx, actor, created.id, `Imported from ERP project #${erpId}, with AI hands off until someone hands it over`);
+      const waits = "with AI hands off until its sales handoff is accepted";
+      if (arrived) {
+        await tx.insert(timelineEntries).values({
+          projectId: created.id,
+          occurredAt: now,
+          recordedByType: "system",
+          kind: "record_change",
+          summary: `From the ERP: project #${erpId} arrived, ${waits}`,
+        });
+      } else await recordChange(tx, actor, created.id, `Imported from ERP project #${erpId}, ${waits}`);
       // Followed from no later than what was just read.
       await tx.update(erpState).set({ cursor: sql`least(${erpState.cursor}, ${asOf})` }).where(sql`${erpState.cursor} is not null`);
 

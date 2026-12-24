@@ -1,6 +1,7 @@
-// Following what changes in the ERP, for the projects a person imported. The
-// change log says which projects to look at; each is then compared with what the
-// ERP held last time. Nothing is sent to the ERP.
+// Following what changes in the ERP, for the projects imported here, and bringing
+// in new ones once somebody has switched that on. The change log says which
+// projects to look at; each is then compared with what the ERP held last time.
+// Nothing is sent to the ERP.
 //
 // The most recent change wins, field by field. Client approval steps are the
 // exception: they are only ever recorded here. Nothing is deleted for good on the
@@ -26,7 +27,8 @@ import {
 import { fileRefusal } from "../../lib/attachments";
 import { plainText, textComment } from "../../lib/comment-doc";
 import { dateIn } from "../../lib/dates";
-import { type CardView, decide, type ErpSyncResult, type ErpSynced, type ProjectView } from "../../lib/erp";
+import type { StaffDto } from "../../lib/domain";
+import { type CardView, decide, type ErpArrivals, type ErpSyncResult, type ErpSynced, type ProjectView } from "../../lib/erp";
 import { generateKeyBetween } from "../../lib/fractional-index";
 import { TASK_PRIORITY_LABELS, TASK_STAGE_LABELS, type TaskStage } from "../../lib/task-board";
 import { removeStoredFile, storeFile } from "../attachment-store";
@@ -50,6 +52,7 @@ import {
   type StoredFile,
 } from "./cards";
 import type { ErpEvent, ErpSnapshot, ErpSource, ErpTask } from "./client";
+import { importProject } from "./import";
 
 const FULL_CHECK_MS = 24 * 60 * 60 * 1000;
 const MAX_PAGES = 20;
@@ -614,6 +617,56 @@ async function followOne(run: Run, projectLink: LinkRow, events: ErpEvent[]) {
   return snapshot.as_of_event_id;
 }
 
+/** Turned on, projects created in the ERP from now on arrive by themselves. */
+export async function setNewProjects(db: Db, actor: StaffDto, erp: ErpSource, on: boolean): Promise<ErpArrivals> {
+  if (!on) {
+    await db.update(erpState).set({ newAfter: null, newById: null });
+    return null;
+  }
+  // Where the log stands is read first, so nothing made meanwhile is stepped over.
+  const log = await erp.changes();
+  const newAfter = Math.max(0, ...(await erp.projects()).map((p) => p.id));
+  const [state] = await db
+    .insert(erpState)
+    .values({ id: "erp", newAfter, newById: actor.id, cursor: log === "expired" ? null : log.next })
+    .onConflictDoUpdate({
+      target: erpState.id,
+      set: { newAfter, newById: actor.id, cursor: sql`coalesce(${erpState.cursor}, excluded.cursor)` },
+    })
+    .returning();
+  return { after: state.newAfter!, by: actor.name };
+}
+
+/**
+ * Brings in one new project. It waits where the ERP names no client, and is
+ * looked at again when it changes there, or at the next full check.
+ */
+async function arrive(run: Run, by: StaffDto, erpId: number) {
+  const contact = await run.erp.contact(erpId);
+  if (!contact?.name?.trim()) return;
+  try {
+    const { projectId } = await importProject(run.db, by, run.erp, erpId, {}, run.now, { arrived: true });
+    run.changes++;
+    const [project] = await run.db.select().from(projects).where(eq(projects.id, projectId));
+    await tell(run.db, project.pmId ?? by.id, project, null, "arrived from the ERP and waits for the sales handoff", `${projectId}-arrived`);
+  } catch (error) {
+    // Brought in meanwhile, by a person or another round.
+    if ((error as { status?: number }).status !== 409) throw error;
+  }
+}
+
+/** Whoever switched arrivals on, as long as they still work here. */
+async function arrivalsBy(db: Db, staffId: string | null): Promise<StaffDto> {
+  const [found] = staffId
+    ? await db
+        .select({ id: staffUsers.id, name: staffUsers.name, email: staffUsers.email, role: staffUsers.role, isActive: staffUsers.isActive })
+        .from(staffUsers)
+        .where(and(eq(staffUsers.id, staffId), eq(staffUsers.isActive, true)))
+    : [];
+  if (!found) throw new Error("Whoever switched new ERP projects on has left. Switch it off and on again");
+  return found;
+}
+
 /** Everything the log holds after a position, or null if it no longer goes back that far. */
 async function readLog(erp: ErpSource, after: number) {
   const events: ErpEvent[] = [];
@@ -634,21 +687,32 @@ async function readLog(erp: ErpSource, after: number) {
  */
 export async function syncErp(db: Db, erp: ErpSource, { now = new Date(), full = false } = {}): Promise<ErpSyncResult> {
   const links = await db.select().from(erpLinks).where(eq(erpLinks.kind, "project"));
-  if (links.length === 0) return { projects: 0, changes: 0, errors: [] };
   const [state] = await db.select().from(erpState);
+  const newAfter = state?.newAfter ?? null;
+  if (links.length === 0 && newAfter === null) return { projects: 0, changes: 0, errors: [] };
   let cursor = state?.cursor ?? null;
   const log = cursor === null ? null : await readLog(erp, cursor);
+  // With no log to read from, note where it stands before looking at anything.
+  const start = log ? null : await erp.changes();
   const everything =
     full || !log || !state?.fullCheckAt || now.getTime() - state.fullCheckAt.getTime() > FULL_CHECK_MS;
   // Our own writes need no reading back.
   const events = (log?.events ?? []).filter((event) => !event.is_own);
   const touched = new Set(events.map((event) => event.resource.project_id));
   const wanted = links.filter((l) => everything || touched.has(l.erpId));
+  // Projects made since arrivals were switched on, and not here yet.
+  const linked = new Set(links.map((l) => l.erpId));
+  const fresh =
+    newAfter === null
+      ? []
+      : (everything ? (await erp.projects()).filter((p) => !p.deleted_at).map((p) => p.id) : [...touched])
+          .filter((id): id is number => typeof id === "number" && id > newAfter && !linked.has(id))
+          .toSorted((a, b) => a - b);
 
   const errors: string[] = [];
   const asOf: number[] = [];
   let changes = 0;
-  if (wanted.length > 0) {
+  if (wanted.length > 0 || fresh.length > 0) {
     const run: Run = { db, erp, people: await matchStaff(db, erp), now, changes: 0 };
     for (const projectLink of wanted) {
       try {
@@ -663,11 +727,21 @@ export async function syncErp(db: Db, erp: ErpSource, { now = new Date(), full =
         errors.push(`ERP project #${projectLink.erpId}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
+    for (const erpId of fresh) {
+      try {
+        await arrive(run, await arrivalsBy(db, state!.newById), erpId);
+      } catch (error) {
+        console.error(error);
+        errors.push(`ERP project #${erpId}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
     changes = run.changes;
   }
 
   // Left where it was after a failure, so the same changes are looked at again.
-  if (errors.length === 0) cursor = log?.next ?? (asOf.length > 0 ? Math.min(...asOf) : cursor);
+  if (errors.length === 0) {
+    cursor = log?.next ?? (asOf.length > 0 ? Math.min(...asOf) : start && start !== "expired" ? start.next : cursor);
+  }
   const values = {
     cursor,
     checkedAt: now,
@@ -675,5 +749,5 @@ export async function syncErp(db: Db, erp: ErpSource, { now = new Date(), full =
     error: errors.join("; ").slice(0, 500) || null,
   };
   await db.insert(erpState).values({ id: "erp", ...values }).onConflictDoUpdate({ target: erpState.id, set: values });
-  return { projects: wanted.length, changes, errors };
+  return { projects: wanted.length + fresh.length, changes, errors };
 }

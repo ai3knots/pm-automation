@@ -2,13 +2,15 @@
 // was promised. The PM accepts it or sends it back. Staff only.
 import { isDeepStrictEqual } from "node:util";
 
-import { and, asc, eq, inArray, isNotNull, ne } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 
 import type { Db } from "../db/client";
 import {
+  aiHandsOff,
   briefs,
   clients,
   discoveryNotes,
+  erpLinks,
   handoffs,
   projectPlans,
   projects,
@@ -541,6 +543,16 @@ async function acceptHandoff(
           updatedAt: now,
         },
       });
+
+    // A project from the ERP is left alone by the AI until now. A switch that
+    // somebody has set since it arrived is theirs, and stays.
+    await tx.delete(aiHandsOff).where(
+      and(
+        eq(aiHandsOff.projectId, id),
+        sql`${aiHandsOff.setAt} = (select ${projects.createdAt} from ${projects} where ${projects.id} = ${id})`,
+        sql`exists (select 1 from ${erpLinks} where ${erpLinks.kind} = 'project' and ${erpLinks.projectId} = ${id})`,
+      ),
+    );
 
     const d = handoff.details;
     // 1. The target date the whole project works to.

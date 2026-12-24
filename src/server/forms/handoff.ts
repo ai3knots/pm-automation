@@ -8,6 +8,8 @@ import { and, asc, count, desc, eq, inArray, isNotNull, isNull, sql } from "driz
 import type { Db } from "../../db/client";
 import {
   clients,
+  erpLinks,
+  erpState,
   handoffResponses,
   handoffs,
   projects,
@@ -38,7 +40,7 @@ import { getHandoff, saveHandoff, submitHandoff } from "../handoff";
 import { closeLead, createLead, updateLead } from "../leads";
 import type { Mailbox } from "../mail";
 import { addPlan } from "../plans";
-import { createProject } from "../projects";
+import { createProject, updateProject } from "../projects";
 import { createTask } from "../tasks";
 import { businessTimeZone } from "../time-zone";
 import { parseId } from "../validation";
@@ -53,6 +55,10 @@ export type HandoffResult =
   | { state: "created"; id: string; projectId: string; bookTitle: string; notes: string[]; email: SendResult }
   | { state: "held"; id: string; reason: string }
   | { state: "changed"; id: string; projectId: string };
+
+/** Why a submission waits where the ERP is where projects start. It is tried again each round. */
+const AWAITING_ERP =
+  "Their project has not arrived from the ERP yet. This is taken in by itself once a project manager is assigned to the sale there. If it arrived under another email address, fill in the handoff on that project.";
 
 const REMOVED = "[Removed: it reads like a password or ID number]";
 const bare = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -169,6 +175,35 @@ async function markFromGoogle(db: Db, projectId: string) {
     .onConflictDoUpdate({ target: handoffs.projectId, set: { source: "google_form" } });
 }
 
+/**
+ * The client's project from the ERP that no handoff has been handed over on yet,
+ * the newest first. A sale's project is made there, so the handoff goes onto it.
+ */
+async function fromErp(db: Db, clientId: string) {
+  const [found] = await db
+    .select({ id: projects.id, title: projects.bookTitle, genre: projects.genre, pmId: projects.pmId, amId: projects.amId })
+    .from(projects)
+    .innerJoin(erpLinks, and(eq(erpLinks.projectId, projects.id), eq(erpLinks.kind, "project")))
+    .leftJoin(handoffs, eq(handoffs.projectId, projects.id))
+    .where(
+      and(
+        eq(projects.clientId, clientId),
+        eq(projects.state, "active"),
+        isNull(projects.archivedAt),
+        sql`coalesce(${handoffs.status}::text, 'draft') not in ('submitted', 'confirmed')`,
+      ),
+    )
+    .orderBy(desc(erpLinks.erpId))
+    .limit(1);
+  return found;
+}
+
+/** Whether new ERP projects arrive here by themselves, so that we make none of our own. */
+async function projectsStartInErp(db: Db) {
+  const [state] = await db.select({ newAfter: erpState.newAfter }).from(erpState);
+  return state?.newAfter != null;
+}
+
 /** Creates everything a handoff describes. All of it, or none. */
 async function create(db: Db, sender: StaffDto, answers: Answered[], env: Env, now: Date) {
   const one = (title: string) => answerTo(answers, title).join(", ").trim() || undefined;
@@ -226,6 +261,8 @@ async function create(db: Db, sender: StaffDto, answers: Answered[], env: Env, n
   };
 
   const [existing] = await db.select().from(clients).where(sql`lower(${clients.email}) = ${email}`);
+  const target = existing ? await fromErp(db, existing.id) : undefined;
+  if (!target && (await projectsStartInErp(db))) throw new AppError(409, AWAITING_ERP);
   let clientId: string;
   // One client has one PM: a further book goes to whoever has their latest one.
   let theirPm: string | null = null;
@@ -241,12 +278,12 @@ async function create(db: Db, sender: StaffDto, answers: Answered[], env: Env, n
   } else {
     clientId = existing.id;
     const books = await db
-      .select({ title: projects.bookTitle, pmId: projects.pmId, state: projects.state })
+      .select({ id: projects.id, title: projects.bookTitle, pmId: projects.pmId, state: projects.state })
       .from(projects)
       .where(eq(projects.clientId, clientId))
       .orderBy(desc(projects.createdAt));
     theirPm = books.find((book) => book.state === "active" && book.pmId)?.pmId ?? null;
-    if (books.some((book) => bare(book.title) === bare(bookTitle))) {
+    if (books.some((book) => book.id !== target?.id && bare(book.title) === bare(bookTitle))) {
       throw new AppError(409, `This client already has a project called "${bookTitle}"`);
     }
     if (existing.status !== "closed") await closeLead(db, acting, clientId);
@@ -263,13 +300,24 @@ async function create(db: Db, sender: StaffDto, answers: Answered[], env: Env, n
   if (env.HANDOFF_PM && !pm) notes.push("HANDOFF_PM is not an active staff email");
   if (env.HANDOFF_AM && !am) notes.push("HANDOFF_AM is not an active staff email");
 
-  const project = await createProject(db, acting, {
-    clientId,
-    bookTitle,
-    genre: one("Genre"),
-    pmId: theirPm ?? pm?.id ?? null,
-    amId: am?.id ?? null,
-  });
+  // What the ERP already says about the team stands; only the gaps are filled.
+  const project = target
+    ? await updateProject(db, acting, target.id, {
+        bookTitle,
+        genre: one("Genre") ?? target.genre,
+        pmId: target.pmId ?? theirPm ?? pm?.id ?? null,
+        amId: target.amId ?? am?.id ?? null,
+      })
+    : await createProject(db, acting, {
+        clientId,
+        bookTitle,
+        genre: one("Genre"),
+        pmId: theirPm ?? pm?.id ?? null,
+        amId: am?.id ?? null,
+      });
+  if (target) notes.push(`Put on the project from the ERP, "${target.title}"`);
+  const pmId = target ? project.pmId : pm?.id;
+  const amId = target ? project.amId : am?.id;
 
   for (const bought of answerTo(answers, "Package Purchased")) {
     const planCode = PLAN_CODES.find((code) => bare(PLAN_CATALOG[code].name) === bare(bought));
@@ -297,7 +345,7 @@ async function create(db: Db, sender: StaffDto, answers: Answered[], env: Env, n
     .where(and(inArray(staffUsers.role, [...ADMIN_ROLES]), eq(staffUsers.isActive, true)))
     .orderBy(asc(staffUsers.role))
     .limit(1);
-  const ownerId = pm?.id ?? admin?.id ?? sender.id;
+  const ownerId = pmId ?? admin?.id ?? sender.id;
   const card = (title: string, description: string, estimatedHours: number, days: number) =>
     createTask(db, acting, project.id, {
       title,
@@ -307,7 +355,7 @@ async function create(db: Db, sender: StaffDto, answers: Answered[], env: Env, n
       dueDate: daysFrom(now, days),
       ownerId,
     });
-  if (!pm || !am) {
+  if (!pmId || !amId) {
     await card(`Assign the PM and AM: ${bookTitle}`, "The sales handoff does not name them.", 0.25, 0);
   }
   const [{ work }] = await db
@@ -342,7 +390,9 @@ async function create(db: Db, sender: StaffDto, answers: Answered[], env: Env, n
     occurredAt: now,
     recordedByType: "system",
     kind: "record_change",
-    summary: `Created from the sales handoff form sent by ${sender.name}`,
+    summary: target
+      ? `The sales handoff form sent by ${sender.name} was put on this project from the ERP`
+      : `Created from the sales handoff form sent by ${sender.name}`,
   });
   return { projectId: project.id, bookTitle, notes, acting, ownerId };
 }
@@ -463,6 +513,26 @@ export async function acceptHandoff(db: Db, rowId: string, byEmail: string, opti
   if (!row) throw new AppError(404, "Handoff submission not found");
   if (row.projectId) throw new AppError(409, "That submission already has its project");
   return carryOut(db, row.id, sender, row.answers, options);
+}
+
+/**
+ * Takes in the submissions that were waiting for their ERP project, once it is
+ * here. One whose sender cannot be vouched for is left for a person.
+ */
+export async function takeWaitingHandoffs(db: Db, options: Options = {}) {
+  const waiting = await db
+    .select()
+    .from(handoffResponses)
+    .where(and(isNull(handoffResponses.projectId), eq(handoffResponses.held, AWAITING_ERP)));
+  const taken: HandoffResult[] = [];
+  for (const row of waiting) {
+    const email = answerTo(row.answers, "Client Email").join("").trim().toLowerCase();
+    const [client] = await db.select({ id: clients.id }).from(clients).where(sql`lower(${clients.email}) = ${email}`);
+    if (!client || !(await fromErp(db, client.id))) continue;
+    const sender = await staffByEmail(db, row.submittedBy ?? undefined);
+    if (sender && worksLeads(sender.role)) taken.push(await carryOut(db, row.id, sender, row.answers, options));
+  }
+  return taken;
 }
 
 export async function checkHandoffs(db: Db, source: FormSource, options: Options = {}) {

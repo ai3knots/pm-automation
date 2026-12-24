@@ -1964,4 +1964,8 @@ export const erpState = pgTable("erp_state", {
   checkedAt: timestamp("checked_at", { withTimezone: true }),
   fullCheckAt: timestamp("full_check_at", { withTimezone: true }),
   error: text("error"),
+  // Set while new ERP projects are brought in by themselves: those numbered above
+  // it, under the name of whoever switched it on.
+  newAfter: integer("new_after"),
+  newById: uuid("new_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
 });
