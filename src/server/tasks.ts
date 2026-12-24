@@ -620,7 +620,7 @@ async function describe(db: Db, changes: RecordChange[]) {
 }
 
 /** How long it has been someone's move, after a change of stage. */
-function waitingAfter(card: Row, to: TaskStage, today: string) {
+export function waitingAfter(card: Row, to: TaskStage, today: string) {
   if (whoseMove(to) === "nobody") return null;
   // Moving into or out of internal review, or Ready for Client, starts a fresh clock for its reminder.
   if (to === "review" || card.stage === "review" || to === "ready" || card.stage === "ready") {

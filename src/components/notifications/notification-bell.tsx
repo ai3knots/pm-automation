@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Bell,
   Bot,
+  Cable,
   Check,
   CheckCheck,
   CreditCard,
@@ -34,7 +35,8 @@ export type NotificationKind =
   | "payment_approval"
   | "ai_escalation"
   | "ai_proposal"
-  | "mailbox_error";
+  | "mailbox_error"
+  | "erp_update";
 
 export type NotificationItem = {
   id: string;
@@ -67,6 +69,7 @@ export const NOTIFICATION_KIND_META: Record<
   ai_escalation: { label: "AI Escalation", icon: Bot, toneClass: "bg-alert-surface text-destructive" },
   ai_proposal: { label: "AI Proposal", icon: Sparkles, toneClass: "bg-accent text-accent-foreground" },
   mailbox_error: { label: "Mailbox", icon: MailWarning, toneClass: "bg-alert-surface text-destructive" },
+  erp_update: { label: "ERP", icon: Cable, toneClass: "bg-idle-surface text-idle" },
 };
 
 export function NotificationBell() {

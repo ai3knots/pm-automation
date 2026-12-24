@@ -59,6 +59,7 @@ async function setUp(db: Db, change: (snapshot: ErpSnapshot) => void = () => {})
     comment_id: commentId,
   });
   const snapshot: ErpSnapshot = {
+    as_of_event_id: 1,
     project: {
       id: base,
       name: "Jane Doe - P1",
@@ -109,6 +110,7 @@ async function setUp(db: Db, change: (snapshot: ErpSnapshot) => void = () => {})
     snapshot: async () => snapshot,
     contact: async () => ({ name: "Jane Doe", email: clientEmail, phone: "+1 555 0100" }),
     file: vi.fn(async () => new TextEncoder().encode("hello")),
+    changes: async () => ({ events: [], next: 1, more: false }),
   };
   return { admin, pm, writer, erp, snapshot, clientEmail, erpId: base };
 }

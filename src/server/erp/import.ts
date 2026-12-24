@@ -5,62 +5,35 @@ import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import type { Db } from "../../db/client";
-import {
-  aiHandsOff,
-  attachments,
-  clients,
-  comments,
-  erpLinks,
-  projectMembers,
-  projects,
-  staffUsers,
-  taskChecklists,
-  taskMembers,
-  tasks,
-} from "../../db/schema";
-import { cleanFileName, extensionOf, FILE_TYPES, fileRefusal } from "../../lib/attachments";
-import { plainText, textComment } from "../../lib/comment-doc";
+import { aiHandsOff, clients, erpLinks, erpState, projectMembers, projects } from "../../db/schema";
+import { fileRefusal } from "../../lib/attachments";
 import type { StaffDto } from "../../lib/domain";
 import {
-  commentFromText,
   type ErpImportResult,
   type ErpOverview,
   type ErpPreview,
-  priorityFromErp,
   stageFromErp,
   stateFromErp,
   textFromErp,
 } from "../../lib/erp";
 import { generateKeyBetween } from "../../lib/fractional-index";
-import { checkRole } from "../assignees";
 import { removeStoredFile, storeFile } from "../attachment-store";
 import { AppError } from "../errors";
 import { recordChange } from "../timeline";
 import { parse } from "../validation";
+import {
+  insertCard,
+  insertFile,
+  linker,
+  managerOf,
+  matchStaff,
+  MAX_TEXT,
+  MAX_TITLE,
+  ownerOf,
+  projectView,
+  type StoredFile,
+} from "./cards";
 import type { ErpFile, ErpSource } from "./client";
-
-type Staff = { id: string; name: string };
-
-const MAX_TITLE = 200;
-const MAX_TEXT = 4000;
-
-/** Who in the ERP also works here, matched by email address. */
-async function matchStaff(db: Db, erp: ErpSource) {
-  const [theirs, ours] = await Promise.all([
-    erp.users(),
-    db
-      .select({ id: staffUsers.id, name: staffUsers.name, email: staffUsers.email })
-      .from(staffUsers)
-      .where(eq(staffUsers.isActive, true)),
-  ]);
-  const byEmail = new Map(ours.map((person) => [person.email.toLowerCase(), { id: person.id, name: person.name }]));
-  const matched = new Map<number, Staff>();
-  for (const user of theirs) {
-    const person = byEmail.get(user.email.toLowerCase());
-    if (person) matched.set(user.id, person);
-  }
-  return { theirs, matched };
-}
 
 const linkedProject = async (db: Db, erpId: number) => {
   const [link] = await db
@@ -72,17 +45,19 @@ const linkedProject = async (db: Db, erpId: number) => {
 
 export async function erpOverview(db: Db, erp: ErpSource | null): Promise<ErpOverview> {
   if (!erp) return { configured: false };
-  const [me, list, staff, links] = await Promise.all([
+  const [me, list, staff, links, [state]] = await Promise.all([
     erp.me(),
     erp.projects(),
     matchStaff(db, erp),
     db.select().from(erpLinks).where(eq(erpLinks.kind, "project")),
+    db.select().from(erpState),
   ]);
   const imported = new Map(links.map((link) => [link.erpId, link.projectId]));
   return {
     configured: true,
     company: me.company,
     environment: me.environment,
+    sync: { checkedAt: state?.checkedAt?.toISOString() ?? null, error: state?.error ?? null },
     projects: list
       .filter((project) => !project.deleted_at)
       .toSorted((a, b) => b.id - a.id)
@@ -109,7 +84,7 @@ export async function erpOverview(db: Db, erp: ErpSource | null): Promise<ErpOve
 
 /** Everything read from the ERP, and what it will become here. */
 async function gather(db: Db, erp: ErpSource, erpId: number) {
-  const [{ project, tasks: allTasks }, contact, { theirs, matched }] = await Promise.all([
+  const [{ project, tasks: allTasks, as_of_event_id: asOf }, contact, { matched, names }] = await Promise.all([
     erp.snapshot(erpId),
     erp.contact(erpId),
     matchStaff(db, erp),
@@ -126,22 +101,8 @@ async function gather(db: Db, erp: ErpSource, erpId: number) {
         .where(sql`lower(${clients.email}) = ${email.toLowerCase()}`)
     : [];
 
-  let manager: Staff | null = null;
-  const theirManager = project.project_manager;
-  if (theirManager) {
-    const ours = matched.get(theirManager.id);
-    if (!ours) {
-      notes.push(`${theirManager.name} is the project manager in the ERP and has no account here, so no PM is set.`);
-    } else {
-      try {
-        await checkRole(db, ours.id, "pm");
-        manager = ours;
-      } catch (error) {
-        if (!(error instanceof AppError)) throw error;
-        notes.push(`${ours.name} is the project manager in the ERP, but their role here cannot be one, so no PM is set.`);
-      }
-    }
-  }
+  const { manager, why } = await managerOf(db, project.project_manager, matched);
+  if (why) notes.push(why);
 
   const files: { taskId: number; file: ErpFile }[] = [];
   for (const card of cards) {
@@ -161,8 +122,7 @@ async function gather(db: Db, erp: ErpSource, erpId: number) {
     notes.push(`No account here for ${unmatchedOwners.join(", ")}, so their cards go to ${manager?.name ?? "you"}.`);
   }
 
-  const names = new Map(theirs.map((user) => [user.id, user.name]));
-  return { project, contact: { name, email, phone: contact?.phone?.trim() || null }, existing, manager, matched, names, cards, files, notes };
+  return { asOf, project, contact: { name, email, phone: contact?.phone?.trim() || null }, existing, manager, matched, names, cards, files, notes };
 }
 
 export async function previewImport(db: Db, actor: StaffDto, erp: ErpSource, erpId: number): Promise<ErpPreview> {
@@ -194,23 +154,12 @@ export async function previewImport(db: Db, actor: StaffDto, erp: ErpSource, erp
       erpId: card.id,
       title: card.name,
       stage: stageFromErp(card.stage?.name),
-      owner: ownerOf(card, matched, manager, actor).name,
+      owner: ownerOf(card, matched, manager, { id: actor.id, name: actor.name }).name,
     })),
     comments: cards.reduce((sum, card) => sum + card.comments.filter((c) => c.body_text.trim()).length, 0),
     files: found.files.length,
     notes: found.notes,
   };
-}
-
-/** Its own owner, else whoever else is on it, else the PM, else whoever is importing. */
-function ownerOf(
-  card: { owner: { id: number } | null; assignees: { id: number }[] },
-  matched: Map<number, Staff>,
-  manager: Staff | null,
-  actor: StaffDto,
-): Staff {
-  const theirs = [card.owner, ...card.assignees].flatMap((person) => (person ? [matched.get(person.id)] : []));
-  return theirs.find((person) => person !== undefined) ?? manager ?? { id: actor.id, name: actor.name };
 }
 
 const choice = z.strictObject({
@@ -230,13 +179,13 @@ export async function importProject(
   const already = "That ERP project has already been imported";
   if (await linkedProject(db, erpId)) throw new AppError(409, already);
   const found = await gather(db, erp, erpId);
-  const { project, contact, existing, manager, matched, cards, notes } = found;
+  const { asOf, project, contact, existing, manager, matched, names, cards, notes } = found;
   if (!existing && !contact.name && !chosen.clientId && !chosen.clientName) {
     throw new AppError(400, "The ERP has no client for this project. Choose one first.");
   }
 
   // Files are fetched first, so nothing is written here unless they could be.
-  const stored: { taskId: number; file: ErpFile; storageName: string; size: number }[] = [];
+  const stored: StoredFile[] = [];
   try {
     for (const { taskId, file } of found.files) {
       const bytes = await erp.file(taskId, file.id);
@@ -251,18 +200,17 @@ export async function importProject(
       if (await linkedProject(tx, erpId)) throw new AppError(409, already);
 
       const clientId = await settleClient(tx, actor, { existing, contact, chosen }, now);
-      const start = project.start_date;
-      const end = project.end_date && (!start || project.end_date >= start) ? project.end_date : null;
+      const view = projectView(project, matched, manager);
       const [created] = await tx
         .insert(projects)
         .values({
           clientId,
           bookTitle: project.name.slice(0, MAX_TITLE),
           description: textFromErp(project.description)?.slice(0, MAX_TEXT) ?? null,
-          state: stateFromErp(project.status),
-          pmId: manager?.id ?? null,
-          startDate: start,
-          endDate: end,
+          state: view.state,
+          pmId: view.pmId,
+          startDate: view.startDate,
+          endDate: view.endDate,
           tags: project.tags.slice(0, 20),
           estimatedHours: project.estimated_hours ?? null,
           createdById: actor.id,
@@ -270,116 +218,41 @@ export async function importProject(
         .returning({ id: projects.id });
       await tx.insert(aiHandsOff).values({ projectId: created.id, setById: actor.id });
 
-      const link = (kind: "project" | "card" | "checklist" | "comment" | "file", localId: string, id: number, version: string | null = null) =>
-        tx.insert(erpLinks).values({ kind, localId, erpId: id, projectId: created.id, version, syncedAt: now });
-      await link("project", created.id, erpId, project.version);
-      await recordChange(
-        tx,
-        actor,
-        created.id,
-        `Imported from ERP project #${erpId}, with AI hands off until someone hands it over`,
-      );
+      const link = linker(tx, created.id, now);
+      await link("project", created.id, erpId, project.version, { view });
+      await recordChange(tx, actor, created.id, `Imported from ERP project #${erpId}, with AI hands off until someone hands it over`);
+      // Followed from no later than what was just read.
+      await tx.update(erpState).set({ cursor: sql`least(${erpState.cursor}, ${asOf})` }).where(sql`${erpState.cursor} is not null`);
 
-      const team = new Set(project.members.flatMap((m) => matched.get(m.id)?.id ?? []));
+      const team = new Set(view.memberIds);
       const cardIds = new Map<number, string>();
       const commentIds = new Map<number, string>();
       let position: string | null = null;
       let commentCount = 0;
+      const by = { id: actor.id, name: actor.name };
 
       for (const card of cards) {
-        const owner = ownerOf(card, matched, manager, actor);
-        const others = [...new Set(card.assignees.flatMap((p) => matched.get(p.id)?.id ?? []))].filter((id) => id !== owner.id);
-        for (const id of [owner.id, ...others]) team.add(id);
-        const description = textFromErp(card.description)?.slice(0, MAX_TEXT) ?? null;
-        const due = card.end_date && (!card.start_date || card.end_date >= card.start_date) ? card.end_date : null;
         position = generateKeyBetween(position, null);
-        const [task] = await tx
-          .insert(tasks)
-          .values({
-            projectId: created.id,
-            title: card.name.slice(0, MAX_TITLE),
-            description,
-            descriptionDoc: description ? textComment([{ type: "text", text: description }]) : null,
-            position,
-            assigneeId: owner.id,
-            startDate: card.start_date,
-            dueDate: due,
-            stage: stageFromErp(card.stage?.name),
-            priority: priorityFromErp(card.priority),
-            // A card here needs hours. The ERP's zero means nobody said.
-            estimatedHours: card.estimated_hours && card.estimated_hours > 0 ? Math.min(card.estimated_hours, 9999) : 1,
-            createdById: actor.id,
-            createdAt: new Date(card.created_at),
-          })
-          .returning({ id: tasks.id });
-        cardIds.set(card.id, task.id);
-        await link("card", task.id, card.id, card.version);
-        if (others.length > 0) await tx.insert(taskMembers).values(others.map((staffId) => ({ taskId: task.id, staffId })));
-        await recordChange(tx, actor, created.id, `Imported from ERP card #${card.id}`, undefined, task.id);
-
-        let itemPosition: string | null = null;
-        for (const item of card.checklist) {
-          itemPosition = generateKeyBetween(itemPosition, null);
-          const [row] = await tx
-            .insert(taskChecklists)
-            .values({
-              taskId: task.id,
-              title: item.name,
-              position: itemPosition,
-              completedAt: item.is_done ? now : null,
-              completedById: item.is_done ? actor.id : null,
-              createdById: actor.id,
-            })
-            .returning({ id: taskChecklists.id });
-          await link("checklist", row.id, item.id);
-        }
-
-        for (const comment of card.comments) {
-          // A file attached in the portal arrives as a comment with no words: the file is enough.
-          if (!comment.body_text.trim()) continue;
-          const author = comment.by ? matched.get(comment.by.id) : undefined;
-          const mentioned = comment.mention_user_ids.flatMap((id) => {
-            const person = matched.get(id);
-            const erpName = found.names.get(id);
-            return person && erpName ? [{ erpName, staffId: person.id, name: person.name }] : [];
-          });
-          const body = commentFromText(comment.body_text, mentioned);
-          if (!plainText(body)) continue;
-          const [row] = await tx
-            .insert(comments)
-            .values({
-              taskId: task.id,
-              authorType: author ? "staff" : "erp",
-              authorId: author?.id ?? null,
-              externalAuthor: author ? null : (comment.by?.name ?? "ERP"),
-              body,
-              createdAt: new Date(comment.created_at),
-            })
-            .returning({ id: comments.id });
-          commentIds.set(comment.id, row.id);
-          commentCount++;
-          await link("comment", row.id, comment.id, comment.version);
-        }
+        const added = await insertCard(tx, {
+          link,
+          projectId: created.id,
+          card,
+          people: { matched, names },
+          manager,
+          by,
+          position,
+          now,
+        });
+        cardIds.set(card.id, added.taskId);
+        for (const id of added.people) team.add(id);
+        for (const [theirs, ours] of added.commentIds) commentIds.set(theirs, ours);
+        commentCount += added.comments;
+        await recordChange(tx, actor, created.id, `Imported from ERP card #${card.id}`, undefined, added.taskId);
       }
 
-      for (const { taskId, file, storageName, size } of stored) {
-        const uploader = file.uploaded_by ? matched.get(file.uploaded_by.id) : undefined;
-        const name = cleanFileName(file.name);
-        const [row] = await tx
-          .insert(attachments)
-          .values({
-            taskId: cardIds.get(taskId)!,
-            commentId: (file.comment_id && commentIds.get(file.comment_id)) || null,
-            uploadedById: uploader?.id ?? null,
-            externalUploader: uploader ? null : (file.uploaded_by?.name ?? "ERP"),
-            name,
-            contentType: FILE_TYPES[extensionOf(name)],
-            sizeBytes: size,
-            storageName,
-            createdAt: new Date(file.created_at),
-          })
-          .returning({ id: attachments.id });
-        await link("file", row.id, file.id);
+      for (const file of stored) {
+        const commentId = (file.file.comment_id && commentIds.get(file.file.comment_id)) || null;
+        await insertFile(tx, link, file, cardIds.get(file.taskId)!, commentId, matched);
       }
 
       if (manager) team.delete(manager.id);

@@ -37,6 +37,7 @@ export type ErpComment = {
   by: Person | null;
   version: string | null;
   created_at: string;
+  updated_at?: string;
 };
 
 export type ErpTask = {
@@ -52,14 +53,29 @@ export type ErpTask = {
   estimated_hours: number | null;
   version: string | null;
   created_at: string;
+  last_activity_at?: string | null;
   deleted_at: string | null;
-  checklist: { id: number; name: string; is_done: boolean }[];
+  checklist: { id: number; name: string; is_done: boolean; updated_at?: string }[];
   files: ErpFile[];
   comments: ErpComment[];
 };
 
+/** One line of the ERP's change log. */
+export type ErpEvent = {
+  id: number;
+  type: string;
+  occurred_at: string;
+  /** Written by our own key. */
+  is_own: boolean;
+  resource: { project_id: number | null; task_id: number | null };
+  changes: Record<string, unknown> | null;
+};
+
 export type ErpSnapshot = {
+  /** Where the change log stood when this was read. */
+  as_of_event_id: number;
   project: ErpProjectSummary & {
+    last_activity_at?: string | null;
     description: string | null;
     start_date: string | null;
     end_date: string | null;
@@ -82,6 +98,11 @@ export type ErpSource = {
   /** Null when the project has no client attached. */
   contact(projectId: number): Promise<ErpContact | null>;
   file(taskId: number, fileId: number): Promise<Uint8Array>;
+  /**
+   * What happened after an event, or with none, only where the log ends now.
+   * "expired" means the log no longer goes back that far.
+   */
+  changes(after?: number): Promise<{ events: ErpEvent[]; next: number; more: boolean } | "expired">;
 };
 
 type Env = Record<string, string | undefined>;
@@ -152,6 +173,13 @@ export function erpFromEnv(env: Env = process.env, send: typeof fetch = fetch): 
       if (response.status === 404) return null;
       if (!response.ok) throw refused(response.status);
       return ((await response.json()) as { data: ErpContact }).data;
+    },
+    async changes(after) {
+      const response = await get(after === undefined ? "/changes" : `/changes?after=${after}&limit=500`);
+      if (response.status === 410) return "expired";
+      if (!response.ok) throw refused(response.status);
+      const { data, meta } = (await response.json()) as { data: ErpEvent[]; meta: { next_after: number; has_more: boolean } };
+      return { events: data, next: meta.next_after, more: meta.has_more };
     },
     async file(taskId, fileId) {
       const response = await get(`/tasks/${taskId}/files/${fileId}`);

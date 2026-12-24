@@ -12,6 +12,77 @@ import { TASK_STAGE_LABELS, TASK_STAGES, type TaskPriority, type TaskStage } fro
 
 export type ErpLinkKind = "project" | "card" | "checklist" | "comment" | "file";
 
+/** A card as the ERP holds it, in our terms. Null is where it says nothing. */
+export type CardView = {
+  title: string;
+  description: string | null;
+  stage: TaskStage | null;
+  priority: TaskPriority | null;
+  startDate: string | null;
+  dueDate: string | null;
+  estimatedHours: number | null;
+  ownerId: string | null;
+  memberIds: string[];
+};
+
+export type ProjectView = {
+  state: ProjectState;
+  startDate: string | null;
+  endDate: string | null;
+  pmId: string | null;
+  memberIds: string[];
+};
+
+/** What a link remembers of the last time the ERP was read. */
+export type ErpSynced = {
+  view?: CardView | ProjectView;
+  checklist?: { title: string; done: boolean };
+  /** Deleted there, and already said so. */
+  gone?: boolean;
+  /** Files of a card that could not come across, already mentioned. */
+  skipped?: number[];
+};
+
+/** A value we cannot be without: the ERP saying nothing never clears it. */
+const REQUIRED = new Set(["title", "stage", "priority", "estimatedHours", "ownerId", "pmId", "state"]);
+
+/**
+ * The most recent change wins, one field at a time. Only what the ERP changed
+ * since it was last read is looked at. Where we changed the same field later
+ * than the ERP did, ours stays. A tie goes to us.
+ */
+export function decide<F extends string>(
+  fields: readonly F[],
+  {
+    theirs,
+    base,
+    ours,
+    oursAt,
+    theirsAt,
+  }: {
+    theirs: Record<F, unknown>;
+    /** Missing for a link made before we kept it. */
+    base: Record<F, unknown> | undefined;
+    ours: Record<F, unknown>;
+    oursAt: (field: F) => Date | undefined;
+    theirsAt: (field: F) => Date | undefined;
+  },
+) {
+  const take: F[] = [];
+  const keep: F[] = [];
+  for (const field of fields) {
+    const value = theirs[field] ?? null;
+    if (value === null && (REQUIRED.has(field) || !base)) continue;
+    if (base && value === (base[field] ?? null)) continue;
+    if (value === (ours[field] ?? null)) continue;
+    const mine = oursAt(field);
+    const their = theirsAt(field);
+    if (mine && (!their || mine >= their)) keep.push(field);
+    else take.push(field);
+  }
+  return { take, keep };
+}
+
 /** A stage is matched by its name. One we do not know waits in To Do. */
 export function stageFromErp(name: string | null | undefined): TaskStage {
   const wanted = name?.trim().toLowerCase();
@@ -87,12 +158,23 @@ export type ErpProjectRow = {
   projectId: string | null;
 };
 
+export type ErpSyncStatus = { checkedAt: string | null; error: string | null };
+
+export type ErpSyncResult = {
+  /** Projects looked at again. */
+  projects: number;
+  /** What changed here, one line each. */
+  changes: number;
+  errors: string[];
+};
+
 export type ErpOverview =
   | { configured: false }
   | {
       configured: true;
       company: string;
       environment: string;
+      sync: ErpSyncStatus;
       projects: ErpProjectRow[];
       people: ErpPersonMatch[];
     };

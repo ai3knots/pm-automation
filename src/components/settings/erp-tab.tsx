@@ -22,10 +22,20 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Spinner } from "@/components/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api } from "@/lib/api";
-import type { ErpImportResult, ErpOverview, ErpPreview, ErpProjectRow } from "@/lib/erp";
+import type { ErpImportResult, ErpOverview, ErpPreview, ErpProjectRow, ErpSyncResult } from "@/lib/erp";
 import { TASK_STAGE_LABELS } from "@/lib/task-board";
 
 export function ErpTab() {
+  const queryClient = useQueryClient();
+  const checking = useMutation({
+    mutationFn: () => api<ErpSyncResult>("/erp/sync", { method: "POST", body: {} }),
+    onSuccess: (result) => {
+      if (result.errors.length > 0) toast.error(result.errors[0]);
+      else toast.success(result.changes > 0 ? `${result.changes} change${result.changes === 1 ? "" : "s"} brought in` : "Nothing new in the ERP");
+      void queryClient.invalidateQueries();
+    },
+    onError: (failure) => toast.error(failure.message),
+  });
   const [open, setOpen] = useState<ErpProjectRow | null>(null);
   const [search, setSearch] = useState("");
   const [allPeople, setAllPeople] = useState(false);
@@ -57,11 +67,23 @@ export function ErpTab() {
         <CardHeader>
           <CardTitle>ERP projects</CardTitle>
           <CardDescription>
-            Connected to {data.company} ({data.environment}). Importing copies a project here once. Nothing is sent to
-            the ERP, and later changes there do not follow yet.
+            Connected to {data.company} ({data.environment}). Changes made in the ERP to an imported project follow
+            here while the worker runs. Nothing is sent to the ERP.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <Button variant="outline" size="sm" onClick={() => checking.mutate()} disabled={checking.isPending}>
+              {checking.isPending && <Spinner data-icon="inline-start" />}
+              Check now
+            </Button>
+            <span className="text-sm text-muted-foreground">
+              {data.sync.checkedAt
+                ? `Last checked ${new Date(data.sync.checkedAt).toLocaleString()}`
+                : "Not checked yet"}
+            </span>
+            {data.sync.error && <span className="text-sm text-destructive">{data.sync.error}</span>}
+          </div>
           <Input
             value={search}
             onChange={(event) => setSearch(event.target.value)}

@@ -463,6 +463,13 @@
       "when": 1798829600000,
       "tag": "0065_erp_links",
       "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1798915200000,
+      "tag": "0066_erp_sync",
+      "breakpoints": true
     }
   ]
 }

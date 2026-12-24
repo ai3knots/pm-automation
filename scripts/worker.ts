@@ -20,6 +20,8 @@ import { parseArgs } from "node:util";
 
 import { createDb, createPool, type Db } from "../src/db/client";
 import { afterAnswer, aiAvailability, dailyTokenBudget, freshBreaker, isPaused } from "../src/lib/ai-guard";
+import { erpFromEnv } from "../src/server/erp/client";
+import { syncErp } from "../src/server/erp/sync";
 import { checkFormsOnce } from "../src/server/forms";
 import { googleForms } from "../src/server/forms/google";
 import { checkHandoffs } from "../src/server/forms/handoff";
@@ -67,6 +69,8 @@ function optional<T>(name: string, make: () => T): T | undefined {
 function jobs(db: Db): Job[] {
   const mailbox: Mailbox | undefined = optional("Email", () => gmailMailbox());
   const forms = optional("Google Forms", () => googleForms());
+  // Null where no ERP is set up, which is not worth saying every time.
+  const erp = optional("The ERP", () => erpFromEnv());
   const config = aiConfig();
   const model = config.enabled ? optional("The AI (Gemini)", () => geminiProvider()) : undefined;
 
@@ -109,6 +113,19 @@ function jobs(db: Db): Job[] {
   const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
   return [
+    // First, so that reminders and the AI see what was changed in the ERP.
+    ...(erp
+      ? [
+          {
+            name: "erp",
+            run: async () => {
+              const result = await syncErp(db, erp);
+              if (result.errors.length > 0) throw new Error(result.errors.join("; "));
+              return result.changes > 0 ? `${result.changes} change${result.changes === 1 ? "" : "s"} brought in` : null;
+            },
+          },
+        ]
+      : []),
     ...(forms
       ? [
           {

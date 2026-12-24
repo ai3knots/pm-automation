@@ -35,7 +35,7 @@ import { AI_DECISIONS, AUTOPILOT_MODES, type AutopilotMode } from "../lib/ai-aut
 import type { BookLine, PlanChange, PlanStep, PmInstruction } from "../lib/client-agent";
 import type { FactKind, FactSource } from "../lib/client-facts";
 import type { CheckPoint } from "../lib/file-checks";
-import type { ErpLinkKind } from "../lib/erp";
+import type { ErpLinkKind, ErpSynced } from "../lib/erp";
 import { CALL_STATES } from "../lib/ai-calls";
 import type { CallReport } from "../lib/call-review";
 import { PLAN_CATEGORIES, PLAN_CODES, PURCHASE_STATUSES } from "../lib/catalog";
@@ -1854,6 +1854,7 @@ export const NOTIFICATION_KINDS = [
   "ai_escalation",
   "ai_proposal",
   "mailbox_error",
+  "erp_update",
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 export const notificationKind = pgEnum("notification_kind", NOTIFICATION_KINDS);
@@ -1945,6 +1946,8 @@ export const erpLinks = pgTable(
     erpId: integer("erp_id").notNull(),
     projectId: projectRef(),
     version: text("version"),
+    // What the ERP held when last read, so that only what it changes later is applied.
+    synced: jsonb("synced").$type<ErpSynced>(),
     syncedAt: timestamp("synced_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -1953,3 +1956,12 @@ export const erpLinks = pgTable(
     index("erp_links_project_idx").on(t.projectId),
   ],
 );
+
+/** How far the ERP's change log has been read. One row. */
+export const erpState = pgTable("erp_state", {
+  id: text("id").primaryKey(),
+  cursor: integer("cursor"),
+  checkedAt: timestamp("checked_at", { withTimezone: true }),
+  fullCheckAt: timestamp("full_check_at", { withTimezone: true }),
+  error: text("error"),
+});
