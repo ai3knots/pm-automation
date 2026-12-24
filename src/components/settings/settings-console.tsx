@@ -1,12 +1,13 @@
 "use client";
 
-import { BookText, Bot, Building2, Mail, ScrollText, ShieldCheck } from "lucide-react";
+import { BookText, Bot, Building2, Cable, Mail, ScrollText, ShieldCheck } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { PageHeader } from "@/components/layout/page-header";
 import { AiControlsTab, AiKnowledgeTab, AiLogsTab } from "@/components/settings/ai-tabs";
 import { AuditTab } from "@/components/settings/audit-tab";
 import { BrandsTab } from "@/components/settings/brands-tab";
+import { ErpTab } from "@/components/settings/erp-tab";
 import { MailboxesTab } from "@/components/settings/mailboxes-tab";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
@@ -15,6 +16,7 @@ export const SETTINGS_TABS = [
   { id: "mailboxes", label: "Mailboxes", icon: Mail },
   { id: "ai", label: "AI and calls", icon: Bot },
   { id: "knowledge", label: "Knowledge", icon: BookText },
+  { id: "erp", label: "ERP", icon: Cable },
   { id: "logs", label: "Logs", icon: ScrollText },
   { id: "security", label: "Login audit", icon: ShieldCheck },
 ] as const;
@@ -73,6 +75,9 @@ export function SettingsConsole({
         </TabsContent>
         <TabsContent value="knowledge">
           <AiKnowledgeTab isAdmin={isAdmin} />
+        </TabsContent>
+        <TabsContent value="erp">
+          <ErpTab />
         </TabsContent>
         <TabsContent value="logs">
           <AiLogsTab timeZone={timeZone} />

@@ -28,7 +28,7 @@ import { businessTimeZone } from "./time-zone";
 import { commentCreate, commentUpdate, parse, parseId } from "./validation";
 
 /** Its author or an account manager may take a comment down. */
-const canDelete = (actor: StaffDto, authorType: "staff" | "ai", authorId: string | null) =>
+const canDelete = (actor: StaffDto, authorType: CommentDto["authorType"], authorId: string | null) =>
   managesAccounts(actor.role) || (authorType === "staff" && actor.id === authorId);
 
 /** Rings the bell of those called. Never holds what was written: a comment taken down is gone everywhere. */
@@ -88,7 +88,7 @@ export async function listComments(db: Db, actor: StaffDto, taskId: string): Pro
           editedAt: comment.editedAt?.toISOString() ?? null,
           authorType: comment.authorType,
           authorId: comment.authorId ?? "",
-          authorName: comment.authorType === "ai" ? "AI Assistant" : (authorName ?? "Staff"),
+          authorName: comment.authorType === "ai" ? "AI Assistant" : (authorName ?? comment.externalAuthor ?? "Staff"),
           body: comment.body,
           sources: comment.sources ?? [],
           deleted: false,
@@ -310,7 +310,7 @@ export async function listMyMentions(db: Db, staff: StaffDto): Promise<MentionDt
       projectId,
       taskTitle,
       bookTitle,
-      authorName: comment.authorType === "ai" ? "AI Assistant" : (authorName ?? "Staff"),
+      authorName: comment.authorType === "ai" ? "AI Assistant" : (authorName ?? comment.externalAuthor ?? "Staff"),
       day: dateIn(zone, comment.createdAt),
       excerpt: words.length > 160 ? `${words.slice(0, 160).trimEnd()}…` : words,
     };

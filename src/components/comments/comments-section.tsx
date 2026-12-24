@@ -61,7 +61,7 @@ function AuthorAvatar({
   small,
 }: {
   name: string;
-  authorType: "staff" | "ai";
+  authorType: "staff" | "ai" | "erp";
   deleted?: boolean;
   small?: boolean;
 }) {
@@ -323,6 +323,11 @@ function CommentItem({
             <span className="text-sm italic text-muted-foreground">Deleted comment</span>
           ) : (
             <span className="text-sm font-semibold">{comment.authorName}</span>
+          )}
+          {comment.authorType === "erp" && !comment.deleted && (
+            <Badge variant="outline" className="px-1.5 py-0 text-[10px] font-medium">
+              ERP
+            </Badge>
           )}
           {comment.authorType === "ai" && !comment.deleted && (
             <Badge variant="outline" className="px-1.5 py-0 text-[10px] font-medium">

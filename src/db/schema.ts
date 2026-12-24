@@ -35,6 +35,7 @@ import { AI_DECISIONS, AUTOPILOT_MODES, type AutopilotMode } from "../lib/ai-aut
 import type { BookLine, PlanChange, PlanStep, PmInstruction } from "../lib/client-agent";
 import type { FactKind, FactSource } from "../lib/client-facts";
 import type { CheckPoint } from "../lib/file-checks";
+import type { ErpLinkKind } from "../lib/erp";
 import { CALL_STATES } from "../lib/ai-calls";
 import type { CallReport } from "../lib/call-review";
 import { PLAN_CATEGORIES, PLAN_CODES, PURCHASE_STATUSES } from "../lib/catalog";
@@ -648,7 +649,7 @@ export const taskMembers = pgTable(
   ],
 );
 
-export const commentAuthorType = pgEnum("comment_author_type", ["staff", "ai"]);
+export const commentAuthorType = pgEnum("comment_author_type", ["staff", "ai", "erp"]);
 
 /**
  * What staff (or the AI assistant) say on a card. Internal, and not history:
@@ -666,6 +667,8 @@ export const comments = pgTable(
     }),
     authorType: commentAuthorType("author_type").notNull().default("staff"),
     authorId: uuid("author_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    // Who wrote it in the ERP, when that person has no account here.
+    externalAuthor: text("external_author"),
     body: jsonb("body").$type<CommentDoc>().notNull(),
     sources: jsonb("sources").$type<CommentSource[]>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -710,9 +713,9 @@ export const attachments = pgTable(
       .notNull()
       .references(() => tasks.id, { onDelete: "restrict" }),
     commentId: uuid("comment_id").references(() => comments.id, { onDelete: "set null" }),
-    uploadedById: uuid("uploaded_by_id")
-      .notNull()
-      .references(() => staffUsers.id, { onDelete: "restrict" }),
+    // Empty only for a file brought from the ERP, whose uploader has no account here.
+    uploadedById: uuid("uploaded_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+    externalUploader: text("external_uploader"),
     name: text("name").notNull(),
     contentType: text("content_type").notNull(),
     sizeBytes: integer("size_bytes").notNull(),
@@ -728,6 +731,7 @@ export const attachments = pgTable(
   (t) => [
     index("attachments_task_idx").on(t.taskId),
     check("attachments_size_positive", sql`${t.sizeBytes} > 0`),
+    check("attachments_uploader_known", sql`${t.uploadedById} is not null or ${t.externalUploader} is not null`),
     check("attachments_removal_is_whole", sql`(${t.removedAt} is null) = (${t.removedById} is null)`),
     check(
       "attachments_sent_is_whole",
@@ -1926,4 +1930,26 @@ export const aiHarnessMessages = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("ai_harness_messages_thread_idx").on(t.threadId, t.createdAt)],
+);
+
+/**
+ * Which record here is which record in the ERP, and the ERP's own version of
+ * it when it was last read. Nothing is linked unless a person imported it.
+ */
+export const erpLinks = pgTable(
+  "erp_links",
+  {
+    id: id(),
+    kind: text("kind").$type<ErpLinkKind>().notNull(),
+    localId: uuid("local_id").notNull(),
+    erpId: integer("erp_id").notNull(),
+    projectId: projectRef(),
+    version: text("version"),
+    syncedAt: timestamp("synced_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("erp_links_erp_unique").on(t.kind, t.erpId),
+    uniqueIndex("erp_links_local_unique").on(t.kind, t.localId),
+    index("erp_links_project_idx").on(t.projectId),
+  ],
 );

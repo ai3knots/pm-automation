@@ -100,7 +100,7 @@ export async function buildCompactSnapshot(db: Db, projectId: string, now = new 
             newest: {
               fileId: newest.id,
               name: redactText(newest.name).text,
-              addedBy: staffById.get(newest.uploadedById) ?? null,
+              addedBy: staffById.get(newest.uploadedById ?? "") ?? newest.externalUploader ?? null,
               at: newest.createdAt.toISOString(),
               ...(earlier
                 ? { repeat: `Exactly the same file as the one added ${earlier.createdAt.toISOString()}. Nothing in it has changed.` }

@@ -264,7 +264,7 @@ export function projectReadTools(options: { projectId: string; services?: AgentS
           comments: commentRows.map(({ comment, authorName }) => ({
             id: comment.id,
             parentId: comment.parentId,
-            author: comment.authorType === "ai" ? "AI" : authorName ?? "Staff",
+            author: comment.authorType === "ai" ? "AI" : authorName ?? comment.externalAuthor ?? "Staff",
             authorType: comment.authorType,
             text: masked(plainText(comment.body)),
             createdAt: comment.createdAt.toISOString(),

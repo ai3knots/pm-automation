@@ -17,7 +17,7 @@ import { requireCard } from "./tasks";
 import { attachmentSentUpdate, parse, parseId } from "./validation";
 
 /** Whoever added a file, or an account manager, may remove it. */
-const canRemove = (actor: StaffDto, uploaderId: string) =>
+const canRemove = (actor: StaffDto, uploaderId: string | null) =>
   actor.id === uploaderId || managesAccounts(actor.role);
 
 /** A card's files, oldest first. The caller has checked that the card may be read. */
@@ -35,7 +35,8 @@ export async function listAttachments(
   const rows = await db
     .select({ file: attachments, uploadedBy: staffUsers.name })
     .from(attachments)
-    .innerJoin(staffUsers, eq(attachments.uploadedById, staffUsers.id))
+    // A file from the ERP may have no uploader here.
+    .leftJoin(staffUsers, eq(attachments.uploadedById, staffUsers.id))
     .where(and(eq(attachments.taskId, taskId), isNull(attachments.removedAt)))
     .orderBy(asc(attachments.createdAt), asc(attachments.id));
   const repeats = await repeatedFiles(rows.map((row) => row.file));
@@ -50,7 +51,7 @@ export async function listAttachments(
     kind: extensionOf(file.name).toUpperCase(),
     sizeBytes: file.sizeBytes,
     at: file.createdAt.toISOString(),
-    uploadedBy,
+    uploadedBy: uploadedBy ?? file.externalUploader ?? "ERP",
     canRemove: canRemove(actor, file.uploadedById),
     sentToClientAt: file.sentToClientAt?.toISOString() ?? null,
     canMarkSent: manages && isClient,

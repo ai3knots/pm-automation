@@ -8,7 +8,7 @@ import { businessTimeZone } from "@/server/time-zone";
 
 export const metadata: Metadata = { title: "Settings" };
 
-const VALID_TABS = new Set<string>(["brands", "mailboxes", "ai", "knowledge", "logs", "security"]);
+const VALID_TABS = new Set<string>(["brands", "mailboxes", "ai", "knowledge", "erp", "logs", "security"]);
 
 export default async function SettingsPage({
   searchParams,

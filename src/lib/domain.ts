@@ -422,7 +422,8 @@ export type CommentDto = {
   parentId: string | null;
   at: string;
   editedAt: string | null;
-  authorType: "staff" | "ai";
+  /** "erp": written in the ERP by someone with no account here. */
+  authorType: "staff" | "ai" | "erp";
   authorId: string;
   authorName: string;
   body: CommentDoc;
