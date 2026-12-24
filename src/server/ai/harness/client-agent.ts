@@ -731,8 +731,6 @@ export async function runClientAgent(
       tools: [loadPlaybookTool(), ...readTools, ...writeTools, fileEmail, draftEmail, remember, savePlanTool],
       hooks: policyHooks(db, { env, now }),
       maxSteps: 14,
-      // It reads across every book, so it needs more room than a one-book run.
-      maxTotalTokens: 300_000,
       now,
       env,
     });

@@ -24,8 +24,10 @@ import type {
 } from "./types";
 
 const DEFAULT_MAX_STEPS = 8;
-const DEFAULT_MAX_TOKENS = 120_000;
-const DEFAULT_MAX_DURATION_MS = 120_000;
+// The steps are what bounds a run. These two only stop one that has gone wrong, so they are far
+// above what a long answer needs: every step reads the whole conversation again.
+const DEFAULT_MAX_TOKENS = 2_000_000;
+const DEFAULT_MAX_DURATION_MS = 300_000;
 const DEFAULT_MAX_REPEATS = 2;
 
 function stableValue(value: unknown): unknown {
