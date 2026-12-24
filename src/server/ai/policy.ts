@@ -26,7 +26,7 @@ import {
   tasks,
 } from "../../db/schema";
 import { CALL_LIMITS, DEFAULT_CALL_HOURS } from "../../lib/ai-calls";
-import { type Candidate, ROUTINE_WORK } from "../../lib/ai-assignment";
+import type { Candidate } from "../../lib/ai-assignment";
 import { MAX_AI_CARDS_PER_DAY, MAX_AI_COMMENTS_PER_DAY, MAX_DAYS_AHEAD } from "../../lib/ai-progress";
 import { AUTOPILOT_LIMITS, type AutopilotKind, type AutopilotMode } from "../../lib/ai-autopilot";
 import {
@@ -52,7 +52,7 @@ import { getDoNotCall } from "../do-not-call";
 import { mayAutoEmail } from "../mail";
 import { businessTimeZone } from "../time-zone";
 import { autonomyFor } from "./autopilot";
-import { candidatesFor, staffLoads } from "./staffing";
+import { headFor, withTheTeam } from "./staffing";
 
 type Env = Record<string, string | undefined>;
 
@@ -654,8 +654,8 @@ export async function gateCard(db: Db, request: CardRequest): Promise<CardVerdic
 }
 
 // ---------------------------------------------------------------------------------------------
-// Assignment. The AI chooses among people the code has already allowed. A card that has not
-// started and is routine work may be handed over by itself; anything else waits for a person.
+// Assignment. Client work goes to the head of its department, who does it or hands it on. A card
+// that has not started may be given by itself; one that has started waits for a person.
 
 export type AssignmentRequest = {
   projectId: string;
@@ -707,23 +707,21 @@ export async function gateAssignment(db: Db, request: AssignmentRequest): Promis
     return refuse(["The card is finished or cancelled"], card);
   }
 
-  // The list is made again here, from the records, so what the AI named is checked against it.
-  const today = dateIn(businessTimeZone(), now);
-  const loads = await staffLoads(db, today);
-  const candidates = await candidatesFor(db, card, loads);
-  const person = candidates.find((c) => c.id === request.staffId) ?? null;
-  if (!person) return refuse(["That person cannot take this work: wrong department, no room, or not active"], card);
   const [owner] = await db
-    .select({ id: staffUsers.id, name: staffUsers.name })
+    .select({ id: staffUsers.id, name: staffUsers.name, role: staffUsers.role })
     .from(staffUsers)
     .where(eq(staffUsers.id, card.assigneeId));
+  if (owner && withTheTeam(owner.role)) {
+    return refuse([`${owner.name} has this card, and the department head decides who does the work`], card);
+  }
+  // Worked out again here, from the records, so who the AI named is checked against it.
+  const person = await headFor(db, card);
+  if (!person) return refuse(["No active department head for this kind of work, so a person decides"], card);
+  if (person.id !== request.staffId) return refuse([`This work goes to ${person.name}, who leads the department`], card);
 
   const waits: string[] = [];
   if (autonomy.mode !== "auto") waits.push(autonomy.why ?? "This kind of action waits for a person");
   if (card.stage !== "todo" && card.stage !== "onboarded") waits.push("The work has started");
-  if (!(ROUTINE_WORK as readonly string[]).includes(card.clientType)) {
-    waits.push("This is not routine work, so a person chooses");
-  }
   const [recent] = await db
     .select({ n: sql<number>`count(*)::int` })
     .from(aiActions)
@@ -744,7 +742,7 @@ export async function gateAssignment(db: Db, request: AssignmentRequest): Promis
     mode: autonomy.mode === "auto" ? "auto" : autonomy.mode,
     card,
     person,
-    from: owner ?? null,
+    from: owner ? { id: owner.id, name: owner.name } : null,
   };
 }
 

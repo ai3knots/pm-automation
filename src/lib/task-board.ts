@@ -84,7 +84,19 @@ export function canEditCard(viewer: Viewer, card: Pick<People, "ownerId">) {
   return managesAccountsViewer(viewer) || (isDeptHeadViewer(viewer) && card.ownerId === viewer.id);
 }
 
+/** Gives any card to anyone. */
 export const canChangeOwner = (viewer: Viewer) => managesAccountsViewer(viewer);
+
+/** A department head hands a card they own to someone who reports to them. */
+export const canHandOver = (viewer: Viewer, card: Pick<People, "ownerId">) =>
+  isDeptHeadViewer(viewer) && card.ownerId === viewer.id;
+
+/** Whether this person may make that person the card's owner. */
+export const canGiveCard = (
+  viewer: Viewer,
+  card: Pick<People, "ownerId">,
+  person: { reportsToId: string | null },
+) => canChangeOwner(viewer) || (canHandOver(viewer, card) && person.reportsToId === viewer.id);
 
 export const canArchiveCard = (viewer: Viewer, card: Pick<People, "ownerId">) =>
   managesAccountsViewer(viewer) || (isDeptHeadViewer(viewer) && card.ownerId === viewer.id);

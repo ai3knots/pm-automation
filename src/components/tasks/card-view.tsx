@@ -35,6 +35,7 @@ import {
   canChangeMembers,
   canChangeOwner,
   canEditCard,
+  canHandOver,
   moveRefusal,
   TASK_PRIORITIES,
   TASK_PRIORITY_LABELS,
@@ -149,7 +150,7 @@ export function CardView({
       if (previous) {
         const nextOwner =
           values.ownerId !== undefined
-            ? options.owners.find((o) => o.id === values.ownerId)
+            ? [...options.owners, ...options.members].find((o) => o.id === values.ownerId)
             : undefined;
         queryClient.setQueryData<CardPageWithMetaDto>(cardQueryKey, {
           ...previous,
@@ -226,7 +227,12 @@ export function CardView({
   const canModifyChecklist =
     editable || task.ownerId === viewer.id || task.members.some((m) => m.id === viewer.id);
   const archivable = canArchiveCard(viewer, task);
-  const ownerEditable = canChangeOwner(viewer);
+  // A department head hands their own card to someone who reports to them.
+  const ownerChoices = canChangeOwner(viewer)
+    ? options.owners
+    : canHandOver(viewer, task) && options.members.length > 0
+      ? [{ id: task.ownerId, name: task.ownerName }, ...options.members]
+      : [];
   const memberChoices = options.members.filter((person) => person.id !== task.ownerId);
   const board = `/projects/${project.id}/tasks`;
   const crumbs: Crumb[] = [
@@ -342,12 +348,12 @@ export function CardView({
   const propertiesPanel = (
     <div className="flex flex-col gap-4 rounded-xl border bg-card p-4">
       <div className="min-w-0">
-        {ownerEditable && !isArchived && options.owners.length > 0 ? (
+        {!isArchived && ownerChoices.length > 0 ? (
           <div className="flex flex-col gap-1">
             <SelectField
               label="Owner"
               disabled={ownerPending}
-              options={options.owners.map((p) => ({ value: p.id, label: p.name }))}
+              options={ownerChoices.map((p) => ({ value: p.id, label: p.name }))}
               value={task.ownerId}
               onChange={(value) => change.mutate({ ownerId: value })}
             />

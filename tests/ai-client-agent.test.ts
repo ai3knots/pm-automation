@@ -253,7 +253,7 @@ describe("the client's project agent", () => {
     rolledBack(async (db) => {
       const { admin, pm, client, first } = await twoBooks(db);
       await setMode(db, admin, "assignment", { mode: "auto" });
-      const designer = await addStaff(db, "production_member", { department: "cover_design" });
+      const designer = await addStaff(db, "design_head");
       const cover = await addClientWork(db, pm, first.id, { type: "cover", dueDate: "2026-11-20" });
       const submitted = { projectId: first.id, status: "submitted" as const };
       await db.insert(handoffs).values(submitted).onConflictDoUpdate({ target: handoffs.projectId, set: submitted });
@@ -292,7 +292,7 @@ describe("the client's project agent", () => {
     rolledBack(async (db) => {
       const { admin, pm, client, first } = await twoBooks(db);
       await setMode(db, admin, "assignment", { mode: "suggest" });
-      const designer = await addStaff(db, "production_member", { department: "cover_design" });
+      const designer = await addStaff(db, "design_head");
       const cover = await addClientWork(db, pm, first.id, { type: "cover", dueDate: "2026-11-20" });
       const { provider, agentReqs } = scripted({
         agent: (n) =>

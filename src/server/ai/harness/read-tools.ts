@@ -24,7 +24,6 @@ import {
   tasks,
 } from "../../../db/schema";
 import { FLOW_CALLS } from "../../../lib/agent";
-import { AUTOPILOT_LIMITS } from "../../../lib/ai-autopilot";
 import { fence } from "../../../lib/ai-fence";
 import { plainText } from "../../../lib/comment-doc";
 import { dateIn } from "../../../lib/dates";
@@ -39,7 +38,7 @@ import { parseId } from "../../validation";
 import { aiCoverChecker, aiListingSource, lookUpListing } from "../../web/listing";
 import { fitTranscript } from "../after-call";
 import { callOptions } from "../calls";
-import { candidatesFor, isProduction, loadOf, staffLoads } from "../staffing";
+import { headFor, withTheTeam } from "../staffing";
 import { ledgerFor } from "../../memory/ledger";
 import { teamNotes } from "../../memory/team-notes";
 import { isOverdue } from "../../urgency";
@@ -453,61 +452,39 @@ export function projectReadTools(options: { projectId: string; services?: AgentS
   const getCandidates = defineTool({
     name: "get_candidates",
     description:
-      "Get eligible production staff candidates and current workload for a specific todo card or all unassigned/overloaded todo client-work cards on this book.",
+      "Get the department head that client work goes to, for one card or for every card on this book that has not started and that no head or team member has yet. The head then does the work or hands it to someone on their team.",
     access: "read",
     schema: z.strictObject({
       cardId: z.string().regex(UUID, "Must be a valid card UUID").optional(),
     }),
     async execute(ctx, { cardId }) {
-      const today = dateIn(businessTimeZone(), ctx.now);
-      const loads = await staffLoads(ctx.db, today);
-
-      if (cardId) {
-        const [card] = await ctx.db
-          .select()
-          .from(tasks)
-          .where(and(eq(tasks.id, cardId), eq(tasks.projectId, projectId)));
-        if (!card) return { ok: false, error: "Card not found on this book" };
-        const candidates = await candidatesFor(ctx.db, card, loads);
-        return {
-          ok: true,
-          output: {
-            card: {
-              id: card.id,
-              title: card.title,
-              stage: card.stage,
-              clientType: card.clientType,
-              estimatedHours: Number(card.estimatedHours),
-              currentOwnerId: card.assigneeId,
-            },
-            candidates,
-          },
-        };
-      }
-
-      const waiting = await ctx.db
+      const rows = await ctx.db
         .select({ card: tasks, role: staffUsers.role, ownerName: staffUsers.name })
         .from(tasks)
         .innerJoin(staffUsers, eq(tasks.assigneeId, staffUsers.id))
-        .where(and(eq(tasks.projectId, projectId), inArray(tasks.stage, ["onboarded", "todo"])));
+        .where(
+          and(
+            eq(tasks.projectId, projectId),
+            cardId ? eq(tasks.id, cardId) : and(isNull(tasks.archivedAt), inArray(tasks.stage, ["onboarded", "todo"])),
+          ),
+        );
+      if (cardId && rows.length === 0) return { ok: false, error: "Card not found on this book" };
 
       const targets = [];
-      for (const { card, role, ownerName } of waiting) {
-        if (!card.clientType) continue;
-        const overloaded = loadOf(loads, card.assigneeId).openHours >= AUTOPILOT_LIMITS.workloadCeilingHours;
-        if (isProduction(role) && !overloaded) continue;
-        const candidates = await candidatesFor(ctx.db, card, loads);
-        if (candidates.length > 0) {
-          targets.push({
-            cardId: card.id,
-            title: card.title,
-            clientType: card.clientType,
-            dueDate: card.dueDate,
-            estimatedHours: Number(card.estimatedHours),
-            currentOwner: ownerName,
-            candidates,
-          });
-        }
+      for (const { card, role, ownerName } of rows) {
+        const taken = withTheTeam(role);
+        const head = taken ? null : await headFor(ctx.db, card);
+        if (!cardId && !head) continue;
+        targets.push({
+          cardId: card.id,
+          title: card.title,
+          stage: card.stage,
+          clientType: card.clientType,
+          dueDate: card.dueDate,
+          currentOwner: ownerName,
+          candidates: head ? [head] : [],
+          ...(taken ? { note: "Already with the team. The department head decides who does it." } : {}),
+        });
       }
       return { ok: true, output: { targets } };
     },

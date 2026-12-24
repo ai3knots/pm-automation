@@ -24,7 +24,7 @@ export const AUTOPILOT_LABELS: Record<AutopilotKind, string> = {
   email_reply: "Replies to simple client questions",
   escalation: "Warnings to the PM and AM",
   card_changes: "Cards, dates and owners as things arrive",
-  assignment: "Choosing who does routine work",
+  assignment: "Giving client work to department heads",
   call_queue: "Queueing June’s calls",
   call_follow_up: "Emails a client asked for on a call",
 };
@@ -38,7 +38,7 @@ export const AUTOPILOT_DESCRIPTIONS: Record<AutopilotKind, string> = {
   card_changes:
     "New cards, owners, dates, and moves between To do and In progress. Never a client’s decision, and never a date the client was already given moved later.",
   assignment:
-    "Unowned or overloaded routine work that has not started. Anything else is a suggestion.",
+    "Client work that has not started and is not with the team yet goes to the head of its department, who does it or hands it on. Work that has started is a suggestion.",
   call_queue:
     "Queues the call. The worker dials by itself only to numbers on CALL_ALLOWLIST, in the client’s call hours.",
   call_follow_up:
@@ -71,7 +71,7 @@ export const AUTOPILOT_LIMITS = {
   emailsPerDay: 20,
   /** Automatic replies in one email thread before a person takes over. */
   repliesPerThread: 2,
-  /** Open estimated hours at which a person is not given more routine work. */
+  /** Open estimated hours at which the workload strip shows a person as full. */
   workloadCeilingHours: 60,
   /**
    * Hours after any contact with a client (an email from anyone, a call that reached them, or an

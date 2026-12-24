@@ -1,30 +1,21 @@
 // New work for the production team that came out of a conversation with the client. The AI only
 // ever suggests it: price and scope are for the PM or AM to agree first.
-import { and, asc, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
-import { staffUsers, tasks } from "../../db/schema";
+import { tasks } from "../../db/schema";
 import { outsideAgreed } from "../../lib/agreed-services";
 import { MAX_DAYS_AHEAD } from "../../lib/ai-progress";
 import { dateIn } from "../../lib/dates";
-import { type Department, departmentsLedBy } from "../../lib/roles";
+import type { Department } from "../../lib/roles";
 import { screenText } from "../../lib/screen";
 import { addSystemProposal, pendingProposal } from "../agent/proposals";
 import { readAgreed } from "../agreed-services";
 import { businessTimeZone } from "../time-zone";
 import { autonomyFor, logAiAction } from "./autopilot";
+import { headOf } from "./staffing";
 
 type Env = Record<string, string | undefined>;
-
-/** Whoever leads the department, to do the work or hand it on. */
-export async function headOf(db: Db, department: Department) {
-  const people = await db
-    .select({ id: staffUsers.id, name: staffUsers.name, role: staffUsers.role })
-    .from(staffUsers)
-    .where(eq(staffUsers.isActive, true))
-    .orderBy(asc(staffUsers.createdAt), asc(staffUsers.id));
-  return people.find((p) => departmentsLedBy(p.role).includes(department)) ?? null;
-}
 
 export async function suggestProductionCard(
   db: Db,

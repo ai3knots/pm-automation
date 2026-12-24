@@ -13,7 +13,7 @@ import { startSimulatedSession } from "../src/server/agent/sessions";
 import { setFlowSwitch } from "../src/server/agent/settings";
 import { getClientWork } from "../src/server/client-tasks";
 import { getMyWork } from "../src/server/my-work";
-import { getCardOptions, createTask, listProjectTasks, updateTask } from "../src/server/tasks";
+import { bulkUpdateTasks, getCardOptions, createTask, listProjectTasks, updateTask } from "../src/server/tasks";
 import { listTimeline } from "../src/server/timeline";
 import { addManagedProject, addStaff, sendToClient, setupTestDb } from "./helpers";
 
@@ -141,7 +141,7 @@ describe("adding a card", () => {
       await expect(
         updateTask(db, head, mine.id, { addMemberIds: [outsider.id] }),
       ).rejects.toMatchObject({ status: 403 });
-      await expect(updateTask(db, head, mine.id, { ownerId: jon.id })).rejects.toThrow(/owner/);
+      await expect(updateTask(db, head, mine.id, { ownerId: outsider.id })).rejects.toThrow(/owner/);
       await expect(
         updateTask(db, head, mine.id, { addMemberIds: [jon.id], removeMemberIds: [ivy.id] }),
       ).resolves.toMatchObject({ members: [{ id: jon.id }] });
@@ -176,6 +176,40 @@ describe("changing a card", () => {
       await expect(listProjectTasks(db, outsider, project.id)).rejects.toMatchObject({
         status: 404,
       });
+    }));
+
+  it("lets a head hand their own card to someone who reports to them, and keeps the head on it", () =>
+    rolledBack(async (db) => {
+      const { pm, project, head, ivy, jon, outsider } = await team(db);
+      const cover = await addClientWork(db, pm, project.id, { type: "cover", dueDate: "2099-01-01" });
+      await updateTask(db, pm, cover.id, { ownerId: head.id });
+
+      await expect(updateTask(db, head, cover.id, { ownerId: outsider.id })).rejects.toMatchObject({ status: 403 });
+      await expect(updateTask(db, head, cover.id, { ownerId: pm.id })).rejects.toMatchObject({ status: 403 });
+      const given = await updateTask(db, head, cover.id, { ownerId: ivy.id });
+      expect(given.ownerId).toBe(ivy.id);
+      expect(given.members.map((m) => m.id)).toEqual([head.id]);
+      expect(await onProject(db, project.id)).toContain(ivy.id);
+
+      // It is Ivy's now: neither she nor the head gives it away again.
+      await expect(updateTask(db, ivy, cover.id, { ownerId: jon.id })).rejects.toMatchObject({ status: 403 });
+      await expect(updateTask(db, head, cover.id, { ownerId: jon.id })).rejects.toMatchObject({ status: 403 });
+      // An account manager gives it to anyone, and does not join it by doing so.
+      const moved = await updateTask(db, pm, cover.id, { ownerId: jon.id });
+      expect(moved.members.map((m) => m.id)).toEqual([head.id]);
+    }));
+
+  it("holds several cards at once to the same rule for a head", () =>
+    rolledBack(async (db) => {
+      const { pm, project, head, ivy, outsider } = await team(db);
+      const mine = await createTask(db, pm, project.id, { ...card, ownerId: head.id });
+      const theirs = await createTask(db, pm, project.id, { ...card, memberIds: [head.id] });
+      const give = (taskIds: string[], ownerId: string) => bulkUpdateTasks(db, head, { taskIds, ownerId });
+      await expect(give([mine.id], outsider.id)).rejects.toMatchObject({ status: 403 });
+      await expect(give([mine.id, theirs.id], ivy.id)).rejects.toMatchObject({ status: 403 });
+      const [given] = await give([mine.id], ivy.id);
+      expect(given.ownerId).toBe(ivy.id);
+      expect(given.members.map((m) => m.id)).toEqual([head.id]);
     }));
 
   it("records every change against the card, without copying the description", () =>

@@ -520,7 +520,7 @@ export function projectWriteTools(options: {
   const assignCard = defineTool({
     name: "assign_card",
     description:
-      "Assign an unassigned or overloaded todo client-work card to an eligible candidate from get_candidates.",
+      "Give a client-work card that no head or team member has yet to its department head, as named by get_candidates. Never use it to move a card a head or team member already has: the head decides who does the work.",
     access: "write",
     autopilotKind: "assignment",
     schema: z.strictObject({

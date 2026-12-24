@@ -15,7 +15,6 @@ import {
   staffUsers,
   tasks,
 } from "../../../db/schema";
-import { AUTOPILOT_LIMITS } from "../../../lib/ai-autopilot";
 import { plainText } from "../../../lib/comment-doc";
 import { dateIn } from "../../../lib/dates";
 import { redactText } from "../../../lib/screen";
@@ -29,7 +28,7 @@ import { loggedCalls } from "../reported-calls";
 import { handoffOpen } from "../policy";
 import { problemsIn } from "../../../lib/file-checks";
 import { roadmapReady } from "../roadmap";
-import { candidatesFor, isProduction, loadOf, staffLoads } from "../staffing";
+import { headFor, withTheTeam } from "../staffing";
 
 export const RECENT_DAYS = 7;
 /**
@@ -140,7 +139,6 @@ export async function collectBookTriggers(
   const now = options.now ?? new Date();
   const env = options.env ?? process.env;
   const since = options.since ?? null;
-  const today = dateIn(businessTimeZone(), now);
 
   const sinceCalls = new Date(
     Math.max(
@@ -170,18 +168,14 @@ export async function collectBookTriggers(
 
   const assignableCardIds: { cardId: string; title: string; currentOwnerId: string }[] = [];
   if ((await autonomyFor(db, "assignment", projectId, env)).mode !== "off" && !(await handoffOpen(db, projectId))) {
-    const loads = await staffLoads(db, today);
     const waiting = await db
       .select({ card: tasks, role: staffUsers.role })
       .from(tasks)
       .innerJoin(staffUsers, eq(tasks.assigneeId, staffUsers.id))
-      .where(and(eq(tasks.projectId, projectId), inArray(tasks.stage, ["onboarded", "todo"])));
+      .where(and(eq(tasks.projectId, projectId), isNull(tasks.archivedAt), inArray(tasks.stage, ["onboarded", "todo"])));
     for (const { card, role } of waiting) {
-      if (!card.clientType) continue;
-      const overloaded = loadOf(loads, card.assigneeId).openHours >= AUTOPILOT_LIMITS.workloadCeilingHours;
-      if (isProduction(role) && !overloaded) continue;
-      const candidates = await candidatesFor(db, card, loads);
-      if (candidates.length > 0) {
+      if (!card.clientType || withTheTeam(role)) continue;
+      if (await headFor(db, card)) {
         assignableCardIds.push({ cardId: card.id, title: card.title, currentOwnerId: card.assigneeId });
       }
     }

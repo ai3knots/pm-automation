@@ -35,6 +35,7 @@ import {
   canArchiveCard,
   canChangeMember,
   canChangeOwner,
+  canGiveCard,
   canCreateCard,
   canEditCard,
   CLOSED_STAGES,
@@ -446,6 +447,7 @@ const NOT_CLIENT_WORK = "Only client work has a type or a next step for the clie
 const NOT_A_PART = "Client work cannot be part of other client work";
 
 const NOT_YOURS_TO_ADD = "You can only add or remove people who report to you, on your own cards";
+const NOT_YOURS_TO_GIVE = "Only account management can change a card’s owner, or a department head giving their own card to someone who reports to them";
 
 /** `stage` is for the CRM's own cards, such as the work a plan starts. A person's request cannot set it. */
 export async function createTask(
@@ -724,10 +726,8 @@ export async function updateTask(
     }
     const newOwner = ownerId !== undefined && ownerId !== current.assigneeId ? ownerId : null;
     if (newOwner) {
-      if (!canChangeOwner(actor)) {
-        throw new AppError(403, "Only account management can change a card’s owner");
-      }
-      await requireActiveStaff(tx, newOwner);
+      const person = await requireActiveStaff(tx, newOwner);
+      if (!canGiveCard(actor, card, person)) throw new AppError(403, NOT_YOURS_TO_GIVE);
     }
     const to = values.stage !== undefined && values.stage !== current.stage ? values.stage : null;
     if (to) {
@@ -764,6 +764,8 @@ export async function updateTask(
       if (!canChangeMember(actor, card, person)) throw new AppError(403, NOT_YOURS_TO_ADD);
       if (adding.includes(memberId)) await requireActiveStaff(tx, memberId);
     }
+    // A head who hands their card on stays on it, to follow the work.
+    if (newOwner && !canChangeOwner(actor) && !isMember(actor.id)) adding.push(actor.id);
     // Someone made the owner is no longer listed as a member too.
     if (newOwner && isMember(newOwner) && !removing.includes(newOwner)) removing.push(newOwner);
     if (adding.length > 0) change("membersAdded", null, adding.join(","));
@@ -904,12 +906,7 @@ export async function bulkUpdateTasks(
       throw new AppError(404, "One or more tasks were not found");
     }
 
-    if (ownerId !== undefined) {
-      if (!canChangeOwner(actor)) {
-        throw new AppError(403, "Only account management can change a card’s owner");
-      }
-      await requireActiveStaff(tx, ownerId);
-    }
+    const ownerPerson = ownerId === undefined ? null : await requireActiveStaff(tx, ownerId);
 
     const memberPeople = new Map<string, { id: string; reportsToId: string | null }>();
     for (const mId of [...new Set([...addMemberIds, ...removeMemberIds])]) {
@@ -960,6 +957,7 @@ export async function bulkUpdateTasks(
 
       const newOwner = ownerId !== undefined && ownerId !== current.assigneeId ? ownerId : null;
       if (newOwner) {
+        if (!canGiveCard(actor, card, ownerPerson!)) throw new AppError(403, NOT_YOURS_TO_GIVE);
         updates.assigneeId = newOwner;
         changes.push({ entity: "task", entityId: current.id, field: "assigneeId", from: current.assigneeId, to: newOwner });
       }
@@ -1001,6 +999,7 @@ export async function bulkUpdateTasks(
         const person = memberPeople.get(mId)!;
         if (!canChangeMember(actor, card, person)) throw new AppError(403, NOT_YOURS_TO_ADD);
       }
+      if (newOwner && !canChangeOwner(actor) && !isMember(actor.id)) adding.push(actor.id);
       if (newOwner && isMember(newOwner) && !removing.includes(newOwner)) removing.push(newOwner);
       if (adding.length > 0) {
         changes.push({ entity: "task", entityId: current.id, field: "membersAdded", from: null, to: adding.join(",") });

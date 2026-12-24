@@ -21,6 +21,7 @@ import {
   projectWriteTools,
 } from "../src/server/ai/harness";
 import { updateLead } from "../src/server/leads";
+import { updateTask } from "../src/server/tasks";
 import { addManagedProject, addStaff, setupTestDb } from "./helpers";
 
 const rolledBack = setupTestDb();
@@ -65,7 +66,8 @@ describe("playbooks and the per-book tools", () => {
     rolledBack(async (db) => {
       const admin = await addStaff(db, "admin");
       const { pm, project, client } = await addManagedProject(db);
-      const designer = await addStaff(db, "production_member", { department: "cover_design" });
+      const head = await addStaff(db, "design_head");
+      const designer = await addStaff(db, "production_member", { department: "cover_design", reportsToId: head.id });
       await updateLead(db, pm, client.id, { email: "author@example.invalid" });
       await db.update(clients).set({ timeZone: "UTC", phone: "+12075550101" }).where(eq(clients.id, client.id));
       await db.insert(handoffs).values({
@@ -109,20 +111,25 @@ describe("playbooks and the per-book tools", () => {
       const getCandidates = findTool(reads, "get_candidates");
       const candRes = await getCandidates.execute(ctx, { cardId: cover.id });
       expect(candRes.ok).toBe(true);
-      const candidates = candRes.output?.candidates as { id: string }[];
-      expect(candidates.some((c) => c.id === designer.id)).toBe(true);
+      const targets = candRes.output?.targets as { candidates: { id: string }[] }[];
+      expect(targets[0].candidates.map((c) => c.id)).toEqual([head.id]);
 
       const assignCard = findTool(writes, "assign_card");
-      const assignRes = await assignCard.execute(ctx, {
-        cardId: cover.id,
-        staffId: designer.id,
-        rationale: "Design specialist with open capacity.",
-        evidence: ["Cover work"],
-      });
+      const give = (staffId: string) =>
+        assignCard.execute(ctx, { cardId: cover.id, staffId, rationale: "Leads cover design.", evidence: ["Cover work"] });
+      // Only the head: who on the team does it is the head's choice.
+      expect((await give(designer.id)).error).toContain("who leads the department");
+      const assignRes = await give(head.id);
       expect(assignRes.ok).toBe(true);
       expect(assignRes.verdict).toBe("execute");
       const [updatedCover] = await db.select().from(tasks).where(eq(tasks.id, cover.id));
-      expect(updatedCover.assigneeId).toBe(designer.id);
+      expect(updatedCover.assigneeId).toBe(head.id);
+
+      // Once the head has it, or has handed it on, the AI leaves it alone.
+      expect((await give(head.id)).error).toContain("the department head decides");
+      await updateTask(db, head, cover.id, { ownerId: designer.id });
+      expect((await give(head.id)).error).toContain("the department head decides");
+      expect((await getCandidates.execute(ctx, {})).output?.targets).toEqual([]);
 
       // 2. The welcome call is the PM's to schedule: it is never offered, and queue_call refuses it.
       const getCallOptions = findTool(reads, "get_call_options");
