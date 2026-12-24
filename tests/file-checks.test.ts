@@ -14,6 +14,7 @@ import { addAttachment } from "../src/server/attachments";
 import { setHandsOff, setMaster, setMode } from "../src/server/ai/autopilot";
 import { checkFinishedWork, lastChecks, newestVersion, settleCheckPoints } from "../src/server/ai/file-checks";
 import { projectReadTools } from "../src/server/ai/harness/read-tools";
+import { collectBookTriggers } from "../src/server/ai/harness/triggers";
 import { aiConfig, type AiRequest } from "../src/server/ai/provider";
 import { saveBrief } from "../src/server/briefs";
 import { addComment } from "../src/server/comments";
@@ -324,6 +325,37 @@ describe("a cover in QA / Review", () => {
       await made.check(services({ seen: RIGHT }).all);
       expect(await made.said()).toHaveLength(1);
       expect((await lastChecks(db, [made.card.id])).get(made.card.id)).toMatchObject({ problems: [], saidNotToMatter: ["Large enough to print"] });
+    }));
+
+  it("takes a reply to an earlier check for a point that a newer file still has", () =>
+    rolledBack(async (db) => {
+      const made = await setUp(db);
+      await saveBrief(db, made.pm, made.project.id, "cover_design", { answers: COVER });
+      await made.attach("cover.jpg", await picture(832, 1248));
+      await made.check(services({ seen: RIGHT }).all);
+      const reply = await addComment(db, made.pm, made.card.id, { body: textComment([{ type: "text", text: "Fine, it is only a concept" }]) });
+      const [first] = await db.select().from(fileChecks);
+      const minutes = (n: number) => new Date(first.createdAt.getTime() + n * 60_000);
+      await db.update(comments).set({ createdAt: minutes(1) }).where(eq(comments.id, reply.id));
+      // The answer wakes the agent by itself, without the wait other comments get.
+      const wakesAt = async (n: number) => (await collectBookTriggers(db, made.project.id, { since: minutes(0.5), now: minutes(n) })).wakes;
+      expect(await wakesAt(0.9)).toBe(false);
+      expect(await wakesAt(2)).toBe(true);
+
+      await db.insert(fileChecks).values({
+        ...first,
+        id: undefined,
+        askedHash: "newer",
+        points: [...first.points, { key: "title", point: "Title", verdict: "not_met", detail: "Misspelled", where: null, by: "ai" }],
+        createdAt: minutes(3),
+        updatedAt: minutes(3),
+      });
+      const settle = (keys: string[]) =>
+        settleCheckPoints(db, { projectId: made.project.id, cardId: made.card.id, commentId: reply.id, keys, now: minutes(4) });
+      // What the newer file raised first was not what they replied to.
+      expect((await settle(["title"])).ok).toBe(false);
+      expect(await settle(["size", "title"])).toEqual({ ok: true, settled: ["size"] });
+      expect((await settle(["size"])).ok).toBe(false);
     }));
 
   it("asks for a copy it can open beside a design source file", () =>

@@ -23,6 +23,7 @@ import { proposalTitle } from "../../agent/proposal-titles";
 import { businessTimeZone } from "../../time-zone";
 import { autonomyFor } from "../autopilot";
 import { callOptions, type CallOption } from "../calls";
+import { lastChecks } from "../file-checks";
 import { loggedCalls } from "../reported-calls";
 import { handoffOpen } from "../policy";
 import { problemsIn } from "../../../lib/file-checks";
@@ -317,8 +318,16 @@ export async function collectBookTriggers(
   const fromPeople = [...newComments, ...decisions, ...(handoffChange ? [handoffChange] : [])].map((p) => Date.parse(p.at));
   const settled = fromPeople.length > 0 && Math.min(...fromPeople) <= now.getTime() - SETTLE_MS;
 
+  // An answer to a file check is read at once, so that a new file is not checked for the same points.
+  const openChecks = await lastChecks(db, [...new Set(newComments.map((c) => c.cardId))]);
+  const answersCheck = newComments.some((c) => {
+    const check = openChecks.get(c.cardId);
+    return !!check && check.problems.length > 0 && Date.parse(c.at) > Date.parse(check.at);
+  });
+
   const wakes =
     settled ||
+    answersCheck ||
     endedCalls.length > 0 ||
     assignableCardIds.length > 0 ||
     dueCallFlows.length > 0 ||

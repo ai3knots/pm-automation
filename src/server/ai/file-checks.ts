@@ -676,13 +676,13 @@ export async function settleCheckPoints(
   db: Db,
   input: { projectId: string; cardId: string; commentId: string; keys: string[]; now: Date },
 ): Promise<{ ok: true; settled: string[] } | { ok: false; error: string }> {
-  const [check] = await db
+  const checks = await db
     .select({ check: fileChecks })
     .from(fileChecks)
     .innerJoin(tasks, eq(fileChecks.taskId, tasks.id))
     .where(and(eq(tasks.id, input.cardId), eq(tasks.projectId, input.projectId)))
-    .orderBy(desc(fileChecks.createdAt))
-    .limit(1);
+    .orderBy(desc(fileChecks.createdAt));
+  const check = checks[0];
   if (!check) return { ok: false, error: "There is no file check on that card" };
   const [reply] = await db
     .select({ at: comments.createdAt })
@@ -690,10 +690,14 @@ export async function settleCheckPoints(
     .where(
       and(eq(comments.id, input.commentId), eq(comments.taskId, input.cardId), eq(comments.authorType, "staff"), isNull(comments.deletedAt)),
     );
-  if (!reply || reply.at < check.check.createdAt) return { ok: false, error: "That is not a person's comment on this card after the check" };
-  const open = problemsIn(check.check.points).map((p) => p.key);
-  const keys = input.keys.filter((k) => open.includes(k) && !check.check.settled.some((s) => s.key === k));
-  if (keys.length === 0) return { ok: false, error: "None of those is an open point of the last check" };
+  // A reply holds for a point from the first time it was raised, though a newer file was checked since.
+  const raisedBefore = reply
+    ? checks.filter((c) => c.check.createdAt <= reply.at).flatMap((c) => problemsIn(c.check.points).map((p) => p.key))
+    : [];
+  if (raisedBefore.length === 0) return { ok: false, error: "That is not a person's comment on this card after the check" };
+  const open = problemsIn(check.check.points, settledOn(checks.map((c) => c.check))).map((p) => p.key);
+  const keys = input.keys.filter((k) => open.includes(k) && raisedBefore.includes(k));
+  if (keys.length === 0) return { ok: false, error: "None of those is an open point that was raised before that comment" };
   await db
     .update(fileChecks)
     .set({ settled: [...check.check.settled, ...keys.map((key) => ({ key, commentId: input.commentId }))], updatedAt: input.now })
