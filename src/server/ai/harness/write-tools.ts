@@ -39,6 +39,7 @@ import { activeOwner, resolveMentionTargets, suggestionKey } from "./write-helpe
 import { MAX_EXTRA_DAYS } from "../../../lib/roadmap";
 import { DEPARTMENTS } from "../../../lib/roles";
 import { suggestProductionCard } from "../production-cards";
+import { settleCheckPoints } from "../file-checks";
 import { logReportedCall } from "../reported-calls";
 import { draftRoadmap } from "../roadmap";
 import { defineTool } from "./types";
@@ -189,6 +190,23 @@ export function projectWriteTools(options: {
         verdict: "execute",
         output: { cardTitle: verdict.card.title, mentionNames, sourcesCount: verifiedSources.length },
       };
+    },
+  });
+
+  const settleFileCheck = defineTool({
+    name: "settle_file_check",
+    description:
+      "After a person replied that points of a card's `fileCheck` are wrong or do not matter, stop raising them on that card. Only for what they said: never because you disagree, or because a fix was promised.",
+    access: "write",
+    autopilotKind: "card_changes",
+    schema: z.strictObject({
+      cardId: z.string().regex(UUID),
+      commentId: z.string().regex(UUID).describe("The person's comment that says so."),
+      keys: z.array(z.string().min(1).max(80)).min(1).max(12).describe("The `key` of each point, from `fileCheck.problems`."),
+    }),
+    async execute(ctx, args) {
+      const settled = await settleCheckPoints(ctx.db, { ...args, projectId, now: ctx.now });
+      return settled.ok ? { ok: true, verdict: "execute", output: { settled: settled.settled } } : { ok: false, verdict: "drop", error: settled.error };
     },
   });
 
@@ -810,6 +828,7 @@ export function projectWriteTools(options: {
 
   return [
     commentCard,
+    settleFileCheck,
     updateCard,
     createCard,
     logReportedCallTool,

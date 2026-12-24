@@ -34,6 +34,7 @@ import {
 import { AI_DECISIONS, AUTOPILOT_MODES, type AutopilotMode } from "../lib/ai-autopilot";
 import type { BookLine, PlanChange, PlanStep, PmInstruction } from "../lib/client-agent";
 import type { FactKind, FactSource } from "../lib/client-facts";
+import type { CheckPoint } from "../lib/file-checks";
 import { CALL_STATES } from "../lib/ai-calls";
 import type { CallReport } from "../lib/call-review";
 import { PLAN_CATEGORIES, PLAN_CODES, PURCHASE_STATUSES } from "../lib/catalog";
@@ -732,6 +733,36 @@ export const attachments = pgTable(
       "attachments_sent_is_whole",
       sql`(${t.sentToClientAt} is null) = (${t.sentToClientById} is null)`,
     ),
+  ],
+);
+
+/** What was found when finished work was checked before the PM sends it. For staff only. */
+export const fileChecks = pgTable(
+  "file_checks",
+  {
+    id: id(),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "restrict" }),
+    // The newest file on the card at the time.
+    attachmentId: uuid("attachment_id")
+      .notNull()
+      .references(() => attachments.id, { onDelete: "restrict" }),
+    sha256: text("sha256").notNull(),
+    // Of the form's answers and the changes asked for. The same file is checked again only when they change.
+    askedHash: text("asked_hash").notNull(),
+    points: jsonb("points").$type<CheckPoint[]>().notNull(),
+    // Points a person said are wrong or do not matter: not raised again on this card.
+    settled: jsonb("settled").$type<{ key: string; commentId: string }[]>().notNull().default([]),
+    commentId: uuid("comment_id").references(() => comments.id, { onDelete: "set null" }),
+    // Null until the AI has read it too. The checks without the AI are always done.
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    reviewTries: integer("review_tries").notNull().default(0),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("file_checks_once").on(t.attachmentId, t.askedHash),
+    index("file_checks_task_idx").on(t.taskId, t.createdAt),
   ],
 );
 

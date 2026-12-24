@@ -15,12 +15,14 @@ import { redactText } from "../../../lib/screen";
 import type { AgentServices } from "../../agent/services";
 import { computeClientAuditFindings, getClientAuditDossier } from "../../analytics/client-audit";
 import { auditCitationRef, verifyAuditCitations } from "../../comment-sources";
+import { listCardFiles, openableFiles } from "../../files/card-files";
 import { askFile, compareFiles } from "../../files/inspect";
 import { ledgerFor } from "../../memory/ledger";
 import { teamNotes } from "../../memory/team-notes";
 import { businessTimeZone } from "../../time-zone";
 import { isOverdue } from "../../urgency";
 import { fitTranscript } from "../after-call";
+import { lastChecks } from "../file-checks";
 import { loadPlaybookTool } from "./playbooks";
 import { defineTool } from "./types";
 
@@ -379,7 +381,8 @@ export function clientReadTools(options: {
 
   const getCardThread = defineTool({
     name: "get_card_thread",
-    description: "Read a task card's description, checklist items, and recent comments (verified to belong to this client).",
+    description:
+      "Read a task card's description, checklist items, files (with fileId, for ask_file and compare_files) and recent comments (verified to belong to this client).",
     access: "read",
     schema: z.strictObject({ taskId: z.string().regex(UUID) }),
     async execute(ctx, { taskId }) {
@@ -389,8 +392,9 @@ export function clientReadTools(options: {
         .innerJoin(projects, eq(tasks.projectId, projects.id))
         .where(and(eq(tasks.id, taskId), eq(projects.clientId, clientId)));
       if (!row) return { ok: false, error: "Task card not found for this client" };
-      const [checkItems, commentRows] = await Promise.all([
+      const [checkItems, files, commentRows] = await Promise.all([
         ctx.db.select().from(taskChecklists).where(eq(taskChecklists.taskId, taskId)).orderBy(asc(taskChecklists.position)),
+        listCardFiles(ctx.db, { clientId }, taskId),
         ctx.db
           .select({ comment: comments, authorName: staffUsers.name })
           .from(comments)
@@ -410,6 +414,8 @@ export function clientReadTools(options: {
           dueDate: row.task.dueDate,
           description: row.task.description ? fence("Card description:", masked(row.task.description)) : null,
           checklists: checkItems.map((c) => ({ title: masked(c.title), completed: Boolean(c.completedAt) })),
+          files,
+          fileCheck: (await lastChecks(ctx.db, [taskId])).get(taskId) ?? null,
           comments: commentRows.map(({ comment: c, authorName }) => ({
             commentId: c.id,
             authorName: authorName ?? "System",
@@ -624,7 +630,8 @@ export function clientReadTools(options: {
 
   const listClientFiles = defineTool({
     name: "list_client_files",
-    description: "List files on record for this client (attachments, forms, covers, manuscripts) with fileId and inspection summaries.",
+    description:
+      "List this client's files with their fileId: `files` they sent us or we sent them, with inspection summaries, and `cardFiles`, the team's work on cards, which the client may not have seen.",
     access: "read",
     schema: z.strictObject({ projectId: z.string().regex(UUID).optional() }),
     async execute(ctx, args) {
@@ -652,6 +659,7 @@ export function clientReadTools(options: {
             summary: f.summary,
             receivedAt: f.receivedAt.toISOString(),
           })),
+          cardFiles: await listCardFiles(ctx.db, { clientId, projectId: targetProj }),
         },
       };
     },
@@ -659,28 +667,26 @@ export function clientReadTools(options: {
 
   const askFileTool = defineTool({
     name: "ask_file",
-    description: "Ask a factual question about an uploaded client file (PDF, manuscript, or cover image).",
+    description:
+      "Ask a factual question about a file, from the client or on a card: a manuscript with its tracked changes and margin comments, a PDF, an EPUB or a picture.",
     access: "read",
     schema: z.strictObject({
       fileId: z.string().regex(UUID),
       question: z.string().min(1).max(400).optional(),
     }),
     async execute(ctx, { fileId, question }) {
-      const [file] = await ctx.db
-        .select()
-        .from(clientFiles)
-        .where(and(eq(clientFiles.id, fileId), eq(clientFiles.clientId, clientId)));
-      if (!file) return { ok: false, error: "File not found for this client" };
+      const found = (await openableFiles(ctx.db, { clientId }, [fileId])).get(fileId);
+      if (!found) return { ok: false, error: "File not found for this client" };
       if (!services) return { ok: false, error: "Live file inspection service is unavailable in this context" };
       const res = await askFile(
-        { db: ctx.db, services, projectId: file.projectId ?? projectId ?? "", now: ctx.now },
-        file,
+        { db: ctx.db, services, projectId: found.projectId ?? projectId ?? "", now: ctx.now, forStaff: true },
+        found.file,
         question ?? "Summarize this file.",
       );
       return {
         ok: true,
         output: {
-          fileId: file.id,
+          fileId,
           found: res.found,
           where: res.where,
           answer: fence("File inspection:", masked(res.answer)),
@@ -691,7 +697,8 @@ export function clientReadTools(options: {
 
   const compareFilesTool = defineTool({
     name: "compare_files",
-    description: "Compare two client files (e.g. two cover drafts or manuscripts) to verify what changed.",
+    description:
+      "Compare two files, from the client or on a card (two covers, two versions of a manuscript), to see what changed. For manuscripts the changed words are counted exactly.",
     access: "read",
     schema: z.strictObject({
       firstFileId: z.string().regex(UUID),
@@ -699,18 +706,15 @@ export function clientReadTools(options: {
       focus: z.string().max(240).optional(),
     }),
     async execute(ctx, { firstFileId, secondFileId, focus }) {
-      const found = await ctx.db
-        .select()
-        .from(clientFiles)
-        .where(and(eq(clientFiles.clientId, clientId), inArray(clientFiles.id, [firstFileId, secondFileId])));
-      const first = found.find((f) => f.id === firstFileId);
-      const second = found.find((f) => f.id === secondFileId);
+      const found = await openableFiles(ctx.db, { clientId }, [firstFileId, secondFileId]);
+      const first = found.get(firstFileId);
+      const second = found.get(secondFileId);
       if (!first || !second) return { ok: false, error: "Both files must belong to this client" };
       if (!services) return { ok: false, error: "Live file comparison service is unavailable in this context" };
       const compared = await compareFiles(
-        { db: ctx.db, services, projectId: first.projectId ?? projectId ?? "", now: ctx.now },
-        first,
-        second,
+        { db: ctx.db, services, projectId: first.projectId ?? projectId ?? "", now: ctx.now, forStaff: true },
+        first.file,
+        second.file,
         focus,
       );
       return {

@@ -5,6 +5,7 @@ import type { Db } from "../../../db/client";
 import { attachments, clients, projects, staffUsers, taskChecklists, tasks } from "../../../db/schema";
 import { dateIn } from "../../../lib/dates";
 import { repeatedFiles } from "../../repeated-files";
+import { lastChecks } from "../file-checks";
 import { businessTimeZone } from "../../time-zone";
 import { redactText } from "../../../lib/screen";
 
@@ -74,6 +75,7 @@ export async function buildCompactSnapshot(db: Db, projectId: string, now = new 
         .orderBy(asc(attachments.createdAt), asc(attachments.id))
     : [];
   const repeats = await repeatedFiles(fileRows);
+  const checks = await lastChecks(db, clientCardIds);
   /** Work in Waiting for Feedback has gone out, so a plan that still says "check" or "send" is out of date. */
   const withClient = (cardId: string, since: string | null) => {
     const sent = fileRows
@@ -94,6 +96,7 @@ export async function buildCompactSnapshot(db: Db, projectId: string, now = new 
       ...(newest
         ? {
             newest: {
+              fileId: newest.id,
               name: redactText(newest.name).text,
               addedBy: staffById.get(newest.uploadedById) ?? null,
               at: newest.createdAt.toISOString(),
@@ -125,6 +128,7 @@ export async function buildCompactSnapshot(db: Db, projectId: string, now = new 
       owner: staffById.get(c.assigneeId) ?? null,
       checklist: checklistMap.get(c.id) ?? { done: 0, total: 0 },
       ...(c.clientType ? { files: filesOn(c.id) } : {}),
+      ...(checks.has(c.id) ? { fileCheck: checks.get(c.id) } : {}),
       ...(c.clientType && c.stage === "waiting" ? { note: withClient(c.id, c.waitingSince) } : {}),
       ...(c.stage === "ready" ? { note: "Passed our check, not with the client yet. The PM or AM still has to send it." } : {}),
     })),

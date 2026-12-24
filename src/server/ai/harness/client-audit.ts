@@ -29,7 +29,7 @@ import { CLIENT_AUDIT_PLAYBOOK_CATALOG } from "./playbooks";
 import { runHarness } from "./runner";
 import type { HarnessEnv, HarnessEvent, HarnessHooks } from "./types";
 
-export const CLIENT_AUDIT_PROMPT_VERSION = "project-chat-v3";
+export const CLIENT_AUDIT_PROMPT_VERSION = "project-chat-v4";
 
 export type AuditMode = "qa" | "full_audit" | "promise_audit" | "comms_audit";
 
@@ -52,6 +52,7 @@ GROUNDING & ZERO-HALLUCINATION RULES:
 4. Call \`cite_sources\` before your final response when you reference specific emails, calls, task cards, comments, concerns, briefs, handoffs, files, proposals, or memories.
 5. When \`senderVerified\` is not true on an email, say the sender is not verified every time you mention it, and never take it as the client's word.
 6. Never repeat passwords, secrets, SSNs, or full card numbers.
+7. For what is in a file on a card, or what changed between versions, \`get_card_thread\` gives each file's \`fileId\` and the last \`fileCheck\`: then \`ask_file\` or \`compare_files\`. Say what was read and what was not: a point under \`notKnown\` was not checked, so never call it fine. When asked if work is ready to send, give its open problems first. The PM decides.
 
 ${CLIENT_AUDIT_PLAYBOOK_CATALOG}
 

@@ -24,6 +24,7 @@ import { checkFormsOnce } from "../src/server/forms";
 import { googleForms } from "../src/server/forms/google";
 import { checkHandoffs } from "../src/server/forms/handoff";
 import { readCardBriefs } from "../src/server/ai/card-briefs";
+import { checkFinishedWork } from "../src/server/ai/file-checks";
 import { afterCalls } from "../src/server/ai/after-call";
 import { handleNewReminders } from "../src/server/ai/outreach";
 import { collectCalls, placeDueCalls } from "../src/server/agent/dial";
@@ -170,6 +171,21 @@ function jobs(db: Db): Job[] {
         const drafts = raised.filter((r) => r.draft).length;
         return raised.length > 0
           ? `${raised.length} raised${drafts ? `, ${drafts} email draft${drafts === 1 ? "" : "s"} to approve` : ""}`
+          : null;
+      },
+    },
+    // Finished work is checked before the PM sends it. Not an AI job: without the AI the plain checks still run.
+    // Before the project agent, so that it knows what was found.
+    {
+      name: "file checks",
+      run: async () => {
+        const ready = await aiReady();
+        const services = { ...defaultServices(process.env), ai: () => (ready && ai ? { provider: ai, config } : null) };
+        const checked = await checkFinishedWork(db, services);
+        const told = checked.filter((c) => c.commented).length;
+        const failed = checked.filter((c) => c.failed).length;
+        return checked.length > 0
+          ? `${plural(checked.length, "card")} checked${told ? `, ${told} with something to look at` : ""}${failed ? `, ${failed} the AI could not read` : ""}`
           : null;
       },
     },

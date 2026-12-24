@@ -31,6 +31,7 @@ import { dateIn } from "../../../lib/dates";
 import { BRIEF_TYPES } from "../../../lib/intake";
 import { redactText } from "../../../lib/screen";
 import type { AgentServices } from "../../agent/services";
+import { listCardFiles, openableFiles } from "../../files/card-files";
 import { askFile, compareFiles } from "../../files/inspect";
 import { UPLOADED } from "../../forms";
 import { businessTimeZone } from "../../time-zone";
@@ -104,7 +105,8 @@ export function projectReadTools(options: { projectId: string; services?: AgentS
 
   const listFiles = defineTool({
     name: "list_files",
-    description: "List files uploaded by the client or sent to them on this book, with cached inspection summaries.",
+    description:
+      "List this book's files: `files` the client sent or we sent them, with inspection summaries, and `cardFiles`, the team's work on cards, which the client may not have seen.",
     access: "read",
     schema: z.strictObject({
       source: z.enum(["email", "form", "upload", "version"]).optional(),
@@ -143,6 +145,7 @@ export function projectReadTools(options: { projectId: string; services?: AgentS
             inspected: f.inspectedAt !== null,
             summary: f.summary ?? null,
           })),
+          ...(source ? {} : { cardFiles: await listCardFiles(ctx.db, { clientId: proj.clientId, projectId }) }),
         },
       };
     },
@@ -151,7 +154,7 @@ export function projectReadTools(options: { projectId: string; services?: AgentS
   const askFileTool = defineTool({
     name: "ask_file",
     description:
-      "Inspect a file on this book or answer a specific question about its contents. Uses cached summary if no question is passed.",
+      "Answer a question about a file on this book, from the client or on a card: a manuscript with its tracked changes and margin comments, a PDF, an EPUB or a picture. Without a question it gives the summary on record.",
     access: "read",
     schema: z.strictObject({
       fileId: z.string().regex(UUID, "Must be a valid file UUID"),
@@ -176,13 +179,23 @@ export function projectReadTools(options: { projectId: string; services?: AgentS
             ),
           ),
         );
-      if (!file) return { ok: false, error: "File not found on this book" };
+      if (!file) {
+        const onCard = (await openableFiles(ctx.db, { clientId: proj.clientId, projectId }, [fileId])).get(fileId)?.file;
+        if (!onCard) return { ok: false, error: "File not found on this book" };
+        if (!services) return { ok: false, error: "Files can't be read right now" };
+        const answer = await askFile(
+          { db: ctx.db, services, projectId, now: ctx.now, forStaff: true },
+          onCard,
+          question ?? "What is this file, and what is in it?",
+        );
+        return { ok: true, output: { fileId, name: masked(onCard.name), answer } };
+      }
 
       if (!question && file.inspectedAt && file.summary) {
         return { ok: true, output: { fileId: file.id, name: file.name, summary: file.summary } };
       }
       if (question && services) {
-        const answer = await askFile({ db: ctx.db, services, projectId, now: ctx.now }, file, question);
+        const answer = await askFile({ db: ctx.db, services, projectId, now: ctx.now, forStaff: true }, file, question);
         return { ok: true, output: { fileId: file.id, name: file.name, answer } };
       }
       return {
@@ -376,7 +389,8 @@ export function projectReadTools(options: { projectId: string; services?: AgentS
 
   const compareFilesTool = defineTool({
     name: "compare_files",
-    description: "Compare two files on this book (e.g. two manuscript chapters or two cover designs).",
+    description:
+      "Compare two files on this book, from the client or on a card (two covers, two versions of a manuscript), to see what changed. For manuscripts the changed words are counted exactly.",
     access: "read",
     schema: z.strictObject({
       firstFileId: z.string().regex(UUID, "Must be a valid file UUID"),
@@ -390,28 +404,14 @@ export function projectReadTools(options: { projectId: string; services?: AgentS
         .where(eq(projects.id, projectId));
       if (!proj) return { ok: false, error: "Project not found" };
 
-      const loadFile = async (id: string) => {
-        const [f] = await ctx.db
-          .select()
-          .from(clientFiles)
-          .where(
-            and(
-              eq(clientFiles.id, parseId(id)),
-              or(
-                eq(clientFiles.projectId, projectId),
-                and(eq(clientFiles.clientId, proj.clientId), isNull(clientFiles.projectId)),
-              ),
-            ),
-          );
-        return f ?? null;
-      };
-
-      const [first, second] = await Promise.all([loadFile(firstFileId), loadFile(secondFileId)]);
+      const found = await openableFiles(ctx.db, { clientId: proj.clientId, projectId }, [firstFileId, secondFileId]);
+      const first = found.get(firstFileId)?.file;
+      const second = found.get(secondFileId)?.file;
       if (!first || !second) return { ok: false, error: "One or both files were not found on this book" };
 
       if (services) {
         const compared = await compareFiles(
-          { db: ctx.db, services, projectId, now: ctx.now },
+          { db: ctx.db, services, projectId, now: ctx.now, forStaff: true },
           first,
           second,
           focus,
@@ -419,14 +419,7 @@ export function projectReadTools(options: { projectId: string; services?: AgentS
         return { ok: true, output: { first: first.name, second: second.name, ...compared } };
       }
 
-      return {
-        ok: true,
-        output: {
-          first: { id: first.id, name: first.name, summary: first.summary ?? null },
-          second: { id: second.id, name: second.name, summary: second.summary ?? null },
-          note: "Live file comparison is not configured; returning cached summaries.",
-        },
-      };
+      return { ok: false, error: "Files can't be compared right now" };
     },
   });
 

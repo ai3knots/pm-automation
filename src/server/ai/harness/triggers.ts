@@ -7,6 +7,7 @@ import {
   agentSessions,
   briefs,
   comments,
+  fileChecks,
   formResponses,
   handoffs,
   scheduledCalls,
@@ -24,6 +25,7 @@ import { autonomyFor } from "../autopilot";
 import { callOptions, type CallOption } from "../calls";
 import { loggedCalls } from "../reported-calls";
 import { handoffOpen } from "../policy";
+import { problemsIn } from "../../../lib/file-checks";
 import { roadmapReady } from "../roadmap";
 import { candidatesFor, isProduction, loadOf, staffLoads } from "../staffing";
 
@@ -65,6 +67,8 @@ export type BookTriggers = {
     changed?: { part: string; was: string; now: string }[];
   }[];
   handoffChange: { status: string; at: string } | null;
+  /** Finished work just checked, with something to put right. */
+  fileChecks: { id: string; cardId: string; card: string; problems: number }[];
 };
 
 const REJECTED_DAYS = 60;
@@ -293,6 +297,22 @@ export async function collectBookTriggers(
     );
   const handoffChange = handoffRow ? { status: handoffRow.status, at: handoffRow.updatedAt.toISOString() } : null;
 
+  const checkRows = await db
+    .select({ check: fileChecks, card: tasks.title })
+    .from(fileChecks)
+    .innerJoin(tasks, eq(fileChecks.taskId, tasks.id))
+    .where(and(eq(tasks.projectId, projectId), eq(tasks.stage, "review"), gt(fileChecks.updatedAt, sinceActivity), lte(fileChecks.updatedAt, now)))
+    .orderBy(desc(fileChecks.createdAt))
+    .limit(5);
+  const checked = checkRows
+    .map(({ check, card }) => ({
+      id: check.id,
+      cardId: check.taskId,
+      card,
+      problems: problemsIn(check.points, check.settled.map((s) => s.key)).length,
+    }))
+    .filter((c) => c.problems > 0);
+
   // The oldest one counts, so a steady stream of them cannot put the agent off for good.
   const fromPeople = [...newComments, ...decisions, ...(handoffChange ? [handoffChange] : [])].map((p) => Date.parse(p.at));
   const settled = fromPeople.length > 0 && Math.min(...fromPeople) <= now.getTime() - SETTLE_MS;
@@ -305,7 +325,8 @@ export async function collectBookTriggers(
     roadmap !== null ||
     updatedCards.length > 0 ||
     updatedBriefs.length > 0 ||
-    newForms.length > 0;
+    newForms.length > 0 ||
+    checked.length > 0;
   const hasTriggers = wakes || fromPeople.length > 0;
 
   const fingerprint = JSON.stringify([
@@ -319,6 +340,7 @@ export async function collectBookTriggers(
     decisions.map((d) => d.id),
     handoffChange?.at ?? null,
     ...(roadmap ? [roadmap.key] : []),
+    ...checked.map((c) => `${c.id}:${c.problems}`),
   ]);
 
   return {
@@ -335,5 +357,6 @@ export async function collectBookTriggers(
     newComments,
     decisions,
     handoffChange,
+    fileChecks: checked,
   };
 }

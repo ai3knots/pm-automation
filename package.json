@@ -41,7 +41,6 @@
     "fflate": "^0.8.4",
     "imapflow": "^2.12.2",
     "lucide-react": "^1.86.0",
-    "mammoth": "^1.13.1",
     "marked": "^18.4.2",
     "next": "16.4.6",
     "nodemailer": "^10.6.4",
