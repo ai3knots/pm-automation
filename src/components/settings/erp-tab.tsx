@@ -32,13 +32,24 @@ export function ErpTab() {
     mutationFn: () => api<ErpSyncResult>("/erp/sync", { method: "POST", body: {} }),
     onSuccess: (result) => {
       if (result.errors.length > 0) toast.error(result.errors[0]);
-      else toast.success(result.changes > 0 ? `${result.changes} change${result.changes === 1 ? "" : "s"} brought in` : "Nothing new in the ERP");
+      else {
+        const done = [
+          result.changes > 0 ? `${result.changes} change${result.changes === 1 ? "" : "s"} brought in` : "",
+          result.sent > 0 ? `${result.sent} sent to the ERP` : "",
+        ].filter(Boolean);
+        toast.success(done.join(", ") || "Nothing new to bring in or send");
+      }
       void queryClient.invalidateQueries();
     },
     onError: (failure) => toast.error(failure.message),
   });
   const arriving = useMutation({
     mutationFn: (on: boolean) => api("/erp/new", { method: "POST", body: { on } }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["settings", "erp"] }),
+    onError: (failure) => toast.error(failure.message),
+  });
+  const sending = useMutation({
+    mutationFn: (on: boolean) => api("/erp/send", { method: "POST", body: { on } }),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["settings", "erp"] }),
     onError: (failure) => toast.error(failure.message),
   });
@@ -74,7 +85,7 @@ export function ErpTab() {
           <CardTitle>ERP projects</CardTitle>
           <CardDescription>
             Connected to {data.company} ({data.environment}). Changes made in the ERP to an imported project follow
-            here while the worker runs. Nothing is sent to the ERP.
+            here while the worker runs.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
@@ -93,6 +104,24 @@ export function ErpTab() {
                 {data.newProjects
                   ? `Projects numbered above #${data.newProjects.after} arrive here${data.newProjects.by ? `, switched on by ${data.newProjects.by}` : ""}. A sales handoff waits for its project.`
                   : "Off: a project comes over only when you import it below, and a sales handoff makes its own."}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-start gap-3">
+            <Switch
+              id="erp-send"
+              checked={data.sending !== null}
+              onCheckedChange={(on) => sending.mutate(on)}
+              disabled={sending.isPending}
+            />
+            <div className="flex flex-col gap-1">
+              <label htmlFor="erp-send" className="text-sm font-medium">
+                Send our changes to the ERP
+              </label>
+              <p className="text-sm text-muted-foreground">
+                {data.sending
+                  ? `What changes on imported projects since ${new Date(data.sending.since).toLocaleString()} is written to the ERP (${data.environment}). Comments and files are not sent.`
+                  : "Off: nothing is written to the ERP."}
               </p>
             </div>
           </div>

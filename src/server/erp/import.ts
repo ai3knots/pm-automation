@@ -61,6 +61,7 @@ export async function erpOverview(db: Db, erp: ErpSource | null): Promise<ErpOve
   const imported = new Map(links.map((link) => [link.erpId, link.projectId]));
   return {
     configured: true,
+    sending: state?.sendSince ? { since: state.sendSince.toISOString() } : null,
     newProjects: state?.newAfter != null ? { after: state.newAfter, by: await nameOf(db, state.newById) } : null,
     company: me.company,
     environment: me.environment,

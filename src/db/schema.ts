@@ -568,6 +568,8 @@ export const tasks = pgTable(
     }),
     // Why the agent made it: only a client's own request comes back on a later call.
     agentOrigin: cardOrigin("agent_origin"),
+    // The CRM's own chore, such as a reminder. It is never sent to the ERP.
+    internal: boolean("internal").notNull().default(false),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     archivedById: uuid("archived_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
     // The client brief a client work card draws on. The hash is of the answers now in the
@@ -1968,4 +1970,6 @@ export const erpState = pgTable("erp_state", {
   // it, under the name of whoever switched it on.
   newAfter: integer("new_after"),
   newById: uuid("new_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+  // Set while changes made here are sent to the ERP: cards added after it are created there.
+  sendSince: timestamp("send_since", { withTimezone: true }),
 });

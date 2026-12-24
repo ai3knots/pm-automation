@@ -45,6 +45,7 @@ export async function addSystemCard(db: Db, card: SystemCard, now: Date) {
       createdById: card.ownerId,
       priority: card.priority ?? "medium",
       estimatedHours: card.estimatedHours ?? 0.25,
+      internal: true,
       relatedTaskId: card.relatedTaskId ?? null,
       dueDate: card.dueDate,
       createdAt: now,

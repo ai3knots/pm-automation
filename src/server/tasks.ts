@@ -453,7 +453,8 @@ export async function createTask(
   actorOrDto: Actor | StaffDto,
   projectId: string,
   input: unknown,
-  options: { stage?: TaskStage } = {},
+  /** `internal`: the CRM's own chore, which the ERP is never sent. */
+  options: { stage?: TaskStage; internal?: boolean } = {},
 ) {
   const {
     ownerId: requestedOwnerId,
@@ -517,6 +518,7 @@ export async function createTask(
         ...values,
         ...descPair,
         ...(options.stage && { stage: options.stage }),
+        ...(options.internal && { internal: true }),
         position,
         projectId: id,
         assigneeId: ownerId,

@@ -105,6 +105,7 @@ export async function followUp(
       estimatedHours: 0.5,
       agentSessionId: session.id,
       agentOrigin: origin,
+      internal: origin === "team",
     })
     .returning({ id: tasks.id });
   const record = (summary: string) =>

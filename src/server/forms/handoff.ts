@@ -347,14 +347,13 @@ async function create(db: Db, sender: StaffDto, answers: Answered[], env: Env, n
     .limit(1);
   const ownerId = pmId ?? admin?.id ?? sender.id;
   const card = (title: string, description: string, estimatedHours: number, days: number) =>
-    createTask(db, acting, project.id, {
-      title,
-      description,
-      estimatedHours,
-      priority: "high",
-      dueDate: daysFrom(now, days),
-      ownerId,
-    });
+    createTask(
+      db,
+      acting,
+      project.id,
+      { title, description, estimatedHours, priority: "high", dueDate: daysFrom(now, days), ownerId },
+      { internal: true },
+    );
   if (!pmId || !amId) {
     await card(`Assign the PM and AM: ${bookTitle}`, "The sales handoff does not name them.", 0.25, 0);
   }
@@ -438,7 +437,7 @@ async function carryOut(
       priority: sent ? "medium" : "high",
       dueDate: daysFrom(now, sent ? 3 : 0),
       ownerId: made.ownerId,
-    });
+    }, { internal: true });
   }
   const { projectId, bookTitle, notes } = made;
   return { state: "created", id: rowId, projectId, bookTitle, notes, email };

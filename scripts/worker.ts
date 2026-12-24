@@ -125,6 +125,7 @@ function jobs(db: Db): Job[] {
               if (result.errors.length > 0) throw new Error(result.errors.join("; "));
               const done = [
                 result.changes > 0 ? `${result.changes} change${result.changes === 1 ? "" : "s"} brought in` : "",
+                result.sent > 0 ? `${result.sent} sent to the ERP` : "",
                 taken.length > 0 ? `${taken.length} waiting handoff${taken.length === 1 ? "" : "s"} taken in` : "",
               ].filter(Boolean);
               return done.join(", ") || null;

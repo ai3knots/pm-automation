@@ -125,7 +125,8 @@ export async function insertChecklistItem(
       updatedAt: now,
     })
     .returning({ id: taskChecklists.id });
-  await link("checklist", row.id, item.id, null, { checklist: { title: item.name, done: item.is_done } });
+  const agreed = { title: item.name, done: item.is_done };
+  await link("checklist", row.id, item.id, null, { checklist: agreed, ours: agreed });
 }
 
 /** A comment's words as ours, and whom it calls who also works here. */

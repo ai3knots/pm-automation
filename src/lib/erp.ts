@@ -37,6 +37,12 @@ export type ProjectView = {
 export type ErpSynced = {
   view?: CardView | ProjectView;
   checklist?: { title: string; done: boolean };
+  /** What we held when last in step: a difference from it is a change made here. */
+  ours?: ErpOurCard | ErpOurProject | { title: string; done: boolean };
+  /** An edit of ours was refused as out of date: read it again before trying. */
+  stale?: boolean;
+  /** For a checklist item: the ERP card it is on. */
+  card?: number;
   /** Deleted there, and already said so. */
   gone?: boolean;
   /** Files of a card that could not come across, already mentioned. */
@@ -93,6 +99,14 @@ export function priorityFromErp(priority: string | null | undefined): TaskPriori
   if (priority === "critical") return "urgent";
   return priority === "low" || priority === "high" ? priority : "medium";
 }
+
+export const priorityToErp = (priority: TaskPriority) => (priority === "urgent" ? "critical" : priority);
+
+/** The ERP has no Published stage: there it is finished work. */
+export const stageToErp = (stage: TaskStage): TaskStage => (stage === "published" ? "completed" : stage);
+
+export const statusToErp = (state: ProjectState) =>
+  ({ active: "in_progress", on_hold: "on_hold", completed: "complete", cancelled: "canceled" })[state];
 
 export function stateFromErp(status: string | null | undefined): ProjectState {
   if (status === "on_hold") return "on_hold";
@@ -161,6 +175,25 @@ export type ErpProjectRow = {
 /** Whether new ERP projects arrive by themselves, and from which number on. */
 export type ErpArrivals = { after: number; by: string | null } | null;
 
+/** What we held for a card when it was last in step with the ERP, in our own terms. */
+export type ErpOurCard = {
+  title: string;
+  description: string | null;
+  stage: TaskStage;
+  priority: TaskPriority;
+  startDate: string | null;
+  dueDate: string | null;
+  estimatedHours: number;
+  ownerId: string;
+  memberIds: string[];
+  archived: boolean;
+};
+
+export type ErpOurProject = { state: ProjectState; startDate: string | null; endDate: string | null; memberIds: string[] };
+
+/** Whether changes made here are sent to the ERP, and since when. */
+export type ErpSendingStatus = { since: string } | null;
+
 export type ErpSyncStatus = { checkedAt: string | null; error: string | null };
 
 export type ErpSyncResult = {
@@ -169,6 +202,8 @@ export type ErpSyncResult = {
   /** What changed here, one line each. */
   changes: number;
   errors: string[];
+  /** Writes made to the ERP. */
+  sent: number;
 };
 
 export type ErpOverview =
@@ -178,6 +213,7 @@ export type ErpOverview =
       company: string;
       environment: string;
       newProjects: ErpArrivals;
+      sending: ErpSendingStatus;
       sync: ErpSyncStatus;
       projects: ErpProjectRow[];
       people: ErpPersonMatch[];

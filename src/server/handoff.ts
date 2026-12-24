@@ -617,7 +617,7 @@ async function acceptHandoff(
       if (!existing.has(title)) {
         await tx.insert(tasks).values({
           projectId: id, title, description: d.signoffNote ?? "Sales asked for PM sign-off.", assigneeId: owner,
-          priority: "high", estimatedHours: 0.5, createdById: actor.id,
+          priority: "high", estimatedHours: 0.5, createdById: actor.id, internal: true,
         });
       }
     }

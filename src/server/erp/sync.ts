@@ -1,11 +1,13 @@
 // Following what changes in the ERP, for the projects imported here, and bringing
 // in new ones once somebody has switched that on. The change log says which
 // projects to look at; each is then compared with what the ERP held last time.
-// Nothing is sent to the ERP.
+// Once that is switched on too, what changed here is then sent (send.ts).
 //
 // The most recent change wins, field by field. Client approval steps are the
 // exception: they are only ever recorded here. Nothing is deleted for good on the
 // ERP's say-so, and what is replaced stays in the card's history.
+import { isDeepStrictEqual } from "node:util";
+
 import { and, desc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
@@ -51,8 +53,9 @@ import {
   type Staff,
   type StoredFile,
 } from "./cards";
-import type { ErpEvent, ErpSnapshot, ErpSource, ErpTask } from "./client";
+import type { ErpEvent, ErpSnapshot, ErpSource, ErpTask, ErpWriter } from "./client";
 import { importProject } from "./import";
+import { noteFromHere, sendErp } from "./send";
 
 const FULL_CHECK_MS = 24 * 60 * 60 * 1000;
 const MAX_PAGES = 20;
@@ -246,12 +249,16 @@ async function followProject(run: Run, tx: Db, project: Project, row: LinkRow, s
     await record(run, tx, project.id, null, kept(field, ours[field], theirs[field], names));
   }
 
+  // What stays ours is a change still to be passed to the ERP.
+  const sentBefore = row.synced?.ours as Record<string, unknown> | undefined;
+  const owed = sentBefore && { ...sentBefore, ...Object.fromEntries(keep.filter((f) => f !== "pmId").map((f) => [f, theirs[f]])) };
+
   // People are only ever added: taking someone off a team here is a person's call.
   const added = theirs.memberIds.filter((id) => !(base?.memberIds ?? []).includes(id));
   if (added.length > 0) await tx.insert(projectMembers).values(added.map((staffId) => ({ projectId: project.id, staffId }))).onConflictDoNothing();
 
-  if (JSON.stringify(base) !== JSON.stringify(theirs) || row.version !== snapshot.project.version || row.synced?.gone) {
-    await link(tx, row, { view: theirs }, snapshot.project.version, run.now);
+  if (!isDeepStrictEqual(base, theirs) || row.version !== snapshot.project.version || row.synced?.gone || row.synced?.stale) {
+    await link(tx, row, { view: theirs, ...(owed && { ours: owed as ErpSynced["ours"] }) }, snapshot.project.version, run.now);
   }
   return { manager, pmId: (taken.includes("pmId") ? theirs.pmId : project.pmId) ?? project.createdById };
 }
@@ -353,6 +360,10 @@ async function followCard(
       await joinProject(tx, project.id, others);
     }
   }
+
+  // What stays ours is a change still to be passed to the ERP.
+  const sentBefore = row.synced?.ours as Record<string, unknown> | undefined;
+  return sentBefore && { ...sentBefore, ...Object.fromEntries(keep.map((f) => [f, theirs[f]])) };
 }
 
 async function followChecklist(run: Run, tx: Db, project: Project, task: Task, card: ErpTask, links: LinkRow[]) {
@@ -397,7 +408,7 @@ async function followChecklist(run: Run, tx: Db, project: Project, task: Task, c
     } else if (differs(theirs, ours)) {
       said.push(`${named(theirs)} there, kept here as ${named(ours)}`);
     }
-    await link(tx, found, { checklist: theirs }, null, run.now);
+    await link(tx, found, { checklist: theirs, ours: theirs, ...(found.synced?.card && { card: found.synced.card }) }, null, run.now);
   }
 
   // Removed there: it goes here too, unless somebody has changed it since.
@@ -544,7 +555,14 @@ async function followOne(run: Run, projectLink: LinkRow, events: ErpEvent[]) {
 
       for (const card of cards) {
         let row = links.find((l) => l.kind === "card" && l.erpId === card.id);
+        // Made by us, with the link not saved yet: it is ours, not a new one.
+        const mine = !row && card.external_id ? byId.get(card.external_id) : undefined;
+        if (mine) {
+          await add("card", mine.id, card.id, card.version, { view: cardView(card, run.people.matched) });
+          continue;
+        }
         let taskId = row?.localId;
+        let owed: Record<string, unknown> | undefined;
         const commentIds = new Map<number, string>();
 
         if (!row) {
@@ -568,10 +586,14 @@ async function followOne(run: Run, projectLink: LinkRow, events: ErpEvent[]) {
           [row] = await tx.select().from(erpLinks).where(and(eq(erpLinks.kind, "card"), eq(erpLinks.erpId, card.id)));
         } else {
           const task = byId.get(row.localId);
-          // Archived here means finished with here.
+          // Archived here means finished with here. Its version is still noted, so
+          // that moving it to Cancelled there is not refused.
+          if (task?.archivedAt && (row.version !== card.version || row.synced?.stale)) {
+            await link(tx, row, { ...row.synced, stale: undefined, view: cardView(card, run.people.matched) }, card.version, now);
+          }
           if (!task || task.archivedAt) continue;
           if (row.synced?.gone) await record(run, tx, project.id, task.id, "the card was restored there");
-          await followCard(run, tx, project, pmId, row, card, task, events);
+          owed = await followCard(run, tx, project, pmId, row, card, task, events);
           await followChecklist(run, tx, project, task, card, links.filter((l) => l.kind === "checklist"));
           await followComments(run, tx, project, task, card, links);
           await followFiles(run, tx, project, task, card, links);
@@ -596,8 +618,9 @@ async function followOne(run: Run, projectLink: LinkRow, events: ErpEvent[]) {
         const view = cardView(card, run.people.matched);
         const skipped = [...new Set([...(row.synced?.skipped ?? []), ...left.map((r) => r.fileId)])];
         const was = row.synced;
-        if (left.length > 0 || was?.gone || row.version !== card.version || JSON.stringify(was?.view) !== JSON.stringify(view)) {
-          await link(tx, row, { view, ...(skipped.length > 0 ? { skipped } : {}) }, card.version, now);
+        if (left.length > 0 || was?.gone || was?.stale || row.version !== card.version || !isDeepStrictEqual(was?.view, view)) {
+          const ours = (owed ?? was?.ours) as ErpSynced["ours"];
+          await link(tx, row, { view, ...(ours && { ours }), ...(skipped.length > 0 ? { skipped } : {}) }, card.version, now);
         }
       }
 
@@ -635,6 +658,19 @@ export async function setNewProjects(db: Db, actor: StaffDto, erp: ErpSource, on
     })
     .returning();
   return { after: state.newAfter!, by: actor.name };
+}
+
+/** Turned on, what changes here from now on is sent to the ERP. */
+export async function setSending(db: Db, on: boolean, now = new Date()) {
+  const [before] = await db.select().from(erpState);
+  // Switching on what is already on must not forget what is still to be sent.
+  if (on && !before?.sendSince) await noteFromHere(db, now);
+  const sendSince = on ? (before?.sendSince ?? now) : null;
+  await db
+    .insert(erpState)
+    .values({ id: "erp", sendSince })
+    .onConflictDoUpdate({ target: erpState.id, set: { sendSince } });
+  return sendSince ? { since: sendSince.toISOString() } : null;
 }
 
 /**
@@ -685,11 +721,15 @@ async function readLog(erp: ErpSource, after: number) {
  * One round: what changed since the last one, and once a day every imported
  * project, in case the log missed something. Safe to run again at any time.
  */
-export async function syncErp(db: Db, erp: ErpSource, { now = new Date(), full = false } = {}): Promise<ErpSyncResult> {
+export async function syncErp(
+  db: Db,
+  erp: ErpSource & Partial<ErpWriter>,
+  { now = new Date(), full = false } = {},
+): Promise<ErpSyncResult> {
   const links = await db.select().from(erpLinks).where(eq(erpLinks.kind, "project"));
   const [state] = await db.select().from(erpState);
   const newAfter = state?.newAfter ?? null;
-  if (links.length === 0 && newAfter === null) return { projects: 0, changes: 0, errors: [] };
+  if (links.length === 0 && newAfter === null) return { projects: 0, changes: 0, errors: [], sent: 0 };
   let cursor = state?.cursor ?? null;
   const log = cursor === null ? null : await readLog(erp, cursor);
   // With no log to read from, note where it stands before looking at anything.
@@ -699,7 +739,13 @@ export async function syncErp(db: Db, erp: ErpSource, { now = new Date(), full =
   // Our own writes need no reading back.
   const events = (log?.events ?? []).filter((event) => !event.is_own);
   const touched = new Set(events.map((event) => event.resource.project_id));
-  const wanted = links.filter((l) => everything || touched.has(l.erpId));
+  // Also those where an edit of ours was refused, whether or not the log says why.
+  const refused = new Set(
+    (await db.select({ projectId: erpLinks.projectId }).from(erpLinks).where(sql`${erpLinks.synced} ->> 'stale' = 'true'`)).map(
+      (l) => l.projectId,
+    ),
+  );
+  const wanted = links.filter((l) => everything || touched.has(l.erpId) || refused.has(l.projectId));
   // Projects made since arrivals were switched on, and not here yet.
   const linked = new Set(links.map((l) => l.erpId));
   const fresh =
@@ -742,12 +788,27 @@ export async function syncErp(db: Db, erp: ErpSource, { now = new Date(), full =
   if (errors.length === 0) {
     cursor = log?.next ?? (asOf.length > 0 ? Math.min(...asOf) : start && start !== "expired" ? start.next : cursor);
   }
-  const values = {
-    cursor,
-    checkedAt: now,
-    fullCheckAt: everything && errors.length === 0 ? now : (state?.fullCheckAt ?? null),
-    error: errors.join("; ").slice(0, 500) || null,
-  };
+  const fullCheckAt = everything && errors.length === 0 ? now : (state?.fullCheckAt ?? null);
+
+  // Sending comes after reading, so that a change there is settled first. Its
+  // failures do not move the log back: what was not sent differs still.
+  let sent = 0;
+  if (state?.sendSince && erp.write && erp.stages) {
+    const sending = {
+      db,
+      erp: erp as ErpSource & ErpWriter,
+      people: await matchStaff(db, erp),
+      since: state.sendSince,
+      now,
+      sent: 0,
+      errors: [] as string[],
+    };
+    await sendErp(sending);
+    sent = sending.sent;
+    errors.push(...sending.errors);
+  }
+
+  const values = { cursor, checkedAt: now, fullCheckAt, error: errors.join("; ").slice(0, 500) || null };
   await db.insert(erpState).values({ id: "erp", ...values }).onConflictDoUpdate({ target: erpState.id, set: values });
-  return { projects: wanted.length + fresh.length, changes, errors };
+  return { projects: wanted.length + fresh.length, changes, errors, sent };
 }

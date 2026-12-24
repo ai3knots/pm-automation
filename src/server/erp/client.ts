@@ -42,6 +42,8 @@ export type ErpComment = {
 
 export type ErpTask = {
   id: number;
+  /** Ours, on a card we made. */
+  external_id?: string | null;
   name: string;
   description: string | null;
   stage: { id: number; name: string } | null;
@@ -55,7 +57,7 @@ export type ErpTask = {
   created_at: string;
   last_activity_at?: string | null;
   deleted_at: string | null;
-  checklist: { id: number; name: string; is_done: boolean; updated_at?: string }[];
+  checklist: { id: number; external_id?: string | null; name: string; is_done: boolean; updated_at?: string }[];
   files: ErpFile[];
   comments: ErpComment[];
 };
@@ -105,25 +107,38 @@ export type ErpSource = {
   changes(after?: number): Promise<{ events: ErpEvent[]; next: number; more: boolean } | "expired">;
 };
 
+export type ErpWritten<T> =
+  | { ok: true; data: T }
+  | { ok: false; status: number; code: string; message: string; details?: Record<string, unknown> };
+
+/** Changing the ERP. Kept apart, so that reading needs none of it. */
+export type ErpWriter = {
+  /** The ERP's card stages. */
+  stages(): Promise<{ id: number; name: string }[]>;
+  write<T = unknown>(method: "POST" | "PATCH" | "PUT" | "DELETE", path: string, body?: unknown): Promise<ErpWritten<T>>;
+};
+
 type Env = Record<string, string | undefined>;
 
 const TRIES = 3;
 const TIMEOUT_MS = 60_000;
 
 /** The ERP as set up on this machine, or null where it is not, which leaves the feature off. */
-export function erpFromEnv(env: Env = process.env, send: typeof fetch = fetch): ErpSource | null {
+export function erpFromEnv(env: Env = process.env, send: typeof fetch = fetch): (ErpSource & ErpWriter) | null {
   const base = env.ERP_API_URL?.trim().replace(/\/+$/, "");
   const key = env.ERP_API_KEY?.trim();
   if (!base || !key) return null;
   // The key travels with every request, so never over plain HTTP.
   if (!base.startsWith("https://")) throw new AppError(503, "ERP_API_URL must start with https://");
 
-  async function get(path: string): Promise<Response> {
+  async function get(path: string, init: { method?: string; body?: string; headers?: Record<string, string> } = {}): Promise<Response> {
     for (let attempt = 1; ; attempt++) {
       let response: Response;
       try {
         response = await send(`${base}${path}`, {
-          headers: { authorization: `Bearer ${key}`, accept: "application/json" },
+          method: init.method,
+          body: init.body,
+          headers: { authorization: `Bearer ${key}`, accept: "application/json", ...init.headers },
           redirect: "error",
           signal: AbortSignal.timeout(TIMEOUT_MS),
         });
@@ -161,6 +176,28 @@ export function erpFromEnv(env: Env = process.env, send: typeof fetch = fetch): 
   }
 
   return {
+    async stages() {
+      return (await read<{ task_stages: { id: number; name: string }[] }>("/lookups")).data.task_stages;
+    },
+    async write<T>(method: string, path: string, body?: unknown): Promise<ErpWritten<T>> {
+      const response = await get(path, {
+        method,
+        ...(body !== undefined && { body: JSON.stringify(body) }),
+        headers: { "content-type": "application/json" },
+      });
+      const answer = (await response.json().catch(() => null)) as {
+        data?: T;
+        error?: { code?: string; message?: string; details?: Record<string, unknown> };
+      } | null;
+      if (response.ok) return { ok: true, data: answer?.data as T };
+      return {
+        ok: false,
+        status: response.status,
+        code: answer?.error?.code ?? "error",
+        message: answer?.error?.message ?? refused(response.status).message,
+        details: answer?.error?.details,
+      };
+    },
     async me() {
       const { data } = await read<{ company: { name: string }; environment: string }>("/me");
       return { company: data.company.name, environment: data.environment };
