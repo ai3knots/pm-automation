@@ -23,6 +23,7 @@ import { callbackSlots } from "../../lib/call-slots";
 import { parseContactHours } from "../../lib/contact-window";
 import { BRIEF_FIELDS, isAnswered } from "../../lib/brief-fields";
 import { FORM_FACTS, WEEKDAY_NAMES, type Weekday } from "../../lib/handoff";
+import { agreedLines, agreedPlatforms, agreedServices, leftOut } from "../../lib/agreed-services";
 import { PLAN_CATALOG, type PlanCode } from "../../lib/catalog";
 import { dateIn } from "../../lib/dates";
 import {
@@ -37,12 +38,11 @@ import {
   type BriefStatus,
   BRIEF_TYPE_LABELS,
   type ManuscriptStatus,
-  PUBLISHING_PLATFORM_LABELS,
 } from "../../lib/intake";
 import { screenText } from "../../lib/screen";
 import { clientSafe, listClientWork } from "../client-tasks";
 import { healthSummaries, pitchBlocks } from "../health";
-import { listPlans } from "../plans";
+import { readAgreed } from "../agreed-services";
 import { getProject } from "../projects";
 import { FORM_TITLES } from "../forms/send";
 import { listClientSafeEntries } from "../status";
@@ -149,8 +149,9 @@ export async function buildAgentContext(
     )?.view.dueDate ?? null;
 
   const [prep] = await db.select().from(callPreps).where(eq(callPreps.projectId, project.id));
-  const purchased = (await listPlans(db, project.id)).filter((p) => p.status !== "cancelled");
-  const plans = purchased.map((p) => {
+  const { plans: purchased, list: agreed } = await readAgreed(db, project.id);
+  const lines = agreedLines(purchased, agreed);
+  const plans = purchased.map((p, index) => {
     const def = p.planCode ? PLAN_CATALOG[p.planCode] : null;
     const approved = approvedWording
       ? p.planCode
@@ -161,17 +162,18 @@ export async function buildAgentContext(
     return {
       name: p.name,
       formats: (def?.formats ?? []).map((f) => BOOK_FORMAT_LABELS[f]),
-      // Bought by this client, and approved for saying aloud: by the business, or
+      // Agreed with this client, and approved for saying aloud: by the business, or
       // for this book by the PM.
       included: screenedList(
         `What ${p.name} includes`,
-        p.inclusions.filter((line) => approved.includes(line) || cleared.includes(line)),
+        lines
+          .filter((l) => l.planId === p.id || (index === 0 && l.planId === null))
+          .map((l) => l.text)
+          .filter((line) => approved.includes(line) || cleared.includes(line)),
       ),
     };
   });
-  const platforms = [...new Set(purchased.flatMap((p) => p.platforms ?? []))].map(
-    (platform) => PUBLISHING_PLATFORM_LABELS[platform],
-  );
+  const platforms = agreedPlatforms(agreed).map((p) => p.label);
 
   const [client] = await db
     .select({ preferredChannel: clients.preferredChannel })
@@ -280,6 +282,10 @@ export async function buildAgentContext(
       }),
       stage: STAGE_LABELS[project.stage],
       state: STATE_LABELS[project.state],
+      services: {
+        agreed: agreedServices(agreed).map((s) => s.label),
+        notAgreed: screenedList("A service the client did not take", leftOut(agreed)),
+      },
       plans,
       etas: { editorialReview: eta("editorial_review"), coverConcept: eta("cover") },
       deliverables: items.map((i) => i.view).sort((a, b) => rank(a) - rank(b)),

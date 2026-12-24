@@ -17,7 +17,7 @@ export function describeTerm({ startsOn, endsOn }: Pick<PackagePlanDto, "startsO
 export function Inclusions({ items }: { items: string[] }) {
   return (
     <details className="text-sm">
-      <summary className="cursor-pointer">What’s included ({items.length})</summary>
+      <summary className="cursor-pointer">What the plan lists ({items.length})</summary>
       <ul className="mt-1 list-disc pl-5">
         {items.map((item) => (
           <li key={item}>{item}</li>

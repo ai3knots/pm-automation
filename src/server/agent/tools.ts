@@ -129,8 +129,9 @@ type Ctx = Awaited<ReturnType<typeof buildAgentContext>>["context"];
 
 /**
  * What June starts an all-in-one call with: where things stand, kept short. Earlier calls and
- * emails are in get_history, and what to talk about comes one topic at a time. What a plan
- * includes and how many rounds of changes there are stay out: those are the PM's to say.
+ * emails are in get_history, and what to talk about comes one topic at a time. The
+ * services agreed are in it, but the plan's own lines and how many rounds of changes there are
+ * stay out: those are the PM's to say.
  */
 async function juneBriefing(call: Call, context: Ctx) {
   const { db, session, now } = call;

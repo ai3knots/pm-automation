@@ -21,6 +21,7 @@ import { AgentPreviewSection } from "@/components/health/agent-preview";
 import { HealthSection } from "@/components/health/health-section";
 import { useHealth } from "@/components/health/pitch-banner";
 import { Section } from "@/components/layout/section";
+import type { AgreedServicesDto } from "@/lib/agreed-services";
 import { api } from "@/lib/api";
 import { formatDateTime } from "@/lib/dates";
 import {
@@ -36,13 +37,14 @@ import {
 import type { HealthDto } from "@/lib/health";
 import { isClosedStage } from "@/lib/task-board";
 
+import { AgreedServices } from "./agreed-services";
 import { ClientWorkSection } from "./client-work-section";
 import { EmailClientDialog } from "./email-client-dialog";
 import { ProjectForm } from "./project-form";
 import { ProjectHeading } from "./project-heading";
 import { ProjectRecord } from "./project-record";
 import { ProjectStage } from "./project-stage";
-import { Bottleneck, PackageSummary } from "./project-summary";
+import { Bottleneck } from "./project-summary";
 import { SetupChecklist } from "./setup-checklist";
 import { TimelineSection } from "./timeline-section";
 
@@ -111,6 +113,7 @@ export function ProjectDetail(props: {
   initialTimeline: TimelineEntryDto[];
   initialHealth: HealthDto;
   handoffConfirmed: boolean;
+  initialAgreed: AgreedServicesDto;
 }) {
   const { id } = props.initialProject;
   // The whole record. Status carries only what may be read to a client.
@@ -234,7 +237,7 @@ export function ProjectDetail(props: {
         <div className="flex min-w-0 flex-col gap-6 lg:col-start-2 lg:row-span-3 lg:row-start-1">
           <HealthSection projectId={id} health={health.data!} timeZone={timeZone} />
           <ProjectRecord project={project} />
-          <PackageSummary project={status.data.project} plans={plans} />
+          <AgreedServices project={status.data.project} plans={plans} initial={props.initialAgreed} timeZone={timeZone} />
           <Section
             title="Internal tasks"
             description="Never part of what a client hears."

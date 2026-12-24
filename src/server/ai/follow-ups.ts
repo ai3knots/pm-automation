@@ -7,7 +7,8 @@ import { and, asc, eq, isNotNull, lte, or } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
 import { agentProposals, agentSessions, aiRuns, callFollowUps, clients, projectPlans, projects, tasks } from "../../db/schema";
-import { BRIEF_TYPE_LABELS, type BriefType, PUBLISHING_PLATFORM_LABELS } from "../../lib/intake";
+import { agreedLines, agreedPlatforms } from "../../lib/agreed-services";
+import { BRIEF_TYPE_LABELS, type BriefType } from "../../lib/intake";
 import { FOLLOW_UP_RULES, type FollowUpKind } from "../../lib/june";
 import { redactText } from "../../lib/screen";
 import { agentEntry, followUp } from "../agent/records";
@@ -17,6 +18,7 @@ import { addSystemProposal } from "../agent/proposals";
 import { ANSWER_CARD, CALLBACK_CARD, FOR_CLIENT } from "../agent/report";
 import { sameFollowUpLately } from "../memory/ledger";
 import { formLink } from "../forms";
+import { readAgreed } from "../agreed-services";
 import { autonomyFor } from "./autopilot";
 import { writeAndGate } from "./outreach";
 
@@ -196,17 +198,19 @@ export async function standardFor(db: Db, row: typeof callFollowUps.$inferSelect
     case "plan_summary": {
       const plans = await activePlans(db, row.projectId);
       if (plans.length === 0) return null;
-      const parts = plans.map((plan) => {
-        const platforms = plan.platforms?.length
-          ? `\nPublishing on: ${plan.platforms.map((p) => PUBLISHING_PLATFORM_LABELS[p]).join(", ")}`
-          : "";
-        return `${plan.name} includes:\n${list(plan.inclusions)}${platforms}`;
-      });
+      // What this client agreed to, which is often not everything the plan lists.
+      const agreed = await readAgreed(db, row.projectId);
+      const lines = agreedLines(agreed.plans, agreed.list).map((l) => l.text);
+      if (lines.length === 0) return null;
+      const platforms = agreedPlatforms(agreed.list).map((p) => p.label);
+      const parts = [
+        `${plans.map((p) => p.name).join(" and ")}:\n${list(lines)}${platforms.length > 0 ? `\nPublishing on: ${platforms.join(", ")}` : ""}`,
+      ];
       return {
         subject: `What's included in your plan for ${client.book}`,
-        text: `${hello}\n\nAs you asked on our call, here is what your plan includes.\n\n${parts.join("\n\n")}\n\nIf you have questions about any of it, just reply to this email.`,
+        text: `${hello}\n\nAs you asked on our call, here is what we agreed for your book.\n\n${parts.join("\n\n")}\n\nIf you have questions about any of it, just reply to this email.`,
         instruction:
-          "The client asked on a call what their plan includes. Write it from the standard text, keeping every point. Never add prices, amounts or anything not listed.",
+          "The client asked on a call what their plan includes. Write it from the standard text, which is what was agreed with them, keeping every point. Never add prices, amounts or anything not listed.",
       };
     }
   }

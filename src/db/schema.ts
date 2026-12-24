@@ -918,6 +918,18 @@ export const projectPlans = pgTable(
   ],
 );
 
+// How what a client agreed to differs from the plans on their project. No row: everything the
+// plans list. The keys are in src/lib/agreed-services.ts, and every change is on the timeline.
+export const agreedServices = pgTable("agreed_services", {
+  projectId: projectRef().primaryKey(),
+  removed: text("removed").array().notNull().default(sql`'{}'::text[]`),
+  added: text("added").array().notNull().default(sql`'{}'::text[]`),
+  // Why it was last changed, in the words of whoever changed it.
+  reason: text("reason").notNull(),
+  changedById: uuid("changed_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
+  ...timestamps,
+});
+
 // The SOP's handoff fields that have no other home. See src/lib/handoff.ts for all eleven.
 // For the lists, null means "not asked" and an empty list means "none".
 export const handoffs = pgTable("handoffs", {

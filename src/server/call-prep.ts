@@ -2,22 +2,23 @@
 // it may say, worries to raise gently, whether the client's date is tight, and
 // what the client has already told us. Staff only; the agent gets it through
 // src/server/agent/context.ts.
-import { and, asc, eq, ne } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 
 import type { Db } from "../db/client";
 import {
   agentSessions,
   callPreps,
   discoveryNotes,
-  projectPlans,
   projects,
   staffUsers,
 } from "../db/schema";
 import { FLOW_LABELS } from "../lib/agent";
+import { agreedLines } from "../lib/agreed-services";
 import type { CallPrepDto } from "../lib/call-prep";
 import type { StaffDto } from "../lib/domain";
 import { isAdmin, managesAccounts } from "../lib/roles";
 import { SCREEN_REASON_LABELS, screenText } from "../lib/screen";
+import { readAgreed } from "./agreed-services";
 import { AppError } from "./errors";
 import { canReview } from "../lib/client-task";
 import { recordChange, requireProject } from "./timeline";
@@ -30,14 +31,10 @@ function refuseIfUnsafe(line: string) {
   throw new AppError(400, `"${line}" cannot be given to a voice agent: it reads like ${found}`);
 }
 
-/** The lines of this project's current purchases. */
+/** What this client agreed to, in the plans' own lines. */
 async function boughtLines(db: Db, projectId: string) {
-  const plans = await db
-    .select({ inclusions: projectPlans.inclusions })
-    .from(projectPlans)
-    .where(and(eq(projectPlans.projectId, projectId), ne(projectPlans.status, "cancelled")))
-    .orderBy(asc(projectPlans.createdAt));
-  return [...new Set(plans.flatMap((p) => p.inclusions))];
+  const { plans, list } = await readAgreed(db, projectId);
+  return agreedLines(plans, list).map((l) => l.text);
 }
 
 async function pmOf(db: Db, projectId: string) {
@@ -89,7 +86,7 @@ export async function saveCallPrep(db: Db, actor: StaffDto, projectId: string, i
     const bought = await boughtLines(tx, id);
     for (const line of values.packageLines) {
       if (!bought.includes(line)) {
-        throw new AppError(409, "The plans have changed. Reload and check the lines again");
+        throw new AppError(409, "What was agreed has changed. Reload and check the lines again");
       }
     }
     [...values.packageLines, ...values.concernLines, ...values.expectationLines].forEach(refuseIfUnsafe);

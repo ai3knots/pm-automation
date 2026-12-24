@@ -19,6 +19,7 @@ import {
   SALES_FORM_TYPES,
   WEEKDAYS,
 } from "../lib/handoff";
+import { SERVICES } from "../lib/agreed-services";
 import { choices, keywords } from "./brief-schemas";
 import { optionalDate, optionalTextUpTo } from "./validation";
 
@@ -136,6 +137,22 @@ export const handoffUpdate = z
 /** A PM sending the handoff back to sales. */
 export const handoffReturn = z.strictObject({
   reason: z.string().trim().min(3, "Say what needs fixing").max(1000, "That is too long"),
+});
+
+/** What the client agreed to: the whole list as it should be, and why it changed. */
+export const agreedSave = z.strictObject({
+  services: z.array(z.enum(SERVICES)).max(SERVICES.length),
+  platforms: z.array(z.enum(PUBLISHING_PLATFORMS)).max(PUBLISHING_PLATFORMS.length),
+  items: z.array(z.string().trim().min(1).max(200, "Keep each item under 200 characters")).max(60),
+  reason: z
+    .string("Say why it changed")
+    .trim()
+    .min(3, "Say why it changed")
+    .max(300, "Keep the reason under 300 characters"),
+  /** For cards already started on a service taken off the list, by card. */
+  startedCards: z.record(z.uuid(), z.enum(["cancel", "finish"])).default({}),
+  /** The list this was made from, so that a change made meanwhile is never lost. */
+  version: z.string().max(2000),
 });
 
 /** Accepting a handoff, with whatever is still to settle. */

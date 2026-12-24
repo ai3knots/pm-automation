@@ -4,11 +4,13 @@ import { and, asc, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
 import { staffUsers, tasks } from "../../db/schema";
+import { outsideAgreed } from "../../lib/agreed-services";
 import { MAX_DAYS_AHEAD } from "../../lib/ai-progress";
 import { dateIn } from "../../lib/dates";
 import { type Department, departmentsLedBy } from "../../lib/roles";
 import { screenText } from "../../lib/screen";
 import { addSystemProposal, pendingProposal } from "../agent/proposals";
+import { readAgreed } from "../agreed-services";
 import { businessTimeZone } from "../time-zone";
 import { autonomyFor, logAiAction } from "./autopilot";
 
@@ -63,6 +65,13 @@ export async function suggestProductionCard(
     )
     .limit(1);
   if (open) return no("A card with that name is already open");
+
+  const outside = outsideAgreed((await readAgreed(db, projectId)).list, title);
+  if (outside) {
+    return no(
+      `${outside.label} is not among the services agreed with this client, so it gets no card. If the client now wants it, tell the PM with flag_scope_issue`,
+    );
+  }
 
   const head = await headOf(db, input.department);
   const key = `production:${title.trim().toLowerCase()}`.slice(0, 120);

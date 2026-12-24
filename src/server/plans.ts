@@ -8,6 +8,7 @@ import { formatDate } from "../lib/dates";
 import { type StaffDto } from "../lib/domain";
 import type { PackagePlanDto, PlanDto } from "../lib/intake-types";
 import { formatMoney as money } from "../lib/money";
+import { agreeToPurchase } from "./agreed-services";
 import { AppError } from "./errors";
 import { pitchBlocks } from "./health";
 import { planAdd, planUpdate } from "./intake-validation";
@@ -128,6 +129,7 @@ export async function addPlan(
       `Plan added: ${plan.name}; agreed price ${money(agreedPriceCents)}` +
         (onHold ? `. Recorded while offering services was on hold: ${values.blockedReason}` : ""),
     );
+    await agreeToPurchase(tx, id, row);
     if (standardWork) await createPlanWork(tx, actor, id, row);
     return toDto(row);
   });

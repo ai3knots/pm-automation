@@ -91,7 +91,7 @@ describe("what every agent is told", () => {
     const prompt = flatJunePrompt().replace(/[`*"“”]/g, "");
     for (const must of [
       "handle it first",
-      "Never describe what their package includes.",
+      "name only what services.agreed and book.platforms list.",
       "Never ask for, repeat, or write down a password",
       "Never sign in to, change, unpublish, or take down anything",
       "no legal or tax advice",

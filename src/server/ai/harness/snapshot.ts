@@ -3,7 +3,9 @@ import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 
 import type { Db } from "../../../db/client";
 import { attachments, clients, projects, staffUsers, taskChecklists, tasks } from "../../../db/schema";
+import { agreedFacts } from "../../../lib/agreed-services";
 import { dateIn } from "../../../lib/dates";
+import { readAgreed } from "../../agreed-services";
 import { repeatedFiles } from "../../repeated-files";
 import { lastChecks } from "../file-checks";
 import { businessTimeZone } from "../../time-zone";
@@ -109,6 +111,9 @@ export async function buildCompactSnapshot(db: Db, projectId: string, now = new 
     };
   };
 
+  const { list } = await readAgreed(db, projectId);
+  const facts = agreedFacts(list);
+
   const snapshot = {
     today: dateIn(businessTimeZone(), now),
     project: {
@@ -119,6 +124,15 @@ export async function buildCompactSnapshot(db: Db, projectId: string, now = new 
       pm: project.pmId ? staffById.get(project.pmId) ?? null : null,
       am: project.amId ? staffById.get(project.amId) ?? null : null,
     },
+    // What the client agreed to. Never what their plan usually has.
+    agreed: list.known
+      ? {
+          ...facts,
+          ...(list.unnamedPlatforms && facts.platforms.length === 0 ? { platformCount: list.unnamedPlatforms } : {}),
+          other: list.items.filter((i) => i.agreed).map((i) => redactText(i.text).text),
+          notAgreed: facts.notAgreed.map((line) => redactText(line).text),
+        }
+      : "No plan or agreed services are on record.",
     openCards: openCards.map((c) => ({
       id: c.id,
       title: c.title,

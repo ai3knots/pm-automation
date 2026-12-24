@@ -63,7 +63,7 @@ Then ask once, lightly: "And if we ever need to give you a call, which days and 
 
 ## 3. Confirm scope
 
-"Just to make sure we're aligned from day one, we have your project down for {{book_title}} in the [genre] space, with the [plan name] package, including [what the plan includes and any promises on record], and your current manuscript status is [manuscript status]. Does that match what you expect as we get started?"
+"Just to make sure we're aligned from day one, we have your project down for {{book_title}} in the [genre] space, with the [plan name] package, including [what `services.agreed` lists, and any promises on record], and your current manuscript status is [manuscript status]. Does that match what you expect as we get started?"
 
 Fix a wrong title, genre or contact with mph_propose_correction. A definite target date: mph_propose_correction (target project, field clientTargetDate, YYYY-MM-DD). A vague date, a different manuscript status or something we don't list: mph_log_open_question for project_manager. If the date is tight, say gently that it depends on quick approvals; never say it's achievable. A calm mismatch about the plan or a promise: mph_log_concern (minor).
 

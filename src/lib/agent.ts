@@ -318,7 +318,7 @@ export type AgentContext = {
     manuscriptStatus: string | null;
     /** Where the cover questionnaire stands. Null: none is expected. */
     coverQuestionnaire: string | null;
-    /** Where the purchased plans publish. */
+    /** Where it was agreed the book is published. */
     platforms: string[];
     /** The client's own goal date, not our end date. Left out once it has passed. */
     targetDate: { date: string; reason: string | null; tight: boolean } | null;
@@ -341,7 +341,12 @@ export type AgentContext = {
   }[];
   stage: string;
   state: string;
-  /** Current purchases: names, book formats, and only the inclusion lines cleared for saying aloud. */
+  /**
+   * What was agreed for this book, and what the plan lists that the client did not take. Where a
+   * service is on neither list, nobody has agreed it.
+   */
+  services: { agreed: string[]; notAgreed: string[] };
+  /** Current purchases: names, book formats, and only the agreed lines cleared for saying aloud. */
   plans: { name: string; formats: string[]; included: string[] }[];
   /** When the first two things are expected. Null: no date to give. */
   etas: { editorialReview: string | null; coverConcept: string | null };

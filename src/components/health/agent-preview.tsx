@@ -191,6 +191,10 @@ function Preview({ projectId, clientId }: { projectId: string; clientId: string 
           Cover concept: {etas.coverConcept ? formatDate(etas.coverConcept) : "no date"}.
         </p>
       </Part>
+      <Part title="Agreed services">
+        <p>{context.services.agreed.join(", ") || "None recorded."}</p>
+        {context.services.notAgreed.length > 0 && <p>Not agreed: {context.services.notAgreed.join("; ")}.</p>}
+      </Part>
       <Part title="Plans">
         {context.plans.length === 0 && <Nothing>None recorded.</Nothing>}
         <ul className="flex flex-col gap-1">
