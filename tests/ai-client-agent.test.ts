@@ -205,6 +205,8 @@ describe("the client's project agent", () => {
       expect(run.status).toBe("done");
       expect(sent).toHaveLength(0);
       expect(prompt(agentReqs[0])).toContain('needsPerson\\": true');
+      // What was agreed, and where each brief form stands, are always in front of it.
+      for (const part of ["agreed", "briefForms"]) expect(prompt(agentReqs[0])).toContain(`${part}\\"`);
       const cards = await db.select().from(tasks).where(eq(tasks.projectId, first.id));
       expect(cards.some((c) => c.title.startsWith("Client email needs you"))).toBe(true);
     }));

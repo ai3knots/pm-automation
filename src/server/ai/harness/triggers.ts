@@ -17,6 +17,7 @@ import {
 } from "../../../db/schema";
 import { plainText } from "../../../lib/comment-doc";
 import { dateIn } from "../../../lib/dates";
+import { BRIEF_STATUS_FOR_AI } from "../../../lib/intake";
 import { redactText } from "../../../lib/screen";
 import { editsMade } from "../../agent/proposal-edits";
 import { proposalTitle } from "../../agent/proposal-titles";
@@ -210,7 +211,7 @@ export async function collectBookTriggers(
     .limit(5);
   const updatedBriefs = updatedBriefsRows.map((b) => ({
     type: b.type,
-    status: b.status,
+    status: BRIEF_STATUS_FOR_AI[b.status],
     updatedAt: b.updatedAt.toISOString(),
   }));
 

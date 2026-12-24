@@ -9,7 +9,7 @@ import { fence } from "../../../lib/ai-fence";
 import { plainText } from "../../../lib/comment-doc";
 import type { AuditCitation } from "../../../lib/comment-sources";
 import { dateIn } from "../../../lib/dates";
-import { BRIEF_TYPES } from "../../../lib/intake";
+import { BRIEF_STATUS_FOR_AI, BRIEF_TYPES } from "../../../lib/intake";
 import type { Actor } from "../../../lib/rbac";
 import { redactText } from "../../../lib/screen";
 import type { AgentServices } from "../../agent/services";
@@ -480,7 +480,7 @@ export function clientReadTools(options: {
               heldHandoffResponses: heldRows.filter((r) => r.projectId === p.id && r.held).map((r) => ({ id: r.id, held: r.held })),
               briefs: briefRows
                 .filter((b) => b.projectId === p.id)
-                .map((b) => ({ type: b.type, status: b.status, submittedOn: b.submittedOn, answers: b.answers })),
+                .map((b) => ({ type: b.type, status: BRIEF_STATUS_FOR_AI[b.status], submittedOn: b.submittedOn, answers: b.answers })),
               unreadFormAnswers: formRows
                 .filter((r) => r.projectId === p.id && (r.unread?.length ?? 0) > 0)
                 .map((r) => ({ briefType: r.form, unread: r.unread })),

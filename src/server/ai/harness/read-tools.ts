@@ -27,7 +27,7 @@ import { FLOW_CALLS } from "../../../lib/agent";
 import { fence } from "../../../lib/ai-fence";
 import { plainText } from "../../../lib/comment-doc";
 import { dateIn } from "../../../lib/dates";
-import { BRIEF_TYPES } from "../../../lib/intake";
+import { BRIEF_STATUS_FOR_AI, BRIEF_TYPES } from "../../../lib/intake";
 import { redactText } from "../../../lib/screen";
 import type { AgentServices } from "../../agent/services";
 import { listCardFiles, openableFiles } from "../../files/card-files";
@@ -298,7 +298,7 @@ export function projectReadTools(options: { projectId: string; services?: AgentS
         ok: true,
         output: {
           briefType,
-          status: brief?.status ?? "not_tracked",
+          status: brief ? BRIEF_STATUS_FOR_AI[brief.status] : "not tracked",
           answers: brief?.answers ?? null,
           latestSubmission: response
             ? {

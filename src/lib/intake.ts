@@ -119,6 +119,16 @@ export type CoverStyle = (typeof COVER_STYLES)[number];
 export type EditingType = (typeof EDITING_TYPES)[number];
 export type BriefType = (typeof BRIEF_TYPES)[number];
 export type BriefStatus = (typeof BRIEF_STATUSES)[number];
+
+/** The status in words the AI cannot misread: "sent" alone looks like the client sent it back. */
+export const BRIEF_STATUS_FOR_AI: Record<BriefStatus, string> = {
+  not_sent: "form not sent to the client yet",
+  sent: "form sent to the client, who has NOT filled it in yet; any answers here came from calls",
+  submitted: "form filled in by the client",
+  needs_information: "form filled in by the client, but more information is needed",
+  accepted: "form filled in by the client and accepted",
+  not_needed: "form not needed on this book",
+};
 export type ManuscriptStatus = (typeof MANUSCRIPT_STATUSES)[number];
 export type HandoffStatus = (typeof HANDOFF_STATUSES)[number];
 

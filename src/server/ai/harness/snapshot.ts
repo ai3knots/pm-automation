@@ -2,13 +2,14 @@
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 
 import type { Db } from "../../../db/client";
-import { attachments, clients, projects, staffUsers, taskChecklists, tasks } from "../../../db/schema";
+import { briefs, attachments, clients, projects, staffUsers, taskChecklists, tasks } from "../../../db/schema";
 import { agreedFacts } from "../../../lib/agreed-services";
 import { dateIn } from "../../../lib/dates";
 import { readAgreed } from "../../agreed-services";
 import { repeatedFiles } from "../../repeated-files";
 import { lastChecks } from "../file-checks";
 import { businessTimeZone } from "../../time-zone";
+import { BRIEF_STATUS_FOR_AI } from "../../../lib/intake";
 import { redactText } from "../../../lib/screen";
 
 /** Lightweight initial snapshot (~compact index) so the agent pulls deep records on demand. */
@@ -112,6 +113,8 @@ export async function buildCompactSnapshot(db: Db, projectId: string, now = new 
   };
 
   const { list } = await readAgreed(db, projectId);
+  // Always shown, so a plan that wrongly says a form is in is put right.
+  const forms = await db.select({ type: briefs.type, status: briefs.status }).from(briefs).where(eq(briefs.projectId, projectId));
   const facts = agreedFacts(list);
 
   const snapshot = {
@@ -123,6 +126,7 @@ export async function buildCompactSnapshot(db: Db, projectId: string, now = new 
       clientName: project.clientName,
       pm: project.pmId ? staffById.get(project.pmId) ?? null : null,
       am: project.amId ? staffById.get(project.amId) ?? null : null,
+      briefForms: Object.fromEntries(forms.map((f) => [f.type, BRIEF_STATUS_FOR_AI[f.status]])),
     },
     // What the client agreed to. Never what their plan usually has.
     agreed: list.known
