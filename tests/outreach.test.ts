@@ -11,6 +11,8 @@ import {
   aiRuns,
   clients,
   emails,
+  projects,
+  taskMembers,
   tasks,
   timelineEntries,
 } from "../src/db/schema";
@@ -22,6 +24,7 @@ import { runClientCommsSubagent } from "../src/server/ai/harness/client-comms";
 import {
   CLASSIFIER_PROMPT,
   handleNewReminders,
+  PERSON_CARD_PROMPT,
   triageEmail,
   WRITER_PROMPT,
 } from "../src/server/ai/outreach";
@@ -63,6 +66,8 @@ type Script = {
   upset?: boolean;
   actions?: unknown[];
   safe?: boolean;
+  /** What the card for a person says. Left out: it could not be written. */
+  card?: { title: string; wants: string; next: string; reply: string | null };
 };
 
 const REPLY = {
@@ -95,6 +100,8 @@ function scripted(script: Script = {}) {
           ? { intent: script.intent ?? "question_status", confidence: script.confidence ?? 0.95, upset: script.upset ?? false }
           : request.system === CHECKER_PROMPT
             ? { safe_to_send: script.safe ?? true, problems: script.safe === false ? ["not grounded"] : [] }
+            : request.system === PERSON_CARD_PROMPT && script.card
+              ? script.card
             : request.system === WRITER_PROMPT
               ? { actions: script.actions ?? [REPLY] }
               : (() => {
@@ -326,6 +333,67 @@ describe("a client's simple question", () => {
       const drafts = await draftsOf(db, project.id);
       expect(drafts).toHaveLength(1);
       expect(JSON.stringify(drafts[0].payload)).toContain("not a simple question");
+    }));
+
+  it("goes to the account manager when it is about price, or to the PM where there is none", () =>
+    rolledBack(async (db) => {
+      const { project, pm } = await setUp(db);
+      const am = await addStaff(db, "upsale_head");
+      const priceCard = async (text: string) => {
+        const mail = await clientWrites(db, project.id, text);
+        const { provider } = scripted({ intent: "price_or_scope", upset: false, actions: [] });
+        await answer(writing(db, provider, mailbox().box), mail.id);
+        const [card] = (await db.select().from(tasks).where(eq(tasks.projectId, project.id))).filter(
+          (t) => t.title.startsWith("Client email needs you") && t.stage !== "completed",
+        );
+        const members = await db.select().from(taskMembers).where(eq(taskMembers.taskId, card.id));
+        return { card, members };
+      };
+      await db.update(projects).set({ amId: am.id }).where(eq(projects.id, project.id));
+      const { card, members } = await priceCard("How much would a website cost?");
+      expect(card.assigneeId).toBe(am.id);
+      expect(members).toHaveLength(0);
+
+      await db.delete(aiActions).where(eq(aiActions.projectId, project.id));
+      await db.update(tasks).set({ stage: "completed" }).where(eq(tasks.id, card.id));
+      await db.update(projects).set({ amId: null }).where(eq(projects.id, project.id));
+      expect((await priceCard("And an audiobook?")).card.assigneeId).toBe(pm.id);
+    }));
+
+  it("says what was asked and leaves a reply that cannot go with its price missing", () =>
+    rolledBack(async (db) => {
+      const { project, am } = await setUp(db);
+      const cardsFor = async () => (await db.select().from(tasks).where(eq(tasks.projectId, project.id))).filter((t) => /website|audiobook/.test(t.title));
+      const card = {
+        title: "Give Ada a price for a three-page author website",
+        wants: "Ada wants a three-page author website and asks what it costs.",
+        next: "Work out the price and how long it takes, and send it.",
+        reply: "Hello Ada, a three-page author website would cost [price] and take [how long it takes]. Would you like us to start?",
+      };
+      const ask = async (text: string, script: Script) => {
+        const mail = await clientWrites(db, project.id, text);
+        const { box, sent } = mailbox();
+        const verdict = await answer(writing(db, scripted(script).provider, box), mail.id);
+        expect(sent).toHaveLength(0);
+        return verdict;
+      };
+      const price = { intent: "price_or_scope" };
+      // The draft is there, so the agent writes no second one.
+      expect(await ask("How much would three pages cost?", { ...price, card })).toBe("not answered");
+      const [raised] = await cardsFor();
+      expect(raised).toMatchObject({ title: card.title, assigneeId: am.id });
+      for (const part of [card.wants, "“How much would three pages cost?”", card.next, "Fill in [price] and [how long it takes]"]) {
+        expect(raised.description).toContain(part);
+      }
+      const [draft] = await draftsOf(db, project.id);
+      expect(draft.payload).toMatchObject({ kind: "email_draft", blanks: ["[price]", "[how long it takes]"] });
+
+      // Another question the same day gets a card of its own, and a price the AI wrote is never drafted.
+      const second = { ...card, title: "Give Ada a price for an audiobook", reply: "Hello Ada, an audiobook costs $900." };
+      await ask("And an audiobook?", { ...price, card: second, actions: [] });
+      const cards = await cardsFor();
+      expect(cards).toHaveLength(2);
+      expect(cards.find((c) => c.title === second.title)!.description).not.toContain("A reply is written");
     }));
 
   it("is raised, never answered, when the sender could not be verified", () =>

@@ -55,4 +55,19 @@ describe("an edited email", () => {
       const saved = await db.select().from(emails).where(eq(emails.projectId, project.id));
       expect(saved.map((e) => e.state)).toContain("sent");
     }));
+
+  it("cannot be sent while a gap is left in it", () =>
+    rolledBack(async (db) => {
+      const { project, pm } = await addManagedProject(db);
+      const blanks = ["[price]", "[how long it takes]"];
+      const payload = { kind: "email_draft" as const, to: TO, subject: "Your website", text: "It is [price] and takes [how long it takes].", reason: "x", ai: true, blanks };
+      const [proposal] = await db.insert(agentProposals).values({ source: "system", projectId: project.id, payload }).returning();
+      const approve = (text?: string) => decideProposal(db, pm, proposal.id, { decision: "approve", ...(text && { edits: { text } }) });
+
+      await expect(approve()).rejects.toThrow("Fill in [price] and [how long it takes]");
+      await expect(approve("It is $450 and takes [how long it takes].")).rejects.toThrow("Fill in [how long it takes]");
+      expect(box.sent).toHaveLength(0);
+      await approve("It is $450 and takes two weeks.");
+      expect(box.sent[0].text).toContain("It is $450 and takes two weeks.");
+    }));
 });

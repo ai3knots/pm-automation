@@ -455,6 +455,8 @@ export type ProposalPayload =
       reason: string;
       inReplyTo?: string;
       ai?: boolean;
+      /** Gaps such as "[price]" that a person must fill in. It cannot be sent while one is left. */
+      blanks?: string[];
     }
   // What the AI noticed in the handoff and briefs. `key` names the point, so a dismissed one
   // is not made again. Approving either adds an internal card; nothing the client sees changes.

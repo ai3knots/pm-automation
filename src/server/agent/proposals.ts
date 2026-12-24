@@ -378,7 +378,7 @@ async function compare(db: Db, projectId: string, clientId: string, payload: Pro
 Subject: ${payload.subject}
 
 ${payload.text}`,
-        caution: `${payload.ai ? "Written by the AI assistant. " : ""}Approving sends this email now, from the company mailbox. ${payload.reason}`,
+        caution: `${payload.blanks?.length ? `Choose Edit and fill in ${payload.blanks.join(" and ")} first. ` : ""}${payload.ai ? "Written by the AI assistant. " : ""}Approving sends this email now, from the company mailbox. ${payload.reason}`,
       };
     case "memory_note":
       return {
@@ -677,6 +677,11 @@ export async function decideProposal(db: Db, actor: StaffDto, proposalId: string
     }
     const edited = editProposal(proposal.payload, edits);
     final = edited ?? proposal.payload;
+    if (approved && final.kind === "email_draft") {
+      const { subject, text } = final;
+      const left = final.blanks?.filter((blank) => subject.includes(blank) || text.includes(blank)) ?? [];
+      if (left.length > 0) throw new AppError(400, `Fill in ${left.join(" and ")} in the email before you approve it`);
+    }
     if (approved) note = (await apply(tx, actor, project.id, final, proposal.sessionId))?.note;
     await tx
       .update(agentProposals)

@@ -4,7 +4,7 @@
 import { and, eq, inArray, like, notInArray } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
-import { aiActions, type RecordChange, scheduledCalls, taskMembers, tasks, timelineEntries } from "../../db/schema";
+import { aiActions, type RecordChange, scheduledCalls, staffUsers, taskMembers, tasks, timelineEntries } from "../../db/schema";
 import { isOnAccountTeam, type StaffDto } from "../../lib/domain";
 import { isAdmin } from "../../lib/roles";
 import type { AutopilotMode } from "../../lib/ai-autopilot";
@@ -120,9 +120,9 @@ async function proposalUnder(db: Db, key: string) {
 /** Leaves it for a person, with why it was not sent. */
 export async function queueEmail(
   db: Db,
-  request: SendRequest & { reasons: string[]; mode: AutopilotMode },
+  request: SendRequest & { reasons: string[]; mode: AutopilotMode; blanks?: string[] },
 ) {
-  const { projectId, to, subject, intent, answering, now, key } = request;
+  const { projectId, to, subject, intent, answering, now, key, blanks } = request;
   return once(
     db,
     key,
@@ -138,6 +138,7 @@ export async function queueEmail(
           reason: request.reasons.length > 0 ? `Not sent by itself: ${request.reasons.join("; ")}.` : "",
           inReplyTo: answering?.messageId,
           ai: true,
+          ...(blanks?.length && { blanks }),
         },
         now,
         { key },
@@ -166,22 +167,26 @@ export type EscalationRequest = {
   title: string;
   summary: string;
   rationale: string;
+  /** What it is about, such as one email, when the title alone does not tell it from another. */
+  about?: string;
   now: Date;
 };
 
+type Named = Pick<EscalationRequest, "projectId" | "title" | "about">;
+
 /** What names a warning about a book, whatever the day. */
-const escalationStem = (request: Pick<EscalationRequest, "projectId" | "title">) => {
-  const slug = request.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
+const escalationStem = (request: Named) => {
+  const slug = (request.about ?? request.title).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
   return `escalation:${request.projectId}:${slug}:`;
 };
 
 /** The same warning about the same book is raised once a day at most. */
-export function escalationKey(request: Pick<EscalationRequest, "projectId" | "title" | "now">) {
+export function escalationKey(request: Named & { now: Date }) {
   return `${escalationStem(request)}${dateIn(businessTimeZone(), request.now)}`;
 }
 
 /** Whether a card for this same warning is still open from an earlier day: then it is not raised again. */
-async function stillOpen(db: Db, request: Pick<EscalationRequest, "projectId" | "title">) {
+async function stillOpen(db: Db, request: Named) {
   const raised = await db
     .select({ payload: aiActions.payload })
     .from(aiActions)
@@ -263,11 +268,18 @@ export async function raiseEscalation(db: Db, request: EscalationRequest) {
 /** Leaves the warning as a suggested card, when escalation is set to suggest. */
 export async function queueEscalation(db: Db, request: EscalationRequest & { reasons: string[]; mode: AutopilotMode }) {
   const key = escalationKey(request);
+  const name = `escalation:${request.about ?? request.title}`.slice(0, 120);
   if (await alreadyActed(db, key)) return proposalUnder(db, key);
   // Still waiting from an earlier day, or its card is still open: not suggested or logged again.
-  const waiting = await pendingProposal(db, request.projectId, `escalation:${request.title}`.slice(0, 120));
+  const waiting = await pendingProposal(db, request.projectId, name);
   if (waiting) return waiting;
   if (await stillOpen(db, request)) return null;
+  // Without an owner, the card goes to the PM once approved.
+  const { amId } = await projectPeople(db, request.projectId);
+  const [am] =
+    request.to === "am" && amId
+      ? await db.select({ id: staffUsers.id, name: staffUsers.name }).from(staffUsers).where(eq(staffUsers.id, amId))
+      : [];
   return once(
     db,
     key,
@@ -277,15 +289,16 @@ export async function queueEscalation(db: Db, request: EscalationRequest & { rea
         request.projectId,
         {
           kind: "task_suggestion",
-          key: `escalation:${request.title}`.slice(0, 120),
+          key: name,
           title: request.title.slice(0, 200),
           description: request.summary,
           reason: request.rationale,
           evidence: [],
           priority: "high",
+          ...(am && { ownerId: am.id, ownerName: am.name }),
         },
         request.now,
-        { key: `escalation:${request.title}`.slice(0, 120) },
+        { key: name },
       );
       await logAiAction(tx, {
         projectId: request.projectId,

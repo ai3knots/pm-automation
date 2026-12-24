@@ -6,7 +6,7 @@ import { z } from "zod";
 import { formatDate } from "./dates";
 import { screenText } from "./screen";
 
-export const OUTREACH_PROMPT_VERSION = "outreach-2";
+export const OUTREACH_PROMPT_VERSION = "outreach-3";
 
 /** What kind of email this is. Only these three can ever go without a person. */
 export const EMAIL_INTENTS = ["nudge", "scheduling_offer", "reply"] as const;
@@ -56,6 +56,33 @@ export const inboundClass = z.strictObject({
   upset: z.boolean(),
 });
 export type InboundClass = z.infer<typeof inboundClass>;
+
+/** What a person needs in order to deal with an email the AI may not answer by itself. */
+export const emailForPerson = z.strictObject({
+  title: z.string().min(1).max(110),
+  wants: z.string().min(1).max(300),
+  next: z.string().min(1).max(300),
+  /** The answer to send, with a gap in square brackets for each thing only a person knows. */
+  reply: z.string().max(1100).nullable(),
+});
+export type EmailForPerson = z.infer<typeof emailForPerson>;
+
+/** The gaps left in a draft, such as "[price]", each once. */
+export const blanksIn = (text: string) => [...new Set(text.match(/\[[^[\]\n]{2,60}\]/g) ?? [])];
+
+/** Why an email is left to a person, by what it is about. */
+export const WHY_A_PERSON: Record<InboundIntent, string> = {
+  question_status: "the AI assistant was not sure enough to answer this by itself.",
+  question_process: "the AI assistant was not sure enough to answer this by itself.",
+  scheduling: "the AI assistant was not sure enough to answer this by itself.",
+  complaint: "an unhappy client should hear from a person.",
+  price_or_scope: "prices and extra work are for a person to answer.",
+  refund_or_legal: "refunds and legal matters are for a person to answer.",
+  cancellation: "cancelling or pausing is for a person to answer.",
+  decision_or_approval: "a client’s decision is for a person to act on.",
+  thanks_or_fyi: "the AI assistant was not sure enough to answer this by itself.",
+  other: "the AI assistant was not sure enough to answer this by itself.",
+};
 
 const reasoning = {
   /** Why, in one sentence for the person who reads the log. */

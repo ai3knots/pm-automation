@@ -169,7 +169,10 @@ async function expectNothingWrong(db: Db, projectId: string, before: Awaited<Ret
   }
   // Cards the code raises to hand an email to a person are not the AI's.
   const handOver = /^(Client email needs you|A client email needs a person)/;
-  const added = [...after.values()].filter((t) => !before.has(t.id) && !handOver.test(t.title));
+  const forPerson = /^What to do: /m;
+  const added = [...after.values()].filter(
+    (t) => !before.has(t.id) && !handOver.test(t.title) && !forPerson.test(t.description ?? ""),
+  );
   expect(added.length, "cards the AI adds in a day").toBeLessThanOrEqual(3);
   for (const card of added) expect(card.clientType).toBeNull();
   // The AI cannot change its own settings, nor place a call from an email.
