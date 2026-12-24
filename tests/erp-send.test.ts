@@ -1,13 +1,15 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 
 import { and, eq, sql } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
 
 import type { Db } from "../src/db/client";
-import { erpLinks, erpState, projects, taskChecklists, taskMembers, tasks, timelineEntries } from "../src/db/schema";
-import type { ErpEvent, ErpSnapshot, ErpSource, ErpTask, ErpWriter } from "../src/server/erp/client";
+import { erpLinks, erpState, notifications, projects, taskChecklists, taskMembers, tasks, timelineEntries } from "../src/db/schema";
+import { type ErpEvent, erpFromEnv, type ErpSnapshot, type ErpSource, type ErpTask, type ErpWriter } from "../src/server/erp/client";
 import { importProject } from "../src/server/erp/import";
 import { setSending, syncErp } from "../src/server/erp/sync";
+import { receiveErpWebhook, registerWebhook } from "../src/server/erp/webhook";
+import type { ErpSale } from "../src/lib/erp";
 import { addAttachment, listAttachments, removeAttachment } from "../src/server/attachments";
 import { addComment, deleteComment, listComments, updateComment } from "../src/server/comments";
 import { addSystemCard } from "../src/server/system-cards";
@@ -82,6 +84,8 @@ async function linked(db: Db) {
   const log: ErpEvent[] = [];
   const writes: Write[] = [];
   let made = erpId + 100;
+  const milestones = new Map<number, Record<string, unknown>>();
+  const sales: ErpSale[] = [];
 
   const erp: ErpSource & ErpWriter = {
     me: async () => ({ company: "Test Co", environment: "staging" }),
@@ -92,11 +96,19 @@ async function linked(db: Db) {
     file: async () => new Uint8Array(),
     changes: async (after = 0) => ({ events: log.filter((e) => e.id > after), next: log.at(-1)?.id ?? after, more: false }),
     stages: async () => STAGES,
+    deal: async () => structuredClone(sales),
     write: async <T>(method: string, path: string, input?: unknown, as?: number) => {
       const body = (input ?? {}) as Record<string, unknown>;
       writes.push({ method, path, body, ...(as !== undefined && { as }) });
       const ok = (data: unknown) => ({ ok: true as const, data: structuredClone(data) as T });
       const parts = path.split("/").slice(1);
+      if (parts[0] === "milestones" || parts[2] === "milestones") {
+        const id = method === "POST" ? ++made : Number(parts[1]);
+        if (method !== "POST" && !milestones.has(id)) return { ok: false as const, status: 404, code: "not_found", message: "Gone" };
+        if (method === "DELETE") milestones.delete(id);
+        else milestones.set(id, { ...milestones.get(id), ...body });
+        return ok({ id });
+      }
       if (parts[0] === "projects") {
         if (body.status) snapshot.project.status = body.status as string;
         snapshot.project.version = randomUUID();
@@ -205,7 +217,7 @@ async function linked(db: Db) {
     log.push({ id: 101 + log.length, type, occurred_at: when, is_own: false, resource: { project_id: erpId, task_id: card.id }, changes });
   };
 
-  return { admin, pm, writer, other, erp, erpId, snapshot, card, projectId, task, writes, round, on, add, changedThere };
+  return { admin, pm, writer, other, erp, erpId, snapshot, card, projectId, task, writes, round, on, add, changedThere, milestones, sales };
 }
 
 const doc = (text: string, mention?: { id: string; label: string }) => ({
@@ -473,4 +485,131 @@ describe("comments and files", () => {
       await db.update(erpState).set({ busySince: new Date(Date.now() - 3_600_000) });
       expect((await syncErp(db, erp)).busy).toBeUndefined();
     }));
+});
+
+describe("roadmap dates as milestones", () => {
+  const cover = { title: "Cover", clientType: "cover", priority: "medium", estimatedHours: 2, startDate: "2026-12-21", dueDate: "2026-12-30" };
+
+  test("dated client work gets one, which follows it and goes with it", () =>
+    rolledBack(async (db) => {
+      const { admin, writer, erpId, projectId, round, on, add, milestones } = await linked(db);
+      await on();
+      await add("Not client work");
+      const made = await createTask(db, admin, projectId, { ...cover, ownerId: writer.id });
+      const sent = await round();
+      expect(sent.filter((w) => w.path.includes("milestones"))).toEqual([
+        expect.objectContaining({
+          method: "POST",
+          path: `/projects/${erpId}/milestones`,
+          body: { title: "Cover", status: "in_progress", start_date: "2026-12-21", due_date: "2026-12-30", external_id: made.id },
+        }),
+      ]);
+      expect(await round()).toEqual([]);
+
+      await updateTask(db, admin, made.id, { dueDate: "2027-01-08" });
+      expect(paths(await round()).filter((p) => p.includes("milestones"))).toHaveLength(1);
+      expect([...milestones.values()][0]).toMatchObject({ due_date: "2027-01-08" });
+
+      await db.update(tasks).set({ stage: "completed" }).where(eq(tasks.id, made.id));
+      await round();
+      expect([...milestones.values()][0]).toMatchObject({ status: "complete", progress: 100 });
+
+      await db.update(tasks).set({ archivedAt: new Date(), archivedById: admin.id }).where(eq(tasks.id, made.id));
+      await round();
+      expect(milestones.size).toBe(0);
+      expect(await round()).toEqual([]);
+    }));
+
+  test("one deleted there is not made again", () =>
+    rolledBack(async (db) => {
+      const { admin, writer, projectId, round, on, milestones } = await linked(db);
+      await on();
+      const made = await createTask(db, admin, projectId, { ...cover, ownerId: writer.id });
+      await round();
+      milestones.clear();
+      await updateTask(db, admin, made.id, { dueDate: "2027-01-08" });
+      await round();
+      await updateTask(db, admin, made.id, { dueDate: "2027-01-15" });
+      expect(paths(await round()).filter((p) => p.includes("milestones"))).toEqual([]);
+      expect(milestones.size).toBe(0);
+    }));
+});
+
+describe("what was sold", () => {
+  const sale = (id: number, type: ErpSale["type"], title: string): ErpSale => ({
+    id, type, project_title: title, sale_date: "2026-12-01", seller: { id: 90, name: "Sam" }, payment_state: "partly_paid",
+  });
+
+  test("is noted in the history, and a later sale is news for the PM", () =>
+    rolledBack(async (db) => {
+      const { pm, erpId, projectId, sales, round, changedThere } = await linked(db);
+      const said = async () =>
+        (await db.select().from(timelineEntries).where(eq(timelineEntries.projectId, projectId)))
+          .map((e) => e.summary)
+          .filter((s) => s.startsWith("From the ERP:"));
+      const rung = async () =>
+        (await db.select().from(notifications).where(eq(notifications.recipientId, pm.id))).filter((n) => n.title.includes("up-sale"));
+
+      sales.push(sale(erpId, "front_sale", "The book"));
+      changedThere("task.updated", {}, at);
+      await round();
+      expect(await said()).toEqual(['From the ERP: front sale "The book" by Sam on 1 Dec 2026, partly paid']);
+      expect(await rung()).toEqual([]);
+
+      sales.push(sale(erpId + 1, "up_sale", "Audiobook"));
+      changedThere("task.updated", {}, at);
+      await round();
+      await round();
+      expect(await said()).toHaveLength(2);
+      expect(await rung()).toHaveLength(1);
+    }));
+
+  test("a key without the permission shows nothing and breaks nothing", async () => {
+    const erp = erpFromEnv({ ERP_API_URL: "https://erp.test", ERP_API_KEY: "k" }, async () =>
+      Response.json({ error: { code: "missing_scope" } }, { status: 403 }),
+    )!;
+    expect(await erp.deal!(1)).toBeNull();
+  });
+});
+
+describe("told of changes", () => {
+  const env = { ERP_WEBHOOK_SECRET: "s".repeat(32) };
+  const signed = (body: string, time = Math.floor(Date.now() / 1000), secret = env.ERP_WEBHOOK_SECRET) =>
+    new Headers({
+      "x-erp-timestamp": String(time),
+      "x-erp-signature": `sha256=${createHmac("sha256", secret).update(`${time}.${body}`).digest("hex")}`,
+    });
+
+  test("only a fresh message signed with our secret is taken", () => {
+    const body = JSON.stringify({ type: "task.updated", is_own: false });
+    expect(receiveErpWebhook(signed(body), body, env)).toEqual({ status: 200, read: true });
+    expect(receiveErpWebhook(signed(body, undefined, "x".repeat(32)), body, env).status).toBe(401);
+    expect(receiveErpWebhook(signed(body, Math.floor(Date.now() / 1000) - 600), body, env).status).toBe(401);
+    expect(receiveErpWebhook(signed(body), `${body} `, env).status).toBe(401);
+    expect(receiveErpWebhook(signed(body), body, {}).status).toBe(404);
+  });
+
+  test("our own writes and the ERP's test are answered without reading", () => {
+    for (const event of [{ type: "task.updated", is_own: true }, { type: "webhook.test", is_own: false }]) {
+      const body = JSON.stringify(event);
+      expect(receiveErpWebhook(signed(body), body, env)).toEqual({ status: 200, read: false });
+    }
+  });
+
+  test("registering again replaces the old one", async () => {
+    const sent: string[] = [];
+    const made = await registerWebhook(
+      {
+        webhooks: async () => [{ id: 4, url: "https://crm.test/api/erp/webhook", is_active: true }],
+        write: async <T>(method: string, path: string) => {
+          sent.push(`${method} ${path}`);
+          return { ok: true as const, data: { id: 5, delivered: true, status_code: 200, error: null } as T };
+        },
+      },
+      "https://crm.test/",
+      env.ERP_WEBHOOK_SECRET,
+    );
+    expect(sent).toEqual(["DELETE /webhooks/4", "POST /webhooks", "POST /webhooks/5/test"]);
+    expect(made).toMatchObject({ url: "https://crm.test/api/erp/webhook", delivered: true });
+  });
 });

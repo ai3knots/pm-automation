@@ -34,6 +34,7 @@ import {
   type StoredFile,
 } from "./cards";
 import type { ErpFile, ErpSource } from "./client";
+import { noteSales } from "./sales";
 
 const linkedProject = async (db: Db, erpId: number) => {
   const [link] = await db
@@ -204,7 +205,7 @@ export async function importProject(
       else stored.push({ taskId, file, storageName: await storeFile(bytes), size: bytes.byteLength });
     }
 
-    return await db.transaction(async (tx) => {
+    const result = await db.transaction(async (tx) => {
       // Two people pressing Import at once: the second waits here, then is told.
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext('erp-import'))`);
       if (await linkedProject(tx, erpId)) throw new AppError(409, already);
@@ -284,6 +285,8 @@ export async function importProject(
 
       return { projectId: created.id, cards: cards.length, comments: commentCount, files: stored.length, notes };
     });
+    await noteSales(db, erp, result.projectId, erpId, now);
+    return result;
   } catch (error) {
     await Promise.all(stored.map((file) => removeStoredFile(file.storageName)));
     throw error;

@@ -20,6 +20,7 @@ const OWN_GUARD = [
   "agent/post-call/route.ts",
   "agent/tools/[tool]/route.ts",
   "auth/[...all]/route.ts",
+  "erp/webhook/route.ts",
 ];
 
 describe("API routes", () => {
@@ -34,6 +35,7 @@ describe("API routes", () => {
     const source = (path: string) => routes.find((r) => r.path === path)!.source;
     expect(source("agent/inbound/route.ts")).toContain("secretMatches(");
     expect(source("agent/post-call/route.ts")).toContain("signatureMatches(");
+    expect(source("erp/webhook/route.ts")).toContain("receiveErpWebhook(");
     for (const { path, source } of routes.filter((r) => !OWN_GUARD.includes(r.path))) {
       const handlers = source.match(/export const (GET|POST|PUT|PATCH|DELETE)\b/g) ?? [];
       expect(handlers.length, path).toBeGreaterThan(0);

@@ -7,10 +7,11 @@ import {
   MAX_COMMENT_CHARS,
   MAX_MENTIONS,
 } from "./comment-doc";
+import { formatDate } from "./dates";
 import type { ProjectState } from "./domain";
 import { TASK_STAGE_LABELS, TASK_STAGES, type TaskPriority, type TaskStage } from "./task-board";
 
-export type ErpLinkKind = "project" | "card" | "checklist" | "comment" | "file";
+export type ErpLinkKind = "project" | "card" | "checklist" | "comment" | "file" | "milestone" | "sale";
 
 /** A card as the ERP holds it, in our terms. Null is where it says nothing. */
 export type CardView = {
@@ -38,7 +39,7 @@ export type ErpSynced = {
   view?: CardView | ProjectView;
   checklist?: { title: string; done: boolean };
   /** What we held when last in step: a difference from it is a change made here. */
-  ours?: ErpOurCard | ErpOurProject | { title: string; done: boolean } | string;
+  ours?: ErpOurCard | ErpOurProject | ErpOurMilestone | { title: string; done: boolean } | string;
   /** A comment or file we wrote there, which we may therefore change or take down. */
   mine?: boolean;
   /** Our files and comments on a card that the ERP would not take. Not tried again. */
@@ -52,6 +53,29 @@ export type ErpSynced = {
   /** Files of a card that could not come across, already mentioned. */
   skipped?: number[];
 };
+
+/** A roadmap date we hold, as the ERP's milestone for it. */
+export type ErpOurMilestone = { title: string; startDate: string; dueDate: string; status: "in_progress" | "on_hold" | "complete" };
+
+export type ErpSale = {
+  id: number;
+  type: "front_sale" | "up_sale";
+  project_title: string | null;
+  sale_date: string | null;
+  seller: { id: number; name: string } | null;
+  payment_state: "none_approved" | "partly_paid" | "paid";
+};
+
+const PAYMENT = { none_approved: "no payment approved yet", partly_paid: "partly paid", paid: "paid" };
+
+/** A sale in a sentence, without amounts. */
+export function saleLine(sale: ErpSale) {
+  const what = sale.type === "up_sale" ? "up-sale" : "front sale";
+  const title = sale.project_title?.trim() ? ` "${sale.project_title.trim()}"` : "";
+  const by = sale.seller ? ` by ${sale.seller.name}` : "";
+  const on = sale.sale_date ? ` on ${formatDate(sale.sale_date)}` : "";
+  return `${what}${title}${by}${on}, ${PAYMENT[sale.payment_state]}`;
+}
 
 /** A value we cannot be without: the ERP saying nothing never clears it. */
 const REQUIRED = new Set(["title", "stage", "priority", "estimatedHours", "ownerId", "pmId", "state"]);

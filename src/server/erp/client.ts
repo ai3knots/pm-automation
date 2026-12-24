@@ -1,5 +1,5 @@
-// The company's ERP, over its API. This step only reads: there is no way to send
-// anything from here.
+// The company's ERP, over its API.
+import type { ErpSale } from "../../lib/erp";
 import { AppError } from "../errors";
 
 type Person = { id: number; name: string };
@@ -109,6 +109,13 @@ export type ErpSource = {
    * "expired" means the log no longer goes back that far.
    */
   changes(after?: number): Promise<{ events: ErpEvent[]; next: number; more: boolean } | "expired">;
+  /** What was sold for a project, without amounts. Null where our key may not see it. */
+  deal?(projectId: number): Promise<ErpSale[] | null>;
+};
+
+/** Being told of changes, rather than asking. */
+export type ErpHooks = Pick<ErpWriter, "write"> & {
+  webhooks(): Promise<{ id: number; url: string; is_active: boolean }[]>;
 };
 
 export type ErpWritten<T> =
@@ -129,7 +136,7 @@ const TRIES = 3;
 const TIMEOUT_MS = 60_000;
 
 /** The ERP as set up on this machine, or null where it is not, which leaves the feature off. */
-export function erpFromEnv(env: Env = process.env, send: typeof fetch = fetch): (ErpSource & ErpWriter) | null {
+export function erpFromEnv(env: Env = process.env, send: typeof fetch = fetch): (ErpSource & ErpWriter & ErpHooks) | null {
   const base = env.ERP_API_URL?.trim().replace(/\/+$/, "");
   const key = env.ERP_API_KEY?.trim();
   if (!base || !key) return null;
@@ -150,8 +157,10 @@ export function erpFromEnv(env: Env = process.env, send: typeof fetch = fetch): 
       } catch {
         throw new AppError(502, "The ERP could not be reached. Try again in a moment.");
       }
-      if (response.status !== 429 || attempt === TRIES) return response;
-      const wait = Math.min(Number(response.headers.get("retry-after")) || 5, 60);
+      const after = Number(response.headers.get("retry-after")) || 5;
+      // A limit for the day is not worth waiting out.
+      if (response.status !== 429 || attempt === TRIES || after > 60) return response;
+      const wait = after;
       await new Promise((resolve) => setTimeout(resolve, wait * 1000));
     }
   }
@@ -181,6 +190,20 @@ export function erpFromEnv(env: Env = process.env, send: typeof fetch = fetch): 
   }
 
   return {
+    async deal(projectId) {
+      const response = await get(`/projects/${projectId}/deal`);
+      // Refused for want of the permission, or the day's limit: nothing to show.
+      if (response.status === 429) return null;
+      if (response.status === 403) {
+        const answer = (await response.json().catch(() => null)) as { error?: { code?: string } } | null;
+        if (answer?.error?.code === "missing_scope") return null;
+      }
+      if (!response.ok) throw refused(response.status);
+      return ((await response.json()) as { data: ErpSale[] }).data;
+    },
+    async webhooks() {
+      return (await read<{ id: number; url: string; is_active: boolean }[]>("/webhooks")).data;
+    },
     async stages() {
       return (await read<{ task_stages: { id: number; name: string }[] }>("/lookups")).data.task_stages;
     },

@@ -24,7 +24,7 @@ import {
   timelineEntries,
 } from "../../db/schema";
 import { type CommentDoc, lineText } from "../../lib/comment-doc";
-import { type ErpOurCard, type ErpOurProject, type ErpSynced, priorityToErp, stageToErp, statusToErp } from "../../lib/erp";
+import { type ErpOurCard, type ErpOurMilestone, type ErpOurProject, type ErpSynced, priorityToErp, stageToErp, statusToErp } from "../../lib/erp";
 import { TASK_STAGE_LABELS, type TaskStage } from "../../lib/task-board";
 import { cardView, type People, projectView } from "./cards";
 import type { ErpSnapshot, ErpSource, ErpTask, ErpUser, ErpWriter, ErpWritten } from "./client";
@@ -277,6 +277,69 @@ async function createCard(
   return row ?? null;
 }
 
+/** The roadmap date of a piece of client work. Null where there is none to show. */
+export function ourMilestone(task: Task): ErpOurMilestone | null {
+  const { clientType, startDate, dueDate, stage } = task;
+  if (!clientType || !startDate || !dueDate || task.archivedAt || stage === "cancelled") return null;
+  const status = stage === "completed" || stage === "published" ? "complete" : stage === "on_hold" ? "on_hold" : "in_progress";
+  return { title: task.title.slice(0, 191), startDate, dueDate, status };
+}
+
+/** Kept in step one way only: what is changed on a milestone there is not read. */
+async function sendMilestone(run: Sending, projectLink: LinkRow, task: Task, links: LinkRow[]) {
+  const found = links.find((l) => l.kind === "milestone" && l.localId === task.id);
+  if (found?.synced?.gone) return;
+  const ours = ourMilestone(task);
+  if (!ours) {
+    if (!found) return;
+    const answer = await run.erp.write("DELETE", `/milestones/${found.erpId}`);
+    // Already taken off there as well.
+    if (!answer.ok && answer.status !== 404) took(answer);
+    await run.db.delete(erpLinks).where(eq(erpLinks.id, found.id));
+    run.sent++;
+    return;
+  }
+  const base = found?.synced?.ours as ErpOurMilestone | undefined;
+  if (found && same(ours, base)) return;
+
+  const done = ours.status === "complete";
+  const body = {
+    title: ours.title,
+    status: ours.status,
+    start_date: ours.startDate,
+    due_date: ours.dueDate,
+    // Only as the work is finished or reopened, so what was noted there stays.
+    ...(done !== (base?.status === "complete") && { progress: done ? 100 : 0 }),
+  };
+  const author = await changedBy(run, task.id);
+  if (found) {
+    const answer = await run.erp.write("PATCH", `/milestones/${found.erpId}`, body, author);
+    // Deleted there: it is not made again.
+    if (!answer.ok && answer.status === 404) {
+      return save(run.db, found, { ...found.synced, gone: true }, null, run.now);
+    }
+    took(answer);
+    await save(run.db, found, { ...found.synced, ours }, null, run.now);
+    run.sent++;
+    return;
+  }
+  const answer = await run.erp.write<{ id: number }>(
+    "POST",
+    `/projects/${projectLink.erpId}/milestones`,
+    { ...body, external_id: task.id },
+    author,
+  );
+  const existing = !answer.ok && answer.code === "external_id_exists" ? Number(answer.details?.id) : null;
+  const erpId = existing ?? took(answer)?.id;
+  if (!erpId) return;
+  await run.db
+    .insert(erpLinks)
+    // Found again from an earlier try, what it holds is not known: the next round writes it.
+    .values({ kind: "milestone", localId: task.id, erpId, projectId: task.projectId, synced: existing ? {} : { ours }, syncedAt: run.now })
+    .onConflictDoNothing();
+  run.sent++;
+}
+
 async function sendChecklist(run: Sending, card: LinkRow, task: Task, items: Item[], links: LinkRow[]) {
   for (const item of items.filter((i) => i.taskId === task.id)) {
     const ours = ourItem(item);
@@ -375,6 +438,7 @@ export async function sendErp(run: Sending) {
         if (row) {
           await sendChecklist(run, row, task, items, checklist);
           await sendTalk(run, row, task, mine);
+          await sendMilestone(run, projectLink, task, mine);
         }
       });
     }
@@ -416,6 +480,13 @@ export async function noteFromHere(db: Db, now = new Date()) {
         const gone = link.kind === "comment" ? !comment || !!comment.deletedAt : !!file?.removedAt;
         const ours = comment && lineText(comment.body as CommentDoc);
         await save(tx, link, { ...link.synced, ...(ours !== undefined && { ours }), ...(gone && { gone }) }, link.version, now);
+        continue;
+      }
+      if (link.kind === "milestone") {
+        const task = cards.find((t) => t.id === link.localId);
+        const ours = task && ourMilestone(task);
+        // Its date was taken off while nothing was being sent: it stays in the ERP.
+        await save(tx, link, ours ? { ...link.synced, ours } : { ...link.synced, gone: true }, null, now);
         continue;
       }
       if (link.kind === "project") {

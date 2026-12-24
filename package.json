@@ -20,7 +20,8 @@
     "db:studio": "drizzle-kit studio",
     "staff:create": "tsx --conditions=react-server scripts/create-staff.ts",
     "mail": "tsx --conditions=react-server scripts/mail.ts",
-    "forms": "tsx --conditions=react-server scripts/forms.ts"
+    "forms": "tsx --conditions=react-server scripts/forms.ts",
+    "erp:webhook": "tsx --conditions=react-server scripts/erp-webhook.ts"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

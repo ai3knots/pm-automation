@@ -53,6 +53,7 @@ import {
   type Staff,
   type StoredFile,
 } from "./cards";
+import { noteSales } from "./sales";
 import type { ErpEvent, ErpSnapshot, ErpSource, ErpTask, ErpWriter } from "./client";
 import { importProject } from "./import";
 import { noteFromHere, sendErp } from "./send";
@@ -817,6 +818,8 @@ async function oneRound(
           events.filter((event) => event.resource.project_id === projectLink.erpId),
         );
         if (read !== null) asOf.push(read);
+        // Only when something happened there: the ERP allows so many of these a day.
+        if (read !== null && touched.has(projectLink.erpId)) await noteSales(db, erp, projectLink.projectId, projectLink.erpId, now);
       } catch (error) {
         console.error(error);
         errors.push(`ERP project #${projectLink.erpId}: ${error instanceof Error ? error.message : String(error)}`);

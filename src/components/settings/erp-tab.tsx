@@ -121,7 +121,7 @@ export function ErpTab() {
               </label>
               <p className="text-sm text-muted-foreground">
                 {data.sending
-                  ? `What changes on imported projects since ${new Date(data.sending.since).toLocaleString()} is written to the ERP (${data.environment}), with your comments and files. What the AI writes stays here.`
+                  ? `What changes on imported projects since ${new Date(data.sending.since).toLocaleString()} is written to the ERP (${data.environment}), with your comments and files. Client work with dates shows there as milestones. What the AI writes stays here.`
                   : "Off: nothing is written to the ERP."}
               </p>
             </div>
