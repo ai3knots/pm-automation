@@ -370,3 +370,22 @@ describe("commenting on a card", () => {
       expect(await db.select().from(comments).where(eq(comments.taskId, cover.id))).toHaveLength(1);
     }));
 });
+
+describe("a flag about what sales promised", () => {
+  it("becomes a card the ERP is never sent, unlike other suggested work", () =>
+    rolledBack(async (db) => {
+      const { pm, project } = await setUp(db);
+      const evidence = ["Email from the client"];
+      const rows = await db
+        .insert(agentProposals)
+        .values([
+          { source: "system", projectId: project.id, payload: { kind: "scope_flag", title: "Third cover", detail: "Not in the plan", evidence, category: "scope", severity: "high" } as never },
+          { source: "system", projectId: project.id, payload: { kind: "task_suggestion", title: "Build the website", description: "Three pages", reason: "Agreed", evidence, priority: "medium" } as never },
+        ])
+        .returning({ id: agentProposals.id });
+      for (const { id } of rows) await decideProposal(db, pm, id, { decision: "approve" });
+      const cards = await db.select({ title: tasks.title, internal: tasks.internal }).from(tasks).where(eq(tasks.projectId, project.id));
+      expect(cards).toContainEqual({ title: "Confirm with sales: Third cover", internal: true });
+      expect(cards).toContainEqual({ title: "Build the website", internal: false });
+    }));
+});

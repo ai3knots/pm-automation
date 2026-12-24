@@ -448,7 +448,7 @@ async function followComments(run: Run, tx: Db, project: Project, task: Task, ca
   const rows = await tx.select().from(comments).where(eq(comments.taskId, task.id));
   const byId = new Map(rows.map((r) => [r.id, r]));
   const linked = links.filter((l) => l.kind === "comment");
-  const add = linker(tx, project.id, run.now);
+  const add = linker(tx, project.id, run.now, true);
 
   for (const comment of card.comments) {
     const found = linked.find((l) => l.erpId === comment.id);
@@ -574,7 +574,7 @@ async function followOne(run: Run, projectLink: LinkRow, events: ErpEvent[]) {
       const ours = await tx.select().from(tasks).where(eq(tasks.projectId, project.id));
       const byId = new Map(ours.map((t) => [t.id, t]));
       let position = ours.flatMap((t) => (t.position ? [t.position] : [])).sort().at(-1) ?? null;
-      const add = linker(tx, project.id, now);
+      const add = linker(tx, project.id, now, true);
       const fallback: Staff = { id: project.createdById!, name: "" };
 
       for (const card of cards) {

@@ -96,9 +96,13 @@ export function projectView(project: ErpSnapshot["project"], matched: People["ma
   };
 }
 
-export function linker(tx: Db, projectId: string, now: Date) {
-  return (kind: ErpLinkKind, localId: string, erpId: number, version: string | null = null, synced: ErpSynced | null = null) =>
-    tx.insert(erpLinks).values({ kind, localId, erpId, projectId, version, synced, syncedAt: now });
+/** `following`: a comment is news, and is marked with when it came. An import only brings history. */
+export function linker(tx: Db, projectId: string, now: Date, following = false) {
+  return (kind: ErpLinkKind, localId: string, erpId: number, version: string | null = null, synced: ErpSynced | null = null) => {
+    // The clock, not the round's start: the AI may have looked in between.
+    const news = following && kind === "comment" && !synced ? { arrived: new Date().toISOString() } : synced;
+    return tx.insert(erpLinks).values({ kind, localId, erpId, projectId, version, synced: news, syncedAt: now });
+  };
 }
 export type Link = ReturnType<typeof linker>;
 

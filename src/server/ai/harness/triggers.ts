@@ -1,5 +1,5 @@
 // What happened on one book since the client's agent last looked.
-import { and, desc, eq, gt, inArray, isNotNull, isNull, lte, ne } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 
 import type { Db } from "../../../db/client";
 import {
@@ -7,6 +7,7 @@ import {
   agentSessions,
   briefs,
   comments,
+  erpLinks,
   fileChecks,
   formResponses,
   handoffs,
@@ -241,7 +242,11 @@ export async function collectBookTriggers(
         ne(tasks.stage, "cancelled"),
         isNull(comments.deletedAt),
         eq(comments.authorType, "staff"),
-        gt(comments.createdAt, sinceActivity),
+        // One written in the ERP reaches us later, perhaps after the agent last looked.
+        or(
+          gt(comments.createdAt, sinceActivity),
+          sql`exists (select 1 from ${erpLinks} where ${erpLinks.kind} = 'comment' and ${erpLinks.localId} = ${comments.id} and (${erpLinks.synced} ->> 'arrived')::timestamptz > ${sinceActivity.toISOString()}::timestamptz)`,
+        ),
         lte(comments.createdAt, now),
       ),
     )

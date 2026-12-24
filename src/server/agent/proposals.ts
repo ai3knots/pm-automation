@@ -545,6 +545,7 @@ async function apply(db: Db, actor: StaffDto, projectId: string, payload: Propos
     case "task_suggestion": {
       // An internal card for the PM, with where it came from. Never client work.
       const { pmId } = await getProject(db, projectId);
+      // One about what sales promised is for us alone: the ERP is never sent it.
       const flag = payload.kind === "scope_flag";
       const body = flag ? payload.detail : `${payload.description}
 
@@ -560,7 +561,7 @@ Noticed from: ${payload.evidence.join("; ")}`.slice(0, 4000),
           : payload.priority,
         ownerId: (flag ? null : await stillHere(db, payload.ownerId)) ?? pmId ?? undefined,
         ...(!flag && payload.dueDate ? { dueDate: payload.dueDate } : {}),
-      });
+      }, { internal: flag });
       return;
     }
     case "card_comment": {

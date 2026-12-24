@@ -609,7 +609,8 @@ async function acceptHandoff(
           flexibility: d?.dateFlexibility ? DATE_FLEXIBILITY_LABELS[d.dateFlexibility].toLowerCase() : null,
           extrasGiven: d?.extrasGiven,
         }),
-        priority: "medium", estimatedHours: 0.5, createdById: actor.id,
+        // What sales promised is for us alone: the ERP is never sent it.
+        priority: "medium", estimatedHours: 0.5, createdById: actor.id, internal: true,
       });
     }
     if (d?.needsSignoff) {

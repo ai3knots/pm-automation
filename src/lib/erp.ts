@@ -42,6 +42,8 @@ export type ErpSynced = {
   ours?: ErpOurCard | ErpOurProject | ErpOurMilestone | { title: string; done: boolean } | string;
   /** A comment or file we wrote there, which we may therefore change or take down. */
   mine?: boolean;
+  /** When a comment written there reached us, which is later than when it was written. */
+  arrived?: string;
   /** Our files and comments on a card that the ERP would not take. Not tried again. */
   refused?: string[];
   /** An edit of ours was refused as out of date: read it again before trying. */

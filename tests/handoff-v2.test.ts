@@ -164,6 +164,12 @@ describe("submitting, accepting and sending back", () => {
         ]),
       );
 
+      // Neither card about what sales offered is ever sent to the ERP.
+      const kept = await db.select({ title: tasks.title }).from(tasks).where(and(eq(tasks.projectId, project.id), eq(tasks.internal, true)));
+      expect(kept.map((t) => t.title)).toEqual(
+        expect.arrayContaining(["Promised at sale: A trailer video", "PM sign-off before the client hears it: Salt Road Home"]),
+      );
+
       // A second acceptance adds nothing.
       await saveHandoff(db, pm, project.id, { clientExpectations: "A calm process" });
       expect((await getHandoff(db, project.id)).status).toBe("draft");

@@ -20,6 +20,7 @@ import { listAttachments } from "../src/server/attachments";
 import type { ErpEvent, ErpSnapshot, ErpSource, ErpTask } from "../src/server/erp/client";
 import { importProject } from "../src/server/erp/import";
 import { syncErp } from "../src/server/erp/sync";
+import { collectBookTriggers } from "../src/server/ai/harness/triggers";
 import { updateTask } from "../src/server/tasks";
 import { addStaff, setupTestDb } from "./helpers";
 
@@ -254,6 +255,26 @@ describe("following the ERP", () => {
       happened("comment.deleted");
       await syncErp(db, erp);
       expect((await said())[0].deletedAt).not.toBeNull();
+    }));
+
+  test("the agent sees a comment that reached us after it last looked, and only once", () =>
+    rolledBack(async (db) => {
+      const { erp, card, projectId, happened } = await imported(db);
+      const news = async (since: Date) =>
+        (await collectBookTriggers(db, projectId, { since, now: new Date(Date.now() + 1000), env: {} })).newComments.map((c) => c.text);
+      const looked = new Date();
+      card.comments = [
+        { id: card.id + 40, body_text: "The client called me", mention_user_ids: [], by: { id: 12, name: "Wren Writer" }, version: "c1", created_at: earlier() },
+      ];
+      happened("comment.created");
+      await syncErp(db, erp);
+      expect(await news(looked)).toEqual(["The client called me"]);
+
+      const again = new Date(Date.now() + 1);
+      card.comments = [{ ...card.comments[0], body_text: "The client called me today", version: "c2" }];
+      happened("comment.updated");
+      await syncErp(db, erp);
+      expect(await news(again)).toEqual([]);
     }));
 
   test("a new card, a new file and a ticked checklist item arrive", () =>
