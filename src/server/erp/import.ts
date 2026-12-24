@@ -22,6 +22,7 @@ import { AppError } from "../errors";
 import { recordChange } from "../timeline";
 import { parse } from "../validation";
 import {
+  aiUser,
   insertCard,
   insertFile,
   linker,
@@ -60,8 +61,10 @@ export async function erpOverview(db: Db, erp: ErpSource | null): Promise<ErpOve
     db.select().from(erpState),
   ]);
   const imported = new Map(links.map((link) => [link.erpId, link.projectId]));
+  const ai = aiUser(erp, staff.theirs);
   return {
     configured: true,
+    ai: erp.aiEmail ? { email: erp.aiEmail, name: ai?.name ?? null } : null,
     sending: state?.sendSince ? { since: state.sendSince.toISOString() } : null,
     newProjects: state?.newAfter != null ? { after: state.newAfter, by: await nameOf(db, state.newById) } : null,
     company: me.company,
@@ -79,7 +82,7 @@ export async function erpOverview(db: Db, erp: ErpSource | null): Promise<ErpOve
         projectId: imported.get(project.id) ?? null,
       })),
     people: staff.theirs
-      .filter((user) => user.is_active)
+      .filter((user) => user.is_active && user.id !== ai?.id)
       .map((user) => ({
         erpId: user.id,
         name: user.name,

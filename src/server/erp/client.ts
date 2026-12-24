@@ -97,6 +97,8 @@ export type ErpSnapshot = {
 export type ErpContact = { name: string | null; email: string | null; phone: string | null };
 
 export type ErpSource = {
+  /** The email of the ERP user the AI writes as, where one is set up. */
+  aiEmail?: string;
   me(): Promise<{ company: string; environment: string }>;
   users(): Promise<ErpUser[]>;
   projects(): Promise<ErpProjectSummary[]>;
@@ -190,6 +192,7 @@ export function erpFromEnv(env: Env = process.env, send: typeof fetch = fetch): 
   }
 
   return {
+    aiEmail: env.ERP_AI_USER_EMAIL?.trim().toLowerCase() || undefined,
     async deal(projectId) {
       const response = await get(`/projects/${projectId}/deal`);
       // Refused for want of the permission, or the day's limit: nothing to show.

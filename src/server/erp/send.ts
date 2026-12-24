@@ -9,7 +9,7 @@
 // go by talk.ts.
 import { isDeepStrictEqual } from "node:util";
 
-import { desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
 import {
@@ -26,7 +26,7 @@ import {
 import { type CommentDoc, lineText } from "../../lib/comment-doc";
 import { type ErpOurCard, type ErpOurMilestone, type ErpOurProject, type ErpSynced, priorityToErp, stageToErp, statusToErp } from "../../lib/erp";
 import { TASK_STAGE_LABELS, type TaskStage } from "../../lib/task-board";
-import { cardView, type People, projectView } from "./cards";
+import { aiUser, cardView, type People, projectView } from "./cards";
 import type { ErpSnapshot, ErpSource, ErpTask, ErpUser, ErpWriter, ErpWritten } from "./client";
 import { sendTalk } from "./talk";
 
@@ -89,14 +89,19 @@ export function theirIds(people: Sending["people"]) {
   return new Map([...people.matched].flatMap(([erpId, staff]) => (active.has(erpId) ? [[staff.id, erpId] as const] : [])));
 }
 
-/** Whoever last changed the card here, if that was a person the ERP knows. */
+/** The ERP's number for the user the AI writes as. */
+export const aiId = (run: Sending) => aiUser(run.erp, run.people.theirs)?.id;
+
+/** Whoever last changed the card here, if the ERP knows them. The AI has a user of its own there. */
 async function changedBy(run: Sending, taskId: string) {
   const [last] = await run.db
-    .select({ by: timelineEntries.recordedByStaffId })
+    .select({ by: timelineEntries.recordedByStaffId, type: timelineEntries.recordedByType })
     .from(timelineEntries)
-    .where(eq(timelineEntries.taskId, taskId))
+    // Not a call it logged on the card: only a change to the card itself.
+    .where(and(eq(timelineEntries.taskId, taskId), eq(timelineEntries.kind, "record_change")))
     .orderBy(desc(timelineEntries.occurredAt), desc(timelineEntries.recordedAt))
     .limit(1);
+  if (last?.type === "ai") return aiId(run);
   return last?.by ? theirIds(run.people).get(last.by) : undefined;
 }
 

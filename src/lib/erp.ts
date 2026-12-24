@@ -224,6 +224,9 @@ export type ErpOurProject = { state: ProjectState; startDate: string | null; end
 /** Whether changes made here are sent to the ERP, and since when. */
 export type ErpSendingStatus = { since: string } | null;
 
+/** The ERP user the AI writes as. Without a name, the ERP has no such active user. */
+export type ErpAiUser = { email: string; name: string | null } | null;
+
 export type ErpSyncStatus = { checkedAt: string | null; error: string | null };
 
 export type ErpSyncResult = {
@@ -246,6 +249,7 @@ export type ErpOverview =
       environment: string;
       newProjects: ErpArrivals;
       sending: ErpSendingStatus;
+      ai: ErpAiUser;
       sync: ErpSyncStatus;
       projects: ErpProjectRow[];
       people: ErpPersonMatch[];

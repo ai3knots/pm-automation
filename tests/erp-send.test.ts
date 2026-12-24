@@ -11,7 +11,8 @@ import { setSending, syncErp } from "../src/server/erp/sync";
 import { receiveErpWebhook, registerWebhook } from "../src/server/erp/webhook";
 import type { ErpSale } from "../src/lib/erp";
 import { addAttachment, listAttachments, removeAttachment } from "../src/server/attachments";
-import { addComment, deleteComment, listComments, updateComment } from "../src/server/comments";
+import { updateAiCard } from "../src/server/ai/actions";
+import { addAiComment, addComment, deleteComment, listComments, updateComment } from "../src/server/comments";
 import { addSystemCard } from "../src/server/system-cards";
 import { createTask, updateTask } from "../src/server/tasks";
 import { addStaff, setupTestDb } from "./helpers";
@@ -217,7 +218,7 @@ async function linked(db: Db) {
     log.push({ id: 101 + log.length, type, occurred_at: when, is_own: false, resource: { project_id: erpId, task_id: card.id }, changes });
   };
 
-  return { admin, pm, writer, other, erp, erpId, snapshot, card, projectId, task, writes, round, on, add, changedThere, milestones, sales };
+  return { admin, pm, writer, other, erp, staff, erpId, snapshot, card, projectId, task, writes, round, on, add, changedThere, milestones, sales };
 }
 
 const doc = (text: string, mention?: { id: string; label: string }) => ({
@@ -419,6 +420,49 @@ describe("comments and files", () => {
       expect(from).toMatchObject({ body: { comment: `${stranger.name}: Looks good` } });
       expect(from.as).toBeUndefined();
       expect(pm.id).toBeTruthy();
+    }));
+
+  test("the AI writes under a user of its own, calls people there, and stays here without one", () =>
+    rolledBack(async (db) => {
+      const { admin, writer, pm, erp, staff, card, task, projectId, round, on } = await linked(db);
+      await on();
+      const say = (message: string) => addAiComment(db, { projectId, taskId: task.id, message, mentionIds: [pm.id], sources: [] });
+      const { id } = await say("Client email: please make the title larger");
+      expect(await round()).toEqual([]);
+      // Named here, but the ERP has no such user yet.
+      erp.aiEmail = "ai.assistant@example.com";
+      expect(await round()).toEqual([]);
+
+      staff.push({ id: 14, person: { ...writer, id: randomUUID(), name: "AI Project Assistant", email: "AI.Assistant@example.com" } });
+      const sent = await round();
+      expect(paths(sent)).toEqual([`POST /tasks/${card.id}/comments`]);
+      expect(sent[0].as).toBe(14);
+      expect(sent[0].body.comment).toBe(`@${writer.name} @${pm.name} Client email: please make the title larger`);
+      expect(sent[0].body.mention_user_ids).toEqual([12, 11]);
+      expect(await round()).toEqual([]);
+      await syncErp(db, erp, { full: true });
+      expect(await listComments(db, admin, task.id)).toHaveLength(1);
+
+      // Losing its user takes nothing down there.
+      const [ai] = staff.splice(3, 1);
+      expect(await round()).toEqual([]);
+      staff.push(ai);
+      await deleteComment(db, admin, id);
+      expect((await round()).map((w) => w.method)).toEqual(["DELETE"]);
+      expect(card.comments).toEqual([]);
+    }));
+
+  test("a card the AI changed by itself carries the AI's name, a person's change theirs", () =>
+    rolledBack(async (db) => {
+      const { pm, writer, erp, staff, task, round, on } = await linked(db);
+      erp.aiEmail = "ai.assistant@example.com";
+      staff.push({ id: 14, person: { ...writer, id: randomUUID(), name: "AI Project Assistant", email: erp.aiEmail } });
+      await on();
+      await updateTask(db, pm, task.id, { priority: "high" });
+      expect((await round())[0]).toMatchObject({ method: "PATCH", as: 11 });
+      const [fresh] = await db.select().from(tasks).where(eq(tasks.id, task.id));
+      await updateAiCard(db, { card: fresh, changes: { dueDate: "2027-01-15" }, rationale: "Agreed", now: new Date(Date.now() + 1000) });
+      expect((await round())[0]).toMatchObject({ method: "PATCH", as: 14 });
     }));
 
   test("our edit and our deletion are passed on", () =>

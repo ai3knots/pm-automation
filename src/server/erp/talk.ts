@@ -1,7 +1,8 @@
 // Sending a card's comments and files to the ERP, under the name of whoever wrote
-// or uploaded them. Only what staff add here after sending was switched on goes;
-// what the AI writes stays here. We change or take down only what we sent.
-import { and, asc, eq } from "drizzle-orm";
+// or uploaded them. Only what is added here after sending was switched on goes.
+// The AI's comments go under a user made for it there; without one they stay
+// here. We change or take down only what we sent.
+import { and, asc, eq, inArray } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
 import { attachments, comments, erpLinks, staffUsers, timelineEntries } from "../../db/schema";
@@ -9,7 +10,7 @@ import { type CommentDoc, lineText, mentionedIds } from "../../lib/comment-doc";
 import type { ErpSynced } from "../../lib/erp";
 import { readStoredFile } from "../attachment-store";
 import type { ErpWritten } from "./client";
-import { type LinkRow, save, type Sending, took, theirIds } from "./send";
+import { aiId, type LinkRow, save, type Sending, took, theirIds } from "./send";
 
 type Comment = typeof comments.$inferSelect;
 type Task = { id: string; projectId: string };
@@ -110,13 +111,15 @@ async function sendComments(run: Sending, card: LinkRow, task: Task, links: Link
   const rows = await run.db
     .select()
     .from(comments)
-    .where(and(eq(comments.taskId, task.id), eq(comments.authorType, "staff")))
+    .where(and(eq(comments.taskId, task.id), inArray(comments.authorType, ["staff", "ai"])))
     .orderBy(asc(comments.createdAt));
   const ids = theirIds(run.people);
+  const ai = aiId(run);
   for (const comment of rows) {
+    const byAi = comment.authorType === "ai";
     const link = links.find((l) => l.kind === "comment" && l.localId === comment.id);
     const words = lineText(comment.body as CommentDoc);
-    const author = comment.authorId ? ids.get(comment.authorId) : undefined;
+    const author = byAi ? ai : comment.authorId ? ids.get(comment.authorId) : undefined;
     if (link) {
       if (!link.synced?.mine || link.synced.gone) continue;
       const path = `/tasks/${card.erpId}/comments/${link.erpId}`;
@@ -124,7 +127,7 @@ async function sendComments(run: Sending, card: LinkRow, task: Task, links: Link
         await removeThere(run, link, path);
         continue;
       }
-      if (link.synced.ours === words) continue;
+      if (link.synced.ours === words || (byAi && !ai)) continue;
       // Refused as out of date, it waits for the edit made there to be read.
       const written = took(
         await run.erp.write<{ version: string | null }>(
@@ -139,6 +142,7 @@ async function sendComments(run: Sending, card: LinkRow, task: Task, links: Link
       run.sent++;
       continue;
     }
+    if (byAi && !ai) continue;
     // One with no words is only its files, which have gone on their own.
     if (comment.deletedAt || !words || comment.createdAt <= run.since || card.synced?.refused?.includes(comment.id)) continue;
     const files = await run.db.select({ id: attachments.id }).from(attachments).where(eq(attachments.commentId, comment.id));

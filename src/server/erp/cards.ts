@@ -20,7 +20,7 @@ import {
 import { generateKeyBetween } from "../../lib/fractional-index";
 import { checkRole } from "../assignees";
 import { AppError } from "../errors";
-import type { ErpComment, ErpFile, ErpSnapshot, ErpSource, ErpTask } from "./client";
+import type { ErpComment, ErpFile, ErpSnapshot, ErpSource, ErpTask, ErpUser } from "./client";
 
 export type Staff = { id: string; name: string };
 export type People = { matched: Map<number, Staff>; names: Map<number, string> };
@@ -45,6 +45,10 @@ export async function matchStaff(db: Db, erp: ErpSource) {
   }
   return { theirs, matched, names: new Map(theirs.map((user) => [user.id, user.name])) };
 }
+
+/** The ERP user the AI writes as, if it is set up here and active there. */
+export const aiUser = (erp: ErpSource, theirs: ErpUser[]) =>
+  erp.aiEmail ? theirs.find((user) => user.is_active && user.email.toLowerCase() === erp.aiEmail) : undefined;
 
 /** The ERP's manager as our PM, or why they cannot be. */
 export async function managerOf(db: Db, theirs: ErpSnapshot["project"]["project_manager"], matched: People["matched"]) {
