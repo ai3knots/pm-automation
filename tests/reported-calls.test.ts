@@ -435,7 +435,8 @@ describe("new production work", () => {
       expect(ownerId).toBeTruthy();
       expect((await listProposals(db, made.pm, undefined)).some((p) => p.title.includes(website.title))).toBe(true);
       await decideProposal(db, made.pm, draft.id, { decision: "approve" });
-      expect(await find()).toMatchObject([{ assigneeId: ownerId, dueDate: website.dueDate }]);
+      // The card says what to make, and nothing about why it was suggested.
+      expect(await find()).toMatchObject([{ assigneeId: ownerId, dueDate: website.dueDate, description: website.description }]);
     }));
 
   it("never carries a price", () =>

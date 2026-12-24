@@ -90,11 +90,19 @@ export async function buildCompactSnapshot(db: Db, projectId: string, now = new 
     ].join(" ");
   };
   const filesOn = (cardId: string) => {
-    const files = fileRows.filter((f) => f.taskId === cardId);
+    const onCard = fileRows.filter((f) => f.taskId === cardId);
+    const files = onCard.filter((f) => !f.clientFileId);
+    const theirs = onCard.filter((f) => f.clientFileId);
     const newest = files.at(-1);
     const earlier = newest && repeats.get(newest.id);
     return {
       onCard: files.length,
+      ...(theirs.length > 0
+        ? {
+            fromClient: theirs.map((f) => ({ fileId: f.id, name: redactText(f.name).text })),
+            fromClientMeans: "What the client sent us to work from. It is not our work and says nothing about progress.",
+          }
+        : {}),
       sentToClient: files.filter((f) => f.sentToClientAt).length,
       ...(newest
         ? {

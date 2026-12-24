@@ -74,7 +74,8 @@ async function sendFiles(run: Sending, card: LinkRow, task: Task, links: LinkRow
       "POST",
       `/tasks/${card.erpId}/files`,
       { file_name: file.name, file_base64: bytes.toString("base64"), external_id: file.id },
-      file.uploadedById ? ids.get(file.uploadedById) : undefined,
+      // The client's own was put on the card by the system.
+      file.uploadedById ? ids.get(file.uploadedById) : file.clientFileId ? aiId(run) : undefined,
     );
     if (!answer.ok && refusedForGood(answer)) {
       await leaveOut(run, card, task, file.id, `the file ${file.name}. ${answer.message}`);

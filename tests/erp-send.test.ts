@@ -4,12 +4,13 @@ import { and, eq, sql } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
 
 import type { Db } from "../src/db/client";
-import { erpLinks, erpState, notifications, projects, taskChecklists, taskMembers, tasks, timelineEntries } from "../src/db/schema";
+import { attachments, clientFiles, erpLinks, erpState, notifications, projects, taskChecklists, taskMembers, tasks, timelineEntries } from "../src/db/schema";
 import { type ErpEvent, erpFromEnv, type ErpSnapshot, type ErpSource, type ErpTask, type ErpWriter } from "../src/server/erp/client";
 import { importProject } from "../src/server/erp/import";
 import { setSending, syncErp } from "../src/server/erp/sync";
 import { receiveErpWebhook, registerWebhook } from "../src/server/erp/webhook";
 import type { ErpSale } from "../src/lib/erp";
+import { storeFile } from "../src/server/attachment-store";
 import { addAttachment, listAttachments, removeAttachment } from "../src/server/attachments";
 import { updateAiCard } from "../src/server/ai/actions";
 import { addAiComment, addComment, deleteComment, listComments, updateComment } from "../src/server/comments";
@@ -500,6 +501,27 @@ describe("comments and files", () => {
       await removeAttachment(db, writer, file.id);
       expect((await round()).map((w) => w.method)).toEqual(["DELETE"]);
       expect(card.files).toEqual([]);
+    }));
+
+  test("the client's own file is sent under the AI's name", () =>
+    rolledBack(async (db) => {
+      const { writer, erp, staff, card, task, projectId, round, on } = await linked(db);
+      erp.aiEmail = "ai.assistant@example.com";
+      staff.push({ id: 14, person: { ...writer, id: randomUUID(), name: "AI Project Assistant", email: erp.aiEmail } });
+      await on();
+      const bytes = new TextEncoder().encode("Chapter one");
+      const [{ clientId }] = await db.select({ clientId: projects.clientId }).from(projects).where(eq(projects.id, projectId));
+      const [{ clientFileId }] = await db
+        .insert(clientFiles)
+        .values({ clientId, projectId, source: "form", sourceRef: randomUUID(), name: "book.txt", contentType: "text/plain", storageName: await storeFile(bytes), receivedAt: new Date() })
+        .returning({ clientFileId: clientFiles.id });
+      await db.insert(attachments).values({
+        taskId: task.id, clientFileId, externalUploader: "The client", name: "book.txt", contentType: "text/plain", sizeBytes: bytes.length, storageName: await storeFile(bytes), createdAt: new Date(Date.now() + 1000),
+      });
+      const sent = await round();
+      expect(paths(sent)).toEqual([`POST /tasks/${card.id}/files`]);
+      expect(sent[0]).toMatchObject({ as: 14, body: { file_name: "book.txt" } });
+      expect(await round()).toEqual([]);
     }));
 
   test("what the ERP will not take is said once and left", () =>

@@ -30,8 +30,11 @@ const FILTERS: { id: FileFilter; label: string }[] = [
 
 const VALID_FILTERS = new Set<FileFilter>(["all", "from_client", "sent_to_client", "internal"]);
 
+/** Sent by the client, whether or not it has been put on a card. */
+const isFromClient = (file: ProjectFileDto) => file.source !== null;
+
 function sourceBadge(file: ProjectFileDto): { label: string; variant: "default" | "secondary" | "outline" } {
-  if (file.kind === "client_file") {
+  if (isFromClient(file)) {
     return {
       label: file.source === "form" ? "Client form" : "From client",
       variant: "secondary",
@@ -65,9 +68,9 @@ export function ProjectFilesView({
 
   const shown = useMemo(() => {
     return data.files.filter((file) => {
-      if (filter === "from_client") return file.kind === "client_file";
+      if (filter === "from_client") return isFromClient(file);
       if (filter === "sent_to_client") return file.kind === "attachment" && file.sentToClient;
-      if (filter === "internal") return file.kind === "attachment" && !file.sentToClient;
+      if (filter === "internal") return !isFromClient(file) && !file.sentToClient;
       return true;
     });
   }, [data.files, filter]);

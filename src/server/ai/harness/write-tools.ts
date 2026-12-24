@@ -445,7 +445,13 @@ export function projectWriteTools(options: {
     autopilotKind: "card_changes",
     schema: z.strictObject({
       title: z.string().min(1).max(120),
-      description: z.string().min(1).max(1000),
+      description: z
+        .string()
+        .min(1)
+        .max(1000)
+        .describe(
+          "The whole text of the card, for the person who will do the work: what to make, each thing the client asked for, and what is still to be found out. Not why you suggest it, where you noticed it, or any record id.",
+        ),
       department: z.enum(DEPARTMENTS),
       dueDate: date.nullable(),
       priority: z.enum(["low", "medium", "high"]),

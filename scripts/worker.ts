@@ -31,6 +31,7 @@ import { afterCalls } from "../src/server/ai/after-call";
 import { handleNewReminders } from "../src/server/ai/outreach";
 import { collectCalls, placeDueCalls } from "../src/server/agent/dial";
 import { readNewFiles } from "../src/server/agent/job-runners";
+import { placeManuscripts } from "../src/server/files/manuscripts";
 import { sweepJobs } from "../src/server/agent/jobs";
 import { expireStaleProposals } from "../src/server/agent/proposals";
 import { registerSentVersions } from "../src/server/files/versions";
@@ -147,6 +148,15 @@ function jobs(db: Db): Job[] {
           },
         ]
       : []),
+    // Before the ERP is next written to and the agent looks, so both find the manuscript on its card.
+    {
+      name: "manuscripts",
+      run: async () => {
+        const { placed, failed } = await placeManuscripts(db, defaultServices(process.env));
+        const notes = [placed ? `${plural(placed, "manuscript")} put on a card` : "", failed ? `${failed} could not be, tried again later` : ""];
+        return notes.filter(Boolean).join(", ") || null;
+      },
+    },
     {
       name: "mail",
       run: async () => {

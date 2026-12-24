@@ -530,7 +530,8 @@ async function checkCard(use: Use, row: { card: Card; book: typeof projects.$inf
   const files = await db
     .select()
     .from(attachments)
-    .where(and(eq(attachments.taskId, card.id), isNull(attachments.removedAt)))
+    // The client's own manuscript is what the work starts from, not a version of it.
+    .where(and(eq(attachments.taskId, card.id), isNull(attachments.removedAt), isNull(attachments.clientFileId)))
     .orderBy(asc(attachments.createdAt), asc(attachments.id));
   const { version, before } = newestVersion(files);
   const newest = version.at(-1);

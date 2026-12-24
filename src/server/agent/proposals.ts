@@ -22,6 +22,7 @@ import {
 } from "../../lib/agent";
 import { BRIEF_FIELDS } from "../../lib/brief-fields";
 import { dateIn, formatDate } from "../../lib/dates";
+import { noticedFrom } from "../../lib/evidence";
 import { isOnAccountTeam, type StaffDto } from "../../lib/domain";
 import { MEMORY_LIMITS } from "../../lib/ai-memory";
 import { setDatesTitle } from "../../lib/handoff";
@@ -314,7 +315,7 @@ async function compare(db: Db, projectId: string, clientId: string, payload: Pro
       return {
         current: null,
         proposed: payload.detail,
-        caution: `Noticed from: ${payload.evidence.join("; ")}. Approving adds a card for the PM to check with sales. It changes nothing the client sees.`,
+        caution: `${noticedFrom(payload.evidence)}. Approving adds a card for the PM to check with sales. It changes nothing the client sees.`,
       };
     case "task_suggestion":
       return {
@@ -332,8 +333,8 @@ async function compare(db: Db, projectId: string, clientId: string, payload: Pro
           .filter(Boolean)
           .join("\n\n"),
         caution: payload.department
-          ? `Noticed from: ${payload.evidence.join("; ")}. Approving gives this work to the production team, so check that the price and scope are agreed.`
-          : `Noticed from: ${payload.evidence.join("; ")}. Approving adds an internal card. It is not client work.`,
+          ? `${noticedFrom(payload.evidence)}. Approving gives this work to the production team, so check that the price and scope are agreed.`
+          : `${noticedFrom(payload.evidence)}. Approving adds an internal card. It is not client work.`,
       };
     case "card_change": {
       const [card] = await db
@@ -355,12 +356,12 @@ async function compare(db: Db, projectId: string, clientId: string, payload: Pro
         current: now.join("\n") || null,
         proposed: `${lines.join("\n")}\n\nWhy: ${payload.reason}`,
         caution: c.ownerId
-          ? `Noticed from: ${payload.evidence.join("; ") || "the project record"}. Approving gives the card to this person.`
+          ? `${noticedFrom(payload.evidence)}. Approving gives the card to this person.`
           : c.stage === "revisions"
-            ? `Noticed from: ${payload.evidence.join("; ") || "the project record"}. Approving makes it the team's turn again.`
+            ? `${noticedFrom(payload.evidence)}. Approving makes it the team's turn again.`
             : c.stage === "completed"
-              ? `Noticed from: ${payload.evidence.join("; ") || "the project record"}. Approving closes this work, so check that the client approved this version.`
-            : `Noticed from: ${payload.evidence.join("; ") || "the project record"}. If this is a date the client was told, tell them before you approve.`,
+              ? `${noticedFrom(payload.evidence)}. Approving closes this work, so check that the client approved this version.`
+            : `${noticedFrom(payload.evidence)}. If this is a date the client was told, tell them before you approve.`,
       };
     }
     case "card_comment": {
@@ -368,7 +369,7 @@ async function compare(db: Db, projectId: string, clientId: string, payload: Pro
       return {
         current: null,
         proposed: `${tagged}${payload.message}\n\nWhy: ${payload.reason}`,
-        caution: `Noticed from: ${payload.evidence.join("; ") || "the project record"}. Approving posts this comment on "${payload.work}".`,
+        caution: `${noticedFrom(payload.evidence)}. Approving posts this comment on "${payload.work}".`,
       };
     }
     case "email_draft":
@@ -543,18 +544,17 @@ async function apply(db: Db, actor: StaffDto, projectId: string, payload: Propos
       return;
     case "scope_flag":
     case "task_suggestion": {
-      // An internal card for the PM, with where it came from. Never client work.
       const { pmId } = await getProject(db, projectId);
       // One about what sales promised is for us alone: the ERP is never sent it.
       const flag = payload.kind === "scope_flag";
-      const body = flag ? payload.detail : `${payload.description}
-
-Why: ${payload.reason}`;
+      // The team is told only what to make. Why it was suggested stays with the suggestion.
+      const description =
+        !flag && payload.department
+          ? payload.description
+          : [flag ? payload.detail : `${payload.description}\n\nWhy: ${payload.reason}`, noticedFrom(payload.evidence)].join("\n\n");
       await createTask(db, actor, projectId, {
         title: (flag ? `Confirm with sales: ${payload.title}` : payload.title).slice(0, 200),
-        description: `${body}
-
-Noticed from: ${payload.evidence.join("; ")}`.slice(0, 4000),
+        description: description.slice(0, 4000),
         estimatedHours: flag ? 0.5 : 1,
         priority: flag
           ? payload.severity === "high" ? "high" : "medium"

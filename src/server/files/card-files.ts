@@ -25,6 +25,7 @@ const shown = (row: { file: typeof attachments.$inferSelect; card: string; proje
   name: redactText(row.file.name).text,
   addedAt: row.file.createdAt.toISOString(),
   sentToClient: row.file.sentToClientAt !== null,
+  ...(row.file.clientFileId ? { clientsOwnFile: true } : {}),
 });
 
 /** The files on cards, newest first. */

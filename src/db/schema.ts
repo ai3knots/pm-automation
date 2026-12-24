@@ -715,9 +715,11 @@ export const attachments = pgTable(
       .notNull()
       .references(() => tasks.id, { onDelete: "restrict" }),
     commentId: uuid("comment_id").references(() => comments.id, { onDelete: "set null" }),
-    // Empty only for a file brought from the ERP, whose uploader has no account here.
+    // Empty for a file brought from the ERP, whose uploader has no account here, and for the client's own.
     uploadedById: uuid("uploaded_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
     externalUploader: text("external_uploader"),
+    // Set when this is the client's own file, put on the card for whoever works on it.
+    clientFileId: uuid("client_file_id").references((): AnyPgColumn => clientFiles.id, { onDelete: "restrict" }),
     name: text("name").notNull(),
     contentType: text("content_type").notNull(),
     sizeBytes: integer("size_bytes").notNull(),
@@ -732,6 +734,7 @@ export const attachments = pgTable(
   },
   (t) => [
     index("attachments_task_idx").on(t.taskId),
+    uniqueIndex("attachments_client_file_unique").on(t.taskId, t.clientFileId),
     check("attachments_size_positive", sql`${t.sizeBytes} > 0`),
     check("attachments_uploader_known", sql`${t.uploadedById} is not null or ${t.externalUploader} is not null`),
     check("attachments_removal_is_whole", sql`(${t.removedAt} is null) = (${t.removedById} is null)`),

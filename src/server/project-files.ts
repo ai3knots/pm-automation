@@ -93,7 +93,33 @@ export async function listProjectFiles(
   const actor = await ensureActor(db, actorOrDto);
   const id = await requireProjectView(db, actor, projectId);
 
+  const taskWhere = await readableBy(db, actor);
+  const attachmentRows = await db
+    .select({
+      id: attachments.id,
+      name: attachments.name,
+      contentType: attachments.contentType,
+      sizeBytes: attachments.sizeBytes,
+      createdAt: attachments.createdAt,
+      taskId: attachments.taskId,
+      taskTitle: tasks.title,
+      sentToClientAt: attachments.sentToClientAt,
+      clientFileId: attachments.clientFileId,
+    })
+    .from(attachments)
+    .innerJoin(tasks, eq(attachments.taskId, tasks.id))
+    .where(
+      and(
+        eq(tasks.projectId, id),
+        isNull(tasks.archivedAt),
+        isNull(attachments.removedAt),
+        taskWhere,
+      ),
+    )
+    .orderBy(desc(attachments.createdAt));
+
   const items: ProjectFileDto[] = [];
+  const onCards = new Set(attachmentRows.flatMap((r) => r.clientFileId ?? []));
 
   if (can(actor, "client_comms.read")) {
     const clientRows = await db
@@ -105,12 +131,16 @@ export async function listProjectFiles(
         source: clientFiles.source,
         receivedAt: clientFiles.receivedAt,
         storageName: clientFiles.storageName,
+        sha256: clientFiles.sha256,
       })
       .from(clientFiles)
       .where(and(eq(clientFiles.projectId, id), ne(clientFiles.source, "version")))
       .orderBy(desc(clientFiles.receivedAt));
 
+    // One put on a card is listed there, and so are its copies sent on another form.
+    const placed = new Set(clientRows.filter((r) => onCards.has(r.id)).map((r) => r.sha256));
     for (const row of clientRows) {
+      if (onCards.has(row.id) || (row.sha256 && placed.has(row.sha256))) continue;
       items.push({
         id: row.id,
         kind: "client_file",
@@ -127,30 +157,6 @@ export async function listProjectFiles(
     }
   }
 
-  const taskWhere = await readableBy(db, actor);
-  const attachmentRows = await db
-    .select({
-      id: attachments.id,
-      name: attachments.name,
-      contentType: attachments.contentType,
-      sizeBytes: attachments.sizeBytes,
-      createdAt: attachments.createdAt,
-      taskId: attachments.taskId,
-      taskTitle: tasks.title,
-      sentToClientAt: attachments.sentToClientAt,
-    })
-    .from(attachments)
-    .innerJoin(tasks, eq(attachments.taskId, tasks.id))
-    .where(
-      and(
-        eq(tasks.projectId, id),
-        isNull(tasks.archivedAt),
-        isNull(attachments.removedAt),
-        taskWhere,
-      ),
-    )
-    .orderBy(desc(attachments.createdAt));
-
   for (const row of attachmentRows) {
     items.push({
       id: row.id,
@@ -161,7 +167,7 @@ export async function listProjectFiles(
       createdAt: row.createdAt.toISOString(),
       taskId: row.taskId,
       taskTitle: row.taskTitle,
-      source: null,
+      source: row.clientFileId ? "form" : null,
       sentToClient: row.sentToClientAt !== null,
       stored: true,
     });
