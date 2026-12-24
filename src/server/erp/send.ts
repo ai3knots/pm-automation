@@ -5,29 +5,40 @@
 // an import filled in for itself is never written back. A record seen for the
 // first time is only noted. An edit carries the version last read: if the ERP has
 // moved on it is refused, and settled after the next read. Creations carry our
-// id as theirs, so one sent twice makes nothing new.
-//
-// Comments and files are not sent.
+// id as theirs, so one sent twice makes nothing new. A card's comments and files
+// go by talk.ts.
 import { isDeepStrictEqual } from "node:util";
 
-import { eq, inArray } from "drizzle-orm";
+import { desc, eq, inArray } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
-import { erpLinks, projectMembers, projects, taskChecklists, taskMembers, tasks } from "../../db/schema";
+import {
+  attachments,
+  comments,
+  erpLinks,
+  projectMembers,
+  projects,
+  taskChecklists,
+  taskMembers,
+  tasks,
+  timelineEntries,
+} from "../../db/schema";
+import { type CommentDoc, lineText } from "../../lib/comment-doc";
 import { type ErpOurCard, type ErpOurProject, type ErpSynced, priorityToErp, stageToErp, statusToErp } from "../../lib/erp";
 import { TASK_STAGE_LABELS, type TaskStage } from "../../lib/task-board";
 import { cardView, type People, projectView } from "./cards";
-import type { ErpSnapshot, ErpSource, ErpTask, ErpWriter, ErpWritten } from "./client";
+import type { ErpSnapshot, ErpSource, ErpTask, ErpUser, ErpWriter, ErpWritten } from "./client";
+import { sendTalk } from "./talk";
 
 type Project = typeof projects.$inferSelect;
 type Task = typeof tasks.$inferSelect;
 type Item = typeof taskChecklists.$inferSelect;
-type LinkRow = typeof erpLinks.$inferSelect;
+export type LinkRow = typeof erpLinks.$inferSelect;
 
 export type Sending = {
   db: Db;
   erp: ErpSource & ErpWriter;
-  people: People;
+  people: People & { theirs: ErpUser[] };
   /** Only what was added here after this is created in the ERP. */
   since: Date;
   now: Date;
@@ -39,7 +50,7 @@ export type Sending = {
 const same = (a: unknown, b: unknown) => isDeepStrictEqual(a ?? null, b ?? null);
 
 /** The answer's record, or an error saying what the ERP refused. */
-function took<T>(answer: ErpWritten<T>): T | null {
+export function took<T>(answer: ErpWritten<T>): T | null {
   if (answer.ok) return answer.data;
   // Somebody changed it there since we read it. The next read settles who wins.
   if (answer.code === "stale_record") return null;
@@ -72,12 +83,24 @@ const stageName = (stage: TaskStage) => TASK_STAGE_LABELS[stage].toLowerCase();
 
 const ourItem = (item: Item) => ({ title: item.title, done: item.completedAt !== null });
 
-/** Our staff, by the ERP's number for them. Someone it does not know is left out. */
-function theirIds(people: People) {
-  return new Map([...people.matched].map(([erpId, staff]) => [staff.id, erpId]));
+/** Our staff, by the ERP's number for them. Someone it does not know, or has disabled, is left out. */
+export function theirIds(people: Sending["people"]) {
+  const active = new Set(people.theirs.filter((user) => user.is_active).map((user) => user.id));
+  return new Map([...people.matched].flatMap(([erpId, staff]) => (active.has(erpId) ? [[staff.id, erpId] as const] : [])));
 }
 
-async function save(db: Db, row: LinkRow, synced: ErpSynced, version: string | null, now: Date) {
+/** Whoever last changed the card here, if that was a person the ERP knows. */
+async function changedBy(run: Sending, taskId: string) {
+  const [last] = await run.db
+    .select({ by: timelineEntries.recordedByStaffId })
+    .from(timelineEntries)
+    .where(eq(timelineEntries.taskId, taskId))
+    .orderBy(desc(timelineEntries.occurredAt), desc(timelineEntries.recordedAt))
+    .limit(1);
+  return last?.by ? theirIds(run.people).get(last.by) : undefined;
+}
+
+export async function save(db: Db, row: LinkRow, synced: ErpSynced, version: string | null, now: Date) {
   row.synced = synced;
   row.version = version;
   await db.update(erpLinks).set({ synced, version, syncedAt: now }).where(eq(erpLinks.id, row.id));
@@ -164,8 +187,9 @@ async function sendCard(
   }
   if (changed("ownerId") && ours.ownerId !== view?.ownerId && ids.has(ours.ownerId)) body.owner_id = ids.get(ours.ownerId);
 
+  const author = await changedBy(run, task.id);
   const apply = async (method: "PATCH" | "POST" | "PUT" | "DELETE", path: string, sending?: Record<string, unknown>) => {
-    const written = took(await run.erp.write<ErpTask>(method, path, sending));
+    const written = took(await run.erp.write<ErpTask>(method, path, sending, author));
     if (!written) {
       await save(run.db, row, { ...row.synced, stale: true }, row.version, run.now);
       return false;
@@ -229,7 +253,7 @@ async function createCard(
       ...(ids.has(task.assigneeId) && { owner_id: ids.get(task.assigneeId) }),
       ...(others.length > 0 && { assignee_ids: others }),
       ...(stage && { stage_id: stage.id }),
-  });
+  }, task.createdById ? ids.get(task.createdById) : undefined);
   // Sent before, and the answer lost: the ERP says which card it made.
   const existing = !answer.ok && answer.code === "external_id_exists" ? Number(answer.details?.id) : null;
   const card = existing ? null : took(answer);
@@ -307,7 +331,7 @@ async function sendRemovals(run: Sending, items: Item[], links: LinkRow[]) {
 
 /** One round over every imported project. A failure on one record does not stop the rest. */
 export async function sendErp(run: Sending) {
-  const links = await run.db.select().from(erpLinks).where(inArray(erpLinks.kind, ["project", "card", "checklist"]));
+  const links = await run.db.select().from(erpLinks);
   let list: Promise<{ id: number; name: string }[]> | undefined;
   const stages = () => (list ??= run.erp.stages());
   const attempt = async (what: string, work: () => Promise<unknown>) => {
@@ -348,7 +372,10 @@ export async function sendErp(run: Sending) {
         else if (!task.internal && !task.archivedAt && task.createdAt > run.since) {
           row = (await createCard(run, projectLink, task, membersOf(task.id), stages)) ?? undefined;
         }
-        if (row) await sendChecklist(run, row, task, items, checklist);
+        if (row) {
+          await sendChecklist(run, row, task, items, checklist);
+          await sendTalk(run, row, task, mine);
+        }
       });
     }
     await attempt(`ERP project #${projectLink.erpId} checklists`, () => sendRemovals(run, items, checklist));
@@ -358,7 +385,7 @@ export async function sendErp(run: Sending) {
 /** Notes what we hold now, so that switching on sends only what changes from here. */
 export async function noteFromHere(db: Db, now = new Date()) {
   await db.transaction(async (tx) => {
-    const links = await tx.select().from(erpLinks).where(inArray(erpLinks.kind, ["project", "card", "checklist"]));
+    const links = await tx.select().from(erpLinks);
     if (links.length === 0) return;
     const projectIds = [...new Set(links.map((l) => l.projectId))];
     const [books, members, cards] = await Promise.all([
@@ -373,8 +400,24 @@ export async function noteFromHere(db: Db, now = new Date()) {
           tx.select().from(taskChecklists).where(inArray(taskChecklists.taskId, ids)),
         ])
       : [[], [] as Item[]];
+    const [said, files] = ids.length
+      ? await Promise.all([
+          tx.select().from(comments).where(inArray(comments.taskId, ids)),
+          tx.select().from(attachments).where(inArray(attachments.taskId, ids)),
+        ])
+      : [[], []];
     for (const link of links) {
       let synced: ErpSynced | null = null;
+      if (link.kind === "comment" || link.kind === "file") {
+        if (!link.synced?.mine) continue;
+        const comment = said.find((c) => c.id === link.localId);
+        const file = files.find((f) => f.id === link.localId);
+        // Taken down while nothing was being sent: it stays in the ERP.
+        const gone = link.kind === "comment" ? !comment || !!comment.deletedAt : !!file?.removedAt;
+        const ours = comment && lineText(comment.body as CommentDoc);
+        await save(tx, link, { ...link.synced, ...(ours !== undefined && { ours }), ...(gone && { gone }) }, link.version, now);
+        continue;
+      }
       if (link.kind === "project") {
         const project = books.find((p) => p.id === link.localId);
         if (project) {
@@ -384,7 +427,7 @@ export async function noteFromHere(db: Db, now = new Date()) {
       } else if (link.kind === "card") {
         const task = cards.find((t) => t.id === link.localId);
         if (task) synced = { ...link.synced, ours: ourCard(task, onCards.filter((m) => m.taskId === task.id).map((m) => m.staffId)) };
-      } else {
+      } else if (link.kind === "checklist") {
         const item = items.find((i) => i.id === link.localId);
         const card = item && links.find((l) => l.kind === "card" && l.localId === item.taskId);
         // Taken off here while nothing was being sent: it stays on the ERP's card.

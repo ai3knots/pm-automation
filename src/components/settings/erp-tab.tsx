@@ -31,7 +31,8 @@ export function ErpTab() {
   const checking = useMutation({
     mutationFn: () => api<ErpSyncResult>("/erp/sync", { method: "POST", body: {} }),
     onSuccess: (result) => {
-      if (result.errors.length > 0) toast.error(result.errors[0]);
+      if (result.busy) toast.info("A sync is already running. Try again in a moment.");
+      else if (result.errors.length > 0) toast.error(result.errors[0]);
       else {
         const done = [
           result.changes > 0 ? `${result.changes} change${result.changes === 1 ? "" : "s"} brought in` : "",
@@ -120,7 +121,7 @@ export function ErpTab() {
               </label>
               <p className="text-sm text-muted-foreground">
                 {data.sending
-                  ? `What changes on imported projects since ${new Date(data.sending.since).toLocaleString()} is written to the ERP (${data.environment}). Comments and files are not sent.`
+                  ? `What changes on imported projects since ${new Date(data.sending.since).toLocaleString()} is written to the ERP (${data.environment}), with your comments and files. What the AI writes stays here.`
                   : "Off: nothing is written to the ERP."}
               </p>
             </div>

@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
 
 import type { Db } from "../src/db/client";
-import { erpLinks, projects, taskChecklists, tasks } from "../src/db/schema";
+import { erpLinks, erpState, projects, taskChecklists, taskMembers, tasks, timelineEntries } from "../src/db/schema";
 import type { ErpEvent, ErpSnapshot, ErpSource, ErpTask, ErpWriter } from "../src/server/erp/client";
 import { importProject } from "../src/server/erp/import";
 import { setSending, syncErp } from "../src/server/erp/sync";
+import { addAttachment, listAttachments, removeAttachment } from "../src/server/attachments";
+import { addComment, deleteComment, listComments, updateComment } from "../src/server/comments";
 import { addSystemCard } from "../src/server/system-cards";
 import { createTask, updateTask } from "../src/server/tasks";
 import { addStaff, setupTestDb } from "./helpers";
@@ -23,7 +25,7 @@ const STAGES = [
   "Ready for Client", "Completed", "On Hold", "Cancelled",
 ].map((name, i) => ({ id: i + 1, name }));
 
-type Write = { method: string; path: string; body: Record<string, unknown> };
+type Write = { method: string; path: string; body: Record<string, unknown>; as?: number };
 
 /** An ERP that applies what it is sent, and refuses an edit that is out of date. */
 async function linked(db: Db) {
@@ -90,9 +92,9 @@ async function linked(db: Db) {
     file: async () => new Uint8Array(),
     changes: async (after = 0) => ({ events: log.filter((e) => e.id > after), next: log.at(-1)?.id ?? after, more: false }),
     stages: async () => STAGES,
-    write: async <T>(method: string, path: string, input?: unknown) => {
+    write: async <T>(method: string, path: string, input?: unknown, as?: number) => {
       const body = (input ?? {}) as Record<string, unknown>;
-      writes.push({ method, path, body });
+      writes.push({ method, path, body, ...(as !== undefined && { as }) });
       const ok = (data: unknown) => ({ ok: true as const, data: structuredClone(data) as T });
       const parts = path.split("/").slice(1);
       if (parts[0] === "projects") {
@@ -116,6 +118,46 @@ async function linked(db: Db) {
         return ok(added);
       }
       const target = snapshot.tasks.find((t) => t.id === Number(parts[1]))!;
+      const itemId = Number(parts[3]);
+      if (parts[2] === "files") {
+        if (method === "DELETE") {
+          target.files = target.files.filter((f) => f.id !== itemId);
+          return ok({ id: itemId });
+        }
+        if (String(body.file_name).endsWith(".zip")) {
+          return { ok: false as const, status: 422, code: "validation_failed", message: "Archives are not allowed" };
+        }
+        const file = {
+          id: ++made,
+          external_id: body.external_id as string,
+          name: body.file_name as string,
+          size_bytes: 5,
+          uploaded_by: null,
+          created_at: at,
+          comment_id: null,
+        };
+        target.files.push(file);
+        return ok(file);
+      }
+      if (parts[2] === "comments") {
+        if (method === "DELETE") {
+          target.comments = target.comments.filter((c) => c.id !== itemId);
+          return ok({ id: itemId });
+        }
+        const existing = target.comments.find((c) => c.id === itemId);
+        const said = {
+          id: existing?.id ?? ++made,
+          external_id: (body.external_id as string) ?? existing?.external_id,
+          body_text: body.comment as string,
+          mention_user_ids: body.mention_user_ids as number[],
+          by: as ? named(as) : { id: 40, name: "Company" },
+          version: randomUUID(),
+          created_at: at,
+        };
+        if (existing) Object.assign(existing, said);
+        else target.comments.push(said);
+        return ok(said);
+      }
       if (parts[2] === "checklist") {
         if (method === "POST") {
           const item = { id: ++made, name: body.name as string, is_done: body.is_done as boolean };
@@ -165,6 +207,14 @@ async function linked(db: Db) {
 
   return { admin, pm, writer, other, erp, erpId, snapshot, card, projectId, task, writes, round, on, add, changedThere };
 }
+
+const doc = (text: string, mention?: { id: string; label: string }) => ({
+  type: "doc",
+  content: [
+    { type: "paragraph", content: [{ type: "text", text }, ...(mention ? [{ type: "mention", attrs: mention }] : [])] },
+  ],
+});
+const paths = (sent: Write[]) => sent.map((w) => `${w.method} ${w.path}`);
 
 const item = (db: Db, taskId: string) => db.select().from(taskChecklists).where(eq(taskChecklists.taskId, taskId));
 
@@ -328,5 +378,99 @@ describe("sending to the ERP", () => {
       await round();
       expect(snapshot.project.status).toBe("on_hold");
       expect(await round()).toEqual([]);
+    }));
+});
+
+describe("comments and files", () => {
+  test("a comment goes once, under its writer, and calls the same person there", () =>
+    rolledBack(async (db) => {
+      const { admin, writer, pm, other, erp, card, task, round, on } = await linked(db);
+      // Only someone who can see the card may be called on it.
+      await db.insert(taskMembers).values({ taskId: task.id, staffId: other.id });
+      await addComment(db, writer, task.id, { body: doc("Written before the switch") });
+      await on();
+      await db.update(erpLinks).set({ synced: null }).where(eq(erpLinks.kind, "comment"));
+      await db.execute(sql`update comments set created_at = now() - interval '1 hour'`);
+      await addComment(db, writer, task.id, { body: doc("Ready for you ", { id: other.id, label: other.name }) });
+
+      const sent = await round();
+      expect(paths(sent)).toEqual([`POST /tasks/${card.id}/comments`]);
+      expect(sent[0]).toMatchObject({ as: 12, body: { comment: `Ready for you @${other.name}`, mention_user_ids: [13] } });
+      expect(await round()).toEqual([]);
+      await syncErp(db, erp, { full: true });
+      expect(await listComments(db, admin, task.id)).toHaveLength(2);
+
+      // Someone the ERP does not know writes under the company, with their name said.
+      const stranger = await addStaff(db, "admin");
+      await addComment(db, stranger, task.id, { body: doc("Looks good") });
+      const [from] = await round();
+      expect(from).toMatchObject({ body: { comment: `${stranger.name}: Looks good` } });
+      expect(from.as).toBeUndefined();
+      expect(pm.id).toBeTruthy();
+    }));
+
+  test("our edit and our deletion are passed on", () =>
+    rolledBack(async (db) => {
+      const { writer, card, task, round, on } = await linked(db);
+      await on();
+      const { id } = await addComment(db, writer, task.id, { body: doc("First words") });
+      await round();
+
+      await updateComment(db, writer, id, { body: doc("Better words") });
+      expect((await round())[0]).toMatchObject({ method: "PATCH", body: { comment: "Better words" } });
+      expect(card.comments.map((c) => c.body_text)).toEqual(["Better words"]);
+      expect(await round()).toEqual([]);
+
+      await deleteComment(db, writer, id);
+      expect((await round()).map((w) => w.method)).toEqual(["DELETE"]);
+      expect(card.comments).toEqual([]);
+      expect(await round()).toEqual([]);
+    }));
+
+  test("a file goes before its comment, is never brought back, and is taken down with ours", () =>
+    rolledBack(async (db) => {
+      const { admin, writer, erp, card, task, round, on } = await linked(db);
+      await on();
+      const { id } = await addComment(db, writer, task.id, { body: doc("The cover") });
+      const file = await addAttachment(db, writer, task.id, { name: "cover.txt", bytes: new TextEncoder().encode("hello"), commentId: id });
+
+      const sent = await round();
+      expect(paths(sent)).toEqual([`POST /tasks/${card.id}/files`, `POST /tasks/${card.id}/comments`]);
+      expect(sent[0]).toMatchObject({ as: 12, body: { file_name: "cover.txt", file_base64: Buffer.from("hello").toString("base64") } });
+      expect(sent[1].body.file_ids).toEqual([card.files[0].id]);
+      await syncErp(db, erp, { full: true });
+      expect(await listAttachments(db, admin, task.id)).toHaveLength(1);
+
+      await removeAttachment(db, writer, file.id);
+      expect((await round()).map((w) => w.method)).toEqual(["DELETE"]);
+      expect(card.files).toEqual([]);
+    }));
+
+  test("what the ERP will not take is said once and left", () =>
+    rolledBack(async (db) => {
+      const { writer, task, round, on } = await linked(db);
+      await on();
+      await addAttachment(db, writer, task.id, { name: "all.zip", bytes: new TextEncoder().encode("hello") });
+      expect(await round()).toHaveLength(1);
+      expect(await round()).toEqual([]);
+      const said = await db.select().from(timelineEntries).where(eq(timelineEntries.taskId, task.id));
+      expect(said.filter((e) => e.summary.startsWith("Not sent to the ERP: the file all.zip"))).toHaveLength(1);
+    }));
+
+  test("a card edit carries the name of whoever made it", () =>
+    rolledBack(async (db) => {
+      const { pm, task, round, on } = await linked(db);
+      await on();
+      await updateTask(db, pm, task.id, { priority: "high" });
+      expect((await round())[0]).toMatchObject({ method: "PATCH", as: 11 });
+    }));
+
+  test("a second round waits for the first", () =>
+    rolledBack(async (db) => {
+      const { erp } = await linked(db);
+      await db.update(erpState).set({ busySince: new Date() });
+      expect(await syncErp(db, erp)).toMatchObject({ busy: true, sent: 0 });
+      await db.update(erpState).set({ busySince: new Date(Date.now() - 3_600_000) });
+      expect((await syncErp(db, erp)).busy).toBeUndefined();
     }));
 });

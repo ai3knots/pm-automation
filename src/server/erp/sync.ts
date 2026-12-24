@@ -8,7 +8,7 @@
 // ERP's say-so, and what is replaced stays in the card's history.
 import { isDeepStrictEqual } from "node:util";
 
-import { and, desc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 
 import type { Db } from "../../db/client";
 import {
@@ -27,7 +27,7 @@ import {
   timelineEntries,
 } from "../../db/schema";
 import { fileRefusal } from "../../lib/attachments";
-import { plainText, textComment } from "../../lib/comment-doc";
+import { type CommentDoc, lineText, plainText, textComment } from "../../lib/comment-doc";
 import { dateIn } from "../../lib/dates";
 import type { StaffDto } from "../../lib/domain";
 import { type CardView, decide, type ErpArrivals, type ErpSyncResult, type ErpSynced, type ProjectView } from "../../lib/erp";
@@ -453,6 +453,12 @@ async function followComments(run: Run, tx: Db, project: Project, task: Task, ca
     const found = linked.find((l) => l.erpId === comment.id);
     const by = comment.by ? (run.people.matched.get(comment.by.id)?.name ?? comment.by.name) : "ERP";
     if (!found) {
+      // Written by us, with the link not saved yet.
+      const mine = comment.external_id ? byId.get(comment.external_id) : undefined;
+      if (mine) {
+        await add("comment", mine.id, comment.id, comment.version, { mine: true, ours: lineText(mine.body as CommentDoc), card: card.id });
+        continue;
+      }
       const added = await insertComment(tx, add, task.id, comment, run.people);
       if (!added) continue;
       await announce(tx, run, project, task, added, by);
@@ -463,14 +469,17 @@ async function followComments(run: Run, tx: Db, project: Project, task: Task, ca
     // Taken down here, or unchanged there.
     if (!row || row.deletedAt || found.version === comment.version || !comment.body_text.trim()) continue;
     const theirAt = new Date(comment.updated_at ?? comment.created_at);
+    let synced = found.synced ?? {};
     if (row.editedAt && row.editedAt >= theirAt && row.editedAt > found.syncedAt) {
       const said = `${by} edited a comment there. Ours is kept, as it was edited here later. Theirs: ${comment.body_text}`;
       await record(run, tx, project.id, task.id, said);
     } else {
-      await tx.update(comments).set({ body: commentBody(comment, run.people).body, editedAt: run.now }).where(eq(comments.id, row.id));
+      const { body } = commentBody(comment, run.people);
+      await tx.update(comments).set({ body, editedAt: run.now }).where(eq(comments.id, row.id));
+      if (synced.mine) synced = { ...synced, ours: lineText(body) };
       await record(run, tx, project.id, task.id, `${by} edited a comment. It said: ${plainText(row.body)}`);
     }
-    await link(tx, found, {}, comment.version, run.now);
+    await link(tx, found, synced, comment.version, run.now);
   }
 
   for (const found of linked) {
@@ -478,7 +487,7 @@ async function followComments(run: Run, tx: Db, project: Project, task: Task, ca
     if (!row || found.synced?.gone || card.comments.some((c) => c.id === found.erpId)) continue;
     await tx.update(comments).set({ deletedAt: run.now }).where(eq(comments.id, row.id));
     await tx.delete(commentMentions).where(eq(commentMentions.commentId, row.id));
-    await link(tx, found, { gone: true }, found.version, run.now);
+    await link(tx, found, { ...found.synced, gone: true }, found.version, run.now);
     await record(run, tx, project.id, task.id, "a comment was deleted");
   }
 }
@@ -489,7 +498,7 @@ async function followFiles(run: Run, tx: Db, project: Project, task: Task, card:
   for (const found of links.filter((l) => l.kind === "file")) {
     const row = byId.get(found.localId);
     if (!row || found.synced?.gone || card.files.some((f) => f.id === found.erpId)) continue;
-    await link(tx, found, { gone: true }, null, run.now);
+    await link(tx, found, { ...found.synced, gone: true }, null, run.now);
     if (!row.removedAt) await record(run, tx, project.id, task.id, `${row.name} was removed there. Our copy is kept`);
   }
 }
@@ -525,11 +534,25 @@ async function followOne(run: Run, projectLink: LinkRow, events: ErpEvent[]) {
   const stored: StoredFile[] = [];
   const refused: { taskId: number; fileId: number; why: string }[] = [];
   const used = new Set<string>();
+  const ourFiles = new Set(
+    (
+      await db
+        .select({ id: attachments.id })
+        .from(attachments)
+        .innerJoin(tasks, eq(tasks.id, attachments.taskId))
+        .where(eq(tasks.projectId, project.id))
+    ).map((f) => f.id),
+  );
+  const sentByUs: { localId: string; erpId: number }[] = [];
 
   try {
     for (const card of cards) {
       for (const file of card.files) {
         if (known.has(file.id) || skippedBefore.has(file.id)) continue;
+        if (file.external_id && ourFiles.has(file.external_id)) {
+          sentByUs.push({ localId: file.external_id, erpId: file.id });
+          continue;
+        }
         let why = fileRefusal(file.name, file.size_bytes);
         if (!why) {
           const bytes = await erp.file(card.id, file.id);
@@ -620,9 +643,12 @@ async function followOne(run: Run, projectLink: LinkRow, events: ErpEvent[]) {
         const was = row.synced;
         if (left.length > 0 || was?.gone || was?.stale || row.version !== card.version || !isDeepStrictEqual(was?.view, view)) {
           const ours = (owed ?? was?.ours) as ErpSynced["ours"];
-          await link(tx, row, { view, ...(ours && { ours }), ...(skipped.length > 0 ? { skipped } : {}) }, card.version, now);
+          const refused = was?.refused;
+          await link(tx, row, { view, ...(ours && { ours }), ...(refused && { refused }), ...(skipped.length > 0 ? { skipped } : {}) }, card.version, now);
         }
       }
+
+      for (const file of sentByUs) await add("file", file.localId, file.erpId, null, { mine: true });
 
       for (const row of links.filter((l) => l.kind === "card" && !l.synced?.gone)) {
         const task = byId.get(row.localId);
@@ -717,14 +743,37 @@ async function readLog(erp: ErpSource, after: number) {
   return { events, next };
 }
 
+/** A round that died is taken to have ended after this long. */
+const ROUND_MS = 10 * 60 * 1000;
+
 /**
  * One round: what changed since the last one, and once a day every imported
- * project, in case the log missed something. Safe to run again at any time.
+ * project, in case the log missed something. Safe to run again at any time. Only
+ * one runs at once, or one could read what another is halfway through writing.
  */
-export async function syncErp(
+export async function syncErp(db: Db, erp: ErpSource & Partial<ErpWriter>, options: { now?: Date; full?: boolean } = {}): Promise<ErpSyncResult> {
+  const started = new Date();
+  const [mine] = await db
+    .insert(erpState)
+    .values({ id: "erp", busySince: started })
+    .onConflictDoUpdate({
+      target: erpState.id,
+      set: { busySince: started },
+      setWhere: or(isNull(erpState.busySince), lt(erpState.busySince, new Date(started.getTime() - ROUND_MS))),
+    })
+    .returning({ id: erpState.id });
+  if (!mine) return { projects: 0, changes: 0, errors: [], sent: 0, busy: true };
+  try {
+    return await oneRound(db, erp, options);
+  } finally {
+    await db.update(erpState).set({ busySince: null });
+  }
+}
+
+async function oneRound(
   db: Db,
   erp: ErpSource & Partial<ErpWriter>,
-  { now = new Date(), full = false } = {},
+  { now = new Date(), full = false }: { now?: Date; full?: boolean },
 ): Promise<ErpSyncResult> {
   const links = await db.select().from(erpLinks).where(eq(erpLinks.kind, "project"));
   const [state] = await db.select().from(erpState);

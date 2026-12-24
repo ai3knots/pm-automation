@@ -38,7 +38,11 @@ export type ErpSynced = {
   view?: CardView | ProjectView;
   checklist?: { title: string; done: boolean };
   /** What we held when last in step: a difference from it is a change made here. */
-  ours?: ErpOurCard | ErpOurProject | { title: string; done: boolean };
+  ours?: ErpOurCard | ErpOurProject | { title: string; done: boolean } | string;
+  /** A comment or file we wrote there, which we may therefore change or take down. */
+  mine?: boolean;
+  /** Our files and comments on a card that the ERP would not take. Not tried again. */
+  refused?: string[];
   /** An edit of ours was refused as out of date: read it again before trying. */
   stale?: boolean;
   /** For a checklist item: the ERP card it is on. */
@@ -204,6 +208,8 @@ export type ErpSyncResult = {
   errors: string[];
   /** Writes made to the ERP. */
   sent: number;
+  /** Another round was already running, so this one did nothing. */
+  busy?: boolean;
 };
 
 export type ErpOverview =

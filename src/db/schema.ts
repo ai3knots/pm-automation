@@ -1972,4 +1972,6 @@ export const erpState = pgTable("erp_state", {
   newById: uuid("new_by_id").references(() => staffUsers.id, { onDelete: "restrict" }),
   // Set while changes made here are sent to the ERP: cards added after it are created there.
   sendSince: timestamp("send_since", { withTimezone: true }),
+  // Set while a round is running, so that two never write at once.
+  busySince: timestamp("busy_since", { withTimezone: true }),
 });

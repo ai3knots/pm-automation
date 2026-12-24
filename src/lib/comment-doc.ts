@@ -151,6 +151,9 @@ const lines = (blocks: BlockNode[]): string[] =>
 /** The words alone, for a short preview. */
 export const plainText = (doc: CommentDoc) => lines(doc.content).join(" ").replace(/\s+/g, " ").trim();
 
+/** The words with their lines kept, as plain text to send elsewhere. */
+export const lineText = (doc: CommentDoc) => lines(doc.content).join("\n").trim();
+
 /** A comment made of plain lines, one paragraph each. */
 export const textComment = (...paragraphs: InlineNode[][]): CommentDoc => ({
   type: "doc",

@@ -23,6 +23,8 @@ export type ErpProjectSummary = {
 
 export type ErpFile = {
   id: number;
+  /** Ours, on one we made. */
+  external_id?: string | null;
   name: string;
   size_bytes: number;
   uploaded_by: Person | null;
@@ -32,6 +34,8 @@ export type ErpFile = {
 
 export type ErpComment = {
   id: number;
+  /** Ours, on one we made. */
+  external_id?: string | null;
   body_text: string;
   mention_user_ids: number[];
   by: Person | null;
@@ -115,7 +119,8 @@ export type ErpWritten<T> =
 export type ErpWriter = {
   /** The ERP's card stages. */
   stages(): Promise<{ id: number; name: string }[]>;
-  write<T = unknown>(method: "POST" | "PATCH" | "PUT" | "DELETE", path: string, body?: unknown): Promise<ErpWritten<T>>;
+  /** `as` is the ERP's number for the staff member it is written for. */
+  write<T = unknown>(method: "POST" | "PATCH" | "PUT" | "DELETE", path: string, body?: unknown, as?: number): Promise<ErpWritten<T>>;
 };
 
 type Env = Record<string, string | undefined>;
@@ -179,11 +184,11 @@ export function erpFromEnv(env: Env = process.env, send: typeof fetch = fetch): 
     async stages() {
       return (await read<{ task_stages: { id: number; name: string }[] }>("/lookups")).data.task_stages;
     },
-    async write<T>(method: string, path: string, body?: unknown): Promise<ErpWritten<T>> {
+    async write<T>(method: string, path: string, body?: unknown, as?: number): Promise<ErpWritten<T>> {
       const response = await get(path, {
         method,
         ...(body !== undefined && { body: JSON.stringify(body) }),
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...(as !== undefined && { "x-acting-user-id": String(as) }) },
       });
       const answer = (await response.json().catch(() => null)) as {
         data?: T;
