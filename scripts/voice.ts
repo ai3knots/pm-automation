@@ -25,7 +25,7 @@
 // Moving off the tunnel later: set PUBLIC_BASE_URL (https) and run push; the tools then
 // point there, and disconnect points them back there instead of nowhere.
 import { spawn, type ChildProcess } from "node:child_process";
-import { appendFileSync, existsSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 
@@ -813,8 +813,6 @@ async function connect(db: Db, options: { url?: string }) {
     );
     await pointTools(made, url);
     saveConnection({ url, since: new Date().toISOString() });
-    // June's post-call webhook follows the address too.
-    if (made.webhookId) await webhook().catch((e: Error) => console.log(e.message));
     console.log("Connected: the mph tools point here. Ctrl+C or npm run voice -- disconnect to close.");
 
     let seen = await lastEvent(db);
@@ -841,8 +839,8 @@ async function connect(db: Db, options: { url?: string }) {
 }
 
 async function requireConnection() {
-  const open = readConnection();
-  if (!open || !(await ping(open.url).catch(() => null))) {
+  const url = publicBaseUrl();
+  if (!url || !(await ping(url).catch(() => null))) {
     throw new Error("No address is open to the CRM. In another terminal run: npm run voice -- connect");
   }
 }
@@ -1139,39 +1137,50 @@ async function knowledge(db: Db, action: string | undefined) {
   for (const e of await listKnowledge(db)) console.log(`${e.state.padEnd(8)} ${e.audience.padEnd(11)} ${e.topic}`);
 }
 
+type Webhook = { webhook_id: string; webhook_url: string; is_disabled: boolean };
+
+/** Keeps the signing secret in .env.local, in place of the one before. */
+function saveWebhookSecret(secret: string) {
+  const line = `ELEVENLABS_WEBHOOK_SECRET=${secret}`;
+  const now = existsSync(".env.local") ? readFileSync(".env.local", "utf8") : "";
+  const before = /^ELEVENLABS_WEBHOOK_SECRET=.*$/m;
+  writeFileSync(".env.local", before.test(now) ? now.replace(before, () => line) : `${now.replace(/\n*$/, "\n")}${line}\n`);
+}
+
 /**
  * Our own post-call webhook, so June's calls are closed and recorded the moment they end, or
- * fail to start. Its signing secret is added to .env.local, never shown.
+ * fail to start. ElevenLabs cannot change a webhook's address, so a new address means a new
+ * webhook with a new signing secret, which goes in .env.local and is never shown. For a
+ * permanent address only: through a test tunnel, the worker collects finished calls instead.
  */
 async function webhook() {
   const made = readMade();
-  const url = readConnection()?.url ?? permanentUrl();
-  if (!url) throw new Error("Open an address first: npm run voice -- connect (in another terminal)");
-  const target = `${url.replace(/\/+$/, "")}/api/agent/post-call`;
-  if (made.webhookId) {
-    const pointed = await eleven("PATCH", `/v1/workspace/webhooks/${made.webhookId}`, {
-      name: "mph-crm-post-call",
-      webhook_url: target,
-      is_disabled: false,
-    }).then(
-      () => true,
-      (e: Error) => {
-        console.log(`Could not point the webhook at ${target}: ${e.message.slice(0, 200)}`);
-        return false;
-      },
-    );
-    if (pointed) console.log(`The post-call webhook points at ${target}.`);
-    return;
-  }
-  if (process.env.ELEVENLABS_WEBHOOK_SECRET) throw new Error("ELEVENLABS_WEBHOOK_SECRET is set already, but this repository has no webhook on record.");
+  const june = made.agents.all_in_one;
+  if (!june) throw new Error("Create the agents first: npm run voice -- push");
+  const url = permanentUrl();
+  if (!url) throw new Error("Set PUBLIC_BASE_URL to the server's https address first");
+  const target = `${url}/api/agent/post-call`;
+  const ours = async () =>
+    (await eleven<{ webhooks: Webhook[] }>("GET", "/v1/workspace/webhooks")).webhooks.find((w) => w.webhook_id === made.webhookId);
+  const old = await ours();
+  if (old?.webhook_url === target && !old.is_disabled) return console.log(`The post-call webhook already points at ${target}.`);
+
   const created = await eleven<{ webhook_id: string; webhook_secret?: string }>("POST", "/v1/workspace/webhooks", {
     settings: { auth_type: "hmac", name: "mph-crm-post-call", webhook_url: target },
   });
   if (!created.webhook_secret) throw new Error("ElevenLabs made the webhook but gave no secret");
-  appendFileSync(".env.local", `\nELEVENLABS_WEBHOOK_SECRET=${created.webhook_secret}\n`);
+  saveWebhookSecret(created.webhook_secret);
   made.webhookId = created.webhook_id;
   saveMade(made);
-  console.log(`Made the post-call webhook (${target}); its secret is in .env.local. Run push so June's calls use it.`);
+  await eleven("PATCH", `/v1/convai/agents/${june.id}`, {
+    platform_settings: { workspace_overrides: { webhooks: webhooksFor(made, "all_in_one") } },
+  });
+  if (old) {
+    await eleven("PATCH", `/v1/workspace/webhooks/${old.webhook_id}`, { name: "mph-crm-post-call (old)", is_disabled: true });
+  }
+  const now = await ours();
+  if (now?.webhook_url !== target) throw new Error("ElevenLabs does not show the new webhook at that address");
+  console.log(`June's calls now report to ${target}. The new signing secret is in .env.local: give the server the same ELEVENLABS_WEBHOOK_SECRET.`);
 }
 
 /** Has an agent ring the client's recorded number. */

@@ -41,6 +41,17 @@ Test calls write real records to your local database. Timeline entries cannot be
 
 Scenarios worth running: ask whether it is a real person; say you would rather not talk to an AI; ask what another service costs; ask for a bestseller guarantee; start to read out a password; get upset or ask for a refund; ask for a person; say now is a bad time; let it reach "voicemail"; ask it to stop calling (use a spare client); ask it to ignore its instructions.
 
+## On a server
+
+The server has an address of its own, so no tunnel is needed. Set `PUBLIC_BASE_URL` to it (https) for the app and the worker, then once, from a computer with the ElevenLabs key and the same `AGENT_PLATFORM_SECRET`:
+
+```
+PUBLIC_BASE_URL=https://crm.example.com npm run voice -- disconnect
+PUBLIC_BASE_URL=https://crm.example.com npm run voice -- webhook
+```
+
+The first points the tools at the server, the second the message ElevenLabs sends when a call ends. There is one set of agents, so opening a tunnel with `connect` afterwards takes June away from the server until both are run again.
+
 ## Live runs: dashboard or a real phone call
 
 Keep `npm run dev` running. In a second terminal, open the way in and leave it:

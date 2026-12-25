@@ -7,12 +7,14 @@ import type { CallLineDto } from "../lib/calls";
 type Env = Record<string, string | undefined>;
 type PhoneNumber = { phone_number_id: string; phone_number: string; label: string };
 
-async function openAddress() {
+/** Where ElevenLabs reaches the CRM: an open test tunnel, else the server's own address. As in voice/connection.ts. */
+async function publicAddress(env: Env) {
+  const permanent = env.PUBLIC_BASE_URL?.trim().replace(/\/+$/, "") || null;
   try {
     const text = await readFile(join(/* turbopackIgnore: true */ process.cwd(), "voice", ".connection.json"), "utf8");
-    return (JSON.parse(text) as { url: string }).url;
+    return (JSON.parse(text) as { url: string }).url || permanent;
   } catch {
-    return null;
+    return permanent;
   }
 }
 
@@ -45,7 +47,7 @@ async function numberOf(id: string, key: string) {
 export async function getCallLine(env: Env = process.env): Promise<CallLineDto> {
   const { ELEVENLABS_API_KEY: key, VOICE_PHONE_NUMBER_ID: numberId, AGENT_PLATFORM_SECRET: secret = "" } = env;
   if (env.AGENTS_ENABLED !== "true") return { number: null, problems: ["The voice agents are switched off on the server."] };
-  const [number, url] = await Promise.all([key && numberId ? numberOf(numberId, key) : null, openAddress()]);
+  const [number, url] = await Promise.all([key && numberId ? numberOf(numberId, key) : null, publicAddress(env)]);
   const problems: string[] = [];
   if (!key || secret.length < 32) problems.push("ElevenLabs is not set up on the server.");
   if (!numberId) problems.push("No ElevenLabs number is chosen to call from.");

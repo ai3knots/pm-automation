@@ -8,6 +8,7 @@ npm-debug.log*
 .env.*
 !.env.example
 env.prod
+voice/.connection.json
 secrets
 storage
 

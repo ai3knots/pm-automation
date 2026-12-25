@@ -7,7 +7,7 @@ import { clients, projects } from "../src/db/schema";
 import { buildAgentContext } from "../src/server/agent/context";
 import type { Dialer } from "../src/server/agent/dial";
 import { PLACEHOLDERS, TOKEN_VARIABLE } from "./agents";
-import { readConnection } from "./connection";
+import { publicBaseUrl } from "./connection";
 import { dialSip, hasHungUp, readAnalysis, readMade } from "./elevenlabs";
 
 type Env = Record<string, string | undefined>;
@@ -34,9 +34,9 @@ export function elevenLabsDialer(db: Db, env: Env = process.env): Dialer {
       if (!env.VOICE_PHONE_NUMBER_ID) return "VOICE_PHONE_NUMBER_ID is not set";
       const secret = env.AGENT_PLATFORM_SECRET ?? "";
       if (secret.length < 32) return "AGENT_PLATFORM_SECRET is not set";
-      const open = readConnection();
-      if (!open) return "no public address is open to the CRM (npm run voice -- connect)";
-      if (!(await reachable(open.url, secret))) return `the CRM is not reachable at ${open.url}`;
+      const url = publicBaseUrl(env);
+      if (!url) return "the CRM has no public address (PUBLIC_BASE_URL, or npm run voice -- connect)";
+      if (!(await reachable(url, secret))) return `the CRM is not reachable at ${url}`;
       return null;
     },
 
