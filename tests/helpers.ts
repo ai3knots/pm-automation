@@ -20,9 +20,8 @@ import { insertStaff } from "../src/server/staff";
 import { updateTask } from "../src/server/tasks";
 
 if (existsSync(".env.local")) process.loadEnvFile(".env.local");
-// Whoever may be emailed or rung on this machine has no say in what tests expect.
-delete process.env.EMAIL_ALLOWLIST;
-delete process.env.CALL_ALLOWLIST;
+// Tests must never email or ring anyone: without these nothing real can be reached.
+for (const name of ["MAIL_USER", "MAIL_APP_PASSWORD", "ELEVENLABS_API_KEY", "VOICE_PHONE_NUMBER_ID"]) delete process.env[name];
 // Files made by tests stay out of the folder holding real ones.
 process.env.ATTACHMENTS_DIR = join(tmpdir(), "pm-automation-test-files");
 

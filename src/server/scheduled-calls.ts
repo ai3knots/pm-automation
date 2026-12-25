@@ -1,6 +1,6 @@
 // Calls for June that a person on the account team schedules from a book's page. They
 // join the same queue as the AI's, approved by that person, so the worker's gate still
-// decides at the moment they are due: the allowlist, readiness, Do not call and call hours.
+// decides at the moment they are due: readiness, Do not call and call hours.
 import { desc, eq } from "drizzle-orm";
 
 import type { Db } from "../db/client";

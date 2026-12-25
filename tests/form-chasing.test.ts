@@ -141,7 +141,7 @@ describe("the welcome call's form links", () => {
 
       const sent: Outgoing[] = [];
       const mailbox: Mailbox = { address: "team@example.com", send: async (mail) => void sent.push(mail), fetchAfter: async () => [] };
-      const open = { AGENTS_ENABLED: "true", AGENT_PLATFORM_SECRET: "s".repeat(40), EMAIL_ALLOWLIST: "*", ...ENV };
+      const open = { AGENTS_ENABLED: "true", AGENT_PLATFORM_SECRET: "s".repeat(40), ...ENV };
       const services = (box: Mailbox | null): AgentServices => ({ env: open, mailbox: () => box, ai: () => null, forms: () => null, keepAlive: () => {} });
       const { token } = await startSimulatedSession(db, admin, { projectId: project.id, flow: "welcome_call" }, { env: open });
       const call = (box: Mailbox | null) => callTool(db, { token, tool: "send_form_links", input: {} }, { env: open, services: services(box) });
@@ -168,7 +168,7 @@ describe("the welcome call's form links", () => {
       await readyForWelcome(db, pm, project.id);
       await saveBrief(db, pm, project.id, "cover_design", { status: "submitted" });
       await setFlowSwitch(db, admin, "welcome_call", { enabled: true });
-      const open = { AGENTS_ENABLED: "true", AGENT_PLATFORM_SECRET: "s".repeat(40), EMAIL_ALLOWLIST: "*", ...ENV };
+      const open = { AGENTS_ENABLED: "true", AGENT_PLATFORM_SECRET: "s".repeat(40), ...ENV };
       const services: AgentServices = { env: open, mailbox: () => null, ai: () => null, forms: () => null, keepAlive: () => {} };
       const { token } = await startSimulatedSession(db, admin, { projectId: project.id, flow: "welcome_call" }, { env: open });
       await expect(callTool(db, { token, tool: "send_form_links", input: {} }, { env: open, services })).resolves.toMatchObject({ sent: false });

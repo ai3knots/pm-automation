@@ -104,19 +104,6 @@ export async function startSimulatedSession(
 
 const dialled = (phone: string) => phone.replace(/[\s().-]/g, "");
 
-const allowed = (env: AgentEnv) => (env.CALL_ALLOWLIST ?? "").split(",").map(dialled).filter(Boolean);
-
-/** While testing, CALL_ALLOWLIST names the only numbers that may be rung. Blank: any. For a person placing a call. */
-export function mayRing(number: string, env: AgentEnv = process.env as AgentEnv) {
-  const listed = allowed(env);
-  return listed.length === 0 || listed.includes(dialled(number));
-}
-
-/** For a call nobody pressed a button for. A blank list allows no one. */
-export function mayAutoRing(number: string, env: AgentEnv = process.env as AgentEnv) {
-  return allowed(env).includes(dialled(number));
-}
-
 /**
  * An admin, or the project's PM or account manager, has an agent ring a client. Only the number on the client's record can
  * be rung, and it has to be given again, so that nobody is called by a slip. The
@@ -146,19 +133,13 @@ export async function startPhoneSession(
   if (!client.phone || dialled(client.phone) !== number) {
     throw new AppError(409, `That is not the number on ${client.name}’s record`);
   }
-  if (!mayRing(number, options.env)) {
-    throw new AppError(403, "That number is not on CALL_ALLOWLIST, so it cannot be rung");
-  }
   return { ...(await startSession(db, actor, input, "phone", options)), number };
 }
 
-/**
- * The call scheduler rings the number on the client's own record, with nobody pressing a button.
- * A blank CALL_ALLOWLIST allows no one, unless an admin released this call (`approved`).
- */
+/** The call scheduler rings the number on the client's own record, with nobody pressing a button. */
 export async function startScheduledSession(
   db: Db,
-  input: { projectId: string; flow: AgentFlow; approved: boolean },
+  input: { projectId: string; flow: AgentFlow },
   options: StartOptions = {},
 ) {
   const [client] = await db
@@ -170,10 +151,6 @@ export async function startScheduledSession(
   if (!client.phone) throw new AppError(409, `There is no number on ${client.name}’s record`);
   const number = dialled(client.phone);
   if (!/^\+[1-9]\d{7,14}$/.test(number)) throw new AppError(409, "The number on record has no country code");
-  const env = options.env ?? (process.env as AgentEnv);
-  if (!(input.approved ? mayRing(number, env) : mayAutoRing(number, env))) {
-    throw new AppError(403, "That number is not on CALL_ALLOWLIST, so it cannot be rung");
-  }
   const started = await startSession(db, null, { projectId: input.projectId, flow: input.flow }, "phone", options);
   return { ...started, number };
 }

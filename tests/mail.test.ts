@@ -9,7 +9,6 @@ import { clients, emails, timelineEntries } from "../src/db/schema";
 import {
   checkMail,
   listUnmatchedEmails,
-  mayEmail,
   type Mailbox,
   type Outgoing,
   placeEmail,
@@ -81,16 +80,9 @@ describe("sending", () => {
       expect(sent).toHaveLength(1);
     }));
 
-  it("refuses an address off the list, and anything that must never be stored", () =>
+  it("refuses anything that must never be stored", () =>
     rolledBack(async (db) => {
       const { mailbox, sent } = fakeMailbox();
-      const env = { EMAIL_ALLOWLIST: "me@example.com, @example.org" };
-      expect(mayEmail("anyone@anywhere.test", {})).toBe(true);
-      expect(mayEmail("ME@example.com", env)).toBe(true);
-      expect(mayEmail("you@example.org", env)).toBe(true);
-      await expect(
-        sendEmail(db, mailbox, { to: "you@example.com", subject: "Hi", text: "Hi" }, { env }),
-      ).rejects.toMatchObject({ status: 409 });
       await expect(
         sendEmail(db, mailbox, { to: "me@example.com", subject: "Hi", text: "Your password is x" }),
       ).rejects.toMatchObject({ status: 400 });

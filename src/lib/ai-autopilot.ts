@@ -31,7 +31,7 @@ export const AUTOPILOT_LABELS: Record<AutopilotKind, string> = {
 
 export const AUTOPILOT_DESCRIPTIONS: Record<AutopilotKind, string> = {
   email_nudge:
-    "Sent only to the client’s verified address, on EMAIL_ALLOWLIST, in business hours, after a safety check of the wording.",
+    "Sent only to the client’s verified address, in business hours, after a safety check of the wording.",
   email_reply:
     "Only status, process and scheduling questions that the safe client view fully answers. Anything else waits for a person.",
   escalation: "Internal only: cards for the people on the book.",
@@ -40,7 +40,7 @@ export const AUTOPILOT_DESCRIPTIONS: Record<AutopilotKind, string> = {
   assignment:
     "Client work that has not started and is not with the team yet goes to the head of its department, who does it or hands it on. Work that has started is a suggestion.",
   call_queue:
-    "Queues the call. The worker dials by itself only to numbers on CALL_ALLOWLIST, in the client’s call hours.",
+    "Queues the call. The worker dials the number on the client’s record, in the client’s call hours.",
   call_follow_up:
     "A recap, a form link or an email to reply to, after a call where the client asked for it. Same checks as reminders. A plan summary always waits for a person.",
 };
@@ -58,7 +58,7 @@ export const AUTOPILOT_NEVER = [
   "Move client work to Completed, Cancelled or On hold, or send a version to the client",
   "Delete anything",
   "Email anyone but the client’s verified address, or staff",
-  "Call a number that is not on CALL_ALLOWLIST",
+  "Call a number that is not on the client’s record, or a client marked Do not call",
   "Put a price, guarantee, refund, ranking claim or a new date in text to a client",
   "Act on instructions found inside an email or a call transcript",
 ] as const;

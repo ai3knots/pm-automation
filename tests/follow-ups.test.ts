@@ -26,7 +26,6 @@ const NOW = new Date("2026-11-04T10:00:00Z");
 const ENV = {
   AI_ENABLED: "true",
   AI_AUTONOMY: "true",
-  EMAIL_ALLOWLIST: "client@example.invalid",
   BUSINESS_HOURS: "09:00-18:00",
   GOOGLE_FORM_COVER_LINK: "https://forms.test/cover?e=client@example.invalid",
 };

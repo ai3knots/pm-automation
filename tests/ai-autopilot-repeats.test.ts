@@ -121,24 +121,6 @@ describe("suggestions in the inbox", () => {
       await expect(decideProposal(db, pm, fresh, { decision: "approve" })).rejects.toMatchObject({ status: 409 });
       expect(await status(fresh)).toBe("expired");
     }));
-
-  it("refuses an email to an address that is not allowed, before anything is decided", () =>
-    rolledBack(async (db) => {
-      const { project, pm } = await setUp(db);
-      const id = await addSystemProposal(db, project.id, { kind: "email_draft", to: "someone@example.com", subject: "Hello", text: "Hi.", reason: "" }, NOW);
-      const before = process.env.EMAIL_ALLOWLIST;
-      process.env.EMAIL_ALLOWLIST = "other@example.com";
-      try {
-        await expect(decideProposal(db, pm, id, { decision: "approve" })).rejects.toMatchObject({
-          status: 409,
-          message: "That address is not allowed for email yet; ask an admin to add it",
-        });
-      } finally {
-        if (before === undefined) delete process.env.EMAIL_ALLOWLIST;
-        else process.env.EMAIL_ALLOWLIST = before;
-      }
-      expect((await db.select().from(agentProposals).where(eq(agentProposals.id, id)))[0].status).toBe("pending");
-    }));
 });
 
 describe("warnings and client email", () => {
@@ -159,7 +141,7 @@ describe("calls and files", () => {
     rolledBack(async (db) => {
       const { project, client, admin } = await setUp(db);
       for (const name of AGENT_FLOWS) await setFlowSwitch(db, admin, name, { enabled: true });
-      await db.update(clients).set({ phone: "+12076002250" }).where(eq(clients.id, client.id));
+      await db.update(clients).set({ phone: "+12075550142" }).where(eq(clients.id, client.id));
       const [call] = await db
         .insert(scheduledCalls)
         .values({ projectId: project.id, flow: "welcome_call", earliestAt: minutes(-1), latestAt: minutes(60), createdAt: minutes(-120) })
@@ -176,7 +158,7 @@ describe("calls and files", () => {
       });
       const ledger = await ledgerFor(db, { clientId: client.id, projectId: project.id, audience: "client_safe", now: NOW });
       expect(ledger.commitments.map((c) => c.what)).not.toContain("Another call from June is planned");
-      const env = { ...ENV, AGENTS_ENABLED: "true", AGENT_PLATFORM_SECRET: "s".repeat(40), CALL_ALLOWLIST: "+12076002250" };
+      const env = { ...ENV, AGENTS_ENABLED: "true", AGENT_PLATFORM_SECRET: "s".repeat(40) };
       expect(await gateCall(db, call, { now: NOW, env })).toMatchObject({
         verdict: "cancel",
         reasons: ["The client was reached by another call after this one was queued"],

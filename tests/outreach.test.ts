@@ -44,7 +44,6 @@ const NOW = new Date("2026-11-04T10:00:00Z");
 const ENV = {
   AI_ENABLED: "true",
   AI_AUTONOMY: "true",
-  EMAIL_ALLOWLIST: "client@example.invalid",
   BUSINESS_HOURS: "09:00-18:00",
   GOOGLE_FORM_COVER_LINK: "https://forms.test/cover?e=client@example.invalid",
 };
@@ -253,20 +252,20 @@ describe("a client's simple question", () => {
       expect(sent).toHaveLength(1);
     }));
 
-  it("waits for a person when the address is not on the list or the switch is off, and for the morning when the hour is wrong", () =>
+  it("waits for a person when the switch is off, and for the morning when the hour is wrong", () =>
     rolledBack(async (db) => {
       const { project, admin } = await setUp(db);
       const { box, sent } = mailbox();
       const { provider, asked } = scripted();
 
       const off = await clientWrites(db, project.id);
-      const env = { ...ENV, EMAIL_ALLOWLIST: "someone.else@example.com" };
-      await answer(writing(db, provider, box, NOW, env), off.id);
+      await setMode(db, admin, "email_reply", { mode: "suggest" });
+      await answer(writing(db, provider, box, NOW), off.id);
+      await setMode(db, admin, "email_reply", { mode: "auto" });
       expect(sent).toHaveLength(0);
       const drafts = await draftsOf(db, project.id);
       expect(drafts).toHaveLength(1);
       expect(drafts[0].payload).toMatchObject({ kind: "email_draft", ai: true, inReplyTo: off.messageId });
-      expect(JSON.stringify(drafts[0].payload)).toContain("EMAIL_ALLOWLIST");
 
       // Out of hours for the client: no draft is left; it is answered in the morning.
       const late = await clientWrites(db, project.id, "And the proofs?", { occurredAt: new Date("2026-11-04T21:30:00Z") });
@@ -593,15 +592,16 @@ describe("a reminder the AI writes", () => {
       expect(await db.select().from(aiRuns).where(eq(aiRuns.projectId, project.id))).toHaveLength(0);
     }));
 
-  it("is still left for a person when the address is not on the list", () =>
+  it("is still left for a person when reminders are set to suggest", () =>
     rolledBack(async (db) => {
-      const { project } = await remind(db);
+      const { project, admin } = await remind(db);
+      await setMode(db, admin, "email_nudge", { mode: "suggest" });
       const { provider } = scripted({
         actions: [NUDGE("Hello Ada, a gentle reminder about your cover form. https://forms.test/cover?e=client%40example.invalid")],
       });
       const { box, sent } = mailbox();
-      await handleNewReminders(writing(db, provider, box, LATER, { ...ENV, EMAIL_ALLOWLIST: "someone.else@example.com" }));
+      await handleNewReminders(writing(db, provider, box, LATER));
       expect(sent).toHaveLength(0);
-      expect(JSON.stringify((await draftsOf(db, project.id))[0].payload)).toContain("EMAIL_ALLOWLIST");
+      expect(await draftsOf(db, project.id)).toHaveLength(1);
     }));
 });

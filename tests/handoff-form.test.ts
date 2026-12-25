@@ -11,7 +11,7 @@ import { handoffFromAnswers } from "../src/server/forms/handoff";
 import { acceptHandoff, listHeldHandoffs, takeHandoff } from "../src/server/forms/handoff";
 import { confirmHandoff } from "../src/server/handoff";
 import type { FormQuestion, FormReply } from "../src/server/forms/google";
-import { mayAutoEmail, type Mailbox, type Outgoing } from "../src/server/mail";
+import { type Mailbox, type Outgoing } from "../src/server/mail";
 import { addStaff, setupTestDb } from "./helpers";
 
 const rolledBack = setupTestDb();
@@ -93,7 +93,7 @@ describe("a handoff from front sales", () => {
       await db.insert(brands).values({ slug: "test-house", name: "Test House" });
       const { questions, reply, email } = submission(seller.email);
       const { mailbox, sent } = fakeMailbox();
-      const env = { ...LINKS, EMAIL_ALLOWLIST: email, HANDOFF_PM: pm.email, HANDOFF_AM: pm.email, HANDOFF_BRAND: "test-house" };
+      const env = { ...LINKS, HANDOFF_PM: pm.email, HANDOFF_AM: pm.email, HANDOFF_BRAND: "test-house" };
       const result = await takeHandoff(db, questions, reply, { senderVerified: true, mailbox, env });
       expect(result).toMatchObject({ state: "created", bookTitle: "Salt Road Home", notes: [] });
 
@@ -173,11 +173,6 @@ describe("a handoff from front sales", () => {
       expect(await acceptHandoff(db, held.id, pm.email, { env: {} })).toMatchObject({ state: "created" });
       expect(await mine()).toEqual([]);
     }));
-
-  it("emails nothing automatically unless the address is on the list", () => {
-    expect(mayAutoEmail("a@example.com", {})).toBe(false);
-    expect(mayAutoEmail("a@example.com", { EMAIL_ALLOWLIST: "*" })).toBe(true);
-  });
 
   it("reads every answer into the handoff, leaving out what was not answered", () => {
     const answers = [

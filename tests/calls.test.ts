@@ -23,13 +23,12 @@ const rolledBack = setupTestDb();
 
 // A Monday, 15:00 UTC: inside call hours when the business zone is UTC.
 const NOW = new Date("2026-11-02T15:00:00Z");
-const NUMBER = "+12076002250";
+const NUMBER = "+12075550142";
 const ENV = {
   AI_ENABLED: "true",
   AI_AUTONOMY: "true",
   AGENTS_ENABLED: "true",
   AGENT_PLATFORM_SECRET: "s".repeat(40),
-  CALL_ALLOWLIST: NUMBER,
 };
 
 let zone: string | undefined;
@@ -243,32 +242,23 @@ describe("placing a call", () => {
       expect(placed).toHaveLength(1);
     }));
 
-  it("holds a number that is not on the allowlist, and rings it only after an admin releases it", () =>
+  it("holds a call while calls wait for a person, and rings it only after an admin releases it", () =>
     rolledBack(async (db) => {
       const { project, admin, pm } = await setUp(db);
       const call = await queue(db, project.id);
       const { dialer, placed } = fakeDialer();
 
-      for (const CALL_ALLOWLIST of ["+12025550100", ""]) {
-        await db.update(scheduledCalls).set({ state: "queued", approvedById: null }).where(eq(scheduledCalls.id, call.id));
-        expect(await place(db, dialer, { ...ENV, CALL_ALLOWLIST })).toEqual(["held a call"]);
-        expect((await read(db, call.id)).state).toBe("held");
-      }
+      await setMode(db, admin, "call_queue", { mode: "suggest" });
+      expect(await place(db, dialer)).toEqual(["held a call"]);
+      expect((await read(db, call.id)).state).toBe("held");
       expect(placed).toHaveLength(0);
 
       // Someone outside the book's account team cannot release it.
       const outsider = await addStaff(db, "am");
       await expect(changeScheduledCall(db, outsider, call.id, { action: "release" }, NOW)).rejects.toMatchObject({ status: 403 });
       void pm;
-      // A number on someone else's list still cannot be rung, even after a release.
       await changeScheduledCall(db, admin, call.id, { action: "release" }, NOW);
-      expect(await place(db, dialer, { ...ENV, CALL_ALLOWLIST: "+12025550100" })).toEqual(["cancelled a call"]);
-      expect(placed).toHaveLength(0);
-
-      // With no list at all, the admin's release is the permission.
-      await db.update(scheduledCalls).set({ state: "held", approvedById: null }).where(eq(scheduledCalls.id, call.id));
-      await changeScheduledCall(db, admin, call.id, { action: "release" }, NOW);
-      expect(await place(db, dialer, { ...ENV, CALL_ALLOWLIST: "" })).toEqual(["placed a call"]);
+      expect(await place(db, dialer)).toEqual(["placed a call"]);
       expect(placed).toEqual([{ to: NUMBER, flow: "status_update" }]);
       expect((await read(db, call.id)).approvedById).toBe(admin.id);
     }));

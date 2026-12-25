@@ -11,8 +11,8 @@ import { addManagedProject, addStaff, setupTestDb } from "./helpers";
 
 const rolledBack = setupTestDb();
 const NOW = new Date("2026-11-02T15:00:00Z");
-const NUMBER = "+12076002250";
-const ENV = { AI_ENABLED: "true", AI_AUTONOMY: "true", AGENTS_ENABLED: "true", AGENT_PLATFORM_SECRET: "s".repeat(40), CALL_ALLOWLIST: NUMBER };
+const NUMBER = "+12075550142";
+const ENV = { AI_ENABLED: "true", AI_AUTONOMY: "true", AGENTS_ENABLED: "true", AGENT_PLATFORM_SECRET: "s".repeat(40) };
 
 let zone: string | undefined;
 beforeEach(() => {

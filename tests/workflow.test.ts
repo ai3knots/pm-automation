@@ -15,7 +15,7 @@ import { addComment, deleteComment } from "../src/server/comments";
 import { keepFile } from "../src/server/files/registry";
 import { approveSpokenPromises, confirmHandoff, getHandoff, saveHandoff } from "../src/server/handoff";
 import type { Mailbox, Outgoing } from "../src/server/mail";
-import { emailClient, NOT_ALLOWED } from "../src/server/mail/client";
+import { emailClient } from "../src/server/mail/client";
 import { getMyWork } from "../src/server/my-work";
 import { listProjectClientFiles } from "../src/server/project-files";
 import { listProjectCalls, nextBusinessDayWindow, scheduleCall } from "../src/server/scheduled-calls";
@@ -62,7 +62,7 @@ describe("emailing the client from the CRM", () => {
       expect(mail).toMatchObject({ state: "sent", address: to, projectId: project.id, automatic: false });
     }));
 
-  it("refuses someone off the account team, an address not allowed, and a file from another book", () =>
+  it("refuses someone off the account team, and a file from another book", () =>
     rolledBack(async (db) => {
       const { pm, project } = await addManagedProject(db);
       await withEmail(db, project.clientId);
@@ -74,9 +74,6 @@ describe("emailing the client from the CRM", () => {
       const input = { subject: "Hello", text: "Hi." };
 
       await expect(emailClient(db, mailbox, outsider, project.id, input)).rejects.toMatchObject({ status: 403 });
-      await expect(
-        emailClient(db, mailbox, pm, project.id, input, { env: { EMAIL_ALLOWLIST: "@nowhere.test" } }),
-      ).rejects.toMatchObject({ status: 409, message: NOT_ALLOWED });
       await expect(
         emailClient(db, mailbox, pm, project.id, { ...input, attachmentIds: [file.id] }),
       ).rejects.toMatchObject({ status: 404 });

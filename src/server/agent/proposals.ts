@@ -35,7 +35,7 @@ import { verifyCommentSources } from "../comment-sources";
 import { addAiComment, findRecentAiThread } from "../comments";
 import { addMemory } from "./memory";
 import { getClient, updateLead } from "../leads";
-import { mayEmail, sendEmail } from "../mail";
+import { sendEmail } from "../mail";
 import { gmailMailbox } from "../mail/gmail";
 import { AppError } from "../errors";
 import { settledDateCards } from "../form-received";
@@ -648,10 +648,6 @@ export async function decideProposal(db: Db, actor: StaffDto, proposalId: string
   if (found.status !== "pending") throw new AppError(409, "That has already been decided");
   if (!canDecide(actor, isOnAccountTeam(await getProject(db, found.projectId), actor.id))) {
     throw new AppError(403, "Only the project’s PM or AM, or an admin, can decide this");
-  }
-  // Checked before anything is decided, so a refusal leaves the suggestion as it was.
-  if (approved && found.payload.kind === "email_draft" && !mayEmail(found.payload.to)) {
-    throw new AppError(409, "That address is not allowed for email yet; ask an admin to add it");
   }
   // A suggestion about a card that has moved on is withdrawn rather than carried out.
   if (approved && (await cardMovedOn(db, found.projectId, found.payload, found.createdAt))) {

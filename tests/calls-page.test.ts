@@ -28,7 +28,7 @@ describe("the Calls page", () => {
   it("shows live, coming and past calls, by June and by people, and why one will not ring", () =>
     rolledBack(async (db) => {
       const { pm, project, client } = await addManagedProject(db);
-      await db.update(clients).set({ phone: "+12076002250" }).where(eq(clients.id, client.id));
+      await db.update(clients).set({ phone: "+12075550142" }).where(eq(clients.id, client.id));
       const session = { projectId: project.id, clientId: client.id, mode: "phone" as const, verification: "verified" as const, connected: true };
       await db.insert(agentSessions).values([
         { ...session, flow: "welcome_call", tokenHash: "a", createdAt: at(-5), endedAt: at(-4.8), endReason: "completed", expiresAt: at(-4) },
@@ -50,7 +50,7 @@ describe("the Calls page", () => {
 
       const seen = await getCalls(db, pm, { now: NOW, env: {} });
       expect(seen.live).toMatchObject([{ flow: "status_update", canManage: true }]);
-      expect(seen.upcoming).toMatchObject([{ flow: "brief_gathering", phone: "•••• 2250", approvedBy: pm.name, canManage: true }]);
+      expect(seen.upcoming).toMatchObject([{ flow: "brief_gathering", phone: "•••• 0142", approvedBy: pm.name, canManage: true }]);
       expect(seen.upcoming[0].blocker).toBe("There are no brief questions left to ask");
       expect(seen.log.map((c) => [c.by, c.who, c.minutes])).toEqual([
         ["team", "Marcus Bell", null],

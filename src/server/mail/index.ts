@@ -44,27 +44,6 @@ type Env = Record<string, string | undefined>;
 
 const tidy = (address: string) => address.trim().toLowerCase();
 
-const allowlist = (env: Env) => (env.EMAIL_ALLOWLIST ?? "").split(",").map(tidy).filter(Boolean);
-
-/** On the list. "@example.com" is a whole domain, "*" is anyone. */
-function listed(address: string, entries: string[]) {
-  const to = tidy(address);
-  return entries.some(
-    (entry) => entry === "*" || (entry.startsWith("@") ? to.endsWith(entry) : to === entry),
-  );
-}
-
-/** For email a person sends. A blank list allows anyone. */
-export function mayEmail(address: string, env: Env = process.env) {
-  const entries = allowlist(env);
-  return entries.length === 0 || listed(address, entries);
-}
-
-/** For email nobody presses send on. A blank list allows no one. */
-export function mayAutoEmail(address: string, env: Env = process.env) {
-  return listed(address, allowlist(env));
-}
-
 /** A plus tag is left off: mail from ann+books@example.com is from ann@example.com. */
 export const withoutTag = (address: string) => tidy(address).replace(/^([^@+]+)\+[^@]*@/, "$1@");
 
@@ -141,13 +120,11 @@ export async function sendEmail(
     files?: OutgoingFile[];
   },
   {
-    env = process.env,
     now = new Date(),
     auto = false,
   }: {
-    env?: Env;
     now?: Date;
-    /** Nobody pressed send: the stricter list applies (a blank list allows no one). */
+    /** Nobody pressed send: the email is recorded as automatic. */
     auto?: boolean;
   } = {},
 ) {
@@ -156,9 +133,6 @@ export async function sendEmail(
   const text = input.text.trim();
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) throw new AppError(400, "That is not an email address");
   if (!subject || !text) throw new AppError(400, "An email needs a subject and some text");
-  if (!(auto ? mayAutoEmail(to, env) : mayEmail(to, env))) {
-    throw new AppError(409, "That address is not on EMAIL_ALLOWLIST");
-  }
   const files = input.files ?? [];
   if (files.reduce((sum, f) => sum + f.bytes.length, 0) > MAX_EMAIL_FILES_BYTES) {
     throw new AppError(400, "Not sent: the files are larger than 20 MB together");

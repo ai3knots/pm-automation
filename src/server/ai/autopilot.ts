@@ -287,8 +287,7 @@ export async function listScheduledCalls(db: Db): Promise<ScheduledCallDto[]> {
 
 /**
  * A decision on a queued or held call, by the book's PM or AM or an admin. Releasing a held
- * call means a person said yes: it still has to be inside call hours and, since it is approved,
- * the number must be allowed.
+ * call means a person said yes: it still has to be inside call hours.
  */
 export async function changeScheduledCall(db: Db, actor: StaffDto, id: string, input: unknown, now = new Date()) {
   const change = parse(callChange, input);

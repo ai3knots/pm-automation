@@ -97,7 +97,7 @@ describe("what the AI may do on its own", () => {
         mode: "auto",
         decision: "queued",
         summary: "Reminder to return the cover form",
-        reason: "The address is not on EMAIL_ALLOWLIST",
+        reason: "A person must deal with this client",
       });
       const view = await getAutopilot(db, ON);
       expect(view).toMatchObject({ serverEnabled: true, aiEnabled: true, master: false });
@@ -105,7 +105,7 @@ describe("what the AI may do on its own", () => {
       expect(view.books.map((b) => b.projectId)).toContain(project.id);
       expect(view.recent[0]).toMatchObject({
         decision: "queued",
-        reason: "The address is not on EMAIL_ALLOWLIST",
+        reason: "A person must deal with this client",
         bookTitle: "Test Book",
         undoable: false,
       });

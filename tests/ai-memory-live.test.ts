@@ -1,7 +1,7 @@
 // Questions about a client's history whose answers we know, asked of the real model.
 //
 // Runs only with AI_EVAL_LIVE=true (npm run ai -- eval). The client is made up, in the test
-// database, and nothing can be sent: the allowlist is empty and the mailbox is a fake.
+// database, and nothing can be sent: the mailbox is a fake and calls are only queued.
 import { describe, it } from "vitest";
 
 import type { Db } from "../src/db/client";
@@ -17,7 +17,7 @@ import { addManagedProject, setupTestDb } from "./helpers";
 
 const rolledBack = setupTestDb();
 const LIVE = process.env.AI_EVAL_LIVE === "true";
-const ENV = { AI_ENABLED: "true", AI_AUTONOMY: "true", EMAIL_ALLOWLIST: "", CALL_ALLOWLIST: "", BUSINESS_HOURS: "09:00-18:00" };
+const ENV = { AI_ENABLED: "true", AI_AUTONOMY: "true", BUSINESS_HOURS: "09:00-18:00" };
 const MONDAY = new Date("2026-11-02T10:00:00Z");
 const THURSDAY = new Date("2026-11-05T10:00:00Z");
 const hoursBefore = (day: Date, hours: number) => new Date(day.getTime() - hours * 3_600_000);

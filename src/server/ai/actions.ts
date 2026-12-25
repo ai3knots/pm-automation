@@ -74,7 +74,7 @@ export async function sendAutoEmail(db: Db, mailbox: Mailbox, request: SendReque
         projectId,
         inReplyTo: answering?.messageId,
       },
-      { env: request.env, now, auto: true },
+      { now, auto: true },
     );
     const done = {
       summary: `Sent "${subject}" to the client`,

@@ -20,7 +20,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { ClientEmailInfo } from "@/lib/account-work";
 import { api } from "@/lib/api";
 
-const NOT_ALLOWED = "That address is not allowed for email yet; ask an admin to add it";
 
 /** A client-work card a file is sent from, which can then wait on the client. */
 export type SendingCard = {
@@ -96,14 +95,12 @@ function EmailForm({ projectId, bookTitle, file, card, onSent }: Props) {
 
   if (info.error) return <FormError error={info.error} />;
   if (!info.data) return <Skeleton className="h-64" />;
-  const { to, allowed, canSend } = info.data;
+  const { to, canSend } = info.data;
   const refusal = !canSend
     ? "Only the project’s PM or AM, or an admin, can email the client"
     : !to
       ? "The client has no email address. Add one on their record first"
-      : !allowed
-        ? NOT_ALLOWED
-        : null;
+      : null;
 
   return (
     <form

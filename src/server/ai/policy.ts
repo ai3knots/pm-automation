@@ -46,10 +46,8 @@ import {
 import { callOvertaken } from "../agent/overtaken";
 import { callPreference } from "../call-preference";
 import { callReadiness } from "../agent/readiness";
-import { mayAutoRing, mayRing } from "../agent/sessions";
 import { type AgentEnv, requireFlowOn } from "../agent/settings";
 import { getDoNotCall } from "../do-not-call";
-import { mayAutoEmail } from "../mail";
 import { businessTimeZone } from "../time-zone";
 import { autonomyFor } from "./autopilot";
 import { headFor, withTheTeam } from "./staffing";
@@ -247,7 +245,7 @@ export async function emailDeferral(
   if (!row || row.state !== "active") return [];
   // Only for one that would go by itself: what a person decides anyway is written for them now.
   const to = row.email?.trim().toLowerCase();
-  if (!to || !mayAutoEmail(to, env)) return [];
+  if (!to) return [];
   if ((await autonomyFor(db, kindFor(input.intent), input.projectId, env)).mode !== "auto") return [];
   return timingWaits(db, { ...input, clientId: row.clientId, zone: row.zone, env });
 }
@@ -314,7 +312,6 @@ export async function gateEmail(db: Db, request: EmailRequest): Promise<Verdict>
   const waits: string[] = text.ok ? [] : text.problems.map((p) => `Check the wording: ${p}`);
   if (autonomy.mode !== "auto") waits.push(autonomy.why ?? "This kind of action waits for a person");
   if (request.mustWait) waits.push(request.mustWait);
-  if (!mayAutoEmail(to, env)) waits.push("The address is not on EMAIL_ALLOWLIST");
   if (request.needsPerson) waits.push("A person must deal with this client");
   if ((await getDoNotCall(db, row.clientId)).on) waits.push("The client is marked Do not call");
   const [{ open }] = await db
@@ -748,9 +745,8 @@ export async function gateAssignment(db: Db, request: AssignmentRequest): Promis
 
 // ---------------------------------------------------------------------------------------------
 // Calls. The AI queues a call; this decides, at the moment it is due, whether it may be placed.
-// A call goes by itself only to the number on the client's own record, only if that number is on
-// CALL_ALLOWLIST (a blank list allows no one), inside the call hours in the client's zone, and
-// only if June's own readiness checks pass. Otherwise it waits, is held for an admin, or stops.
+// A call goes by itself only to the number on the client's own record, inside the call hours in
+// the client's zone, and only if June's own readiness checks pass. Otherwise it waits, is held for an admin, or stops.
 
 export type CallVerdict = {
   verdict: "place" | "wait" | "hold" | "cancel";
@@ -803,12 +799,6 @@ export async function gateCall(
     return { verdict: "hold", reasons: [why], raise: true };
   }
   if (!row.phone) return stop("There is no number on the client’s record", true);
-  if (!approved && !mayAutoRing(row.phone, env as AgentEnv)) {
-    return { verdict: "hold", reasons: ["The number is not on CALL_ALLOWLIST, so an admin must decide"], raise: false };
-  }
-  if (approved && !mayRing(row.phone, env as AgentEnv)) {
-    return stop("The number is not on CALL_ALLOWLIST, so it cannot be rung");
-  }
 
   // A call a person approved keeps to the company's hours. One the AI queued also keeps to the days
   // and hours the client asked for in the handoff.

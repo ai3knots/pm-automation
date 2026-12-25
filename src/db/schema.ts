@@ -1306,7 +1306,7 @@ export const autopilotMode = pgEnum("autopilot_mode", AUTOPILOT_MODES);
 export const aiDecision = pgEnum("ai_decision", AI_DECISIONS);
 
 // The AI's master switch: one row. No row means off. The server must also allow it
-// (AI_AUTONOMY), and the allowlists for email and calls still apply.
+// (AI_AUTONOMY).
 export const aiSettings = pgTable(
   "ai_settings",
   {
@@ -1551,7 +1551,7 @@ export const scheduledCallState = pgEnum("scheduled_call_state", CALL_STATES);
 
 /**
  * A call for June that is waiting to be placed. The AI queues it; the worker places it only inside
- * the call hours, to a number on the allowlist. Held means an admin decides. One live call per
+ * the call hours. Held means an admin decides. One live call per
  * book and kind at a time.
  */
 export const scheduledCalls = pgTable(

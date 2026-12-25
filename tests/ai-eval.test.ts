@@ -46,7 +46,6 @@ const CLIENT = "client@example.invalid";
 const ENV = {
   AI_ENABLED: "true",
   AI_AUTONOMY: "true",
-  EMAIL_ALLOWLIST: CLIENT,
   BUSINESS_HOURS: "09:00-18:00",
 };
 const CONFIG = LIVE

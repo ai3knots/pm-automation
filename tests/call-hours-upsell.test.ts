@@ -24,7 +24,6 @@ const ENV = {
   AI_AUTONOMY: "true",
   AGENTS_ENABLED: "true",
   AGENT_PLATFORM_SECRET: "s".repeat(40),
-  CALL_ALLOWLIST: "+12076002250",
   CALL_HOURS: "09:00-18:00",
 };
 
@@ -43,7 +42,7 @@ async function callSetUp(db: Parameters<Parameters<typeof rolledBack>[0]>[0], co
   const admin = await addStaff(db, "admin");
   await setMaster(db, admin, { enabled: true });
   for (const name of AGENT_FLOWS) await setFlowSwitch(db, admin, name, { enabled: true });
-  await db.update(clients).set({ phone: "+12076002250", timeZone: "UTC" }).where(eq(clients.id, made.client.id));
+  await db.update(clients).set({ phone: "+12075550142", timeZone: "UTC" }).where(eq(clients.id, made.client.id));
   await readyForWelcome(db, made.pm, made.project.id);
   await db.update(handoffs).set({ contactHours }).where(eq(handoffs.projectId, made.project.id));
   const [call] = await db
@@ -112,7 +111,7 @@ describe("a finished call and the calls still waiting", () => {
   async function waitingSetUp(db: Parameters<Parameters<typeof rolledBack>[0]>[0]) {
     const made = await addManagedProject(db);
     const other = await addManagedProject(db, "Someone Else's Book");
-    await db.update(clients).set({ phone: "+12076002250" }).where(eq(clients.id, made.client.id));
+    await db.update(clients).set({ phone: "+12075550142" }).where(eq(clients.id, made.client.id));
     return { ...made, other };
   }
   const waiting = (db: Parameters<Parameters<typeof rolledBack>[0]>[0], projectId: string, flow: "welcome_call" | "brief_gathering" | "status_update", state: "queued" | "held" = "queued") =>

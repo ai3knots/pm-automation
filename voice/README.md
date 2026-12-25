@@ -35,7 +35,7 @@ What the command does: opens a temporary `trycloudflare.com` address to a small 
 
 Other commands: `npm run voice -- review` collects transcripts and judgements not yet filed; `npm run voice -- tune` applies the voice settings in `SOUND` in [agents.ts](agents.ts) (push never touches them).
 
-A call does not start for a client marked Do not call or with a Red or major-concern book; a welcome call also needs the handoff confirmed, every sales promise decided, dates on the editorial review and cover, and the cover form back where the book has one. When `CALL_ALLOWLIST` is set, only those numbers can be rung.
+A call does not start for a client marked Do not call or with a Red or major-concern book; a welcome call also needs the handoff confirmed, every sales promise decided, dates on the editorial review and cover, and the cover form back where the book has one.
 
 Test calls write real records to your local database. Timeline entries cannot be removed.
 

@@ -35,7 +35,7 @@ const rolledBack = setupTestDb();
 // 2026-11-04 is a Wednesday. The business zone is UTC here.
 const NOW = new Date("2026-11-04T10:00:00Z");
 const CLIENT = "client@example.invalid";
-const ENV = { AI_ENABLED: "true", AI_AUTONOMY: "true", EMAIL_ALLOWLIST: CLIENT, BUSINESS_HOURS: "09:00-18:00" };
+const ENV = { AI_ENABLED: "true", AI_AUTONOMY: "true", BUSINESS_HOURS: "09:00-18:00" };
 
 let zone: string | undefined;
 beforeEach(() => {

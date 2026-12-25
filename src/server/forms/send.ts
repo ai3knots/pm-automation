@@ -6,7 +6,7 @@ import { briefs, clients, projects, timelineEntries } from "../../db/schema";
 import { dateIn } from "../../lib/dates";
 import { BRIEF_TYPE_LABELS, type BriefType } from "../../lib/intake";
 import { AppError } from "../errors";
-import { mayAutoEmail, type Mailbox, sendEmail } from "../mail";
+import { type Mailbox, sendEmail } from "../mail";
 import { businessTimeZone } from "../time-zone";
 import { requireProject } from "../timeline";
 import { formLink } from "./index";
@@ -70,9 +70,6 @@ export async function sendFormLinks(
     return link ? [{ type, link }] : [];
   });
   if (forms.length === 0) return { held: "there are no forms to send" };
-  if (automatic && !mayAutoEmail(book.email, env)) {
-    return { held: "the client's address is not on EMAIL_ALLOWLIST, so nothing was emailed automatically" };
-  }
   if (!mailbox) return { held: "email is not set up" };
 
   try {
@@ -85,7 +82,7 @@ export async function sendFormLinks(
         subject: `Your forms for ${book.title}`,
         text: message(book.name, book.title, forms),
       },
-      { env, now },
+      { now },
     );
   } catch (error) {
     if (error instanceof AppError) return { held: error.message };

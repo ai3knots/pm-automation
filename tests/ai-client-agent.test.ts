@@ -23,7 +23,6 @@ const ENV = {
   BUSINESS_TIME_ZONE: "UTC",
   BUSINESS_HOURS: "09:00-18:00",
   CALL_HOURS: "09:00-18:00",
-  EMAIL_ALLOWLIST: CLIENT,
 };
 
 type Call = { name: string; args: Record<string, unknown> };

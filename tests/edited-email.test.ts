@@ -1,6 +1,6 @@
 // An email a person changed before approving goes out as they left it. The mailbox is a fake.
 import { eq } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { agentProposals, emails } from "../src/db/schema";
 import { decideProposal } from "../src/server/agent/proposals";
@@ -21,16 +21,9 @@ vi.mock("../src/server/mail/gmail", () => ({
 
 const rolledBack = setupTestDb();
 const TO = "author@example.invalid";
-let allowed: string | undefined;
 beforeEach(() => {
-  allowed = process.env.EMAIL_ALLOWLIST;
-  process.env.EMAIL_ALLOWLIST = TO;
   box.sent = [];
   box.down = false;
-});
-afterEach(() => {
-  if (allowed === undefined) delete process.env.EMAIL_ALLOWLIST;
-  else process.env.EMAIL_ALLOWLIST = allowed;
 });
 
 describe("an edited email", () => {

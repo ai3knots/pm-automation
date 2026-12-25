@@ -215,7 +215,7 @@ export async function placeDueCalls(db: Db, dialer: Dialer, { now = new Date(), 
     }
     let started: Awaited<ReturnType<typeof startScheduledSession>> | null = null;
     try {
-      started = await startScheduledSession(db, { projectId: call.projectId, flow: call.flow, approved: !!call.approvedById }, { env, now });
+      started = await startScheduledSession(db, { projectId: call.projectId, flow: call.flow }, { env, now });
       const result = await dialer.place({ projectId: call.projectId, flow: call.flow, to: started.number, token: started.token });
       if (result.conversationId) {
         await db.update(agentSessions).set({ platformConversationId: result.conversationId }).where(eq(agentSessions.id, started.sessionId));

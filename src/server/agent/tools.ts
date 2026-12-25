@@ -251,7 +251,7 @@ const CORE_TOOLS: Record<Exclude<AgentToolName, ReadToolName>, ToolRun> = {
           db,
           mailbox,
           { to: client.email, subject, text: `${body}\n\nMarketing and Publishing House`, projectId: session.projectId },
-          { env: services.env, now, auto: true },
+          { now, auto: true },
         );
       } catch (error) {
         return unsent(error instanceof Error ? error.message : "the mail server did not take it");
@@ -319,7 +319,7 @@ const CORE_TOOLS: Record<Exclude<AgentToolName, ReadToolName>, ToolRun> = {
           text: `Hello,\n\nHere are the forms we spoke about, so our team can start your work:\n\n${list}\n\nEach link already has your email address filled in. Please keep it, so your answers reach the right book. If anything is unclear, just reply to this email.\n\nMarketing and Publishing House`,
           projectId: session.projectId,
         },
-        { env: services.env, now, auto: true },
+        { now, auto: true },
       );
     } catch (error) {
       return unsent(error instanceof Error ? error.message : "the mail server did not take it");

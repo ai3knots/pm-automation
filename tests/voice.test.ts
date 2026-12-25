@@ -165,7 +165,7 @@ describe("the welcome call's email", () => {
       await setFlowSwitch(db, admin, "welcome_call", { enabled: true });
       const sent: Outgoing[] = [];
       const mailbox: Mailbox = { address: "team@example.com", send: async (mail) => void sent.push(mail), fetchAfter: async () => [] };
-      const open = { ...env, EMAIL_ALLOWLIST: "*" };
+      const open = env;
       const services = (box: Mailbox | null): AgentServices => ({ env: open, mailbox: () => box, ai: () => null, forms: () => null, keepAlive: () => {} });
       const { token } = await startSimulatedSession(db, admin, { projectId: project.id, flow: "welcome_call" }, { env: open });
       const email = { subject: "Your welcome call recap", body: "Thanks for talking with us today." };

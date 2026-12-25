@@ -334,13 +334,6 @@ describe("who may be called", () => {
         callTool(db, { token, tool: "get_status", input: {} }, { env }),
       ).resolves.toHaveProperty("book");
 
-      const listed = (CALL_ALLOWLIST: string) =>
-        startPhoneSession(db, admin, { projectId: project.id, flow: "status_update" }, "+12025550199", {
-          env: { ...env, CALL_ALLOWLIST },
-        });
-      await expect(listed("+12025550142")).rejects.toThrow("not on CALL_ALLOWLIST");
-      await expect(listed("+12025550142, +1 (202) 555-0199")).resolves.toHaveProperty("token");
-
       await setDoNotCall(db, pm, client.id, { on: true });
       await expect(ring("+12025550199")).rejects.toThrow("Do not call");
     }));

@@ -25,8 +25,6 @@ export type ClientEmailInfo = {
   /** The client's address from their record. Null if there is none. */
   to: string | null;
   canSend: boolean;
-  /** Whether the address is on the email allowlist. */
-  allowed: boolean;
 };
 
 /** A sales handoff form that did not become a project, and why. */
