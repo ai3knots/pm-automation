@@ -25,8 +25,9 @@ import {
 } from "../../db/schema";
 import { type CommentDoc, lineText } from "../../lib/comment-doc";
 import { type ErpOurCard, type ErpOurMilestone, type ErpOurProject, type ErpSynced, priorityToErp, stageToErp, statusToErp } from "../../lib/erp";
+import { descriptionForErp } from "../../lib/erp-text";
 import { TASK_STAGE_LABELS, type TaskStage } from "../../lib/task-board";
-import { aiUser, cardView, type People, projectView } from "./cards";
+import { aiUser, cardView, inForm, type People, projectView } from "./cards";
 import type { ErpSnapshot, ErpSource, ErpTask, ErpUser, ErpWriter, ErpWritten } from "./client";
 import { sendTalk } from "./talk";
 
@@ -59,7 +60,7 @@ export function took<T>(answer: ErpWritten<T>): T | null {
 
 export const ourCard = (task: Task, memberIds: string[]): ErpOurCard => ({
   title: task.title,
-  description: task.description,
+  description: descriptionForErp(task.descriptionDoc, task.description),
   stage: task.stage,
   priority: task.priority,
   startDate: task.startDate,
@@ -170,11 +171,13 @@ async function sendCard(
   stages: () => Promise<{ id: number; name: string }[]>,
 ) {
   const ours = ourCard(task, members);
-  const base = row.synced?.ours as ErpOurCard | undefined;
-  if (!base) return save(run.db, row, { ...row.synced, ours }, row.version, run.now);
-  if (same(ours, base)) return;
+  const kept = row.synced?.ours as ErpOurCard | undefined;
+  if (!kept) return save(run.db, row, { ...row.synced, ours }, row.version, run.now);
+  if (same(ours, kept)) return;
 
-  const view = row.synced?.view as ReturnType<typeof cardView> | undefined;
+  const base = inForm(kept);
+  const seen = row.synced?.view as ReturnType<typeof cardView> | undefined;
+  const view = seen && inForm(seen);
   const ids = theirIds(run.people);
   const changed = (field: keyof ErpOurCard) => !same(ours[field], base[field]);
   const body: Record<string, unknown> = {};
@@ -249,7 +252,7 @@ async function createCard(
   const answer = await run.erp.write<ErpTask>("POST", "/tasks", {
       project_id: projectLink.erpId,
       name: task.title.slice(0, 191),
-      description: task.description,
+      description: ours.description,
       priority: priorityToErp(task.priority),
       start_date: task.startDate,
       end_date: task.dueDate,

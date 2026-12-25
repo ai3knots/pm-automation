@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { attachments, comments, erpLinks, staffUsers, taskChecklists, taskMembers, tasks } from "../../db/schema";
 import { cleanFileName, extensionOf, FILE_TYPES } from "../../lib/attachments";
-import { plainText, textComment } from "../../lib/comment-doc";
+import { plainText } from "../../lib/comment-doc";
 import {
   type CardView,
   commentFromText,
@@ -15,8 +15,8 @@ import {
   type ProjectView,
   stageFromErp,
   stateFromErp,
-  textFromErp,
 } from "../../lib/erp";
+import { descriptionForErp, descriptionFromErp } from "../../lib/erp-text";
 import { generateKeyBetween } from "../../lib/fractional-index";
 import { checkRole } from "../assignees";
 import { AppError } from "../errors";
@@ -72,12 +72,18 @@ export function ownerOf(card: ErpTask, matched: People["matched"], manager: Staf
   return theirs.find((person) => person !== undefined) ?? manager ?? fallback;
 }
 
+/** One kept before descriptions had a fixed form, put into it. */
+export const inForm = <T extends { description: string | null }>(kept: T): T => ({
+  ...kept,
+  description: descriptionForErp(descriptionFromErp(kept.description, MAX_TEXT)),
+});
+
 export function cardView(card: ErpTask, matched: People["matched"]): CardView {
   const owner = card.owner ? (matched.get(card.owner.id)?.id ?? null) : null;
   const due = card.end_date && (!card.start_date || card.end_date >= card.start_date) ? card.end_date : null;
   return {
     title: card.name.slice(0, MAX_TITLE),
-    description: textFromErp(card.description)?.slice(0, MAX_TEXT) ?? null,
+    description: descriptionForErp(descriptionFromErp(card.description, MAX_TEXT)),
     stage: card.stage ? stageFromErp(card.stage.name) : null,
     priority: card.priority ? priorityFromErp(card.priority) : null,
     startDate: card.start_date,
@@ -183,6 +189,7 @@ export async function insertCard(
   }: { link: Link; projectId: string; card: ErpTask; people: People; manager: Staff | null; by: Staff; position: string; now: Date },
 ) {
   const view = cardView(card, people.matched);
+  const description = descriptionFromErp(card.description, MAX_TEXT);
   const owner = ownerOf(card, people.matched, manager, by);
   const members = [...new Set(card.assignees.flatMap((p) => people.matched.get(p.id)?.id ?? []))].filter((id) => id !== owner.id);
   const [task] = await tx
@@ -190,8 +197,8 @@ export async function insertCard(
     .values({
       projectId,
       title: view.title,
-      description: view.description,
-      descriptionDoc: view.description ? textComment([{ type: "text", text: view.description }]) : null,
+      description: description && plainText(description),
+      descriptionDoc: description,
       position,
       assigneeId: owner.id,
       startDate: view.startDate,

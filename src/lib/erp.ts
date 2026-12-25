@@ -16,6 +16,7 @@ export type ErpLinkKind = "project" | "card" | "checklist" | "comment" | "file" 
 /** A card as the ERP holds it, in our terms. Null is where it says nothing. */
 export type CardView = {
   title: string;
+  /** As plain lines in one fixed form (erp-text.ts), so that only a real change is one. */
   description: string | null;
   stage: TaskStage | null;
   priority: TaskPriority | null;

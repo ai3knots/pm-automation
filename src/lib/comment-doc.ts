@@ -19,7 +19,7 @@ export type DescriptionDoc = CommentDoc;
 export const MAX_COMMENT_CHARS = 5000;
 export const MAX_MENTIONS = 20;
 const MAX_NODES = 800;
-const MAX_LIST_DEPTH = 4;
+export const MAX_LIST_DEPTH = 4;
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

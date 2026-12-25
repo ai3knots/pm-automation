@@ -27,10 +27,11 @@ import {
   timelineEntries,
 } from "../../db/schema";
 import { fileRefusal } from "../../lib/attachments";
-import { type CommentDoc, lineText, plainText, textComment } from "../../lib/comment-doc";
+import { type CommentDoc, lineText, plainText } from "../../lib/comment-doc";
 import { dateIn } from "../../lib/dates";
 import type { StaffDto } from "../../lib/domain";
 import { type CardView, decide, type ErpArrivals, type ErpSyncResult, type ErpSynced, type ProjectView } from "../../lib/erp";
+import { descriptionForErp, descriptionFromErp } from "../../lib/erp-text";
 import { generateKeyBetween } from "../../lib/fractional-index";
 import { TASK_PRIORITY_LABELS, TASK_STAGE_LABELS, type TaskStage } from "../../lib/task-board";
 import { removeStoredFile, storeFile } from "../attachment-store";
@@ -41,6 +42,7 @@ import { businessTimeZone } from "../time-zone";
 import {
   cardView,
   commentBody,
+  inForm,
   insertCard,
   insertChecklistItem,
   insertComment,
@@ -48,6 +50,7 @@ import {
   linker,
   managerOf,
   matchStaff,
+  MAX_TEXT,
   type People,
   projectView,
   type Staff,
@@ -184,12 +187,18 @@ function shown(field: string, value: unknown, names: Map<string, string>) {
 const sentence = (field: string, from: unknown, to: unknown, names: Map<string, string>) =>
   `${LABELS[field].toLowerCase()} changed from ${shown(field, from, names) ?? "nothing"} to ${shown(field, to, names) ?? "nothing"}`;
 
+/** A description as a person reads it. */
+function wordsOf(description: unknown) {
+  const doc = typeof description === "string" ? descriptionFromErp(description, MAX_TEXT) : null;
+  return doc && lineText(doc);
+}
+
 /** What was taken from the ERP. A replaced description is written out in full, last, so it is not lost. */
 function applied<F extends string>(fields: F[], from: Record<F, unknown>, to: Record<F, unknown>, names: Map<string, string>) {
   const said = fields.filter((f) => f !== "description").map((f) => sentence(f, from[f], to[f], names));
   if (fields.includes("description" as F)) {
     const was = from["description" as F];
-    said.push(was ? `description rewritten. It was: ${was}` : "description added");
+    said.push(was ? `description rewritten. It was: ${wordsOf(was)}` : "description added");
   }
   return said.join(", ");
 }
@@ -197,7 +206,7 @@ function applied<F extends string>(fields: F[], from: Record<F, unknown>, to: Re
 /** A newer change of ours stands. What the ERP says is written down. */
 const kept = (field: string, ours: unknown, theirs: unknown, names: Map<string, string>) =>
   field === "description"
-    ? `description rewritten there. Ours is kept, as it was changed here later. Theirs: ${theirs ?? "nothing"}`
+    ? `description rewritten there. Ours is kept, as it was changed here later. Theirs: ${wordsOf(theirs) ?? "nothing"}`
     : `${sentence(field, ours, theirs, names)} there. Ours is kept, as it was changed here later`;
 
 const changeOf = (entity: RecordChange["entity"], id: string, field: string, from: unknown, to: unknown): RecordChange => ({
@@ -275,13 +284,14 @@ async function followCard(
   events: ErpEvent[],
 ) {
   const theirs = cardView(card, run.people.matched);
-  const base = row.synced?.view as CardView | undefined;
+  const seen = row.synced?.view as CardView | undefined;
+  const base = seen && inForm(seen);
   const edits = await editsHere(tx, project.id);
   const times = theirTimes(events, card.id);
   const fallback = card.last_activity_at ? new Date(card.last_activity_at) : undefined;
   const ours = {
     title: task.title,
-    description: task.description,
+    description: descriptionForErp(task.descriptionDoc, task.description),
     // Published is ours alone: the ERP can only call it Completed.
     stage: task.stage === "published" && theirs.stage === "completed" ? theirs.stage : task.stage,
     priority: task.priority,
@@ -317,7 +327,9 @@ async function followCard(
     );
     if (taken.includes("ownerId")) values.assigneeId = theirs.ownerId!;
     if (taken.includes("description")) {
-      values.descriptionDoc = theirs.description ? textComment([{ type: "text", text: theirs.description }]) : null;
+      const doc = descriptionFromErp(card.description, MAX_TEXT);
+      values.descriptionDoc = doc;
+      values.description = doc && plainText(doc);
     }
     const to = taken.includes("stage") ? theirs.stage! : null;
     if (to && task.clientType) {

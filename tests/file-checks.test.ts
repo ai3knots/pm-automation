@@ -290,8 +290,14 @@ describe("a cover in QA / Review", () => {
       expect(said).toHaveLength(2);
       expect(said[1]).toContain("Still open: Large enough to print");
       expect(said[1]).toContain("The title is the same size as before");
-      // The version before it goes along, to compare with.
-      expect(ai.asked[0].files).toHaveLength(2);
+      // The words are read with only the new picture there. The version before it goes along just for
+      // what was asked for, and each picture is named by its place.
+      const alone = ai.asked.filter((a) => a.files?.length === 1);
+      const beside = ai.asked.filter((a) => a.files?.length === 2);
+      expect([alone.length, beside.length]).toEqual([2, 2]);
+      expect(alone[0].input).not.toContain("title larger");
+      expect(beside[0].input).toContain("title larger");
+      expect(beside[0].input).toMatch(/NEWEST VERSION, picture 1 of 2[\s\S]*EARLIER[^\n]*picture 2 of 2/);
 
       await made.attach("cover v3.jpg", small);
       const last = services({ seen: RIGHT });
@@ -303,7 +309,7 @@ describe("a cover in QA / Review", () => {
       await made.attach("cover v4.jpg", await picture(1800, 2700, 150));
       const right = services({ seen: RIGHT, points: { "title larger": { verdict: "met", evidence: "The title is larger" } } });
       await made.check(right.all);
-      expect(right.asked[0].input).toContain("Please make the title larger");
+      expect(right.asked.some((a) => a.input.includes("Please make the title larger"))).toBe(true);
       expect(await made.said()).toHaveLength(3);
     }));
 

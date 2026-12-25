@@ -289,6 +289,7 @@ You check one piece of finished work against a list of points before the project
 - "not_met": you can see in the file that it is not so. Say plainly what is wrong.
 - "cant_tell": anything else. Not finding something in a part of a file, or a point about layout when you only have the text, is "cant_tell". When in doubt, it is "cant_tell": a false alarm costs people more than a missed point.
 Points under ALREADY FOUND are known. Never give "not_met" for a reason that is already there: judge the rest of the point, or say "cant_tell".
+A change asked for everywhere in a text, such as a word to replace, is "met" only when none of the old is left. Read the whole text for it, not only the tracked changes, and quote a place where it is still there.
 - "no_request": only for a point under WHAT PEOPLE WROTE that asks for no change to this file, such as a question, a thank you, or a note that the work is done. Someone saying a change was made is not proof: look at the file.
 
 "evidence": one short sentence saying what you saw. "where": the chapter, page or part of the picture. "quote": for a text, a few words copied exactly from the file that show it, or null. Never write a quote that is not in the file.
@@ -349,14 +350,56 @@ async function reviewWork(
 ): Promise<CheckPoint[]> {
   const type = work.card.clientType!;
   const { form, asks } = pointsToAsk(work);
-  const listed = [...form, ...asks].map((p, i) => ({ ...p, id: `p${i + 1}` }));
-  if (listed.length === 0 || opened.length === 0) return [];
+  if (form.length + asks.length === 0 || opened.length === 0) return [];
+  if (PICTURES.includes(type)) {
+    const earlier = await picturesBefore(use, work);
+    // The words and the design are judged with only the new picture there. Beside an earlier one, the
+    // AI has read the old one's misspelled name as the new one's.
+    const [own, compared] = await Promise.all([
+      reviewPicture(use, work, opened, [], form, earlier.length > 0 ? [] : asks, found, true),
+      earlier.length > 0 && asks.length > 0 ? reviewPicture(use, work, opened, earlier, [], asks, found, false) : [],
+    ]);
+    return [...own, ...compared];
+  }
+  const { listed, material } = questionsFor(work, form, asks, found);
+  const hash = hashOf(opened.at(-1)!.bytes);
 
+  const main = opened.filter((o) => o.text).at(-1);
+  let text = "";
+  if (main?.text) {
+    text = main.text.paragraphs.join("\n");
+    const reviewed = work.earlier.some((c) => c.reviewedAt);
+    material.parts.push(`THE NEWEST VERSION: ${main.file.name}`, "<file>");
+    // Read whole the first time, and when a change was asked for, as what was missed is not among the
+    // changes. Otherwise only what changed is read, unless there is nothing to compare it with.
+    if (!reviewed || !against || asks.length > 0) material.parts.push(mask(text.slice(0, WHOLE_TEXT)));
+    material.parts.push(mask(markupLines(main.text).join("\n")), "</file>", "");
+    if (against) {
+      material.parts.push(
+        `COMPARED WITH THE EARLIER "${against.name}" (first: the earlier one, second: the newest):`,
+        "<file>",
+        mask(differenceLines(against.text.paragraphs, main.text.paragraphs).join("\n")),
+        "</file>",
+      );
+    }
+  } else {
+    for (const { file, bytes } of opened) attach(material, "THE NEWEST VERSION:", await materialOf(file.name, file.contentType, bytes));
+  }
+  const answer = await ask({ ...use, forStaff: true }, "file_check", hash, FILE_CHECK_PROMPT, material, review);
+  return pointsFrom(answer, listed, main?.text ?? null, text);
+}
+
+type Listed = Wanted & { id: string };
+
+function attach(material: Material, name: string, one: Material) {
+  material.parts.push(name, ...one.parts, "");
+  material.files.push(...one.files);
+}
+
+/** The questions, numbered, as the start of what the AI is given. */
+function questionsFor(work: Work, form: Wanted[], asks: Wanted[], found: CheckPoint[]): { listed: Listed[]; material: Material } {
+  const listed = [...form, ...asks].map((p, i) => ({ ...p, id: `p${i + 1}` }));
   const material: Material = { parts: [], files: [], words: null, skipped: [] };
-  const add = (name: string, one: Material) => {
-    material.parts.push(name, ...one.parts, "");
-    material.files.push(...one.files);
-  };
   const lines = (points: typeof listed) => points.map((p) => `${p.id}: ${p.text}`);
   material.parts.push(
     `Book: ${work.bookTitle}. This work: ${work.card.title}.`,
@@ -374,44 +417,49 @@ async function reviewWork(
     "",
   );
 
-  const main = opened.filter((o) => o.text).at(-1);
-  let text = "";
-  if (main?.text && !PICTURES.includes(type)) {
-    text = main.text.paragraphs.join("\n");
-    const reviewed = work.earlier.some((c) => c.reviewedAt);
-    material.parts.push(`THE NEWEST VERSION: ${main.file.name}`, "<file>");
-    // Read whole the first time. After that only what changed is read, unless there is nothing to compare it with.
-    if (!reviewed || !against) material.parts.push(mask(text.slice(0, WHOLE_TEXT)));
-    material.parts.push(mask(markupLines(main.text).join("\n")), "</file>", "");
-    if (against) {
-      material.parts.push(
-        `COMPARED WITH THE EARLIER "${against.name}" (first: the earlier one, second: the newest):`,
-        "<file>",
-        mask(differenceLines(against.text.paragraphs, main.text.paragraphs).join("\n")),
-        "</file>",
-      );
-    }
-  } else {
-    for (const { file, bytes } of opened) add("THE NEWEST VERSION:", await materialOf(file.name, file.contentType, bytes));
-    if (PICTURES.includes(type)) {
-      const pictures = work.before.filter((f) => PICTURE_TYPES.includes(extensionOf(f.name)));
-      // Two designs may have gone to the client at once. This may be a new version of either.
-      const lastSent = Math.max(...pictures.map((f) => f.sentToClientAt?.getTime() ?? 0));
-      const last = lastSent > 0 ? pictures.filter((f) => f.sentToClientAt?.getTime() === lastSent).slice(-2) : pictures.slice(-1);
-      for (const file of last) {
-        const one = await open(use, file);
-        if (one) add("EARLIER, only to compare with (the newest version may follow only one of these):", await materialOf(file.name, file.contentType, one.bytes));
-      }
-    }
-  }
+  return { listed, material };
+}
 
+/** What the new picture may be a version of. Two designs may have gone to the client at once. */
+async function picturesBefore(use: Use, work: Work) {
+  const pictures = work.before.filter((f) => PICTURE_TYPES.includes(extensionOf(f.name)));
+  const lastSent = Math.max(...pictures.map((f) => f.sentToClientAt?.getTime() ?? 0));
+  const last = lastSent > 0 ? pictures.filter((f) => f.sentToClientAt?.getTime() === lastSent).slice(-2) : pictures.slice(-1);
+  return (await Promise.all(last.map((file) => open(use, file)))).filter((one) => one !== null);
+}
+
+/**
+ * One look at a picture is not to be trusted: asked twice whether a title grew, the AI has said
+ * yes and no. Only what two looks agree on counts.
+ */
+async function reviewPicture(
+  use: Use,
+  work: Work,
+  opened: Opened[],
+  earlier: Opened[],
+  form: Wanted[],
+  asks: Wanted[],
+  found: CheckPoint[],
+  readWords: boolean,
+): Promise<CheckPoint[]> {
+  const { listed, material } = questionsFor(work, form, asks, found);
+  // The pictures come apart from these lines, so each is named by its place.
+  const total = opened.length + earlier.length;
+  let place = 0;
+  for (const { file, bytes } of opened) {
+    attach(material, `THE NEWEST VERSION, picture ${++place} of ${total}:`, await materialOf(file.name, file.contentType, bytes));
+  }
+  for (const { file, bytes } of earlier) {
+    attach(
+      material,
+      `EARLIER, only to compare with, picture ${++place} of ${total} (the newest version may follow only one of these):`,
+      await materialOf(file.name, file.contentType, bytes),
+    );
+  }
   const look = async () => {
     const answer = await ask({ ...use, forStaff: true }, "file_check", hashOf(opened.at(-1)!.bytes), FILE_CHECK_PROMPT, material, review);
-    return pointsFrom(answer, work, listed, main?.text ?? null, text);
+    return [...(readWords ? spelledPoints(work, answer.seen) : []), ...pointsFrom(answer, listed, null, "")];
   };
-  if (!PICTURES.includes(type)) return look();
-  // One look at a picture is not to be trusted: asked twice whether a title grew, the AI has said
-  // yes and no. Only what two looks agree on counts.
   const [first, second] = await Promise.all([look(), look()]);
   return first.map((p) => {
     const other = second.find((q) => q.key === p.key);
@@ -421,22 +469,23 @@ async function reviewWork(
   });
 }
 
+/** The words the AI read on a cover, held to the form's spelling. */
+function spelledPoints(work: Work, seen: string[]) {
+  if (work.card.clientType !== "cover") return [];
+  return ([["title", "Title"], ["subtitle", "Subtitle"], ["authorName", "Author"]] as const).flatMap(([key, label]) => {
+    const wanted = work.answers[key];
+    return typeof wanted === "string" && wanted.trim() ? [spelledPoint(`form:${key}`, label, wanted.trim(), seen)] : [];
+  });
+}
+
 /** What the answer says of each point, after what it cannot show for itself is taken out. */
 function pointsFrom(
   answer: z.infer<typeof review>,
-  work: Work,
-  listed: (Wanted & { id: string })[],
+  listed: Listed[],
   document: DocumentText | null,
   text: string,
 ): CheckPoint[] {
-  const type = work.card.clientType!;
   const points: CheckPoint[] = [];
-  if (type === "cover") {
-    for (const [key, label] of [["title", "Title"], ["subtitle", "Subtitle"], ["authorName", "Author"]] as const) {
-      const wanted = work.answers[key];
-      if (typeof wanted === "string" && wanted.trim()) points.push(spelledPoint(`form:${key}`, label, wanted.trim(), answer.seen));
-    }
-  }
   const whole = text ? flat(text) : "";
   for (const wanted of listed) {
     const given = answer.points.find((p) => p.id === wanted.id);

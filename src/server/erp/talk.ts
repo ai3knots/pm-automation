@@ -8,6 +8,7 @@ import type { Db } from "../../db/client";
 import { attachments, comments, erpLinks, staffUsers, timelineEntries } from "../../db/schema";
 import { type CommentDoc, lineText, mentionedIds } from "../../lib/comment-doc";
 import type { ErpSynced } from "../../lib/erp";
+import { commentForErp } from "../../lib/erp-text";
 import { readStoredFile } from "../attachment-store";
 import type { ErpWritten } from "./client";
 import { aiId, type LinkRow, save, type Sending, took, theirIds } from "./send";
@@ -94,18 +95,14 @@ async function worded(run: Sending, comment: Comment, author: number | undefined
   const ids = theirIds(run.people);
   const staff = new Map((await run.db.select({ id: staffUsers.id, name: staffUsers.name }).from(staffUsers)).map((s) => [s.id, s.name]));
   const body = comment.body as CommentDoc;
-  let text = lineText(body);
   const mentioned: number[] = [];
   for (const staffId of mentionedIds(body)) {
     const theirs = ids.get(staffId);
-    if (theirs === undefined) continue;
-    mentioned.push(theirs);
-    const erpName = run.people.names.get(theirs);
-    const ourName = staff.get(staffId);
-    if (erpName && ourName) text = text.replaceAll(`@${ourName}`, `@${erpName}`);
+    if (theirs !== undefined) mentioned.push(theirs);
   }
-  if (author === undefined && comment.authorId) text = `${staff.get(comment.authorId) ?? "Someone"}: ${text}`;
-  return { comment: text, mention_user_ids: mentioned };
+  const nameOf = (id: string, label: string) => run.people.names.get(ids.get(id) ?? -1) ?? staff.get(id) ?? label;
+  const before = author === undefined && comment.authorId ? `${staff.get(comment.authorId) ?? "Someone"}: ` : "";
+  return { ...commentForErp(body, nameOf, before), mention_user_ids: mentioned };
 }
 
 async function sendComments(run: Sending, card: LinkRow, task: Task, links: LinkRow[]) {

@@ -191,6 +191,7 @@ async function linked(db: Db) {
         target.assignees = method === "PUT" ? [...target.assignees, named(id)] : target.assignees.filter((p) => p.id !== id);
       } else {
         if (body.name) target.name = body.name as string;
+        if ("description" in body) target.description = body.description as string | null;
         if (body.priority) target.priority = body.priority as string;
         if (body.owner_id) target.owner = named(body.owner_id as number);
       }
@@ -249,6 +250,47 @@ describe("sending to the ERP", () => {
       ]);
       expect(await round()).toEqual([]);
       expect(card.name).toBe("Draft the book");
+    }));
+
+  test("a formatted description sent flat before goes once more with its shape, and is not taken for an edit there", () =>
+    rolledBack(async (db) => {
+      const { admin, card, task, round, on, changedThere } = await linked(db);
+      await on();
+      const formatted = {
+        type: "doc" as const,
+        content: [
+          { type: "paragraph" as const, content: [{ type: "text" as const, text: "What matters", marks: [{ type: "bold" as const }] }] },
+          { type: "bulletList" as const, content: [{ type: "listItem" as const, content: [{ type: "paragraph" as const, content: [{ type: "text" as const, text: "Warm" }] }] }] },
+        ],
+      };
+      // As both sides were left before descriptions had a shape there.
+      const flat = "What matters Warm";
+      const lines = "What matters\n• Warm";
+      card.description = flat;
+      await db.update(tasks).set({ description: flat, descriptionDoc: formatted }).where(eq(tasks.id, task.id));
+      const [link] = await db.select().from(erpLinks).where(and(eq(erpLinks.kind, "card"), eq(erpLinks.localId, task.id)));
+      const synced = link.synced as { view: object; ours: object };
+      await db
+        .update(erpLinks)
+        .set({ synced: { ...synced, view: { ...synced.view, description: flat }, ours: { ...synced.ours, description: flat } } as typeof link.synced })
+        .where(eq(erpLinks.id, link.id));
+
+      expect(await round()).toEqual([
+        { method: "PATCH", path: `/tasks/${card.id}`, body: { description: lines, expected_version: "v1" } },
+      ]);
+      changedThere("task.updated", { priority: {} }, soon());
+      card.priority = "critical";
+      expect(await round()).toEqual([]);
+      const now = async () => (await db.select().from(tasks).where(eq(tasks.id, task.id)))[0];
+      expect(await now()).toMatchObject({ priority: "urgent", description: flat, descriptionDoc: formatted });
+
+      // A real edit there is taken, shape and all.
+      card.description = "<p>What matters</p><ol><li><b>Cool</b></li></ol>";
+      changedThere("task.updated", { description: {} }, soon());
+      expect(await round()).toEqual([]);
+      expect(await now()).toMatchObject({ description: "What matters Cool", descriptionDoc: { content: [{ type: "paragraph" }, { type: "orderedList" }] } });
+      await updateTask(db, admin, task.id, { title: "Another name" });
+      expect((await round())[0].body).not.toHaveProperty("description");
     }));
 
   test("stages go by name; published is Completed there, archived is Cancelled", () =>
