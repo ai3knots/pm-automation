@@ -119,7 +119,7 @@ Use only the one that fits, once for each thing.
 
 ## `mph_log_contact_window`
 **When to use:** they mention days, times or a language that suit them for calls. Don't ask if `contact` already has it.
-**Parameters:** `days`, e.g. "mon, wed"; `hours`, in their words; `language`, only if not English.
+**Parameters:** `days`, e.g. "mon, wed"; `hours`, in their words; `language`, only if they bring up another language themselves. Never ask about it.
 
 ## `mph_log_discovery`
 **When to use:** they share something new about their goals as an author. Listening only.
