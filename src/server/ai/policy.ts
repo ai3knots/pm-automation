@@ -25,7 +25,7 @@ import {
   staffUsers,
   tasks,
 } from "../../db/schema";
-import { CALL_LIMITS, DEFAULT_CALL_HOURS } from "../../lib/ai-calls";
+import { CALL_LIMITS, DEFAULT_CALL_HOURS, ringsAtOnce } from "../../lib/ai-calls";
 import type { Candidate } from "../../lib/ai-assignment";
 import { MAX_AI_CARDS_PER_DAY, MAX_AI_COMMENTS_PER_DAY, MAX_DAYS_AHEAD } from "../../lib/ai-progress";
 import { AUTOPILOT_LIMITS, type AutopilotKind, type AutopilotMode } from "../../lib/ai-autopilot";
@@ -801,9 +801,18 @@ export async function gateCall(
   if (!row.phone) return stop("There is no number on the client’s record", true);
 
   // A call a person approved keeps to the company's hours. One the AI queued also keeps to the days
-  // and hours the client asked for in the handoff.
+  // and hours the client asked for in the handoff. One a person asked for now keeps to neither.
   const zone = row.zone || businessTimeZone();
-  if (approved) {
+  const atOnce = ringsAtOnce(call);
+  if (atOnce) {
+    const [ringing] = await db
+      .select({ id: scheduledCalls.id })
+      .from(scheduledCalls)
+      .innerJoin(projects, eq(scheduledCalls.projectId, projects.id))
+      .where(and(eq(projects.clientId, row.clientId), eq(scheduledCalls.state, "placed")))
+      .limit(1);
+    if (ringing) return { verdict: "wait", reasons: ["June is already on a call with this client"], raise: false };
+  } else if (approved) {
     if (!inBusinessHours(now, zone, parseBusinessHours(env.CALL_HOURS || DEFAULT_CALL_HOURS))) {
       return { verdict: "wait", reasons: ["Outside the client’s call hours"], raise: false };
     }
@@ -838,7 +847,7 @@ export async function gateCall(
         gte(scheduledCalls.placedAt, since),
       ),
     );
-  if (here > 0) return { verdict: "wait", reasons: ["This client was called in the last day"], raise: false };
+  if (here > 0 && !atOnce) return { verdict: "wait", reasons: ["This client was called in the last day"], raise: false };
   // A call the AI queued itself waits while the client has just been in touch some other way.
   if (!approved) {
     const contact = await recentContact(db, row.clientId, now);

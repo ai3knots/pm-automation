@@ -53,6 +53,9 @@ describe("a call that drops as it connects", () => {
       const retry = calls.find((c) => c.attempt === 2)!;
       expect(retry.state).toBe("queued");
       expect(retry.earliestAt.getTime() - later.getTime()).toBe(DROPPED_RETRY_SECONDS * 1000);
+      // It does ring, though the client was "called" a minute ago.
+      const again = new Date(retry.earliestAt.getTime() + 1000);
+      expect(await placeDueCalls(db, dialer(1), { now: again, env: ENV })).toEqual(["placed a call"]);
       const sessions = await db.select().from(agentSessions).where(eq(agentSessions.projectId, project.id));
       expect(sessions.every((s) => !s.connected)).toBe(true);
     }));

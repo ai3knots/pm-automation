@@ -33,7 +33,7 @@ const STATES: Record<CallState, { label: string; tone: Tone }> = {
 
 export function ScheduleForm({ projectId, onSaved }: { projectId: string; onSaved: () => void }) {
   const queryClient = useQueryClient();
-  const [values, setValues] = useState({ flow: "status_update", when: "next", from: "", to: "" });
+  const [values, setValues] = useState({ flow: "status_update", when: "soon", from: "", to: "" });
   const schedule = useMutation({
     mutationFn: () =>
       api(`/projects/${projectId}/calls`, {
@@ -48,7 +48,12 @@ export function ScheduleForm({ projectId, onSaved }: { projectId: string; onSave
           }),
         },
       }),
-    meta: { success: "Call scheduled. June rings when it is due and every check passes" },
+    meta: {
+      success:
+        values.when === "soon"
+          ? "June is ringing the client, usually within a minute"
+          : "Call scheduled. June rings when it is due and every check passes",
+    },
     onSuccess: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["projects", projectId] }),
@@ -81,7 +86,7 @@ export function ScheduleForm({ projectId, onSaved }: { projectId: string; onSave
           value={values.when}
           onChange={(value) => set("when", value)}
           options={[
-            { value: "soon", label: "As soon as possible" },
+            { value: "soon", label: "Call now" },
             { value: "next", label: "Next business day" },
             { value: "pick", label: "Choose a time" },
           ]}
@@ -106,12 +111,14 @@ export function ScheduleForm({ projectId, onSaved }: { projectId: string; onSave
           </div>
         )}
         <p className="text-sm text-muted-foreground">
-          The first two keep to call hours in the client’s own time zone. When it is due,
-          June still checks the allowed numbers, Do not call and whether the book is ready.
+          {values.when === "soon"
+            ? "June rings straight away, whatever the time is for the client."
+            : "June rings in call hours in the client’s own time zone, and at most once a day."}{" "}
+          Do not call and whether the book is ready are always checked.
         </p>
         <FormError error={schedule.error} />
-        <SubmitButton pending={schedule.isPending} pendingLabel="Scheduling…" className="self-start">
-          Schedule
+        <SubmitButton pending={schedule.isPending} pendingLabel={values.when === "soon" ? "Calling…" : "Scheduling…"} className="self-start">
+          {values.when === "soon" ? "Call now" : "Schedule"}
         </SubmitButton>
       </FieldGroup>
     </form>

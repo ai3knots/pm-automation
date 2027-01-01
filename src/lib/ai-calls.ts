@@ -21,6 +21,19 @@ export const CALL_STATE_LABELS: Record<CallState, string> = {
 /** How a call someone cancelled is marked, unlike one the system dropped. */
 export const CANCELLED_BY = "Cancelled by ";
 
+/** How a call a person asked to ring at once is marked: it waits for neither call hours nor a day between calls. */
+export const CALL_NOW_BY = "Call now, by ";
+
+/** How long a call asked for now may still go out, so one held up never rings hours later. */
+export const CALL_NOW_MINUTES = 30;
+
+/** Why the one quick try after a dropped line was queued. It follows a call that was allowed moments before. */
+export const DROPPED_RETRY = "The call dropped as it connected; trying once more";
+
+/** Whether this call rings at once, whatever the hour and however lately the client was rung. */
+export const ringsAtOnce = (call: { reason: string | null; approvedById: string | null }) =>
+  call.reason === DROPPED_RETRY || (!!call.approvedById && !!call.reason?.startsWith(CALL_NOW_BY));
+
 /** Fixed in code, like the email limits. */
 export const CALL_LIMITS = {
   /** Calls the autopilot places in a day, across all books. */

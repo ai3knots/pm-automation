@@ -1,17 +1,21 @@
 // Calls for June that a person on the account team schedules from a book's page. They
 // join the same queue as the AI's, approved by that person, so the worker's gate still
-// decides at the moment they are due: readiness, Do not call and call hours.
-import { desc, eq } from "drizzle-orm";
+// decides at the moment they are due: readiness, Do not call and call hours. One asked for
+// now rings on the worker's next round, whatever the hour, or says at once why it cannot.
+import { randomUUID } from "node:crypto";
+
+import { and, desc, eq, inArray } from "drizzle-orm";
 
 import type { Db } from "../db/client";
 import { clients, projects, scheduledCalls, staffUsers } from "../db/schema";
 import type { ProjectCallsDto } from "../lib/account-work";
-import { DEFAULT_CALL_HOURS, nextCallWindow, zonedTime } from "../lib/ai-calls";
+import { CALL_NOW_BY, CALL_NOW_MINUTES, DEFAULT_CALL_HOURS, nextCallWindow, zonedTime } from "../lib/ai-calls";
 import { FLOW_LABELS } from "../lib/agent";
 import { dateIn, formatDateTime } from "../lib/dates";
 import type { StaffDto } from "../lib/domain";
 import { parseBusinessHours } from "../lib/reminders";
 import { answersForClient, requireAccountTeam } from "./account-team";
+import { gateCall } from "./ai/policy";
 import { AppError } from "./errors";
 import { businessTimeZone } from "./time-zone";
 import { recordChange } from "./timeline";
@@ -80,27 +84,47 @@ export async function scheduleCall(
     values.earliestAt && values.latestAt
       ? { earliestAt: new Date(values.earliestAt), latestAt: new Date(values.latestAt) }
       : values.soon
-        ? nextCallWindow(now, zone, parseBusinessHours(env.CALL_HOURS || DEFAULT_CALL_HOURS))
+        ? { earliestAt: now, latestAt: new Date(now.getTime() + CALL_NOW_MINUTES * 60_000) }
         : nextBusinessDayWindow(now, zone, env);
   if (!window) throw new AppError(400, "No call hours are coming up. Give a time for the call");
   if (window.latestAt <= window.earliestAt) throw new AppError(400, "The end has to be after the start");
   if (window.latestAt <= now) throw new AppError(400, "That time has passed");
 
-  const [made] = await db
-    .insert(scheduledCalls)
-    .values({
-      projectId: id,
-      flow: values.flow,
-      state: "queued",
-      earliestAt: window.earliestAt,
-      latestAt: window.latestAt,
-      // The person scheduling it is the yes a held call would wait for.
-      approvedById: actor.id,
-      reason: `Scheduled by ${actor.name}`,
-      createdAt: now,
-    })
-    .onConflictDoNothing()
-    .returning({ id: scheduledCalls.id });
+  const call = {
+    id: randomUUID(),
+    projectId: id,
+    flow: values.flow,
+    state: "queued" as const,
+    earliestAt: window.earliestAt,
+    latestAt: window.latestAt,
+    // The person scheduling it is the yes a held call would wait for.
+    approvedById: actor.id,
+    reason: `${values.soon ? CALL_NOW_BY : "Scheduled by "}${actor.name}`,
+    attempt: 1,
+    createdAt: now,
+  };
+  if (values.soon) {
+    // Whoever is waiting for the phone to ring is told now, not by a call that quietly never goes.
+    const { verdict, reasons } = await gateCall(db, { ...call, sessionId: null, placedAt: null, updatedAt: now }, { now, env });
+    if (verdict !== "place") throw new AppError(409, `June cannot ring now. ${reasons.join("; ")}`);
+  }
+  const made = await db.transaction(async (tx) => {
+    // The same kind of call waiting for later is the one wanted now.
+    if (values.soon) {
+      await tx
+        .update(scheduledCalls)
+        .set({ state: "cancelled", reason: `Replaced by a call now, by ${actor.name}`, updatedAt: now })
+        .where(
+          and(
+            eq(scheduledCalls.projectId, id),
+            eq(scheduledCalls.flow, values.flow),
+            inArray(scheduledCalls.state, ["queued", "held"]),
+          ),
+        );
+    }
+    const [row] = await tx.insert(scheduledCalls).values(call).onConflictDoNothing().returning({ id: scheduledCalls.id });
+    return row;
+  });
   if (!made) {
     throw new AppError(
       409,
@@ -111,7 +135,9 @@ export async function scheduleCall(
     db,
     actor,
     id,
-    `Call with June scheduled: ${FLOW_LABELS[values.flow]}, from ${formatDateTime(window.earliestAt.toISOString(), zone)} (${zone})`,
+    values.soon
+      ? `Call with June asked for now: ${FLOW_LABELS[values.flow]}`
+      : `Call with June scheduled: ${FLOW_LABELS[values.flow]}, from ${formatDateTime(window.earliestAt.toISOString(), zone)} (${zone})`,
   );
   return {
     id: made.id,

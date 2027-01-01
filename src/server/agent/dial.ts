@@ -6,7 +6,7 @@ import { and, asc, eq, isNull, lt } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { agentEvents, agentSessions, clients, projects, scheduledCalls } from "../../db/schema";
 import type { AgentFlow, TranscriptLine } from "../../lib/agent";
-import { CALL_LIMITS, DEFAULT_CALL_HOURS, nextCallWindow } from "../../lib/ai-calls";
+import { CALL_LIMITS, DEFAULT_CALL_HOURS, DROPPED_RETRY, nextCallWindow } from "../../lib/ai-calls";
 import { FLOW_LABELS } from "../../lib/agent";
 import { dateIn } from "../../lib/dates";
 import { parseBusinessHours } from "../../lib/reminders";
@@ -148,7 +148,7 @@ export async function collectCalls(db: Db, dialer: Dialer, { now = new Date(), e
           attempt: call.attempt + 1,
           earliestAt: soon,
           latestAt: call.latestAt,
-          reason: "The call dropped as it connected; trying once more",
+          reason: DROPPED_RETRY,
           approvedById: call.approvedById,
           createdAt: now,
         })

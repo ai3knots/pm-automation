@@ -273,7 +273,7 @@ export const callSchedule = z
     flow: z.enum(AGENT_FLOWS, "Choose a kind of call"),
     earliestAt: z.iso.datetime({ offset: true, error: "Enter a valid start time" }).optional(),
     latestAt: z.iso.datetime({ offset: true, error: "Enter a valid end time" }).optional(),
-    /** In the first call hours there are, today's too. */
+    /** At once: on the worker's next round, whatever the hour. */
     soon: z.boolean().optional(),
   })
   .refine((v) => (v.earliestAt === undefined) === (v.latestAt === undefined), {

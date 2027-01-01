@@ -3,6 +3,8 @@ import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { agentSessions, clients, scheduledCalls, timelineEntries } from "../src/db/schema";
+import { setFlowSwitch } from "../src/server/agent/settings";
+import { gateCall } from "../src/server/ai/policy";
 import { changeScheduledCall } from "../src/server/ai/autopilot";
 import { getCallLine } from "../src/server/call-line";
 import { getCalls } from "../src/server/calls";
@@ -78,11 +80,46 @@ describe("the Calls page", () => {
       expect(after).toMatchObject({ state: "queued", approvedById: pm.id, earliestAt: at(24), latestAt: at(26) });
     }));
 
-  it("schedules the soonest call in today's hours", () =>
+  it("rings at once when asked to, out of hours and on the day of another call, in place of one waiting", () =>
     rolledBack(async (db) => {
-      const { pm, project } = await addManagedProject(db);
-      const made = await scheduleCall(db, pm, project.id, { flow: "status_update", soon: true }, { now: NOW, env: {} });
-      expect(made).toMatchObject({ earliestAt: NOW.toISOString(), latestAt: "2026-11-02T18:00:00.000Z" });
+      const env = { AGENTS_ENABLED: "true", AGENT_PLATFORM_SECRET: "s".repeat(40) };
+      const { pm, project, client } = await addManagedProject(db);
+      await setFlowSwitch(db, await addStaff(db, "admin"), "status_update", { enabled: true });
+      await db.update(clients).set({ phone: "+12075550142" }).where(eq(clients.id, client.id));
+      // A Sunday, 03:00, with a call made two hours before.
+      const night = new Date("2026-11-01T03:00:00Z");
+      const before = new Date(night.getTime() - 2 * 3_600_000);
+      await db.insert(scheduledCalls).values({
+        projectId: project.id, flow: "welcome_call", state: "done", earliestAt: before, latestAt: night, placedAt: before,
+      });
+      const later = await scheduleCall(db, pm, project.id, { flow: "status_update" }, { now: before, env });
+
+      const made = await scheduleCall(db, pm, project.id, { flow: "status_update", soon: true }, { now: night, env });
+      expect(made).toMatchObject({ earliestAt: night.toISOString(), latestAt: "2026-11-01T03:30:00.000Z" });
+      const read = async (id: string) => (await db.select().from(scheduledCalls).where(eq(scheduledCalls.id, id)))[0];
+      expect(await read(later.id)).toMatchObject({ state: "cancelled", reason: `Replaced by a call now, by ${pm.name}` });
+      const call = await read(made.id);
+      expect((await gateCall(db, call, { now: night, env })).verdict).toBe("place");
+      // One merely scheduled still waits for the hours.
+      expect((await gateCall(db, { ...call, reason: `Scheduled by ${pm.name}` }, { now: night, env })).verdict).toBe("wait");
+
+      // Already ringing: a second is refused, with the reason.
+      await db.update(scheduledCalls).set({ state: "placed", placedAt: night }).where(eq(scheduledCalls.id, made.id));
+      await expect(
+        scheduleCall(db, pm, project.id, { flow: "status_update", soon: true }, { now: night, env }),
+      ).rejects.toMatchObject({ status: 409, message: "June cannot ring now. June is already on a call with this client" });
+    }));
+
+  it("says at once why a call cannot go now, and keeps nothing", () =>
+    rolledBack(async (db) => {
+      const env = { AGENTS_ENABLED: "true", AGENT_PLATFORM_SECRET: "s".repeat(40) };
+      const { pm, project, client } = await addManagedProject(db);
+      await setFlowSwitch(db, await addStaff(db, "admin"), "status_update", { enabled: true });
+      await db.update(clients).set({ phone: "+12075550142", doNotCallAt: NOW, doNotCallById: pm.id }).where(eq(clients.id, client.id));
+      await expect(
+        scheduleCall(db, pm, project.id, { flow: "status_update", soon: true }, { now: NOW, env }),
+      ).rejects.toMatchObject({ status: 409, message: expect.stringContaining("Do not call") });
+      expect(await db.select().from(scheduledCalls).where(eq(scheduledCalls.projectId, project.id))).toHaveLength(0);
     }));
 
   it("says in plain words why calls cannot go out", async () => {
